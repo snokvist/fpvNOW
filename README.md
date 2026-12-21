@@ -1,0 +1,46 @@
+# wsdr-fpv
+
+A low-latency analog FPV viewer for the desktop: one or two RTL8812BUs on an analog video transmitter, the picture
+in a window of its own, drawn as soon as it is decoded. Prototype stage: it exists to measure how fast the picture
+can get to the screen before any interface is built.
+
+- **Decoder:** fpvDROID's, both antennas of each adapter joined by its combiner; two adapters merged line by line
+  (wsdr-studio's `kp::FieldMerge`). Taken from wsdr-studio as a pinned submodule (`external/wsdr-studio`), not
+  copied: its `third_party/fpvdroid`, `src/kp` and, through it, wifi-sdr.
+- **Screen:** a plain Wayland window, EGL and OpenGL ES 3. No vsync by default: each field (or strip) is drawn and
+  handed to the compositor at once. The compositor's presentation times (wp_presentation) give the latency.
+
+## Build
+
+```
+git submodule update --init --recursive
+cmake -S . -B build && cmake --build build -j
+```
+
+Needs libusb-1.0, FFTW 3 (float), wayland-client, wayland-egl, wayland-protocols, EGL and GLES 3.
+
+## Run
+
+```
+build/wsdr-fpv [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--strips] [--fullscreen] [--seconds S] [--log FILE.csv]
+build/wsdr-fpv --mhz 5806.2 --replay REC/bus2 --replay REC/bus8   # wsdr-studio two-antenna recordings, in real time
+```
+
+- `--strips`: one adapter, each strip of about 32 lines drawn as it is decoded (fpvDROID's low-latency mode).
+- `--vsync`: paced by the compositor's frame callbacks, as an ordinary player is.
+- At the end it prints, from the capture of the newest line: decoded, handed to the compositor (swapped), and on
+  the screen; with `--log`, one row per present.
+
+## Measured so far (2026-12-21, replay of a two-adapter recording, screen off: up to the compositor only)
+
+| | captured → decoded | → handed to the compositor |
+|---|---|---|
+| one adapter, whole fields | 1.3 ms | 1.6 ms |
+| one adapter, strips | 0.3 ms | 0.3 ms |
+| two adapters merged | 1.5 ms | 1.9 ms |
+
+For comparison, wsdr-studio's page had the field on its canvas 12.4 ms (median) after capture, live, before
+Chromium's compositor. Still to measure: live adapters (adds the USB transfer), on the screen (the compositor and
+the refresh), and fpvDROID's own `kp_live | ffplay` as the baseline.
+
+Licence: GPL-2.0-only (as wifi-sdr, wsdr-studio and fpvDROID).

@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The picture: one or two RTL8812BUs on one analog transmitter, each decoded by fpvDROID's decoder (both antennas
+// joined by its Combiner), merged line by line (wsdr-studio's kp::FieldMerge), the newest field kept for the screen.
+// The chain is wsdr-studio's video tap (src/video.cpp there), without the server.
+#pragma once
+#include <atomic>
+#include <complex>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <thread>
+#include <vector>
+
+#include "../external/wsdr-studio/src/kp/field_merge.h"
+#include "../external/wsdr-studio/src/kp/line_quality.h"
+#include "../external/wsdr-studio/third_party/fpvdroid/combine.h"
+#include "../external/wsdr-studio/third_party/fpvdroid/video.h"
+#include "receiver.h"
+
+namespace fpv {
+
+double now_s(); // the system clock, s (the adapters' capture times are on it)
+
+// The newest whole field, for the screen: written by the decoders, taken by the screen's thread.
+struct Field {
+  std::vector<uint8_t> px; // RGBX, width x height (line-doubled: a field's lines and the ones between)
+  int width = 0, height = 0;
+  int y0 = 0, y1 = 0; // the rows new since the last take: a whole field [0, height), or strips
+  double t_first = 0, t_last = 0; // capture times of the first and last of those rows (system clock)
+  double t_decoded = 0;           // when it was ready (system clock)
+  uint64_t seq = 0;
+};
+
+class Picture {
+public:
+  // strips: one adapter's field in parts, each as it is decoded (no merge)
+  Picture(int adapters, bool strips);
+  ~Picture();
+  // Decoder threads: adapter i's whole field, with its rows' noise over carrier; or none of moment t (searching)
+  void field(int i, const kp::Frame &f, std::span<const float> q);
+  void none(int i, double t);
+  void strip(const kp::Frame &f); // (strips)
+  bool strips() const { return _strips; }
+  // The screen's thread: an fd that is readable once a new field is in (eventfd), and the newest one (swapped with
+  // `into`'s storage); false: none new since the last take
+  int fd() const { return _efd; }
+  bool take(Field &into);
+  uint64_t fields() const { return _seq; }
+
+private:
+  std::mutex _m;
+  kp::FieldMerge _merge;
+  Field _newest;
+  bool _new = false, _strips;
+  uint64_t _seq = 0;
+  int _efd;
+};
+
+// One adapter: its receiver (40 MS/s, fixed gain) and its decoder on a thread of its own (the receiver's sink only
+// copies the banks: its thread is the USB one).
+class Adapter {
+public:
+  Adapter(int index, int bus, double freq_hz, double gain_db, Picture &pic);
+  // (both: a picture in strips if pic.strips())
+  // Or a recording instead of an adapter (wsdr-studio's two-antenna recordings: PREFIX.u64, the LA words, 40 MS/s,
+  // centre 5805 MHz, PREFIX.banks: each bank's capture time), played at its own pace from `start` on: a bank's
+  // capture time there plus (the time now at the start - base), so recordings made together stay together
+  // (round and round over [base, base + span))
+  Adapter(int index, const std::string &replay, double freq_hz, Picture &pic, double start, double base, double span);
+  static double first_time(const std::string &replay); // the recording's first bank's capture time (0: none)
+  static double last_time(const std::string &replay);  // ... and its last sample's
+  ~Adapter();
+  std::string describe() const;
+  uint64_t lost_banks() const { return _lost; }
+  kp::DecoderStats stats() const;
+  std::string status() const; // the receiver's state, banks so far, the level of path A (dBFS), the hardware centre
+
+private:
+  struct Bank {
+    std::vector<uint8_t> data;
+    size_t bytes = 0;
+    wsdr::BankMeta meta;
+  };
+  void run();
+  void push(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m); // (the receiver's sink: copies only)
+  void replay(std::string path, double start, double base, double span);
+  bool _replaying = false;
+  std::thread _player;
+  void decode(const Bank &b);
+
+  int _i;
+  double _freq;
+  Picture &_pic;
+  wsdr::Receiver _rx;
+  std::mutex _m;
+  std::condition_variable _cv;
+  std::deque<std::unique_ptr<Bank>> _queue, _spare;
+  bool _stop = false;
+  std::atomic<uint64_t> _lost{0};
+  std::thread _thread;
+  // the decoder (on _thread), made afresh on each stream run (gen)
+  uint32_t _gen = ~0u;
+  uint64_t _next_seq = 0;
+  std::shared_ptr<kp::Combiner> _comb = std::make_shared<kp::Combiner>();
+  std::unique_ptr<kp::LineQuality> _lq;
+  std::unique_ptr<kp::FrontEnd> _fe;
+  mutable std::mutex _fe_m; // (stats() from another thread)
+  double _fs = 0;
+  std::atomic<float> _level{-999};
+  std::atomic<double> _centre{0};
+  std::vector<std::complex<float>> _a, _b;
+  std::vector<float> _d, _q;
+};
+
+} // namespace fpv

@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "decode.h"
+
+#include <fcntl.h>
+#include <sys/eventfd.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <cmath>
+#include <cstdio>
+#include <chrono>
+#include <cstring>
+
+#include "logger.h"
+#include "stream88xx.h"
+#include "stream_cu.h"
+
+namespace fpv {
+
+double now_s() {
+  timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  return static_cast<double>(ts.tv_sec) + 1e-9 * static_cast<double>(ts.tv_nsec);
+}
+
+Picture::Picture(int adapters, bool strips)
+    : _merge(adapters,
+             [this](const kp::Frame &f) { // (under _m: on the thread of the decoder whose field completed it)
+               _newest.px.resize(static_cast<size_t>(f.width) * f.height * 4);
+               f.copy_rows(_newest.px.data(), 0, f.height);
+               _newest.width = f.width, _newest.height = f.height;
+               _newest.y0 = 0, _newest.y1 = f.height;
+               _newest.t_first = f.times.t_first, _newest.t_last = f.times.t_last;
+               _newest.t_decoded = now_s();
+               _newest.seq = ++_seq;
+               _new = true;
+               const uint64_t one = 1;
+               [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
+             }),
+      _strips(strips), _efd(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) {}
+
+Picture::~Picture() { close(_efd); }
+
+void Picture::field(int i, const kp::Frame &f, std::span<const float> q) {
+  std::lock_guard<std::mutex> l(_m);
+  _merge.field(i, f, q);
+}
+
+void Picture::none(int i, double t) {
+  std::lock_guard<std::mutex> l(_m);
+  _merge.none(i, t);
+}
+
+void Picture::strip(const kp::Frame &f) {
+  std::lock_guard<std::mutex> l(_m);
+  const size_t size = static_cast<size_t>(f.width) * f.height * 4;
+  if (_newest.px.size() != size || _newest.width != f.width) { // (a new size: the whole picture is new)
+    _newest.px.assign(size, 0);
+    _newest.width = f.width, _newest.height = f.height;
+    _newest.y0 = 0, _newest.y1 = f.height;
+  }
+  f.copy_rows(_newest.px.data(), f.y0, f.y1);
+  if (!_new) // (the first strip since the last take)
+    _newest.y0 = f.y0, _newest.y1 = f.y1, _newest.t_first = f.times.t_first;
+  _newest.y0 = std::min(_newest.y0, f.y0), _newest.y1 = std::max(_newest.y1, f.y1);
+  _newest.t_last = f.times.t_last;
+  _newest.t_decoded = now_s();
+  _newest.seq = ++_seq;
+  _new = true;
+  const uint64_t one = 1;
+  [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
+}
+
+bool Picture::take(Field &into) {
+  uint64_t n;
+  [[maybe_unused]] auto r = read(_efd, &n, sizeof n);
+  std::lock_guard<std::mutex> l(_m);
+  if (!_new)
+    return false;
+  if (_strips) { // (the picture stays here: its new rows are copied)
+    const size_t stride = static_cast<size_t>(_newest.width) * 4;
+    into.px.resize(_newest.px.size());
+    std::memcpy(into.px.data() + _newest.y0 * stride, _newest.px.data() + _newest.y0 * stride, (_newest.y1 - _newest.y0) * stride);
+    into.width = _newest.width, into.height = _newest.height, into.y0 = _newest.y0, into.y1 = _newest.y1;
+    into.t_first = _newest.t_first, into.t_last = _newest.t_last, into.t_decoded = _newest.t_decoded, into.seq = _newest.seq;
+    _new = false;
+    return true;
+  }
+  std::swap(into, _newest);
+  _new = false;
+  return true;
+}
+
+Adapter::Adapter(int index, int bus, double freq_hz, double gain_db, Picture &pic)
+    : _i(index), _freq(freq_hz), _pic(pic), _rx(std::make_shared<Logger>()) {
+  wsdr::RxSettings s;
+  s.freq = freq_hz;
+  s.rate_sel = 1; // 40 MS/s, 40 MHz channel
+  s.wide = true;
+  s.agc = false;
+  s.gain_db = gain_db;
+  _rx.open(wsdr::kPid8812bu, s, bus);
+  _thread = std::thread([this] { run(); });
+  _rx.start([this](const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) { push(bank, bytes, m); });
+}
+
+Adapter::Adapter(int index, const std::string &path, double freq_hz, Picture &pic, double start, double base, double span)
+    : _i(index), _freq(freq_hz), _pic(pic), _rx(std::make_shared<Logger>()) {
+  _replaying = true;
+  _thread = std::thread([this] { run(); });
+  _player = std::thread([this, path, start, base, span] { replay(path, start, base, span); });
+}
+
+namespace {
+struct RecBank { // wsdr-studio's .banks record
+  uint64_t seq;
+  double t;
+  uint32_t gen;
+  float gain;
+  uint32_t flags, r;
+};
+std::vector<RecBank> read_banks(const std::string &path) {
+  std::vector<RecBank> v;
+  if (FILE *f = std::fopen((path + ".banks").c_str(), "rb")) {
+    RecBank x;
+    while (std::fread(&x, sizeof x, 1, f) == 1)
+      v.push_back(x);
+    std::fclose(f);
+  }
+  return v;
+}
+} // namespace
+
+double Adapter::first_time(const std::string &path) {
+  const std::vector<RecBank> b = read_banks(path);
+  return b.empty() ? 0 : b.front().t;
+}
+
+double Adapter::last_time(const std::string &path) {
+  const std::vector<RecBank> b = read_banks(path);
+  return b.empty() ? 0 : b.back().t + 8192 / 40e6;
+}
+
+void Adapter::replay(std::string path, double start, double base, double span) {
+  const std::vector<RecBank> banks = read_banks(path);
+  const int fd = open((path + ".u64").c_str(), O_RDONLY);
+  if (fd < 0) {
+    std::perror(path.c_str());
+    return;
+  }
+  struct stat st;
+  fstat(fd, &st);
+  const size_t words = static_cast<size_t>(st.st_size) / 8, per = 8192;
+  const auto *w = static_cast<const uint8_t *>(mmap(nullptr, static_cast<size_t>(st.st_size), PROT_READ, MAP_PRIVATE, fd, 0));
+  close(fd);
+  madvise(const_cast<uint8_t *>(w), static_cast<size_t>(st.st_size), MADV_SEQUENTIAL);
+  wsdr::BankMeta m;
+  m.fs = 40e6;
+  m.centre_hz = 5805e6;
+  m.paths = 2;
+  // Round and round over [base, base + span) (what all the recordings played together have), each time a new stream
+  // run (gen), as after an adapter's restart
+  for (uint32_t loop = 0;; loop++) {
+   m.gen = loop + 1;
+   for (size_t k = 0; k < banks.size() && (k + 1) * per <= words; k++) {
+    { // (a bank is pushed once its last sample would have been taken)
+      std::lock_guard<std::mutex> l(_m);
+      if (_stop) {
+        munmap(const_cast<uint8_t *>(w), static_cast<size_t>(st.st_size));
+        return;
+      }
+    }
+    if (banks[k].t < base || banks[k].t + static_cast<double>(per) / m.fs > base + span)
+      continue;
+    const double due = start + loop * span + (banks[k].t - base) + static_cast<double>(per) / m.fs;
+    while (now_s() < due)
+      std::this_thread::sleep_for(std::chrono::microseconds(static_cast<long>(std::max(1.0, 1e6 * (due - now_s()) - 50))));
+    m.seq = k;
+    m.t_utc = due - static_cast<double>(per) / m.fs;
+    push(w + k * per * 8, per * 8, m);
+   }
+  }
+}
+
+void Adapter::push(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) {
+    std::unique_ptr<Bank> b;
+    {
+      std::lock_guard<std::mutex> l(_m);
+      if (_queue.size() >= 1024) { // (200 ms behind at 40 MS/s: the oldest goes, the decoder is told)
+        _spare.push_back(std::move(_queue.front()));
+        _queue.pop_front();
+        _lost++;
+      }
+      if (!_spare.empty()) {
+        b = std::move(_spare.back());
+        _spare.pop_back();
+      }
+    }
+    if (!b)
+      b = std::make_unique<Bank>();
+    b->data.resize(bytes);
+    std::memcpy(b->data.data(), bank, bytes);
+    b->bytes = bytes;
+    b->meta = m;
+    {
+      std::lock_guard<std::mutex> l(_m);
+      _queue.push_back(std::move(b));
+    }
+    _cv.notify_one();
+}
+
+Adapter::~Adapter() {
+  if (!_replaying)
+    _rx.stop();
+  {
+    std::lock_guard<std::mutex> l(_m);
+    _stop = true;
+  }
+  _cv.notify_one();
+  if (_player.joinable())
+    _player.join();
+  _thread.join();
+  if (!_replaying)
+    _rx.close();
+}
+
+std::string Adapter::describe() const {
+  const wsdr::RxCaps c = _rx.caps();
+  return "8812BU " + c.mac.substr(c.mac.size() > 5 ? c.mac.size() - 5 : 0) + ", " + std::to_string(c.paths) + " antennas";
+}
+
+kp::DecoderStats Adapter::stats() const {
+  std::lock_guard<std::mutex> l(_fe_m);
+  return _fe ? _fe->stats() : kp::DecoderStats{};
+}
+
+std::string Adapter::status() const {
+  const wsdr::RxStatus s = _rx.status();
+  char b[160];
+  std::snprintf(b, sizeof b, "state %d, %llu banks, %llu restarts, level %.1f dBFS, centre %.1f MHz", static_cast<int>(s.state),
+                static_cast<unsigned long long>(s.banks), static_cast<unsigned long long>(s.restarts), _level.load(), _centre.load() / 1e6);
+  return b;
+}
+
+void Adapter::run() {
+  for (;;) {
+    std::unique_ptr<Bank> b;
+    {
+      std::unique_lock<std::mutex> l(_m);
+      _cv.wait(l, [&] { return _stop || !_queue.empty(); });
+      if (_stop)
+        return;
+      b = std::move(_queue.front());
+      _queue.pop_front();
+    }
+    decode(*b);
+    std::lock_guard<std::mutex> l(_m);
+    _spare.push_back(std::move(b));
+  }
+}
+
+void Adapter::decode(const Bank &b) {
+  const wsdr::BankMeta &m = b.meta;
+  const size_t n = b.bytes / 8;
+  if (m.gen != _gen || !_fe) { // a new stream run: a new decoder (the antennas' lag, once measured, is kept)
+    std::lock_guard<std::mutex> l(_fe_m);
+    _gen = m.gen;
+    _fs = m.fs;
+    _comb->reset(_fs);
+    // (with the comb filter a PAL line is drawn two lines later)
+    _lq = std::make_unique<kp::LineQuality>(_fs, kp::LineQuality::kLag + 2 * kp::LineQuality::kLine);
+    _fe = std::make_unique<kp::FrontEnd>(
+        _fs, _freq - m.centre_hz,
+        [this](const kp::Frame &f) {
+          if (_pic.strips()) { // (one adapter, no merge)
+            if (f.times.t_first > 0 && f.y1 > f.y0)
+              _pic.strip(f);
+            return;
+          }
+          if (!f.finished() || f.times.t_first <= 0 || _fe->stats().acquiring)
+            return;
+          _q.assign(f.height, kp::LineQuality::kNone);
+          _lq->rows(f, _q);
+          _pic.field(_i, f, _q);
+        },
+        kp::DecoderOpts{}, kp::PictureOpts{.comb = true, .smooth_lines = true, .strips = _pic.strips(), .hold_torn = true});
+    _next_seq = m.seq;
+  } else if (m.seq != _next_seq) { // banks lost in between
+    const uint64_t lost = (m.seq - _next_seq) * n;
+    _lq->lost();
+    _comb->cut();
+    if (const double s = static_cast<double>(lost) / _fs; s <= kp::FrontEnd::kLostMostS)
+      _fe->lost(static_cast<uint64_t>(std::llround(s * _fe->fs_demod())));
+  }
+  _next_seq = m.seq + 1;
+  _a.resize(n);
+  _b.resize(n);
+  const uint8_t *p = b.data.data();
+  for (size_t k = 0; k < n; k++) {
+    uint64_t w;
+    std::memcpy(&w, p + 8 * k, 8);
+    _a[k] = {static_cast<float>(wsdr::la_i(w)), static_cast<float>(wsdr::la_q(w))};
+    _b[k] = {static_cast<float>(wsdr::path_b_i(w, m.cu)), static_cast<float>(wsdr::path_b_q(w, m.cu))};
+  }
+  {
+    double p = 0;
+    for (size_t k = 0; k < n; k += 16)
+      p += std::norm(_a[k]);
+    _level = static_cast<float>(10 * std::log10(std::max(p / ((n + 15) / 16), 1e-9) / (2048.0 * 2048.0)));
+    _centre = m.centre_hz;
+  }
+  if (m.paths > 1)
+    _comb->process(_a.data(), _b.data(), n);
+  const double t_end = m.t_utc + static_cast<double>(n) / _fs; // the capture time of the bank's last sample
+  _lq->feed(_a.data(), n, t_end);
+  _d.clear();
+  std::lock_guard<std::mutex> l(_fe_m);
+  _fe->demod(_a.data(), n, _d);
+  _fe->decode(_d, t_end);
+  if (_fe->stats().acquiring) // (searching gives no fields: the other adapter is not to wait for it)
+    _pic.none(_i, t_end);
+}
+
+} // namespace fpv

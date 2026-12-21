@@ -1,0 +1,3 @@
+[submodule "external/wsdr-studio"]
+	path = external/wsdr-studio
+	url = https://github.com/snokvist/wsdr-studio.git
