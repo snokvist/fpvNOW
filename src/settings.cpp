@@ -53,6 +53,8 @@ Settings Settings::load() {
     get(j, "wide", s.wide);
     get(j, "info", info);
     s.info = info == "none" ? Info::None : info == "minimal" ? Info::Minimal : Info::Full;
+    s.ground_osd = s.info != Info::None; // (a file from before the switch: None hid these figures too)
+    get(j, "ground_osd", s.ground_osd);
     get(j, "comb", s.comb);
     get(j, "smooth_lines", s.smooth_lines);
     get(j, "hold_torn", s.hold_torn);
@@ -77,7 +79,7 @@ void Settings::save() const {
   const std::string d = dir();
   mkdir(d.substr(0, d.rfind('/')).c_str(), 0700);
   mkdir(d.c_str(), 0700);
-  const nlohmann::json j = {{"channel_mhz", channel_mhz}, {"band", std::string(1, band)}, {"wide", wide}, {"info", info_name(info)},
+  const nlohmann::json j = {{"channel_mhz", channel_mhz}, {"band", std::string(1, band)}, {"wide", wide}, {"info", info_name(info)}, {"ground_osd", ground_osd},
                             {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_torn", hold_torn}, {"vsync", vsync},
                             {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(rx2)}, {"mt", job_name(mt)},
                             {"elrs_link", elrs_link}};

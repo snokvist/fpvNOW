@@ -55,7 +55,9 @@ along the top.
   retunes through fpvDROID's plan (5645-5945 MHz, then the low band, about 30 steps, 15 s), finds the signals and
   checks each for a picture; then the channel watched before if it was seen, else the strongest. What it found is
   listed with signal bars (a click watches it); a strong VTX's copy beside it is left out.
-- **View:** aspect ratio (4:3, 16:9), the full-screen figures (None, Minimal, Full), full screen.
+- **View:** aspect ratio (4:3, 16:9), the receiver's full-screen figures (None, Minimal, Full), the Ground OSD (on by
+  default: the ELRS link's figures and sticks, which fpvNOW draws itself; an analog quad's own OSD is in the picture),
+  full screen.
 - **Picture:** comb filter, smooth lines, hide static rows, Vsync (off: drawn as decoded; with one adapter, in
   strips of about 32 lines).
 - **Signal:** gain (Auto: the chip's own; Manual: a slider; the 8812BUs'), and each adapter with its figures and its
@@ -71,7 +73,7 @@ along the top.
   click puts a link on the picture (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
   14 % of a core at 40 MS/s. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
-  "yours" and puts it on the picture once it is found; it is kept until fpvNOW ends, never saved.
+  "yours" and picks it for the Ground OSD once it is found; it is kept until fpvNOW ends, never saved.
 
 Settings are kept in `~/.config/fpvnow/settings.json`. The options above override them for the run.
 
