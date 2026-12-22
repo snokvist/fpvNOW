@@ -4,8 +4,8 @@
 // menu), the chosen tab's settings on the right in a card, and the status line along the top, the whole width. It
 // changes the Settings itself (and saves them) and tells its Actions which kind of thing changed; it knows nothing
 // of the radio. The tabs that apply here: Channel (band, the eight channels, Scan and what it found), View, Picture,
-// Signal (the gain, and each adapter: its figures and its job); and with a second adapter, ELRS (the links heard, one
-// chosen for the picture's figures).
+// Signal (the gain, and each adapter: its figures and its job); and with a second adapter, ELRS (the binding phrase,
+// the links heard, one chosen for the picture's figures).
 // Drawn anew each frame (immediate mode): what can be clicked is noted as it is drawn and looked up on a press.
 #pragma once
 #include <functional>
@@ -50,6 +50,7 @@ struct MenuState {
   int gain_max = 63;
   bool elrs_tab = false;      // an adapter can listen for ExpressLRS: the ELRS tab
   std::string elrs_note;      // ... its words over the links
+  std::string phrase_note;    // ... and under the binding phrase
   std::vector<ElrsRow> elrs;  // ... the links heard
   bool operator==(const MenuState &) const = default;
 };
@@ -72,7 +73,7 @@ class Menu {
 public:
   Menu(Settings &s, MenuActions a) : _s(s), _a(std::move(a)) {}
   bool open = false;
-  void show(int tab) { open = true, _tab = tab; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS)
+  void show(int tab) { open = true, _tab = tab, _typing = false; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS)
   bool fullscreen = false; // (the window's, for the switch)
   // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over())
   Rect draw(Painter &p, int w, int h, const MenuState &st);
@@ -82,8 +83,10 @@ public:
   void press(float x, float y);
   void drag(float x);
   void release();
-  // Keys (evdev codes): Esc closes; Tab and Shift+Tab, or Up and Down, change the tab. True: taken.
-  bool key(unsigned code, bool shift);
+  // Keys (evdev codes): Esc closes; Tab and Shift+Tab, or Up and Down, change the tab; typed: what the key types in
+  // the keyboard's layout (UTF-8), for the binding phrase's field while it is being typed in (printable ASCII, no space;
+  // Enter or Esc ends that). True: taken.
+  bool key(unsigned code, bool shift, const char *typed);
 
 private:
   struct Hit {
@@ -107,6 +110,7 @@ private:
   Settings &_s;
   MenuActions _a;
   int _tab = 0, _tabs = 4; // (_tabs: as last drawn)
+  bool _typing = false;    // the binding phrase's field takes the keys
   float _dp = 1;
   Rect _preview;
   std::vector<Hit> _hits;

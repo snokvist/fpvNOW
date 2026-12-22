@@ -10,6 +10,8 @@
 #include <wayland-client.h>
 #include <wayland-cursor.h>
 #include <wayland-egl.h>
+#include <sys/mman.h>
+#include <xkbcommon/xkbcommon.h>
 
 #include <algorithm>
 #include <cmath>
@@ -43,6 +45,8 @@ struct Window::Impl {
     wl_pointer *pointer = nullptr;
     wl_keyboard *keyboard = nullptr;
     wl_surface *cursor_surf = nullptr;
+    xkb_keymap *keymap = nullptr; // the keyboard's layout: what a key types (the binding phrase's field)
+    xkb_state *xkb = nullptr;
     uint32_t serial = 0, last_click = 0;
     bool in = false, button = false, shift = false;
     float x = 0, y = 0;
@@ -73,6 +77,7 @@ struct Window::Impl {
   wl_shm *shm = nullptr;
   wl_cursor_theme *cursor_theme = nullptr;
   bool dirty = false;
+  xkb_context *xkb = nullptr;
   double open_at = 0; // a click on the picture opens the menu then, unless a second click (full screen) came first
 
   void set_fullscreen(bool on) {
@@ -196,7 +201,20 @@ const wl_callback_listener kFrame = {+[](void *d, wl_callback *cb, uint32_t) {
 // ---- input: F / F11 / a double click full screen, Esc leaves it (or the menu), Q quits (evdev key codes: the keys' places, any layout)
 
 const wl_keyboard_listener kKeyboard = {
-    +[](void *, wl_keyboard *, uint32_t, int32_t fd, uint32_t) { close(fd); },
+    +[](void *d, wl_keyboard *, uint32_t format, int32_t fd, uint32_t size) {
+      auto *s = static_cast<Seat *>(d);
+      void *map = format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && s->p->xkb ? mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+      close(fd);
+      if (map == MAP_FAILED)
+        return;
+      xkb_keymap *km = xkb_keymap_new_from_buffer(s->p->xkb, static_cast<const char *>(map), strnlen(static_cast<const char *>(map), size),
+                                                  XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+      munmap(map, size);
+      if (!km)
+        return;
+      xkb_state_unref(s->xkb), xkb_keymap_unref(s->keymap);
+      s->keymap = km, s->xkb = xkb_state_new(km);
+    },
     +[](void *, wl_keyboard *, uint32_t, wl_surface *, wl_array *) {},
     +[](void *, wl_keyboard *, uint32_t, wl_surface *) {},
     +[](void *d, wl_keyboard *, uint32_t, uint32_t, uint32_t key, uint32_t state) {
@@ -205,7 +223,10 @@ const wl_keyboard_listener kKeyboard = {
       if (state != WL_KEYBOARD_KEY_STATE_PRESSED)
         return;
       p->dirty = true;
-      if (p->menu->key(key, s->shift)) { // (the menu's keys first, while it is open)
+      char typed[16] = {0}; // (what the key types in the layout, for a text field)
+      if (s->xkb)
+        xkb_state_key_get_utf8(s->xkb, key + 8, typed, sizeof typed);
+      if (p->menu->key(key, s->shift, typed)) { // (the menu's keys first, while it is open)
         p->update_pointer();
         return;
       }
@@ -220,8 +241,11 @@ const wl_keyboard_listener kKeyboard = {
         p->update_pointer();
       }
     },
-    +[](void *d, wl_keyboard *, uint32_t, uint32_t depressed, uint32_t, uint32_t, uint32_t) {
-      static_cast<Seat *>(d)->shift = depressed & 1; // (Shift: the first modifier in every usual keymap)
+    +[](void *d, wl_keyboard *, uint32_t, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
+      auto *s = static_cast<Seat *>(d);
+      s->shift = depressed & 1; // (Shift: the first modifier in every usual keymap)
+      if (s->xkb)
+        xkb_state_update_mask(s->xkb, depressed, latched, locked, 0, 0, group);
     },
     +[](void *, wl_keyboard *, int32_t, int32_t) {}};
 
@@ -326,6 +350,7 @@ Window::Window(Settings &s, MenuActions actions, bool fullscreen) : _p(new Impl)
   p.dpy = wl_display_connect(nullptr);
   if (!p.dpy)
     throw std::runtime_error("no Wayland display (WAYLAND_DISPLAY)");
+  p.xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
   p.reg = wl_display_get_registry(p.dpy);
   wl_registry_add_listener(p.reg, &kReg, &p);
   wl_display_roundtrip(p.dpy);
@@ -417,6 +442,7 @@ Window::~Window() {
       wl_pointer_destroy(s->pointer);
     if (s->cursor_surf)
       wl_surface_destroy(s->cursor_surf);
+    xkb_state_unref(s->xkb), xkb_keymap_unref(s->keymap);
     wl_seat_destroy(s->seat);
   }
   if (p.cursor_theme)
@@ -425,6 +451,7 @@ Window::~Window() {
   xdg_surface_destroy(p.xs);
   wl_surface_destroy(p.surf);
   wl_display_disconnect(p.dpy);
+  xkb_context_unref(p.xkb);
   delete _p;
 }
 

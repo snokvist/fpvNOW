@@ -69,7 +69,8 @@ along the top.
   the card at 80 MS/s hears the whole band, RX2 at 40 MS/s the middle half (about half of each link's packets). A
   click puts a link on the picture (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
-  14 % of a core at 40 MS/s.
+  14 % of a core at 40 MS/s. Your binding phrase (a click on its field, then type; Enter ends it) marks your link
+  "yours" and puts it on the picture once it is found; it is kept until fpvNOW ends, never saved.
 
 Settings are kept in `~/.config/fpvnow/settings.json`. The options above override them for the run.
 

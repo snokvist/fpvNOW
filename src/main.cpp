@@ -132,6 +132,7 @@ int main(int argc, char **argv) {
   std::string mt_error;
   // ExpressLRS: the second 8812BU's job, or the card's
   fpv::ElrsLinks links;
+  int mine_was = -1; // the link the binding phrase gave last (a new one is put on the picture)
   bool rx2_elrs = false;
   std::vector<std::unique_ptr<fpv::Adapter>> adapters; // the 8812BUs
   const auto takes = [&](size_t i) { return rx2_elrs && i == 1; }; // (8812BU i: on ExpressLRS)
@@ -381,14 +382,31 @@ int main(int argc, char **argv) {
       m.elrs_note = "No adapter listens for ExpressLRS: give one the ELRS job in Signal.";
     if (elrs_listening())
       m.elrs_note += links.list().empty() ? " Looking for links ..." : " A click on a link puts its figures and sticks on the picture";
+    const std::vector<fpv::ElrsLink> ls = elrs_listening() ? links.list() : std::vector<fpv::ElrsLink>{};
+    // the binding phrase: its link is "yours", and put on the picture when it is found (or the phrase is typed)
+    const fpv::ElrsLink *mine = nullptr;
+    if (!s.phrase.empty())
+      for (const fpv::ElrsLink &l : ls)
+        if (studio::elrs::seed_matches(static_cast<uint16_t>(l.id), s.phrase))
+          mine = &l;
+    if (mine && mine->id != mine_was && s.elrs_link != mine->id) {
+      s.elrs_link = mine->id;
+      s.save();
+    }
+    mine_was = mine ? mine->id : -1;
+    if (s.phrase.empty())
+      m.phrase_note = "Marks your own link \"yours\" and puts it on the picture once found. Kept until fpvNOW ends, never saved";
+    else if (mine)
+      m.phrase_note = "It matches the " + std::to_string(mine->rate) + " Hz link, marked \"yours\"";
+    else
+      m.phrase_note = "It marks your link \"yours\" once that is found";
     if (elrs_listening()) {
-      const std::vector<fpv::ElrsLink> ls = links.list();
       const fpv::ElrsLink *pick = nullptr;
       for (const fpv::ElrsLink &l : ls)
         if (s.elrs_link >= 0 ? l.id == s.elrs_link : !l.lost && (!pick || l.seen > pick->seen))
           pick = &l;
       for (const fpv::ElrsLink &l : ls) {
-        std::snprintf(b, sizeof b, "Link %04X \xc2\xb7 %d Hz", l.id, l.rate);
+        std::snprintf(b, sizeof b, "Link %04X \xc2\xb7 %d Hz%s", l.id, l.rate, &l == mine ? " \xc2\xb7 yours" : "");
         std::string d;
         if (l.lost) {
           d = "Not heard for a while";

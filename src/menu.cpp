@@ -362,6 +362,32 @@ void Menu::page_signal(Painter &p, Rect c, const MenuState &st) {
 
 void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
+  { // the binding phrase: a field (a click types in it), and Forget
+    const float fw = std::min(dp(330), c.w * 0.5f), bw = dp(84), gap = dp(8);
+    const float h = setting_row(p, c, y, "Your binding phrase", st.phrase_note, fw + (_s.phrase.empty() ? 0 : bw + gap));
+    const Rect f{c.x + c.w - fw - (_s.phrase.empty() ? 0 : bw + gap), y + (h - dp(kRowDp)) / 2, fw, dp(kRowDp)};
+    p.rect(f.x, f.y, f.w, f.h, skin::kFill, dp(10));
+    p.outline(f.x, f.y, f.w, f.h, _typing ? Rgba{1, 1, 1, 0.85f} : skin::kStroke, dp(10), std::max(1.f, dp(_typing ? 1.5f : 1)));
+    const int px = sp(13.5f);
+    const float base = f.y + f.h / 2 + dp(5);
+    std::string shown = _s.phrase; // (its end, where it is longer than the field)
+    while (!shown.empty() && p.width(shown, px) > f.w - dp(28))
+      shown.erase(0, 1);
+    const float tx = f.x + dp(12);
+    if (shown.empty() && !_typing)
+      p.text(tx, base, "optional", px, skin::kText2);
+    const float end = p.text(tx, base, shown, px, skin::kText); // (where it ends)
+    if (_typing)
+      p.rect(end + dp(1), f.y + dp(9), std::max(1.f, dp(1.5f)), f.h - dp(18), skin::kText, 0);
+    _hits.push_back({f, [this](float, float) { _typing = true; }});
+    if (!_s.phrase.empty()) {
+      const Rect fb{f.x + f.w + gap, f.y, bw, f.h};
+      p.rect(fb.x, fb.y, fb.w, fb.h, skin::kFill, fb.h / 2);
+      p.text(fb.x + (fb.w - p.width("Forget", sp(13))) / 2, fb.y + fb.h / 2 + dp(4.5f), "Forget", sp(13), skin::kText);
+      _hits.push_back({fb, [this](float, float) { _s.phrase.clear(), _typing = false; }});
+    }
+    y += h + dp(12);
+  }
   for (const std::string &l : wrap(p, st.elrs_note, sp(12.5f), c.w)) {
     p.text(c.x, y + dp(12.5f), l, sp(12.5f), skin::kText2);
     y += dp(17);
@@ -391,6 +417,7 @@ void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
 void Menu::press(float x, float y) {
   if (!open)
     return;
+  _typing = false; // (a click anywhere ends the typing; one on the field starts it again)
   for (auto it = _hits.rbegin(); it != _hits.rend(); ++it)
     if (it->r.in(x, y)) {
       it->act(x, y);
@@ -410,9 +437,20 @@ void Menu::release() {
   }
 }
 
-bool Menu::key(unsigned code, bool shift) {
+bool Menu::key(unsigned code, bool shift, const char *typed) {
   if (!open)
-    return false;
+    return _typing = false;
+  if (_typing && _tab == 4) { // the binding phrase's field: every key
+    if (code == KEY_ENTER || code == KEY_KPENTER || code == KEY_ESC)
+      _typing = false;
+    else if (code == KEY_BACKSPACE) {
+      if (!_s.phrase.empty())
+        _s.phrase.pop_back();
+    } else if (typed[0] > 0x20 && typed[0] < 0x7F && !typed[1] && _s.phrase.size() < 128) // (ExpressLRS's: ASCII, no spaces)
+      _s.phrase += typed[0];
+    return true;
+  }
+  _typing = false;
   if (code == KEY_ESC)
     open = false;
   else if (code == KEY_TAB)

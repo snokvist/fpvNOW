@@ -27,6 +27,9 @@ struct Settings {
   Job rx2 = Job::Picture, mt = Job::Off;
   // ExpressLRS: the link whose figures are on the picture: its id (ElrsLink::id); -1: none chosen, the one heard best
   int elrs_link = -1;
+  // ... the binding phrase typed in the ELRS tab: marks the link it gives "yours" and puts it on the picture. Kept until
+  // fpvNOW ends, never saved
+  std::string phrase;
 
   void watch(double mhz); // channel_mhz: mhz's channel (and band) where it is one, else mhz; saved
   static Settings load();
