@@ -142,10 +142,7 @@ private:
   // (FrontEnd::decode), as fpvDROID's FrontEnd allows
   struct Job {
     std::vector<std::complex<float>> a; // the joined samples (for the line quality)
-    std::vector<float> d;               // the discriminator's output
-    double t_end = 0;
-    uint64_t lost_demod = 0; // samples at fs_demod lost just before (0: none)
-    bool lost = false;
+    kp::Demodulated d;                  // the discriminator's output, and the samples lost just before it (its cut)
   };
   void decoder();
   void drain(); // (_thread) wait until _decoder has done every job
@@ -204,7 +201,7 @@ private:
   std::atomic<double> _centre{0};
   std::atomic<float> _picture_db{NAN};
   std::vector<std::complex<float>> _a, _b;
-  std::vector<float> _d, _q;
+  std::vector<float> _q;
 };
 
 } // namespace fpv

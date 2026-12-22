@@ -213,7 +213,8 @@ int main(int argc, char **argv) {
   // Without Vsync the picture goes up in strips, as it is decoded (and merged: kp::FieldMerge::strip)
   const auto strips_now = [&] { return !s.vsync; };
   const auto picture_opts = [&] {
-    return kp::PictureOpts{.comb = s.comb, .smooth_lines = s.smooth_lines, .hold_torn = s.hold_torn}; // (strips: the Picture's)
+    return kp::PictureOpts{.comb = s.comb, .smooth_lines = s.smooth_lines, .hold_torn = s.hold_torn, .auto_levels = s.auto_levels,
+                           .noise_filter = s.noise_filter, .follow_carrier = s.weak_recovery}; // (strips: the Picture's)
   };
   double base = 0; // (replays: the latest first bank of them, so that all play from one moment)
   double end = 1e300;

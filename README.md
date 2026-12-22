@@ -70,8 +70,9 @@ along the top.
 - **View:** aspect ratio (4:3, 16:9), the receiver's full-screen figures (None, Minimal, Full), the Ground OSD (on by
   default: the ELRS link's figures and sticks, which fpvNOW draws itself; an analog quad's own OSD is in the picture),
   full screen.
-- **Picture:** comb filter, smooth lines, hide static rows, Vsync (off: drawn as decoded, in strips of about 32
-  lines, merged across adapters as they come).
+- **Picture:** comb filter, smooth lines, hide static rows, weak signal recovery (each line's carrier followed by the
+  lines before: up to twice the demodulator's work while the signal is weak), noise filter, auto levels (off by
+  default), Vsync (off: drawn as decoded, in strips of about 32 lines, merged across adapters as they come).
 - **Signal:** gain (Auto by default, on the OSD with each picture adapter's gain: set from each adapter's level once a second,
   to about -12 dBFS when above -7 dBFS (where the 8812BU starts to saturate: S/N 104 at 0 dB gain, 64 at 18 dB with
   a VTX on the desk) or below -22 dBFS; scans and ExpressLRS at the slider's gain; not the chip's own control, which

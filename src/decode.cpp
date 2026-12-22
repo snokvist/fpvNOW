@@ -510,8 +510,7 @@ void Adapter::run() {
 void Adapter::decode(const Bank &b) {
   const wsdr::BankMeta &m = b.meta;
   const size_t n = b.bytes / 8;
-  uint64_t lost_demod = 0;
-  bool lost = false;
+  kp::StreamCut cut;
   // a new stream run, or new settings: a new decoder (the antennas' lag, once measured, is kept)
   if (const bool redo = _redo.exchange(false); m.gen != _gen || !_fe || redo) {
     drain();
@@ -524,7 +523,7 @@ void Adapter::decode(const Bank &b) {
     std::lock_guard<std::mutex> l(_fe_m);
     _gen = m.gen;
     _fs = m.fs;
-    _comb->reset(_fs);
+    _comb->reset(kp::Combiner::Stream{_fs, _freq - m.centre_hz});
     // (with the comb filter a PAL line is drawn two lines later)
     _lq = std::make_unique<kp::LineQuality>(_fs, kp::LineQuality::kLag + (opts.comb ? 2 * kp::LineQuality::kLine : 0));
     _fe = std::make_unique<kp::FrontEnd>(
@@ -542,11 +541,8 @@ void Adapter::decode(const Bank &b) {
         kp::DecoderOpts{}, opts);
     _next_seq = m.seq;
   } else if (m.seq != _next_seq) { // banks lost in between
-    const uint64_t gone = (m.seq - _next_seq) * n;
-    lost = true;
+    cut.lost = _fe->outputs((m.seq - _next_seq) * n); // (over a long hole it joins the stream: FrontEnd::torn_by)
     _comb->cut();
-    if (const double s = static_cast<double>(gone) / _fs; s <= kp::FrontEnd::kLostMostS)
-      lost_demod = static_cast<uint64_t>(std::llround(s * _fe->fs_demod()));
   }
   _next_seq = m.seq + 1;
   _a.resize(n);
@@ -581,9 +577,8 @@ void Adapter::decode(const Bank &b) {
   if (!j)
     j = std::make_unique<Job>();
   j->a.assign(_a.begin(), _a.begin() + n);
-  j->d.clear();
-  _fe->demod(_a.data(), n, j->d);
-  j->t_end = t_end, j->lost_demod = lost_demod, j->lost = lost;
+  _fe->demod(_a.data(), n, j->d, cut);
+  j->d.t_end = t_end;
   {
     std::lock_guard<std::mutex> l(_jm);
     _jobs.push_back(std::move(j));
@@ -611,14 +606,12 @@ void Adapter::decoder() {
     }
     {
       std::lock_guard<std::mutex> l(_fe_m);
-      if (j->lost)
+      if (j->d.cut.lost)
         _lq->lost();
-      if (j->lost_demod)
-        _fe->lost(j->lost_demod);
-      _lq->feed(j->a.data(), j->a.size(), j->t_end);
-      _fe->decode(j->d, j->t_end);
+      _lq->feed(j->a.data(), j->a.size(), j->d.t_end);
+      _fe->decode(j->d);
       if (_fe->stats().acquiring) // (searching gives no fields: the other adapter is not to wait for it)
-        _pic.none(_i, j->t_end);
+        _pic.none(_i, j->d.t_end);
     }
     std::lock_guard<std::mutex> l(_jm);
     _jspare.push_back(std::move(j));
