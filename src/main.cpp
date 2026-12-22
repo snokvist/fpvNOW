@@ -20,6 +20,7 @@
 
 #include "decode.h"
 #include "mt_mode.h"
+#include "osd.h"
 #include "mt_chip.h"
 #include "session.h"
 #include "window.h"
@@ -447,12 +448,13 @@ int main(int argc, char **argv) {
         o.osd.push_back(pick->lost ? fpv::Figure{"ELRS lost", 2} : fpv::Figure{b});
         if (!pick->lost) {
           if (pick->heard)
-            o.osd.push_back({"LQ " + std::to_string(pick->lq) + "%  " + std::to_string(pick->dbm) + " dBm", pick->lq < 70 ? 2 : pick->lq < 90 ? 1 : 0});
+            o.osd.push_back({fpv::osd::kLq + std::to_string(pick->lq) + "% " + fpv::osd::kRssi + std::to_string(pick->dbm) + " dBm",
+                             pick->lq < 70 ? 2 : pick->lq < 90 ? 1 : 0});
           else
             o.osd.push_back({"Heard " + std::to_string(pick->seen) + "%"});
           if (pick->battery) {
-            std::snprintf(b, sizeof b, pick->percent > 0 ? "%.1f V  %d%%" : "%.1f V", pick->volts, pick->percent);
-            o.osd.push_back({b});
+            std::snprintf(b, sizeof b, pick->percent > 0 ? "%.1f%s %d%%" : "%.1f%s", pick->volts, fpv::osd::kVolt.c_str(), pick->percent);
+            o.osd.push_back({fpv::osd::battery(pick->percent) + b});
           }
           if (!pick->mode.empty())
             o.osd.push_back({pick->mode});

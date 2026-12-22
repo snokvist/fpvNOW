@@ -24,6 +24,7 @@
 #include "../third_party/fpvdroid-extra/no_signal.h"
 #include "decode.h"
 #include "menu.h"
+#include "osd.h"
 #include "painter.h"
 #include "presentation-time-client-protocol.h"
 #include "tearing-control-v1-client-protocol.h"
@@ -87,6 +88,12 @@ struct Window::Impl {
   GLuint prog = 0, tex = 0, vao = 0;
   GLint box = -1; // (the picture's size and corner radius: rounded in the menu's preview)
   int tex_w = 0, tex_h = 0;
+  // The figures as OSD characters (osd.h): their grid, its layer, and the layer's texture (as far as it was taken)
+  GLuint osd_prog = 0, osd_tex = 0;
+  hdz::Osd osd_grid;
+  kp::OsdLayer osd_layer;
+  std::shared_ptr<const kp::PictureLayer> osd_shown;
+  uint64_t osd_seen = 0;
   std::unique_ptr<Painter> paint;
   const std::function<void(const Shown &)> *shown = nullptr;
   bool waiting = false; // vsync: the frame callback of the last present has not come yet
@@ -446,20 +453,35 @@ Window::Window(Settings &s, MenuActions actions, bool fullscreen) : _p(new Impl)
                    "precision mediump float;\n"
                    "in vec2 uv; uniform sampler2D pic; uniform vec3 box; out vec4 o;\n" // box: w, h (px), corner radius
                    "void main() { vec2 q = abs((uv - 0.5) * box.xy) - (0.5 * box.xy - box.z);\n"
-                   "  float d = length(max(q, 0.0)) - box.z;\n"
+                   "  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - box.z;\n" // (inside: < 0, whole)
                    "  o = vec4(texture(pic, uv).rgb, 1.0) * clamp(0.5 - d, 0.0, 1.0); }\n";
-  p.prog = glCreateProgram();
-  glAttachShader(p.prog, compile_shader(GL_VERTEX_SHADER, vs));
-  glAttachShader(p.prog, compile_shader(GL_FRAGMENT_SHADER, fs));
-  glLinkProgram(p.prog);
+  const char *osd_fs = "#version 300 es\n" // (the OSD's layer: each pixel clear or opaque)
+                       "precision mediump float;\n"
+                       "in vec2 uv; uniform sampler2D pic; out vec4 o;\n"
+                       "void main() { o = texture(pic, uv); }\n";
+  const auto program = [&](const char *frag) {
+    const GLuint g = glCreateProgram();
+    glAttachShader(g, compile_shader(GL_VERTEX_SHADER, vs));
+    glAttachShader(g, compile_shader(GL_FRAGMENT_SHADER, frag));
+    glLinkProgram(g);
+    return g;
+  };
+  const auto texture = [](GLint filter) {
+    GLuint t = 0;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return t;
+  };
+  p.prog = program(fs);
   p.box = glGetUniformLocation(p.prog, "box");
+  p.osd_prog = program(osd_fs);
   glGenVertexArrays(1, &p.vao);
-  glGenTextures(1, &p.tex);
-  glBindTexture(GL_TEXTURE_2D, p.tex);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  p.tex = texture(GL_LINEAR);
+  p.osd_tex = texture(GL_NEAREST); // (drawn at the screen's own size)
   p.paint = std::make_unique<Painter>();
 }
 
@@ -500,49 +522,13 @@ std::string Window::describe() const {
 
 namespace {
 
-// The figures, the status line and the strip over a w x h window whose picture is at (px, py, pw, ph)
-void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w, int h, int px, int py, int pw, int ph, int em_px,
+// The sticks, the status line and the strip over a window w wide whose picture is at (px, py, pw, ph) (the figures:
+// OSD characters, osd.h)
+void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w, int px, int py, int pw, int ph, int em_px,
              int small_px) {
   const float em = static_cast<float>(em_px);
-  const float m = std::round(em * 0.9f), lh = std::round(em * 1.5f);
-  float lw = 0, rw = 0;
-  for (const Figure &f : ov.left)
-    lw = std::max(lw, pt.width(f.text, em_px));
-  for (const Figure &f : ov.right)
-    rw = std::max(rw, pt.width(f.text, em_px));
-  // fpvDROID keeps to the screen's black: the columns in the bars where they fit, else over the picture's foot
-  const bool bars = static_cast<float>(px) >= std::max(lw, rw) + 1.5f * m;
+  const float m = std::round(em * 0.9f);
   const Rgba shade{skin::kPanel.r, skin::kPanel.g, skin::kPanel.b, 0.6f};
-  const auto colour = [](int level) { return level == 2 ? skin::kError : level == 1 ? skin::kWarn : skin::kText; };
-  const auto column = [&](const std::vector<Figure> &figs, float colw, bool right) {
-    if (figs.empty())
-      return;
-    const float edge = bars ? (right ? static_cast<float>(w) - m : m) : (right ? static_cast<float>(px + pw) - m : static_cast<float>(px) + m);
-    const float base = static_cast<float>(bars ? h : py + ph) - m;
-    if (!bars) {
-      const float top = base - static_cast<float>(figs.size() - 1) * lh - em * 1.1f;
-      pt.rect(right ? edge - colw - m * 0.5f : edge - m * 0.5f, top, colw + m, base - top + em * 0.45f, shade);
-    }
-    for (size_t i = 0; i < figs.size(); i++) {
-      const float y = base - static_cast<float>(figs.size() - 1 - i) * lh;
-      const float x = right ? edge - pt.width(figs[i].text, em_px) : edge;
-      pt.text(x, y, figs[i].text, em_px, colour(figs[i].level));
-    }
-  };
-  column(ov.left, lw, false);
-  column(ov.right, rw, true);
-  if (!ov.osd.empty()) { // the ExpressLRS link's, down the top right: in the bar where it fits, else over the picture
-    float ow = 0;
-    for (const Figure &f : ov.osd)
-      ow = std::max(ow, pt.width(f.text, em_px));
-    const bool in_bar = static_cast<float>(px) >= ow + 1.5f * m;
-    const float edge = in_bar ? static_cast<float>(w) - m : static_cast<float>(px + pw) - m;
-    const float y0 = static_cast<float>(in_bar ? 0 : py) + m + em;
-    if (!in_bar)
-      pt.rect(edge - ow - m * 0.5f, y0 - em * 1.1f, ow + m, static_cast<float>(ov.osd.size() - 1) * lh + em * 1.55f, shade);
-    for (size_t i = 0; i < ov.osd.size(); i++)
-      pt.text(edge - pt.width(ov.osd[i].text, em_px), y0 + static_cast<float>(i) * lh, ov.osd[i].text, em_px, colour(ov.osd[i].level));
-  }
   if (ov.sticks[0] >= 0) { // its sticks: two gimbals side by side at the picture's foot
     const float g = std::round(em * 3.6f), gap = em, dot = std::round(em * 0.7f);
     const float y = static_cast<float>(py + ph) - m - g, x0 = static_cast<float>(px) + static_cast<float>(pw) / 2 - g - gap / 2;
@@ -608,19 +594,24 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       ph = pw * ah / aw;
     const int px = (p.w - pw) / 2, py = (p.h - ph) / 2;
     // the picture texture into (x, y, w, h), window pixels from the top
-    const auto picture = [&](float x, float y, float w, float h, float radius) {
+    // a texture into (x, y, w, h) by a program; blend: premultiplied over what is there
+    const auto quad = [&](GLuint prog, GLuint tex, float x, float y, float w, float h, bool blend) {
       glViewport(static_cast<int>(x), p.h - static_cast<int>(y + h), static_cast<int>(w), static_cast<int>(h));
-      glUseProgram(p.prog);
-      glUniform3f(p.box, w, h, radius);
+      glUseProgram(prog);
       glActiveTexture(GL_TEXTURE0);
-      glBindTexture(GL_TEXTURE_2D, p.tex);
+      glBindTexture(GL_TEXTURE_2D, tex);
       glBindVertexArray(p.vao);
-      if (radius > 0) { // (premultiplied: the corners show the menu under them)
+      if (blend) {
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
       }
       glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
       glDisable(GL_BLEND);
+    };
+    const auto picture = [&](float x, float y, float w, float h, float radius) { // (rounded: the corners show the menu)
+      glUseProgram(p.prog);
+      glUniform3f(p.box, w, h, radius);
+      quad(p.prog, p.tex, x, y, w, h, radius > 0);
     };
     glViewport(0, 0, p.w, p.h);
     glClearColor(0, 0, 0, 1);
@@ -636,11 +627,26 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
     } else {
       if (have_field || card)
         picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph), 0);
-      // fpvDROID's sizes by a dp that fits its 470 dp menu to the window: figures 12.5 sp, labels 11
+      // fpvDROID's sizes by a dp that fits its 470 dp menu to the window: the status line 12.5 sp, labels 11
       const float dp = std::clamp(static_cast<float>(p.h) / 560.f, 0.8f, 3.f);
-      lay_out(*p.paint, ov, card ? nullptr : &f.q, p.w, p.h, px, py, pw, ph, static_cast<int>(std::lround(12.5f * dp)),
+      lay_out(*p.paint, ov, card ? nullptr : &f.q, p.w, px, py, pw, ph, static_cast<int>(std::lround(12.5f * dp)),
               static_cast<int>(std::lround(11 * dp)));
       p.paint->draw(p.w, p.h);
+      { // the figures as OSD characters, over the screen's 16:9 middle (the goggles' screen), last: over the strip
+        const int sw = std::min(p.w, p.h * 16 / 9), sh = sw * 9 / 16;
+        if (auto layer = p.osd_layer.update(osd::painter(), p.osd_grid, sw, sh)) {
+          glBindTexture(GL_TEXTURE_2D, p.osd_tex);
+          if (layer != p.osd_shown) { // (a new size: all of it)
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, sw, sh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            p.osd_shown = layer, p.osd_seen = 0;
+          }
+          layer->changes(p.osd_seen, [&](int lo, int hi, const uint8_t *px) {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, lo, sw, hi - lo, GL_RGBA, GL_UNSIGNED_BYTE, px);
+          });
+          quad(p.osd_prog, p.osd_tex, static_cast<float>(p.w - sw) / 2, static_cast<float>(p.h - sh) / 2, static_cast<float>(sw),
+               static_cast<float>(sh), true);
+        }
+      }
     }
     if (p.vsync) {
       wl_callback_add_listener(wl_surface_frame(p.surf), &kFrame, &p);
@@ -695,6 +701,9 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       Overlay o = overlay();
       if (!(o == ov))
         ov = std::move(o), dirty = true;
+      const hdz::Osd g = osd::grid(ov, now);
+      if (std::memcmp(g.cell, p.osd_grid.cell, sizeof g.cell) != 0) // (blinking too)
+        p.osd_grid = g, dirty = true;
       if (card && ov.card != card_words) // (the card names the channel: again with the new one)
         card = false;
     }
