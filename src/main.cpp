@@ -134,6 +134,8 @@ int main(int argc, char **argv) {
   try {
     fpv::Window win(vsync, fullscreen);
     std::fprintf(stderr, "window: %s\n", win.describe().c_str());
+    // (the decoders' threads ask the same for themselves)
+    std::fprintf(stderr, "priority: %s (decoders and window)\n", fpv::raise_priority());
     const double t0 = fpv::now_s();
     double next_status = t0 + 1;
     win.run(

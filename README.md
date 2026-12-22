@@ -44,6 +44,7 @@ and the monitor's own delay).
 | one adapter, vsync (as a player) | 1.8 ms | 2.1 ms | 14.8 ms | 33.1 ms |
 | two adapters merged | 1.9 ms | 2.3 ms | 3.7 ms | 22.1 ms |
 | two merged, all 12 cores busy (12 busy loops) | 5.3 ms | 7.1 ms | 14.2 ms | 32.6 ms |
+| the same, run as root (real-time priority) | 2.7 ms | 3.1 ms | 6.8 ms | 25.1 ms |
 
 - Whole fields come every 20 ms, so variable refresh flips each one at once (1.3 ms, steady). Strips come about
   450 a second, faster than the display's 100 Hz, so each waits for the next refresh (about 4 ms).
@@ -51,7 +52,10 @@ and the monitor's own delay).
   with CPUWeight=10000 (`systemd-run --user --scope -p CPUWeight=10000`; no root needed). With one thread per
   adapter it fell behind (fields 34 ms late, a thousand banks dropped): with the other cores' threads busy, a
   thread needs 80-90 % of a core instead of 36 %. What is left under load is waking up late and the compositor's
-  own share (handed over -> on the screen 7 ms instead of 1.4); real-time priority would need an rtprio limit.
+  own share (handed over -> on the screen 7 ms instead of 1.4); with real-time priority (root, CAP_SYS_NICE or an rtprio limit: the decoders and the window take SCHED_FIFO 5,
+  below wifi-sdr's USB thread at 10) the decoders keep up as on a quiet machine, and what is left is the
+  compositor's share. As root: `sudo env WAYLAND_DISPLAY=$WAYLAND_DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR build/wsdr-fpv`;
+  or once, `sudo setcap cap_sys_nice+ep build/wsdr-fpv`, and it runs as the user (each build clears it).
 
 **Replay, 2026-12-21**, screen off (up to the compositor only):
 

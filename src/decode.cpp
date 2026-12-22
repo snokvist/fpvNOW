@@ -2,7 +2,10 @@
 #include "decode.h"
 
 #include <fcntl.h>
+#include <pthread.h>
+#include <sched.h>
 #include <sys/eventfd.h>
+#include <sys/resource.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -23,6 +26,16 @@ double now_s() {
   timespec ts;
   clock_gettime(CLOCK_REALTIME, &ts);
   return static_cast<double>(ts.tv_sec) + 1e-9 * static_cast<double>(ts.tv_nsec);
+}
+
+const char *raise_priority() {
+  sched_param sp{};
+  sp.sched_priority = 5;
+  if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) == 0)
+    return "real-time";
+  if (setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), -10) == 0)
+    return "nice -10";
+  return "normal";
 }
 
 Picture::Picture(int adapters, bool strips)
@@ -253,6 +266,7 @@ std::string Adapter::status() const {
 }
 
 void Adapter::run() {
+  raise_priority();
   for (;;) {
     std::unique_ptr<Bank> b;
     {
@@ -352,6 +366,7 @@ void Adapter::drain() {
 }
 
 void Adapter::decoder() {
+  raise_priority();
   for (;;) {
     std::unique_ptr<Job> j;
     {

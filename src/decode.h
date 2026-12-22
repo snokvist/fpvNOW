@@ -24,6 +24,11 @@ namespace fpv {
 
 double now_s(); // the system clock, s (the adapters' capture times are on it)
 
+// The calling thread to real-time priority (SCHED_FIFO 5: below wifi-sdr's USB stream thread, 10), where allowed (root,
+// CAP_SYS_NICE or an rtprio limit), else nice -10, else as it is. Returns what it got: "real-time", "nice -10" or
+// "normal". On a busy machine a decoder at normal priority wakes late and its share of a core shrinks.
+const char *raise_priority();
+
 // The newest whole field, for the screen: written by the decoders, taken by the screen's thread.
 struct Field {
   std::vector<uint8_t> px; // RGBX, width x height (line-doubled: a field's lines and the ones between)
