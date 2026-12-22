@@ -67,6 +67,12 @@ void Picture::none(int i, double t) {
   _merge.none(i, t);
 }
 
+void Picture::set_strips(bool on) {
+  std::lock_guard<std::mutex> l(_m);
+  _strips = on;
+  _new = false;
+}
+
 std::vector<float> Picture::shares() {
   std::lock_guard<std::mutex> l(_m);
   return {_merge.shares().begin(), _merge.shares().end()};
@@ -115,23 +121,27 @@ bool Picture::take(Field &into) {
   return true;
 }
 
-Adapter::Adapter(int index, int bus, double freq_hz, double gain_db, Picture &pic)
+Adapter::Adapter(int index, int bus, double freq_hz, bool agc, double gain_db, const kp::PictureOpts &opts, Picture &pic)
     : _i(index), _freq(freq_hz), _pic(pic), _rx(std::make_shared<Logger>()) {
-  wsdr::RxSettings s;
-  s.freq = freq_hz;
-  s.rate_sel = 1; // 40 MS/s, 40 MHz channel
-  s.wide = true;
-  s.agc = false;
-  s.gain_db = gain_db;
-  _rx.open(wsdr::kPid8812bu, s, bus);
+  _opts = opts;
+  _rs.freq = freq_hz > 0 ? freq_hz : 5806e6;
+  _rs.rate_sel = 1; // 40 MS/s, 40 MHz channel
+  _rs.wide = true;
+  _rs.agc = agc;
+  _rs.gain_db = gain_db;
+  if (freq_hz <= 0)
+    _mode = Mode::Park;
+  _rx.open(wsdr::kPid8812bu, _rs, bus);
   _thread = std::thread([this] { run(); });
   _decoder_thread = std::thread([this] { decoder(); });
   _rx.start([this](const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) { push(bank, bytes, m); });
 }
 
-Adapter::Adapter(int index, const std::string &path, double freq_hz, Picture &pic, double start, double base, double span)
+Adapter::Adapter(int index, const std::string &path, double freq_hz, const kp::PictureOpts &opts, Picture &pic, double start,
+                 double base, double span)
     : _i(index), _freq(freq_hz), _pic(pic), _rx(std::make_shared<Logger>()) {
   _replaying = true;
+  _opts = opts;
   _thread = std::thread([this] { run(); });
   _decoder_thread = std::thread([this] { decoder(); });
   _player = std::thread([this, path, start, base, span] { replay(path, start, base, span); });
@@ -257,6 +267,8 @@ Adapter::~Adapter() {
 }
 
 std::string Adapter::describe() const {
+  if (_replaying)
+    return "recording";
   const wsdr::RxCaps c = _rx.caps();
   return "8812BU " + c.mac.substr(c.mac.size() > 5 ? c.mac.size() - 5 : 0) + ", " + std::to_string(c.paths) + " antennas";
 }
@@ -294,6 +306,84 @@ std::string Adapter::status() const {
   return b;
 }
 
+void Adapter::retune(double hz) {
+  std::lock_guard<std::mutex> l(_set_m);
+  _rs.freq = hz;
+  _rx.set(_rs);
+}
+
+void Adapter::tune(double hz) {
+  _freq = hz;
+  if (!_replaying)
+    retune(hz);
+  _redo = true;
+  _mode = Mode::Watch;
+}
+
+void Adapter::set_gain(bool agc, double db) {
+  if (_replaying)
+    return;
+  std::lock_guard<std::mutex> l(_set_m);
+  _rs.agc = agc, _rs.gain_db = db;
+  _rx.set(_rs);
+}
+
+void Adapter::set_picture(const kp::PictureOpts &o) {
+  {
+    std::lock_guard<std::mutex> l(_set_m);
+    _opts = o;
+  }
+  _redo = true;
+}
+
+void Adapter::park() { _mode = Mode::Park; }
+
+void Adapter::scan() {
+  {
+    std::lock_guard<std::mutex> l(_scan_m);
+    _scan_st = {true, false, 0, 0, {}};
+  }
+  _scan_req = true;
+}
+
+Adapter::ScanState Adapter::scan_state() const {
+  std::lock_guard<std::mutex> l(_scan_m);
+  return _scan_st;
+}
+
+// A bank while scanning: the step's own (its retune's settings generation, past the one before), path A, to the
+// Scanner; its step taken, the next retune, or the end (parked)
+void Adapter::step_to(double hz, const wsdr::BankMeta &now) {
+  _scan_cfg = now.cfg;
+  _scan_hw = std::round(hz / 5e6) * 5e6;
+  _scan_same = std::abs(now.centre_hz - _scan_hw) < 1e3;
+  retune(hz);
+}
+
+void Adapter::scan_bank(const Bank &b) {
+  if (std::abs(b.meta.centre_hz - _scan_hw) >= 1e3 || (b.meta.cfg == _scan_cfg && !_scan_same))
+    return;
+  const size_t n = b.bytes / 8;
+  _a.resize(n);
+  for (size_t k = 0; k < n; k++) {
+    uint64_t w;
+    std::memcpy(&w, b.data.data() + 8 * k, 8);
+    _a[k] = {static_cast<float>(wsdr::la_i(w)), static_cast<float>(wsdr::la_q(w))};
+  }
+  if (!_scanner.take(_a.data(), n, b.meta.seq, b.meta.centre_hz))
+    return;
+  const double hz = _scanner.next();
+  std::lock_guard<std::mutex> l(_scan_m);
+  _scan_st.step = _scanner.step(), _scan_st.steps = _scanner.steps();
+  _scan_st.found = _scanner.found();
+  if (hz > 0) {
+    step_to(hz, b.meta);
+  } else {
+    _scan_st.running = false, _scan_st.done = true;
+    _mode = Mode::Park;
+  }
+}
+
 void Adapter::run() {
   raise_priority();
   for (;;) {
@@ -306,7 +396,32 @@ void Adapter::run() {
       b = std::move(_queue.front());
       _queue.pop_front();
     }
-    decode(*b);
+    if (_scan_req.exchange(false)) { // a scan begins: its first step
+      _scanner.start();
+      {
+        std::lock_guard<std::mutex> l(_scan_m);
+        _scan_st = {true, false, 0, _scanner.steps(), {}};
+      }
+      _mode = Mode::Scan;
+      if (const double hz = _scanner.next(); hz > 0 && !_replaying) {
+        step_to(hz, b->meta);
+        std::lock_guard<std::mutex> l(_scan_m);
+        _scan_st.step = _scanner.step();
+      } else { // (a recording does not retune: nothing found)
+        _mode = Mode::Park;
+        std::lock_guard<std::mutex> l(_scan_m);
+        _scan_st.running = false, _scan_st.done = true;
+      }
+    }
+    const Mode mode = _mode;
+    if (mode == Mode::Watch) {
+      decode(*b);
+    } else {
+      if (mode == Mode::Scan)
+        scan_bank(*b);
+      // (not decoding: the merge is not to wait for this adapter)
+      _pic.none(_i, b->meta.t_utc + static_cast<double>(b->bytes / 8) / b->meta.fs);
+    }
     std::lock_guard<std::mutex> l(_m);
     _spare.push_back(std::move(b));
   }
@@ -317,14 +432,21 @@ void Adapter::decode(const Bank &b) {
   const size_t n = b.bytes / 8;
   uint64_t lost_demod = 0;
   bool lost = false;
-  if (m.gen != _gen || !_fe) { // a new stream run: a new decoder (the antennas' lag, once measured, is kept)
+  // a new stream run, or new settings: a new decoder (the antennas' lag, once measured, is kept)
+  if (m.gen != _gen || !_fe || _redo.exchange(false)) {
     drain();
+    kp::PictureOpts opts;
+    {
+      std::lock_guard<std::mutex> l(_set_m);
+      opts = _opts;
+    }
+    opts.strips = _pic.strips();
     std::lock_guard<std::mutex> l(_fe_m);
     _gen = m.gen;
     _fs = m.fs;
     _comb->reset(_fs);
     // (with the comb filter a PAL line is drawn two lines later)
-    _lq = std::make_unique<kp::LineQuality>(_fs, kp::LineQuality::kLag + 2 * kp::LineQuality::kLine);
+    _lq = std::make_unique<kp::LineQuality>(_fs, kp::LineQuality::kLag + (opts.comb ? 2 * kp::LineQuality::kLine : 0));
     _fe = std::make_unique<kp::FrontEnd>(
         _fs, _freq - m.centre_hz,
         [this](const kp::Frame &f) {
@@ -345,7 +467,7 @@ void Adapter::decode(const Bank &b) {
           note_picture();
           _pic.field(_i, f, _q);
         },
-        kp::DecoderOpts{}, kp::PictureOpts{.comb = true, .smooth_lines = true, .strips = _pic.strips(), .hold_torn = true});
+        kp::DecoderOpts{}, opts);
     _next_seq = m.seq;
   } else if (m.seq != _next_seq) { // banks lost in between
     const uint64_t gone = (m.seq - _next_seq) * n;

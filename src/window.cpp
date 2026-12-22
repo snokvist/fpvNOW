@@ -8,6 +8,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#include <wayland-cursor.h>
 #include <wayland-egl.h>
 
 #include <algorithm>
@@ -17,8 +18,9 @@
 #include <memory>
 #include <stdexcept>
 
-#include "../third_party/fpvdroid-render/no_signal.h"
+#include "../third_party/fpvdroid-extra/no_signal.h"
 #include "decode.h"
+#include "menu.h"
 #include "painter.h"
 #include "presentation-time-client-protocol.h"
 #include "tearing-control-v1-client-protocol.h"
@@ -57,6 +59,14 @@ struct Window::Impl {
   std::unique_ptr<Painter> paint;
   const std::function<void(const Shown &)> *shown = nullptr;
   bool waiting = false; // vsync: the frame callback of the last present has not come yet
+  Settings *s = nullptr;
+  std::unique_ptr<Menu> menu;
+  wl_shm *shm = nullptr;
+  wl_cursor_theme *cursor_theme = nullptr;
+  wl_surface *cursor_surf = nullptr;
+  float ptr_x = 0, ptr_y = 0;
+  bool button = false, shift = false, dirty = false;
+  double open_at = 0; // a click on the picture opens the menu then, unless a second click (full screen) came first
 
   void set_fullscreen(bool on) {
     fullscreen = on;
@@ -66,11 +76,26 @@ struct Window::Impl {
     } else {
       xdg_toplevel_unset_fullscreen(top);
     }
-    hide_pointer();
+    update_pointer();
   }
-  void hide_pointer() {
-    if (pointer && pointer_in && fullscreen)
+  // The pointer: hidden over the picture at full screen, shown with the menu open
+  void update_pointer() {
+    if (!pointer || !pointer_in)
+      return;
+    if (fullscreen && !(menu && menu->open)) {
       wl_pointer_set_cursor(pointer, pointer_serial, nullptr, 0, 0);
+      return;
+    }
+    wl_cursor *c = cursor_theme ? wl_cursor_theme_get_cursor(cursor_theme, "default") : nullptr;
+    if (!c && cursor_theme)
+      c = wl_cursor_theme_get_cursor(cursor_theme, "left_ptr");
+    if (!c || !cursor_surf)
+      return;
+    wl_cursor_image *img = c->images[0];
+    wl_pointer_set_cursor(pointer, pointer_serial, cursor_surf, static_cast<int32_t>(img->hotspot_x), static_cast<int32_t>(img->hotspot_y));
+    wl_surface_attach(cursor_surf, wl_cursor_image_get_buffer(img), 0, 0);
+    wl_surface_damage(cursor_surf, 0, 0, static_cast<int32_t>(img->width), static_cast<int32_t>(img->height));
+    wl_surface_commit(cursor_surf);
   }
 };
 
@@ -159,31 +184,64 @@ const wl_keyboard_listener kKeyboard = {
       auto *p = static_cast<Impl *>(d);
       if (state != WL_KEYBOARD_KEY_STATE_PRESSED)
         return;
-      if (key == KEY_ESC || key == KEY_Q)
+      p->dirty = true;
+      if (p->menu->key(key, p->shift)) { // (the menu's keys first, while it is open)
+        p->update_pointer();
+        return;
+      }
+      if (key == KEY_Q)
         p->closed = true;
       else if (key == KEY_F || key == KEY_F11)
         p->set_fullscreen(!p->is_fs);
+      else if (key == KEY_ESC && p->is_fs)
+        p->set_fullscreen(false);
+      else if (key == KEY_M || key == KEY_ENTER || key == KEY_SPACE) {
+        p->menu->open = !p->menu->open;
+        p->update_pointer();
+      }
     },
-    +[](void *, wl_keyboard *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {},
+    +[](void *d, wl_keyboard *, uint32_t, uint32_t depressed, uint32_t, uint32_t, uint32_t) {
+      static_cast<Impl *>(d)->shift = depressed & 1; // (Shift: the first modifier in every usual keymap)
+    },
     +[](void *, wl_keyboard *, int32_t, int32_t) {}};
 
 const wl_pointer_listener kPointer = {
     +[](void *d, wl_pointer *, uint32_t serial, wl_surface *, wl_fixed_t, wl_fixed_t) {
       auto *p = static_cast<Impl *>(d);
       p->pointer_serial = serial, p->pointer_in = true;
-      p->hide_pointer();
+      p->update_pointer();
     },
     +[](void *d, wl_pointer *, uint32_t, wl_surface *) { static_cast<Impl *>(d)->pointer_in = false; },
-    +[](void *, wl_pointer *, uint32_t, wl_fixed_t, wl_fixed_t) {},
+    +[](void *d, wl_pointer *, uint32_t, wl_fixed_t x, wl_fixed_t y) {
+      auto *p = static_cast<Impl *>(d);
+      p->ptr_x = static_cast<float>(wl_fixed_to_double(x)), p->ptr_y = static_cast<float>(wl_fixed_to_double(y));
+      if (p->button && p->menu->open) {
+        p->menu->drag(p->ptr_x);
+        p->dirty = true;
+      }
+    },
     +[](void *d, wl_pointer *, uint32_t, uint32_t time, uint32_t button, uint32_t state) {
       auto *p = static_cast<Impl *>(d);
-      if (button != BTN_LEFT || state != WL_POINTER_BUTTON_STATE_PRESSED)
+      if (button != BTN_LEFT)
         return;
+      p->dirty = true;
+      if (state != WL_POINTER_BUTTON_STATE_PRESSED) {
+        p->button = false;
+        p->menu->release();
+        return;
+      }
+      p->button = true;
+      if (p->menu->open) {
+        p->menu->press(p->ptr_x, p->ptr_y);
+        p->update_pointer();
+        return;
+      }
+      // over the picture: one click opens the menu (fpvDROID's tap), two toggle full screen
       if (p->last_click && time - p->last_click < 400) {
         p->set_fullscreen(!p->is_fs);
-        p->last_click = 0;
+        p->last_click = 0, p->open_at = 0;
       } else {
-        p->last_click = time;
+        p->last_click = time, p->open_at = now_s() + 0.4;
       }
     },
     +[](void *, wl_pointer *, uint32_t, uint32_t, wl_fixed_t) {},
@@ -217,7 +275,9 @@ void on_global(void *d, wl_registry *r, uint32_t name, const char *iface, uint32
   else if (!strcmp(iface, wl_seat_interface.name) && !p->seat) {
     p->seat = static_cast<wl_seat *>(wl_registry_bind(r, name, &wl_seat_interface, std::min(ver, 5u)));
     wl_seat_add_listener(p->seat, &kSeat, p);
-  } else if (!strcmp(iface, wp_presentation_interface.name))
+  } else if (!strcmp(iface, wl_shm_interface.name))
+    p->shm = static_cast<wl_shm *>(wl_registry_bind(r, name, &wl_shm_interface, 1));
+  else if (!strcmp(iface, wp_presentation_interface.name))
     p->pres = static_cast<wp_presentation *>(wl_registry_bind(r, name, &wp_presentation_interface, 1));
   else if (!strcmp(iface, wp_tearing_control_manager_v1_interface.name))
     p->tearing = static_cast<wp_tearing_control_manager_v1 *>(wl_registry_bind(r, name, &wp_tearing_control_manager_v1_interface, 1));
@@ -248,9 +308,11 @@ Rgba quality_colour(float q) {
 
 } // namespace
 
-Window::Window(bool vsync, bool fullscreen) : _p(new Impl) {
+Window::Window(Settings &s, MenuActions actions, bool fullscreen) : _p(new Impl) {
   Impl &p = *_p;
-  p.vsync = vsync, p.fullscreen = fullscreen;
+  p.vsync = s.vsync, p.fullscreen = fullscreen, p.s = &s;
+  actions.fullscreen = [&p] { p.set_fullscreen(!p.is_fs); };
+  p.menu = std::make_unique<Menu>(s, std::move(actions));
   p.dpy = wl_display_connect(nullptr);
   if (!p.dpy)
     throw std::runtime_error("no Wayland display (WAYLAND_DISPLAY)");
@@ -267,13 +329,18 @@ Window::Window(bool vsync, bool fullscreen) : _p(new Impl) {
   xdg_surface_add_listener(p.xs, &kXs, &p);
   p.top = xdg_surface_get_toplevel(p.xs);
   xdg_toplevel_add_listener(p.top, &kTop, &p);
-  xdg_toplevel_set_title(p.top, "wsdr-fpv");
-  xdg_toplevel_set_app_id(p.top, "wsdr-fpv");
+  xdg_toplevel_set_title(p.top, "fpvNOW");
+  xdg_toplevel_set_app_id(p.top, "fpvnow");
   if (fullscreen)
     xdg_toplevel_set_fullscreen(p.top, nullptr);
-  if (p.tearing && !vsync) {
+  if (p.tearing) {
     p.tear = wp_tearing_control_manager_v1_get_tearing_control(p.tearing, p.surf);
-    wp_tearing_control_v1_set_presentation_hint(p.tear, WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC);
+    wp_tearing_control_v1_set_presentation_hint(p.tear, p.vsync ? WP_TEARING_CONTROL_V1_PRESENTATION_HINT_VSYNC
+                                                                : WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC);
+  }
+  if (p.shm) {
+    p.cursor_theme = wl_cursor_theme_load(nullptr, 24, p.shm);
+    p.cursor_surf = wl_compositor_create_surface(p.comp);
   }
   wl_surface_commit(p.surf);
   while (!p.configured && wl_display_dispatch(p.dpy) >= 0) {
@@ -336,11 +403,20 @@ Window::~Window() {
     wl_keyboard_destroy(p.keyboard);
   if (p.pointer)
     wl_pointer_destroy(p.pointer);
+  if (p.cursor_surf)
+    wl_surface_destroy(p.cursor_surf);
+  if (p.cursor_theme)
+    wl_cursor_theme_destroy(p.cursor_theme);
   xdg_toplevel_destroy(p.top);
   xdg_surface_destroy(p.xs);
   wl_surface_destroy(p.surf);
   wl_display_disconnect(p.dpy);
   delete _p;
+}
+
+void Window::show_menu(int tab) {
+  _p->menu->show(tab);
+  _p->update_pointer();
 }
 
 std::string Window::describe() const {
@@ -355,14 +431,15 @@ std::string Window::describe() const {
 namespace {
 
 // The figures, the status line and the strip over a w x h window whose picture is at (px, py, pw, ph)
-void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w, int h, int px, int py, int pw, int ph) {
-  const float em = static_cast<float>(pt.px(Painter::Normal));
+void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w, int h, int px, int py, int pw, int ph, int em_px,
+             int small_px) {
+  const float em = static_cast<float>(em_px);
   const float m = std::round(em * 0.9f), lh = std::round(em * 1.5f);
   float lw = 0, rw = 0;
   for (const Figure &f : ov.left)
-    lw = std::max(lw, pt.width(f.text, Painter::Normal));
+    lw = std::max(lw, pt.width(f.text, em_px));
   for (const Figure &f : ov.right)
-    rw = std::max(rw, pt.width(f.text, Painter::Normal));
+    rw = std::max(rw, pt.width(f.text, em_px));
   // fpvDROID keeps to the screen's black: the columns in the bars where they fit, else over the picture's foot
   const bool bars = static_cast<float>(px) >= std::max(lw, rw) + 1.5f * m;
   const Rgba shade{skin::kPanel.r, skin::kPanel.g, skin::kPanel.b, 0.6f};
@@ -378,20 +455,20 @@ void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w,
     }
     for (size_t i = 0; i < figs.size(); i++) {
       const float y = base - static_cast<float>(figs.size() - 1 - i) * lh;
-      const float x = right ? edge - pt.width(figs[i].text, Painter::Normal) : edge;
-      pt.text(x, y, figs[i].text, Painter::Normal, colour(figs[i].level));
+      const float x = right ? edge - pt.width(figs[i].text, em_px) : edge;
+      pt.text(x, y, figs[i].text, em_px, colour(figs[i].level));
     }
   };
   column(ov.left, lw, false);
   column(ov.right, rw, true);
   if (!ov.status.empty()) { // the wordmark, then what is to be said
-    const float small = static_cast<float>(pt.px(Painter::Small)), sp = std::round(small * 0.32f);
+    const float small = static_cast<float>(small_px), sp = std::round(small * 0.32f);
     const float y = m + em;
-    const float ww = pt.width("WSDR-FPV", Painter::Small, sp), sw = pt.width(ov.status, Painter::Normal);
+    const float ww = pt.width("fpvNOW", small_px, sp), sw = pt.width(ov.status, em_px);
     if (m + ww + em + sw > static_cast<float>(px) || py > 0) // (over the picture: on a shade)
       pt.rect(m * 0.5f, y - em * 1.1f, ww + em + sw + m, em * 1.55f, shade);
-    pt.text(m, y, "WSDR-FPV", Painter::Small, skin::kText3, sp);
-    pt.text(m + ww + em, y, ov.status, Painter::Normal, skin::kText2);
+    pt.text(m, y, "fpvNOW", small_px, skin::kText3, sp);
+    pt.text(m + ww + em, y, ov.status, em_px, skin::kText2);
   }
   if (q && !q->empty()) { // each row's quality beside the picture's right edge (over it where there is no bar)
     const float sw = std::max(3.f, std::round(em * 0.3f));
@@ -419,6 +496,7 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
   bool have_field = false, card = false, full_upload = true, dirty = true;
   double last_field = 0, next_overlay = 0, last_draw = 0;
   std::vector<uint8_t> card_px;
+  std::string card_words;
   const int wfd = wl_display_get_fd(p.dpy);
 
   // One frame: the picture (the field, or the card), the strip and the figures; with the field's record for shown()
@@ -427,26 +505,43 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       p.w = p.pend_w, p.h = p.pend_h;
       wl_egl_window_resize(p.ew, p.w, p.h, 0, 0);
     }
-    p.paint->fit(p.h);
-    int pw = p.w, ph = p.h; // 4:3, black beside it
-    if (pw * 3 > ph * 4)
-      pw = ph * 4 / 3;
+    // the camera's shape (4:3 or 16:9), as large as fits, black beside it
+    const int aw = p.s->wide ? 16 : 4, ah = p.s->wide ? 9 : 3;
+    int pw = p.w, ph = p.h;
+    if (pw * ah > ph * aw)
+      pw = ph * aw / ah;
     else
-      ph = pw * 3 / 4;
+      ph = pw * ah / aw;
     const int px = (p.w - pw) / 2, py = (p.h - ph) / 2;
-    glViewport(0, 0, p.w, p.h);
-    glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
-    if (have_field || card) {
-      glViewport(px, py, pw, ph);
+    // the picture texture into (x, y, w, h), window pixels from the top
+    const auto picture = [&](float x, float y, float w, float h) {
+      glViewport(static_cast<int>(x), p.h - static_cast<int>(y + h), static_cast<int>(w), static_cast<int>(h));
       glUseProgram(p.prog);
       glActiveTexture(GL_TEXTURE0);
       glBindTexture(GL_TEXTURE_2D, p.tex);
       glBindVertexArray(p.vao);
       glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    };
+    glViewport(0, 0, p.w, p.h);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    p.menu->fullscreen = p.is_fs;
+    if (p.menu->open) { // the menu, the picture small in its preview
+      const Rect pv = p.menu->draw(*p.paint, p.w, p.h, ov.menu);
+      p.paint->draw(p.w, p.h);
+      if (have_field || card)
+        picture(pv.x, pv.y, pv.w, pv.h);
+      p.menu->over(*p.paint, ov.menu);
+      p.paint->draw(p.w, p.h);
+    } else {
+      if (have_field || card)
+        picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph));
+      // fpvDROID's sizes by a dp that fits its 470 dp menu to the window: figures 12.5 sp, labels 11
+      const float dp = std::clamp(static_cast<float>(p.h) / 560.f, 0.8f, 3.f);
+      lay_out(*p.paint, ov, card ? nullptr : &f.q, p.w, p.h, px, py, pw, ph, static_cast<int>(std::lround(12.5f * dp)),
+              static_cast<int>(std::lround(11 * dp)));
+      p.paint->draw(p.w, p.h);
     }
-    lay_out(*p.paint, ov, card ? nullptr : &f.q, p.w, p.h, px, py, pw, ph);
-    p.paint->draw(p.w, p.h);
     if (p.vsync) {
       wl_callback_add_listener(wl_surface_frame(p.surf), &kFrame, &p);
       p.waiting = true;
@@ -480,11 +575,26 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       wl_display_cancel_read(p.dpy);
     wl_display_dispatch_pending(p.dpy);
     const double now = now_s();
+    if (p.s->vsync != p.vsync) { // (the menu's Vsync switch)
+      p.vsync = p.s->vsync, p.waiting = false;
+      if (p.tear)
+        wp_tearing_control_v1_set_presentation_hint(p.tear, p.vsync ? WP_TEARING_CONTROL_V1_PRESENTATION_HINT_VSYNC
+                                                                    : WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC);
+    }
+    if (p.open_at > 0 && now >= p.open_at) { // (one click on the picture, no second: the menu)
+      p.open_at = 0, p.menu->open = true;
+      p.update_pointer();
+      dirty = true;
+    }
+    if (p.dirty)
+      p.dirty = false, dirty = true;
     if (now >= next_overlay) {
       next_overlay = now + 0.25;
       Overlay o = overlay();
       if (!(o == ov))
         ov = std::move(o), dirty = true;
+      if (card && ov.card != card_words) // (the card names the channel: again with the new one)
+        card = false;
     }
     if (p.pend_w > 0 && (p.pend_w != p.w || p.pend_h != p.h))
       dirty = true;
@@ -503,16 +613,17 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       draw(true);
       continue;
     }
-    if (!card && (!have_field || now - last_field > 0.5)) { // no picture: fpvDROID's card
+    if (!card && (!have_field || now - last_field > 0.5)) { // no picture: fpvDROID's card, with the channel
       card_px.assign(720 * 576 * 4, 0);
-      kp::no_signal_card(card_px, 720, 576);
+      card_words = ov.card;
+      kp::no_signal_card(card_px, 720, 576, card_words);
       glBindTexture(GL_TEXTURE_2D, p.tex);
       p.tex_w = 720, p.tex_h = 576;
       glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 720, 576, 0, GL_RGBA, GL_UNSIGNED_BYTE, card_px.data());
       card = true, have_field = false, full_upload = true, dirty = true;
     }
     // (the figures and a new size go up with the next field; without fields, by themselves)
-    if (dirty && can_draw && (card || now - last_draw > 0.1))
+    if (dirty && can_draw && (card || p.menu->open || now - last_draw > 0.1))
       draw(false);
   }
 }

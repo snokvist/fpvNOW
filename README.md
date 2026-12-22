@@ -1,12 +1,12 @@
-# wsdr-fpv
+# fpvNOW
 
 A low-latency analog FPV viewer for the desktop: one or two RTL8812BUs on an analog video transmitter, the picture
-in a window of its own, drawn as soon as it is decoded. Prototype stage: it exists to measure how fast the picture
-can get to the screen before any interface is built.
+full screen, drawn as soon as it is decoded, with fpvDROID's look and menu.
 
 - **Decoder:** fpvDROID's, both antennas of each adapter joined by its combiner; two adapters merged line by line
   (wsdr-studio's `kp::FieldMerge`). Taken from wsdr-studio as a pinned submodule (`external/wsdr-studio`), not
-  copied: its `third_party/fpvdroid`, `src/kp` and, through it, wifi-sdr.
+  copied: its `third_party/fpvdroid`, `src/kp` and, through it, wifi-sdr. fpvDROID's NO SIGNAL card and scan plan
+  are vendored unchanged in `third_party/fpvdroid-extra`.
 - **Screen:** a plain Wayland window, EGL and OpenGL ES 3. No vsync by default: each field (or strip) is drawn and
   handed to the compositor at once. The compositor's presentation times (wp_presentation) give the latency.
 
@@ -23,22 +23,36 @@ fontconfig.
 ## Run
 
 ```
-build/wsdr-fpv [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--strips] [--window] [--seconds S] [--log FILE.csv]
-build/wsdr-fpv --mhz 5806.2 --replay REC/bus2 --replay REC/bus8   # wsdr-studio two-antenna recordings, in real time
+build/fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu TAB] [--scan] [--seconds S] [--log FILE.csv]
+build/fpvnow --mhz 5806.2 --replay REC/bus2 --replay REC/bus8   # wsdr-studio two-antenna recordings, in real time
 ```
 
-The screen is laid out as fpvDROID's with its menu closed: full screen, the picture at 4:3 filling the height, the
-channel's figures up the left bar (frequency, PAL or NTSC, how old the picture is on the screen), the link's up the
-right bar (each adapter's lines' S/N and, merged, its share of the picture; the lock; the gain), amber or red
-where a figure is not as it should be, and the status line along the top while it has something to say. Beside
-the picture's right edge, each line's quality (green good, yellow fair, red poor). With no picture for half a
-second, fpvDROID's NO SIGNAL card (`third_party/fpvdroid-render`, unchanged). Text: the system's sans-serif
-(fontconfig, FreeType), fpvDROID's colours.
+The screen is laid out as fpvDROID's with its menu closed: full screen, the picture filling the height, the
+channel's figures up the left bar (its name, frequency, PAL or NTSC, how old the picture is on the screen), the
+link's up the right bar (each adapter's lines' S/N and, merged, its share of the picture; the lock; the gain), amber
+or red where a figure is not as it should be, and the status line along the top while it has something to say.
+Beside the picture's right edge, each line's quality (green good, yellow fair, red poor). With no picture for half a
+second, fpvDROID's NO SIGNAL card, with the channel's name.
 
-- Keys: F or F11 (or a double click) full screen on and off, Esc or Q quits.
-- `--window`: start in a window (1280 x 720) instead of full screen.
-- `--strips`: one adapter, each strip of about 32 lines drawn as it is decoded (fpvDROID's low-latency mode).
-- `--vsync`: paced by the compositor's frame callbacks, as an ordinary player is.
+**The menu** (a click on the picture, or M, Enter, Space; Esc or a click on the small picture closes it) is
+fpvDROID's: the tabs on a rail with the live picture at its foot, the tab's settings in a card, the status line
+along the top.
+
+- **Channel:** the band (R F A B E L), its eight channels (a click watches one), and **Scan**: the first adapter
+  retunes through fpvDROID's plan (5645-5945 MHz, then the low band, about 30 steps, 15 s), finds the signals and
+  checks each for a picture; then the channel watched before if it was seen, else the strongest. What it found is
+  listed with signal bars (a click watches it); a strong VTX's copy beside it is left out.
+- **View:** aspect ratio (4:3, 16:9), the full-screen figures (None, Minimal, Full), full screen.
+- **Picture:** comb filter, smooth lines, hide static rows, Vsync (off: drawn as decoded; with one adapter, in
+  strips of about 32 lines).
+- **Signal:** gain (Auto: the chip's own; Manual: a slider), and each adapter's figures.
+
+Settings are kept in `~/.config/fpvnow/settings.json`. The options above override them for the run.
+
+- Keys: F or F11 (or a double click) full screen on and off, Esc leaves it, Q quits; in the menu Tab / Shift+Tab or
+  Up / Down change the tab.
+- `--window`: start in a window (1280 x 720). `--menu channel|view|picture|signal`: start with the menu open.
+  `--scan`: start with a scan.
 - At the end it prints, from the capture of the newest line: decoded, handed to the compositor (swapped), and on
   the screen; with `--log`, one row per present.
 - Real-time priority for the decoders and the window where allowed (root, CAP_SYS_NICE or an rtprio limit), else
@@ -68,8 +82,8 @@ and the monitor's own delay).
   thread needs 80-90 % of a core instead of 36 %. What is left under load is waking up late and the compositor's
   own share (handed over -> on the screen 7 ms instead of 1.4); with real-time priority (root, CAP_SYS_NICE or an rtprio limit: the decoders and the window take SCHED_FIFO 5,
   below wifi-sdr's USB thread at 10) the decoders keep up as on a quiet machine, and what is left is the
-  compositor's share. As root: `sudo env WAYLAND_DISPLAY=$WAYLAND_DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR build/wsdr-fpv`;
-  or once, `sudo setcap cap_sys_nice+ep build/wsdr-fpv`, and it runs as the user (each build clears it).
+  compositor's share. As root: `sudo env WAYLAND_DISPLAY=$WAYLAND_DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR build/fpvnow`;
+  or once, `sudo setcap cap_sys_nice+ep build/fpvnow`, and it runs as the user (each build clears it).
 
 **Replay, 2026-12-21**, screen off (up to the compositor only):
 

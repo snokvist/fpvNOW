@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# wsdr-fpv: low-latency analog FPV viewer. The decoder is wsdr-studio's (fpvDROID's, vendored there, and the merge
+# fpvNOW: low-latency analog FPV viewer. The decoder is wsdr-studio's (fpvDROID's, vendored there, and the merge
 # modules beside it), the radio wifi-sdr: both from the pinned submodule external/wsdr-studio, not copied.
 cmake_minimum_required(VERSION 3.21)
-project(wsdr_fpv C CXX)
+project(fpvnow C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,7 +42,14 @@ foreach(p stable/xdg-shell/xdg-shell stable/presentation-time/presentation-time 
   list(APPEND PROTO_SOURCES ${PROTO_OUT}/${name}-client-protocol.h ${PROTO_OUT}/${name}-protocol.c)
 endforeach()
 
-add_executable(wsdr-fpv src/main.cpp src/decode.cpp src/window.cpp src/painter.cpp third_party/fpvdroid-render/no_signal.cpp ${PROTO_SOURCES})
-target_include_directories(wsdr-fpv PRIVATE ${PROTO_OUT})
-target_link_libraries(wsdr-fpv PRIVATE wsdrcore fpvdroid PkgConfig::WAYLAND PkgConfig::LIBUSB PkgConfig::FONTS Threads::Threads)
-target_compile_options(wsdr-fpv PRIVATE -Wall -Wextra)
+# fpvDROID's NO SIGNAL card and scan plan (third_party/fpvdroid-extra), against its decoder's spectrum.h
+add_library(fpvdroid_extra STATIC third_party/fpvdroid-extra/no_signal.cpp third_party/fpvdroid-extra/scan.cpp)
+target_include_directories(fpvdroid_extra PRIVATE ${STUDIO}/third_party/fpvdroid)
+target_compile_options(fpvdroid_extra PRIVATE -O3)
+
+find_package(nlohmann_json 3 REQUIRED)
+pkg_check_modules(WLCURSOR REQUIRED IMPORTED_TARGET wayland-cursor)
+add_executable(fpvnow src/main.cpp src/decode.cpp src/scan.cpp src/window.cpp src/painter.cpp src/menu.cpp src/settings.cpp ${PROTO_SOURCES})
+target_include_directories(fpvnow PRIVATE ${PROTO_OUT} ${STUDIO}/third_party/fpvdroid)
+target_link_libraries(fpvnow PRIVATE wsdrcore fpvdroid fpvdroid_extra nlohmann_json::nlohmann_json PkgConfig::WLCURSOR PkgConfig::WAYLAND PkgConfig::LIBUSB PkgConfig::FONTS Threads::Threads)
+target_compile_options(fpvnow PRIVATE -Wall -Wextra)

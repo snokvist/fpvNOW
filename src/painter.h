@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Text and filled rectangles over the picture, in window pixels (top left 0, 0), with OpenGL ES 3: the system's
-// sans-serif (fontconfig; Noto Sans here, near fpvDROID's Android sans-serif) baked by FreeType into one atlas at two
-// sizes, and every shape drawn in one call a frame.
+// Text and shapes over the picture, in window pixels (top left 0, 0), with OpenGL ES 3: the system's sans-serif
+// (fontconfig; Noto Sans here, near fpvDROID's Android sans-serif) baked by FreeType, an atlas for each size as it is
+// first asked for; rounded rectangles, outlines and discs drawn exactly in the shader (a rounded box's distance), so
+// that fpvDROID's controls come out as on the phone. Everything since the last draw() goes up in submission order.
 #pragma once
 #include <GLES3/gl3.h>
 
-#include <array>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -21,43 +23,57 @@ namespace skin {
 constexpr Rgba kText{1, 1, 1, 242 / 255.f};
 constexpr Rgba kText2{1, 1, 1, 194 / 255.f}; // what explains
 constexpr Rgba kText3{1, 1, 1, 150 / 255.f}; // what merely labels
+constexpr Rgba kFill{1, 1, 1, 22 / 255.f};
+constexpr Rgba kFillStrong{1, 1, 1, 40 / 255.f};
+constexpr Rgba kStroke{1, 1, 1, 30 / 255.f};
+constexpr Rgba kPanel{20 / 255.f, 22 / 255.f, 26 / 255.f, 1};
+constexpr Rgba kOnLight{16 / 255.f, 18 / 255.f, 22 / 255.f, 1}; // text on a white control
+constexpr Rgba kWhite{1, 1, 1, 238 / 255.f};                    // a white control
 constexpr Rgba kAccent{61 / 255.f, 220 / 255.f, 180 / 255.f, 1};
 constexpr Rgba kWarn{1, 182 / 255.f, 72 / 255.f, 1};
 constexpr Rgba kError{1, 112 / 255.f, 112 / 255.f, 1};
-constexpr Rgba kPanel{20 / 255.f, 22 / 255.f, 26 / 255.f, 1};
+inline Rgba mix(Rgba a, Rgba b, float t) {
+  return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t};
+}
 } // namespace skin
 
 class Painter {
 public:
-  enum Size { Small, Normal, kSizes };
   Painter();
   ~Painter();
-  // Text sizes for a window this high (re-bakes the atlas when they change)
-  void fit(int height);
-  int px(Size s) const { return _px[s]; } // the size's pixel height (em)
-  float width(const std::string &utf8, Size s, float spacing = 0) const;
-  // Text with its baseline at y; spacing: extra pixels after each letter. Returns the x after it.
-  float text(float x, float y, const std::string &utf8, Size s, Rgba c, float spacing = 0);
-  void rect(float x, float y, float w, float h, Rgba c);
+  // Text px high (em). Baseline at y; spacing: extra pixels after each letter. Returns the x after it.
+  float text(float x, float y, const std::string &utf8, int px, Rgba c, float spacing = 0);
+  float width(const std::string &utf8, int px, float spacing = 0);
+  // A rounded rectangle filled (r: its corners' radius; h / 2 for a pill, w / 2 = h / 2 for a disc), or its outline
+  void rect(float x, float y, float w, float h, Rgba c, float r = 0);
+  void outline(float x, float y, float w, float h, Rgba c, float r, float line = 1);
   void draw(int w, int h); // everything since the last draw, then cleared
 
 private:
   struct Glyph {
-    float u0, v0, u1, v1;
+    float u0 = 0, v0 = 0, u1 = 0, v1 = 0;
     int w = 0, h = 0, left = 0, top = 0;
     float advance = 0;
   };
-  void bake();
-  const Glyph *glyph(uint32_t cp, Size s) const;
-  void quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, Rgba c);
+  struct Font {
+    GLuint tex = 0;
+    std::vector<Glyph> g; // code points 0..255 (Latin-1)
+  };
+  Font &font(int px);
+  void bake(Font &f, int px);
+  void shape(float x, float y, float w, float h, Rgba c, float r, float line);
+  void push(GLuint tex, const float *v, size_t floats);
 
-  std::string _font;
-  int _px[kSizes] = {0, 0};
-  std::array<std::vector<Glyph>, kSizes> _g; // code points 0..255 (Latin-1)
-  float _white_u = 0, _white_v = 0;
-  GLuint _tex = 0, _prog = 0, _vao = 0, _vbo = 0;
+  std::string _file;
+  std::map<int, std::unique_ptr<Font>> _fonts;
+  GLuint _prog = 0, _vao = 0, _vbo = 0, _none = 0;
   GLint _u_size = -1;
-  std::vector<float> _v; // x y u v r g b a
+  struct Run {
+    GLuint tex;
+    size_t first, count; // vertices
+  };
+  std::vector<Run> _runs;
+  std::vector<float> _v; // per vertex: x y | u v | r g b a | local x y | half w, half h, radius, line
 };
 
 } // namespace fpv

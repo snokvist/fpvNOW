@@ -8,12 +8,16 @@
 //   vsync false: no wait for the compositor's frame callback (the newest buffer goes up at its next refresh), and
 //                the tearing hint (wp_tearing_control: async) where the compositor offers it
 //   vsync true:  paced by the frame callbacks, as an ordinary player is
-// Keys: F or F11 (or a double click) full screen on and off, Esc or Q quits. The pointer is hidden at full screen.
+// A click on the picture (or M, Enter, Space) opens the menu (menu.h). Keys: F or F11 (or a double click) full screen on
+// and off, Esc leaves it (or closes the menu), Q quits. The pointer is hidden over the picture at full screen.
 #pragma once
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
+
+#include "menu.h"
+#include "settings.h"
 
 namespace fpv {
 
@@ -37,14 +41,18 @@ struct Figure {
 struct Overlay {
   std::string status;              // "" nothing to say
   std::vector<Figure> left, right; // the channel's, the link's; top to bottom
+  std::string card;                // what the NO SIGNAL card says: the channel ("R5"), "" for NO SIGNAL
+  MenuState menu;
   bool operator==(const Overlay &) const = default;
 };
 
 class Window {
 public:
-  Window(bool vsync, bool fullscreen);
+  // s: read for the picture's shape and Vsync, and changed by the menu (actions: what it tells of)
+  Window(Settings &s, MenuActions actions, bool fullscreen);
   ~Window();
   std::string describe() const; // what the compositor offers
+  void show_menu(int tab);      // the menu open on a tab
   // Runs until the window is closed or stop() is true: draws each new field from take(); shown() for each one the
   // compositor reports on; overlay() four times a second for the figures
   void run(int field_fd, const std::function<bool(Field &)> &take, const std::function<bool()> &stop,

@@ -21,6 +21,7 @@
 #include "../external/wsdr-studio/third_party/fpvdroid/combine.h"
 #include "../external/wsdr-studio/third_party/fpvdroid/video.h"
 #include "receiver.h"
+#include "scan.h"
 
 namespace fpv {
 
@@ -53,6 +54,7 @@ public:
   void strip(const kp::Frame &f, std::span<const float> q); // (strips; q: the frame's rows, as for field())
   std::vector<float> shares(); // how much of the last merged picture each adapter gave, [0, 1]
   bool strips() const { return _strips; }
+  void set_strips(bool on); // (then the decoders anew: Adapter::set_picture)
   // The screen's thread: an fd that is readable once a new field is in (eventfd), and the newest one (swapped with
   // `into`'s storage); false: none new since the last take
   int fd() const { return _efd; }
@@ -63,7 +65,8 @@ private:
   std::mutex _m;
   kp::FieldMerge _merge;
   Field _newest;
-  bool _new = false, _strips;
+  bool _new = false;
+  std::atomic<bool> _strips;
   uint64_t _seq = 0;
   int _efd;
 };
@@ -72,13 +75,14 @@ private:
 // copies the banks: its thread is the USB one).
 class Adapter {
 public:
-  Adapter(int index, int bus, double freq_hz, double gain_db, Picture &pic);
-  // (both: a picture in strips if pic.strips())
+  // freq_hz 0: none yet (parked until tune()); agc: the chip's gain control, else gain_db; opts: the decoder's
+  Adapter(int index, int bus, double freq_hz, bool agc, double gain_db, const kp::PictureOpts &opts, Picture &pic);
   // Or a recording instead of an adapter (wsdr-studio's two-antenna recordings: PREFIX.u64, the LA words, 40 MS/s,
   // centre 5805 MHz, PREFIX.banks: each bank's capture time), played at its own pace from `start` on: a bank's
   // capture time there plus (the time now at the start - base), so recordings made together stay together
   // (round and round over [base, base + span))
-  Adapter(int index, const std::string &replay, double freq_hz, Picture &pic, double start, double base, double span);
+  Adapter(int index, const std::string &replay, double freq_hz, const kp::PictureOpts &opts, Picture &pic, double start,
+          double base, double span);
   static double first_time(const std::string &replay); // the recording's first bank's capture time (0: none)
   static double last_time(const std::string &replay);  // ... and its last sample's
   ~Adapter();
@@ -88,6 +92,20 @@ public:
   std::string status() const; // the receiver's state, banks so far, the level of path A (dBFS), the hardware centre
   bool lost() const;          // the adapter is gone or has given up (wifi-sdr: Lost, Error)
   float picture_db() const { return _picture_db; } // its last picture's lines' median S/N (dB; NaN: none yet)
+  int gain_max() const { return static_cast<int>(_rx.caps().gain_max); }
+
+  // Live changes, from any thread
+  void tune(double hz);                       // watch hz: a retune, and the decoder anew
+  void set_gain(bool agc, double db);         // (a recording: nothing)
+  void set_picture(const kp::PictureOpts &o); // the decoder anew with these (strips: one adapter only)
+  void park();                                // no decoding (another adapter scans): the merge is not to wait for it
+  void scan();                                // scan with this adapter, then parked until tune() (a recording: nothing found)
+  struct ScanState {
+    bool running = false, done = false; // done: a scan has ended (since the last scan())
+    int step = 0, steps = 0;
+    std::vector<Scanner::Found> found;
+  };
+  ScanState scan_state() const;
 
 private:
   struct Bank {
@@ -101,6 +119,8 @@ private:
   bool _replaying = false;
   std::thread _player;
   void decode(const Bank &b);
+  void scan_bank(const Bank &b); // (_thread)
+  void retune(double hz);
   // Each adapter's work on two threads (a busy machine slows one; it must keep up at 40 MS/s): _thread unpacks, joins
   // the antennas and runs the demodulator (FrontEnd::demod), _decoder the line quality and the picture decoder
   // (FrontEnd::decode), as fpvDROID's FrontEnd allows
@@ -122,7 +142,22 @@ private:
   std::thread _decoder_thread;
 
   int _i;
-  double _freq;
+  std::atomic<double> _freq;
+  enum class Mode { Watch, Park, Scan };
+  std::atomic<Mode> _mode{Mode::Watch};
+  std::atomic<bool> _redo{false}, _scan_req{false}; // the decoder anew at the next bank; a scan to begin
+  mutable std::mutex _set_m; // the receiver's settings and the decoder's, as last set
+  wsdr::RxSettings _rs;
+  kp::PictureOpts _opts;
+  Scanner _scanner; // (_thread)
+  // The step's banks: at its hardware centre (the chip's 5 MHz grid), and of its own retune (past the settings generation
+  // before it) unless the centre did not change (then wifi-sdr goes on streaming: the run is the step's)
+  uint32_t _scan_cfg = 0;
+  double _scan_hw = 0;
+  bool _scan_same = false;
+  void step_to(double hz, const wsdr::BankMeta &now); // (_thread) the scan's next retune
+  mutable std::mutex _scan_m;
+  ScanState _scan_st;
   Picture &_pic;
   wsdr::Receiver _rx;
   std::mutex _m;

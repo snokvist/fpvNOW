@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Everything the menu sets, kept across launches ($XDG_CONFIG_HOME/fpvnow/settings.json, else ~/.config/...): read
+// at start, written as soon as one is set. fpvDROID's settings (Settings.kt), those that apply here.
+#pragma once
+#include <string>
+#include <vector>
+
+namespace fpv {
+
+enum class Info { None, Minimal, Full }; // the full-screen picture's figures
+
+struct Settings {
+  // channel
+  int channel_mhz = 0; // 0: none picked yet
+  char band = 'R';
+  // view
+  bool wide = false;      // the camera's shape: false 4:3, true 16:9
+  Info info = Info::Full;
+  // picture
+  bool comb = true, smooth_lines = true, hold_torn = true;
+  bool vsync = false; // each picture shown whole, paced by the compositor; off: drawn as it is decoded
+  // signal
+  bool gain_auto = false; // the chip's own gain control (wifi-sdr RxSettings::agc); else gain_db
+  int gain_db = 20;
+
+  static Settings load();
+  void save() const;
+};
+
+// A standard analog 5.8 GHz channel (fpvDROID's table: Settings.kt Channels, native/dsp/spectrum.cpp)
+struct Channel {
+  char band;
+  int number, mhz;
+  std::string name() const { return std::string(1, band) + std::to_string(number); }
+};
+struct Band {
+  char letter;
+  const char *name;
+};
+const std::vector<Band> &bands();               // in the picker's order (Raceband first: by far the most common)
+std::vector<Channel> channels_of(char band);    // its eight
+const Channel *channel_at(int mhz, char prefer); // the channel this frequency is (within 4 MHz), prefer's on a tie
+
+} // namespace fpv
