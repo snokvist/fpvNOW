@@ -21,6 +21,18 @@ cmake -S . -B build && cmake --build build -j
 Needs libusb-1.0, FFTW 3 (float), wayland-client, wayland-egl, wayland-protocols, EGL, GLES 3, FreeType and
 fontconfig.
 
+A MediaTek card (MT7922 or MT7921), on a workstation built for it: its SDR driver is mt-wifi-sdr's (the submodule
+`external/mt-wifi-sdr`), built there for the running kernel. It needs the kernel headers, the mt76 source of that
+kernel and an NDS32 assembler (mt-wifi-sdr's README); on Ubuntu's 7.0 kernels:
+
+```
+cd external/mt-wifi-sdr
+NDS32_CROSS=/path/to/nds32le-elf- MT76_PATCH=$PWD/driver/mt76-sdr-ubuntu-7.0.patch tools/build.sh /path/to/mt76
+```
+
+Again after each kernel update. The driver only runs on the card its radio tables were read from (mt-wifi-sdr's
+identity gate).
+
 ## Run
 
 ```
@@ -48,10 +60,11 @@ along the top.
   strips of about 32 lines).
 - **Signal:** gain (Auto: the chip's own; Manual: a slider; the 8812BUs'), and each adapter with its figures and its
   job: RX1 the picture; RX2 **Picture** or **ELRS**; a MediaTek card (MT7922 or MT7921) **Off**, **Picture** or
-  **ELRS** (its own gain control). One adapter at most on ELRS: given to one, the other goes back to the picture. A
-  card still in Wi-Fi mode has **Switch to SDR**: mt-wifi-sdr's `tools/sdr-up.sh` (looked for in `$FPVNOW_MT_SDR`,
-  then `~/mt-wifi-sdr`), run directly as root or by `sudo -n` (passwordless sudo; it never prompts). It takes the PC's
-  Wi-Fi and Bluetooth until `tools/sdr-down.sh`.
+  **ELRS** (its own gain control). One adapter at most on ELRS: given to one, the other goes back to the picture. The
+  card's jobs need SDR mode: given one, the card is switched to it, and back to Wi-Fi when its job is Off again or
+  fpvNOW ends (if fpvNOW switched it). The switch is mt-wifi-sdr's own `tools/sdr-up.sh` and `sdr-down.sh` from the
+  submodule, run directly as root or by `sudo -n` (passwordless sudo; it never prompts). In SDR mode the PC has no
+  Wi-Fi or Bluetooth.
 - **ELRS** (with a second adapter): the ExpressLRS 2.4 GHz links the ELRS adapter hears (wsdr-studio's ELRS decoder):
   the card at 80 MS/s hears the whole band, RX2 at 40 MS/s the middle half (about half of each link's packets). A
   click puts a link on the picture (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,

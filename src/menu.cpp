@@ -330,13 +330,7 @@ void Menu::page_signal(Painter &p, Rect c, const MenuState &st) {
   // the adapters: each its figures, and its job (at most one on ELRS: given to one, the other's goes back to the picture)
   for (const AdapterRow &r : st.adapters) {
     p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
-    const int bpx = sp(14);
-    const std::string button = r.busy ? "Switching ..." : "Switch to SDR";
-    const float cw = r.kind == AdapterRow::Kind::First    ? p.width("Picture", sp(13.5f))
-                     : r.kind == AdapterRow::Kind::Second ? dp(80) * 2
-                     : r.kind == AdapterRow::Kind::Mt     ? dp(80) * 3
-                     : r.can_switch                       ? p.width(button, bpx) + 2 * dp(18)
-                                                          : 0;
+    const float cw = r.kind == AdapterRow::Kind::First ? p.width("Picture", sp(13.5f)) : dp(80) * (r.kind == AdapterRow::Kind::Mt ? 3 : 2);
     const float rh = setting_row(p, c, y, r.title, r.detail, cw);
     const Rect at{c.x + c.w - cw, y + (rh - dp(kRowDp)) / 2, cw, dp(kRowDp)};
     switch (r.kind) {
@@ -360,16 +354,6 @@ void Menu::page_signal(Painter &p, Rect c, const MenuState &st) {
         _s.save();
         _a.jobs();
       });
-      break;
-    case AdapterRow::Kind::MtWifi:
-      if (r.can_switch) {
-        const Rect b{at.x, y + (rh - dp(kScanRowDp)) / 2, cw, dp(kScanRowDp)};
-        p.rect(b.x, b.y, b.w, b.h, r.busy ? skin::kFill : skin::kFillStrong, b.h / 2);
-        p.outline(b.x, b.y, b.w, b.h, skin::kStroke, b.h / 2, std::max(1.f, dp(1)));
-        p.text(b.x + dp(18), b.y + b.h / 2 + static_cast<float>(bpx) * 0.36f, button, bpx, r.busy ? skin::kText3 : skin::kText);
-        if (!r.busy)
-          _hits.push_back({b, [this](float, float) { _a.mt_up(); }});
-      }
       break;
     }
     y += rh;

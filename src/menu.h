@@ -24,10 +24,9 @@ struct Found { // a signal a scan found (fpvDROID's Found)
 };
 
 struct AdapterRow { // an adapter in the Signal tab: its name, its figures, and the jobs it can be given
-  enum class Kind { First, Second, Mt, MtWifi } kind; // the first 8812BU: the picture; the second: Picture or ELRS; the
-                                                      // MediaTek card: Off, Picture or ELRS, or in Wi-Fi mode
+  enum class Kind { First, Second, Mt } kind; // the first 8812BU: the picture; the second: Picture or ELRS; the
+                                              // MediaTek card: Off (Wi-Fi), Picture or ELRS
   std::string title, detail;
-  bool can_switch = false, busy = false; // (MtWifi) a button switches it to SDR mode; ... it is being switched
   bool operator==(const AdapterRow &) const = default;
 };
 
@@ -61,7 +60,6 @@ struct MenuActions {
   std::function<void()> picture;   // comb, smooth lines, hold torn or vsync changed
   std::function<void()> gain;      // gain_auto or gain_db changed
   std::function<void()> fullscreen; // the full screen switch
-  std::function<void()> mt_up;      // switch the MediaTek card to SDR mode
   std::function<void()> jobs;       // Settings::rx2 or mt changed (elrs_link the menu sets by itself: the figures follow)
 };
 
