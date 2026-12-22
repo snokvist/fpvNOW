@@ -56,6 +56,7 @@ public:
   Window(Settings &s, MenuActions actions, bool fullscreen);
   ~Window();
   std::string describe() const; // what the compositor offers
+  bool presentation_times() const; // the compositor says when each field went up (else shown() has the swaps only: X11)
   void show_menu(int tab);      // the menu open on a tab
   // Runs until the window is closed or stop() is true: draws each new field from take(); shown() for each one the
   // compositor reports on; overlay() for the figures, 10 times a second (40 for the sticks, while there are some)

@@ -16,6 +16,10 @@ join the picture; the second 8812BU or the card can instead show an ExpressLRS l
   blocks a second and no colour at USB 2, 4900 and colour after the switch.
 - **Screen:** a plain Wayland window, EGL and OpenGL ES 3. No vsync by default: each field (or strip) is drawn and
   handed to the compositor at once. The compositor's presentation times (wp_presentation) give the latency.
+  With no `WAYLAND_DISPLAY` an X11 window instead: Steam Deck's Game Mode, whose gamescope takes X11 windows only
+  (`WAYLAND_DISPLAY= build/fpvnow` tries it elsewhere). X11 has no presentation times (Xwayland's say when it handed
+  the picture on, not when it was on the screen), so there the latency figure is left out and the summary stops at
+  handed over. Vsync there: swap interval 1.
 
 ## Build
 
@@ -24,8 +28,8 @@ git submodule update --init --recursive
 cmake -S . -B build && cmake --build build -j
 ```
 
-Needs libusb-1.0, FFTW 3 (float), wayland-client, wayland-egl, wayland-protocols, EGL, GLES 3, FreeType and
-fontconfig.
+Needs libusb-1.0, FFTW 3 (float), wayland-client, wayland-egl, wayland-protocols, libX11, EGL, GLES 3, FreeType
+and fontconfig.
 
 A MediaTek card (MT7922 or MT7921), on a workstation built for it: its SDR driver is mt-wifi-sdr's (the submodule
 `external/mt-wifi-sdr`), built there for the running kernel. It needs the kernel headers, the mt76 source of that
@@ -90,9 +94,12 @@ Settings are kept in `~/.config/fpvnow/settings.json`. The options above overrid
 - `--window`: start in a window (1280 x 720). `--menu channel|view|picture|signal|elrs`: start with the menu open.
   `--scan`: start with a scan.
 - At the end it prints, from the capture of the newest line: decoded, handed to the compositor (swapped), and on
-  the screen; with `--log`, one row per present.
+  the screen; with `--log`, one row per present (X11: per swap, t_presented -1).
 - Real-time priority for the decoders and the window where allowed (root, CAP_SYS_NICE or an rtprio limit), else
-  nice -10, else normal: printed at start.
+  nice -10, else normal: printed at start. Not on the Steam Deck in Game Mode: a file capability (setcap) closes the
+  process's /proc entries, and Game Mode's performance overlay, reading them, crashes and restarts every few
+  seconds, each time stalling the screen 60-110 ms. The Deck keeps up without (60 s live, normal priority: nothing
+  dropped).
 
 ## Measured so far
 
