@@ -377,12 +377,13 @@ void on_global_remove(void *d, wl_registry *, uint32_t name) { // (a seat gone)
 }
 
 // A row's colour in the line-quality strip, from its noise over carrier (LineQuality: kNone unknown): as wsdr-studio's
-// strip, red at 5 dB S/N and below, through yellow at 9, green from 13 up; grey unknown
+// strip, red at 5 dB S/N and below, through yellow at 9, green from 13 up; grey unknown. Muted and half see-through,
+// so that it does not draw the eye from the picture
 Rgba quality_colour(float q) {
   if (!(q > 0) || q >= 100)
-    return {70 / 255.f, 70 / 255.f, 70 / 255.f, 1};
+    return {70 / 255.f, 70 / 255.f, 70 / 255.f, 0.5f};
   const float t = std::clamp((-10.f * std::log10(q) - 5.f) / 8.f, 0.f, 1.f);
-  return {0.9f * std::min(1.f, 2 - 2 * t), 0.9f * std::min(1.f, 2 * t), 0, 1};
+  return {0.2f + 0.45f * std::min(1.f, 2 - 2 * t), 0.2f + 0.45f * std::min(1.f, 2 * t), 0.2f, 0.55f};
 }
 
 } // namespace
@@ -455,10 +456,18 @@ Window::Window(Settings &s, MenuActions actions, bool fullscreen) : _p(new Impl)
                    "void main() { vec2 q = abs((uv - 0.5) * box.xy) - (0.5 * box.xy - box.z);\n"
                    "  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - box.z;\n" // (inside: < 0, whole)
                    "  o = vec4(texture(pic, uv).rgb, 1.0) * clamp(0.5 - d, 0.0, 1.0); }\n";
-  const char *osd_fs = "#version 300 es\n" // (the OSD's layer: each pixel clear or opaque)
-                       "precision mediump float;\n"
+  // The OSD's layer (the goggles' 1280 x 720, a font pixel a texel; each clear or opaque) smoothed to the screen: its
+  // outline where the bilinear coverage crosses a half, taken at four points in each screen pixel (anti-aliased at
+  // any size, rounded where the font steps), coloured as the layer is there
+  const char *osd_fs = "#version 300 es\n"
+                       "precision highp float;\n"
                        "in vec2 uv; uniform sampler2D pic; out vec4 o;\n"
-                       "void main() { o = texture(pic, uv); }\n";
+                       "void main() { vec2 dx = dFdx(uv) * 0.25, dy = dFdy(uv) * 0.25;\n"
+                       "  float a = 0.0; vec3 c = vec3(0.0);\n"
+                       "  for (int i = 0; i < 4; i++) {\n"
+                       "    vec4 s = texture(pic, uv + (float(i & 1) * 2.0 - 1.0) * dx + (float(i >> 1) * 2.0 - 1.0) * dy);\n"
+                       "    float k = smoothstep(0.4, 0.6, s.a); a += k; c += k * s.rgb / max(s.a, 1e-3); }\n"
+                       "  a *= 0.25; o = vec4(c * 0.25, a); }\n";
   const auto program = [&](const char *frag) {
     const GLuint g = glCreateProgram();
     glAttachShader(g, compile_shader(GL_VERTEX_SHADER, vs));
@@ -481,7 +490,7 @@ Window::Window(Settings &s, MenuActions actions, bool fullscreen) : _p(new Impl)
   p.osd_prog = program(osd_fs);
   glGenVertexArrays(1, &p.vao);
   p.tex = texture(GL_LINEAR);
-  p.osd_tex = texture(GL_NEAREST); // (drawn at the screen's own size)
+  p.osd_tex = texture(GL_LINEAR);
   p.paint = std::make_unique<Painter>();
 }
 
@@ -633,15 +642,16 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
               static_cast<int>(std::lround(11 * dp)));
       p.paint->draw(p.w, p.h);
       { // the figures as OSD characters, over the screen's 16:9 middle (the goggles' screen), last: over the strip
+        constexpr int kW = 1280, kH = 720; // (the layer: the goggles' screen, smoothed to this one by the shader)
         const int sw = std::min(p.w, p.h * 16 / 9), sh = sw * 9 / 16;
-        if (auto layer = p.osd_layer.update(osd::painter(), p.osd_grid, sw, sh)) {
+        if (auto layer = p.osd_layer.update(osd::painter(), p.osd_grid, kW, kH)) {
           glBindTexture(GL_TEXTURE_2D, p.osd_tex);
-          if (layer != p.osd_shown) { // (a new size: all of it)
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, sw, sh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+          if (layer != p.osd_shown) { // (a new layer: all of it)
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kW, kH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
             p.osd_shown = layer, p.osd_seen = 0;
           }
           layer->changes(p.osd_seen, [&](int lo, int hi, const uint8_t *px) {
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, lo, sw, hi - lo, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, lo, kW, hi - lo, GL_RGBA, GL_UNSIGNED_BYTE, px);
           });
           quad(p.osd_prog, p.osd_tex, static_cast<float>(p.w - sw) / 2, static_cast<float>(p.h - sh) / 2, static_cast<float>(sw),
                static_cast<float>(sh), true);
