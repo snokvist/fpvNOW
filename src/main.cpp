@@ -411,7 +411,7 @@ int main(int argc, char **argv) {
     }
     mine_was = mine ? mine->id : -1;
     if (s.phrase.empty())
-      m.phrase_note = "Marks your own link \"yours\" and puts it on the picture once found. Kept until fpvNOW ends, never saved";
+      m.phrase_note = "Marks your own link \"yours\" and picks it for the Ground OSD once found. Kept until fpvNOW ends, never saved";
     else if (mine)
       m.phrase_note = "It matches the " + std::to_string(mine->rate) + " Hz link, marked \"yours\"";
     else

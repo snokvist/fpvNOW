@@ -52,8 +52,9 @@ Settings Settings::load() {
         s.band = b.letter;
     get(j, "wide", s.wide);
     get(j, "info", info);
-    get(j, "ground_osd", s.ground_osd);
     s.info = info == "none" ? Info::None : info == "minimal" ? Info::Minimal : Info::Full;
+    s.ground_osd = s.info != Info::None; // (a file from before the switch: None hid these figures too)
+    get(j, "ground_osd", s.ground_osd);
     get(j, "comb", s.comb);
     get(j, "smooth_lines", s.smooth_lines);
     get(j, "hold_torn", s.hold_torn);

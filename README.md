@@ -73,7 +73,7 @@ along the top.
   click puts a link on the picture (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
   14 % of a core at 40 MS/s. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
-  "yours" and puts it on the picture once it is found; it is kept until fpvNOW ends, never saved.
+  "yours" and picks it for the Ground OSD once it is found; it is kept until fpvNOW ends, never saved.
 
 Settings are kept in `~/.config/fpvnow/settings.json`. The options above override them for the run.
 
