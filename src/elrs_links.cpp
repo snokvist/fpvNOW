@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "elrs_links.h"
+
+#include <algorithm>
+
+#include "decode.h" // now_s
+
+// (wsdr-studio's dsp.cpp has it; the ExpressLRS decoder is the only one of its parts here)
+namespace studio {
+std::mutex &fftw_plan_mutex() {
+  static std::mutex m;
+  return m;
+}
+} // namespace studio
+
+namespace fpv {
+
+namespace {
+
+constexpr double kLost = 2, kLostFew = 7, kGone = 60; // s without a packet: lost (under 10 channels heard: later), gone
+
+// CRSF's checksum of b[from..to): CRC-8, polynomial 0xD5
+uint8_t crc8(const std::vector<uint8_t> &b, size_t from, size_t to) {
+  uint8_t c = 0;
+  for (size_t i = from; i < to; i++) {
+    c ^= b[i];
+    for (int k = 0; k < 8; k++)
+      c = c & 0x80 ? static_cast<uint8_t>((c << 1) ^ 0xd5) : static_cast<uint8_t>(c << 1);
+  }
+  return c;
+}
+
+// A CRSF frame put together from its chunks: address, length (of what follows), type, payload, checksum; whole
+// numbers big-endian. One that would not need all the chunks that came, or whose checksum is wrong, was put together
+// from two frames (a chunk was missed): left out. Read: the battery (0x08) and the flight mode (0x21).
+void crsf(const std::vector<uint8_t> &f, ElrsLink &into) {
+  if (f.size() < 2)
+    return;
+  const size_t len = f[1], end = len + 2;
+  if (!(len >= 2 && end <= f.size() && end + (f.size() == 10 ? 10 : 5) > f.size()) || crc8(f, 2, end - 1) != f[end - 1])
+    return;
+  const uint8_t type = f[2];
+  const uint8_t *d = f.data() + 3;
+  const size_t n = end - 4;
+  if (type == 0x08 && n >= 8) {
+    into.battery = true;
+    into.volts = static_cast<float>((d[0] << 8) | d[1]) / 10.f;
+    into.percent = d[7];
+  } else if (type == 0x21) {
+    std::string m;
+    for (size_t i = 0; i < n && d[i]; i++)
+      if (d[i] >= 32 && d[i] < 127)
+        m += static_cast<char>(d[i]);
+    into.mode = m;
+  }
+}
+
+} // namespace
+
+// A telemetry packet's 6 bytes (bytes 1..6): a header (bits 1..0: 1 link statistics, 2 data; the rest: a data chunk's
+// index), then 5. Link statistics: -dBm in 7 bits, the same of antenna 2 and the model match, link quality in 7 bits,
+// SNR x 4 (signed). Data: a CRSF frame in chunks of 5 bytes, numbered 1, 2, ... with the last one 0; the receiver sends
+// a chunk again until it is confirmed. Packets are missed, so a chunk is the next of its frame only when it comes no
+// later than one missed data packet could explain, and the same index again is the same chunk only with the same bytes.
+void ElrsLinks::telemetry(State &l, const studio::elrs::Packet &p) {
+  const uint8_t *b = p.bytes + 1;
+  const int kind = b[0] & 3, k = b[0] >> 2;
+  if (kind == 1) {
+    l.out.heard = true;
+    l.out.dbm = -(b[1] & 127);
+    l.out.lq = b[3] & 127;
+    l.out.snr = static_cast<float>(static_cast<int8_t>(b[4])) / 4.f;
+    return;
+  }
+  if (kind != 2)
+    return;
+  const double gap = p.t_utc - l.at;
+  l.at = p.t_utc;
+  if (gap > 1.5 / p.rate_hz && gap < 1e8) { // (under 2 packets apart: not two turns)
+    l.gaps.push_back(gap);
+    if (l.gaps.size() > 6)
+      l.gaps.pop_front();
+  }
+  const bool late = !l.gaps.empty() && gap > 2.5 * *std::min_element(l.gaps.begin(), l.gaps.end());
+  if (!late && k > 0 && k == l.want - 1 && l.frame.size() >= static_cast<size_t>(5 * k) &&
+      std::equal(b + 1, b + 6, l.frame.begin() + 5 * (k - 1)))
+    return; // the same chunk again
+  if (late || (k == 0 ? l.want == 1 : k != l.want)) { // not the next of this frame: a new one's first, or nothing to go on with
+    l.frame.clear();
+    l.want = 1;
+    if (k != 1)
+      return;
+  }
+  l.frame.insert(l.frame.end(), b + 1, b + 6);
+  l.want++;
+  if (k == 0) {
+    crsf(l.frame, l.out);
+    l.frame.clear();
+    l.want = 1;
+  }
+}
+
+void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, int channels) {
+  std::lock_guard<std::mutex> g(_m);
+  _scanned = t_utc, _fed_at = now_s(), _channels = channels;
+  for (const studio::elrs::Packet &p : pk) {
+    auto [it, fresh] = _links.try_emplace(p.seed);
+    State &l = it->second;
+    if (fresh) {
+      l.out.id = p.seed;
+      _order.push_back(p.seed);
+    }
+    l.out.rate = p.rate_hz;
+    l.last = std::max(l.last, p.t_utc);
+    const int type = studio::elrs::packet_type(p.bytes);
+    l.recent.push_back({p.t_utc, type, p.db});
+    if (type == studio::elrs::kSticks) {
+      studio::elrs::sticks_of(p.bytes, l.out.sticks);
+      l.out.arm = (p.bytes[6] & 0x80) != 0;
+    } else if (type == studio::elrs::kTelemetry) {
+      telemetry(l, p);
+    }
+  }
+}
+
+void ElrsLinks::clear() {
+  std::lock_guard<std::mutex> g(_m);
+  _links.clear(), _order.clear();
+  _channels = 0;
+}
+
+int ElrsLinks::channels() const {
+  std::lock_guard<std::mutex> g(_m);
+  return _channels;
+}
+
+std::vector<ElrsLink> ElrsLinks::list() {
+  std::lock_guard<std::mutex> g(_m);
+  // the links' clock: how far the scanning has got, or with none for half a second (stopped), the system's
+  const double wall = now_s(), now = wall - _fed_at > 0.5 ? wall : _scanned;
+  const double lost = _channels >= 10 ? kLost : kLostFew; // (a 50 Hz link can be on unheard channels for seconds)
+  std::vector<ElrsLink> v;
+  for (auto o = _order.begin(); o != _order.end();) {
+    State &l = _links[*o];
+    if (now - l.last > kGone) {
+      _links.erase(*o);
+      o = _order.erase(o);
+      continue;
+    }
+    ++o;
+    while (!l.recent.empty() && l.recent.front().t < now - 2)
+      l.recent.pop_front();
+    float db = 0;
+    int n = 0;
+    for (const Recent &r : l.recent)
+      if (r.type != studio::elrs::kTelemetry && r.t >= now - 1)
+        db += r.db, n++;
+    l.out.db = n ? db / static_cast<float>(n) : NAN;
+    l.out.seen = std::min(100, static_cast<int>(std::lround(100.0 * static_cast<double>(l.recent.size()) / (2.0 * l.out.rate))));
+    l.out.lost = now - l.last > lost;
+    v.push_back(l.out);
+  }
+  return v;
+}
+
+} // namespace fpv

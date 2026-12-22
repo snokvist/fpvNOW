@@ -32,10 +32,9 @@ constexpr Rgba kWhite{1, 1, 1, 238 / 255.f};                    // a white contr
 constexpr Rgba kAccent{61 / 255.f, 220 / 255.f, 180 / 255.f, 1};
 constexpr Rgba kWarn{1, 182 / 255.f, 72 / 255.f, 1};
 constexpr Rgba kError{1, 112 / 255.f, 112 / 255.f, 1};
-inline Rgba mix(Rgba a, Rgba b, float t) {
-  return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t};
-}
 } // namespace skin
+
+GLuint compile_shader(GLenum kind, const char *src); // (throws with its log)
 
 class Painter {
 public:

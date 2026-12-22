@@ -1,7 +1,8 @@
 # fpvNOW
 
 A low-latency analog FPV viewer for the desktop: one or two RTL8812BUs on an analog video transmitter, the picture
-full screen, drawn as soon as it is decoded, with fpvDROID's look and menu.
+full screen, drawn as soon as it is decoded, with fpvDROID's look and menu. A MediaTek card (MT7922 or MT7921) can
+join the picture; the second 8812BU or the card can instead show an ExpressLRS link's figures and sticks on it.
 
 - **Decoder:** fpvDROID's, both antennas of each adapter joined by its combiner; two adapters merged line by line
   (wsdr-studio's `kp::FieldMerge`). Taken from wsdr-studio as a pinned submodule (`external/wsdr-studio`), not
@@ -19,6 +20,18 @@ cmake -S . -B build && cmake --build build -j
 
 Needs libusb-1.0, FFTW 3 (float), wayland-client, wayland-egl, wayland-protocols, EGL, GLES 3, FreeType and
 fontconfig.
+
+A MediaTek card (MT7922 or MT7921), on a workstation built for it: its SDR driver is mt-wifi-sdr's (the submodule
+`external/mt-wifi-sdr`), built there for the running kernel. It needs the kernel headers, the mt76 source of that
+kernel and an NDS32 assembler (mt-wifi-sdr's README); on Ubuntu's 7.0 kernels:
+
+```
+cd external/mt-wifi-sdr
+NDS32_CROSS=/path/to/nds32le-elf- MT76_PATCH=$PWD/driver/mt76-sdr-ubuntu-7.0.patch tools/build.sh /path/to/mt76
+```
+
+Again after each kernel update. The driver only runs on the card its radio tables were read from (mt-wifi-sdr's
+identity gate).
 
 ## Run
 
@@ -45,13 +58,26 @@ along the top.
 - **View:** aspect ratio (4:3, 16:9), the full-screen figures (None, Minimal, Full), full screen.
 - **Picture:** comb filter, smooth lines, hide static rows, Vsync (off: drawn as decoded; with one adapter, in
   strips of about 32 lines).
-- **Signal:** gain (Auto: the chip's own; Manual: a slider), and each adapter's figures.
+- **Signal:** gain (Auto: the chip's own; Manual: a slider; the 8812BUs'), and each adapter with its figures and its
+  job: RX1 the picture; RX2 **Picture** or **ELRS**; a MediaTek card (MT7922 or MT7921) **Off**, **Picture** or
+  **ELRS** (its own gain control). One adapter at most on ELRS: given to one, the other goes back to the picture. The
+  card's jobs need SDR mode: given one, the card is switched to it, and back to Wi-Fi when its job is Off again or
+  fpvNOW ends (if fpvNOW switched it). The switch is mt-wifi-sdr's own `tools/sdr-up.sh` and `sdr-down.sh` from the
+  submodule, run directly as root or by `sudo -n` (passwordless sudo; it never prompts). In SDR mode the PC has no
+  Wi-Fi or Bluetooth. (Passwordless sudo for just these two scripts protects nothing: whoever can change them, in your
+  checkout, has root.)
+- **ELRS** (with a second adapter or the MediaTek card): the ExpressLRS 2.4 GHz links the ELRS adapter hears (wsdr-studio's ELRS decoder):
+  the card at 80 MS/s hears the whole band, RX2 at 40 MS/s the middle half (about half of each link's packets). A
+  click puts a link on the picture (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
+  flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
+  14 % of a core at 40 MS/s. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
+  "yours" and puts it on the picture once it is found; it is kept until fpvNOW ends, never saved.
 
 Settings are kept in `~/.config/fpvnow/settings.json`. The options above override them for the run.
 
 - Keys: F or F11 (or a double click) full screen on and off, Esc leaves it, Q quits; in the menu Tab / Shift+Tab or
   Up / Down change the tab.
-- `--window`: start in a window (1280 x 720). `--menu channel|view|picture|signal`: start with the menu open.
+- `--window`: start in a window (1280 x 720). `--menu channel|view|picture|signal|elrs`: start with the menu open.
   `--scan`: start with a scan.
 - At the end it prints, from the capture of the newest line: decoded, handed to the compositor (swapped), and on
   the screen; with `--log`, one row per present.

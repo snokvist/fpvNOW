@@ -10,6 +10,8 @@
 #include <wayland-client.h>
 #include <wayland-cursor.h>
 #include <wayland-egl.h>
+#include <sys/mman.h>
+#include <xkbcommon/xkbcommon.h>
 
 #include <algorithm>
 #include <cmath>
@@ -17,6 +19,7 @@
 #include <cstring>
 #include <memory>
 #include <stdexcept>
+#include <vector>
 
 #include "../third_party/fpvdroid-extra/no_signal.h"
 #include "decode.h"
@@ -35,11 +38,38 @@ struct Window::Impl {
   wl_registry *reg = nullptr;
   wl_compositor *comp = nullptr;
   xdg_wm_base *wm = nullptr;
-  wl_seat *seat = nullptr;
-  wl_pointer *pointer = nullptr;
-  wl_keyboard *keyboard = nullptr;
-  uint32_t pointer_serial = 0, last_click = 0;
-  bool pointer_in = false;
+  // Every seat the compositor offers, each with its own pointer and keyboard (a second seat: e.g. DriftWM's agent's)
+  struct Seat {
+    Impl *p = nullptr;
+    uint32_t name = 0; // (the registry's)
+    wl_seat *seat = nullptr;
+    wl_pointer *pointer = nullptr;
+    wl_keyboard *keyboard = nullptr;
+    wl_surface *cursor_surf = nullptr;
+    xkb_keymap *keymap = nullptr; // the keyboard's layout: what a key types (the binding phrase's field)
+    xkb_state *xkb = nullptr;
+    uint32_t serial = 0, last_click = 0;
+    bool in = false, button = false, shift = false;
+    float x = 0, y = 0;
+    void drop_keyboard() { // (the seat has none now)
+      if (keyboard)
+        wl_keyboard_get_version(keyboard) >= WL_KEYBOARD_RELEASE_SINCE_VERSION ? wl_keyboard_release(keyboard) : wl_keyboard_destroy(keyboard);
+      xkb_state_unref(xkb), xkb_keymap_unref(keymap);
+      keyboard = nullptr, xkb = nullptr, keymap = nullptr, shift = false;
+    }
+    void drop_pointer() {
+      if (pointer)
+        wl_pointer_get_version(pointer) >= WL_POINTER_RELEASE_SINCE_VERSION ? wl_pointer_release(pointer) : wl_pointer_destroy(pointer);
+      pointer = nullptr, in = false, button = false;
+    }
+    ~Seat() {
+      drop_keyboard(), drop_pointer();
+      if (cursor_surf)
+        wl_surface_destroy(cursor_surf);
+      wl_seat_get_version(seat) >= WL_SEAT_RELEASE_SINCE_VERSION ? wl_seat_release(seat) : wl_seat_destroy(seat);
+    }
+  };
+  std::vector<std::unique_ptr<Seat>> seats;
   wp_presentation *pres = nullptr;
   wp_tearing_control_manager_v1 *tearing = nullptr;
   clockid_t pclock = CLOCK_MONOTONIC;
@@ -55,6 +85,7 @@ struct Window::Impl {
   int win_w = 1280, win_h = 720; // the size to go back to from full screen
   bool configured = false, closed = false;
   GLuint prog = 0, tex = 0, vao = 0;
+  GLint box = -1; // (the picture's size and corner radius: rounded in the menu's preview)
   int tex_w = 0, tex_h = 0;
   std::unique_ptr<Painter> paint;
   const std::function<void(const Shown &)> *shown = nullptr;
@@ -63,9 +94,9 @@ struct Window::Impl {
   std::unique_ptr<Menu> menu;
   wl_shm *shm = nullptr;
   wl_cursor_theme *cursor_theme = nullptr;
-  wl_surface *cursor_surf = nullptr;
-  float ptr_x = 0, ptr_y = 0;
-  bool button = false, shift = false, dirty = false;
+  bool dirty = false;
+  xkb_context *xkb = nullptr;
+  Seat *dragging = nullptr; // the seat whose button is down on the menu (its slider follows that seat's pointer only)
   double open_at = 0; // a click on the picture opens the menu then, unless a second click (full screen) came first
 
   void set_fullscreen(bool on) {
@@ -78,30 +109,42 @@ struct Window::Impl {
     }
     update_pointer();
   }
+  void hint_tearing() { // (where the compositor offers it)
+    if (tear)
+      wp_tearing_control_v1_set_presentation_hint(tear, vsync ? WP_TEARING_CONTROL_V1_PRESENTATION_HINT_VSYNC
+                                                              : WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC);
+  }
   // The pointer: hidden over the picture at full screen, shown with the menu open
   void update_pointer() {
-    if (!pointer || !pointer_in)
+    for (auto &s : seats)
+      update_pointer(*s);
+  }
+  void update_pointer(Seat &s) {
+    if (!s.pointer || !s.in)
       return;
     if (fullscreen && !(menu && menu->open)) {
-      wl_pointer_set_cursor(pointer, pointer_serial, nullptr, 0, 0);
+      wl_pointer_set_cursor(s.pointer, s.serial, nullptr, 0, 0);
       return;
     }
     wl_cursor *c = cursor_theme ? wl_cursor_theme_get_cursor(cursor_theme, "default") : nullptr;
     if (!c && cursor_theme)
       c = wl_cursor_theme_get_cursor(cursor_theme, "left_ptr");
-    if (!c || !cursor_surf)
+    if (!c)
       return;
+    if (!s.cursor_surf)
+      s.cursor_surf = wl_compositor_create_surface(comp);
     wl_cursor_image *img = c->images[0];
-    wl_pointer_set_cursor(pointer, pointer_serial, cursor_surf, static_cast<int32_t>(img->hotspot_x), static_cast<int32_t>(img->hotspot_y));
-    wl_surface_attach(cursor_surf, wl_cursor_image_get_buffer(img), 0, 0);
-    wl_surface_damage(cursor_surf, 0, 0, static_cast<int32_t>(img->width), static_cast<int32_t>(img->height));
-    wl_surface_commit(cursor_surf);
+    wl_pointer_set_cursor(s.pointer, s.serial, s.cursor_surf, static_cast<int32_t>(img->hotspot_x), static_cast<int32_t>(img->hotspot_y));
+    wl_surface_attach(s.cursor_surf, wl_cursor_image_get_buffer(img), 0, 0);
+    wl_surface_damage(s.cursor_surf, 0, 0, static_cast<int32_t>(img->width), static_cast<int32_t>(img->height));
+    wl_surface_commit(s.cursor_surf);
   }
 };
 
 namespace {
 
 using Impl = Window::Impl;
+using Seat = Impl::Seat;
 
 struct Pending { // a present the compositor will report on
   Impl *w;
@@ -111,7 +154,7 @@ struct Pending { // a present the compositor will report on
 // ---- the compositor's globals, the toplevel, presentation feedback
 
 void on_global(void *d, wl_registry *r, uint32_t name, const char *iface, uint32_t ver);
-void on_global_remove(void *, wl_registry *, uint32_t) {}
+void on_global_remove(void *d, wl_registry *, uint32_t name);
 const wl_registry_listener kReg = {on_global, on_global_remove};
 
 const xdg_wm_base_listener kWm = {+[](void *, xdg_wm_base *wm, uint32_t serial) { xdg_wm_base_pong(wm, serial); }};
@@ -174,18 +217,35 @@ const wl_callback_listener kFrame = {+[](void *d, wl_callback *cb, uint32_t) {
   wl_callback_destroy(cb);
 }};
 
-// ---- input: F / F11 / a double click full screen, Esc / Q quit (evdev key codes: the keys' places, any layout)
+// ---- input: F / F11 / a double click full screen, Esc leaves it (or the menu), Q quits (evdev key codes: the keys' places, any layout)
 
 const wl_keyboard_listener kKeyboard = {
-    +[](void *, wl_keyboard *, uint32_t, int32_t fd, uint32_t) { close(fd); },
+    +[](void *d, wl_keyboard *, uint32_t format, int32_t fd, uint32_t size) {
+      auto *s = static_cast<Seat *>(d);
+      void *map = format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && s->p->xkb ? mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+      close(fd);
+      if (map == MAP_FAILED)
+        return;
+      xkb_keymap *km = xkb_keymap_new_from_buffer(s->p->xkb, static_cast<const char *>(map), strnlen(static_cast<const char *>(map), size),
+                                                  XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+      munmap(map, size);
+      if (!km)
+        return;
+      xkb_state_unref(s->xkb), xkb_keymap_unref(s->keymap);
+      s->keymap = km, s->xkb = xkb_state_new(km);
+    },
     +[](void *, wl_keyboard *, uint32_t, wl_surface *, wl_array *) {},
     +[](void *, wl_keyboard *, uint32_t, wl_surface *) {},
     +[](void *d, wl_keyboard *, uint32_t, uint32_t, uint32_t key, uint32_t state) {
-      auto *p = static_cast<Impl *>(d);
+      auto *s = static_cast<Seat *>(d);
+      auto *p = s->p;
       if (state != WL_KEYBOARD_KEY_STATE_PRESSED)
         return;
       p->dirty = true;
-      if (p->menu->key(key, p->shift)) { // (the menu's keys first, while it is open)
+      char typed[16] = {0}; // (what the key types in the layout, for a text field)
+      if (s->xkb)
+        xkb_state_key_get_utf8(s->xkb, key + 8, typed, sizeof typed);
+      if (p->menu->key(key, s->shift, typed)) { // (the menu's keys first, while it is open)
         p->update_pointer();
         return;
       }
@@ -200,48 +260,55 @@ const wl_keyboard_listener kKeyboard = {
         p->update_pointer();
       }
     },
-    +[](void *d, wl_keyboard *, uint32_t, uint32_t depressed, uint32_t, uint32_t, uint32_t) {
-      static_cast<Impl *>(d)->shift = depressed & 1; // (Shift: the first modifier in every usual keymap)
+    +[](void *d, wl_keyboard *, uint32_t, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
+      auto *s = static_cast<Seat *>(d);
+      s->shift = depressed & 1; // (Shift: the first modifier in every usual keymap)
+      if (s->xkb)
+        xkb_state_update_mask(s->xkb, depressed, latched, locked, 0, 0, group);
     },
     +[](void *, wl_keyboard *, int32_t, int32_t) {}};
 
 const wl_pointer_listener kPointer = {
-    +[](void *d, wl_pointer *, uint32_t serial, wl_surface *, wl_fixed_t, wl_fixed_t) {
-      auto *p = static_cast<Impl *>(d);
-      p->pointer_serial = serial, p->pointer_in = true;
-      p->update_pointer();
+    +[](void *d, wl_pointer *, uint32_t serial, wl_surface *, wl_fixed_t x, wl_fixed_t y) {
+      auto *s = static_cast<Seat *>(d);
+      s->serial = serial, s->in = true;
+      s->x = static_cast<float>(wl_fixed_to_double(x)), s->y = static_cast<float>(wl_fixed_to_double(y));
+      s->p->update_pointer(*s);
     },
-    +[](void *d, wl_pointer *, uint32_t, wl_surface *) { static_cast<Impl *>(d)->pointer_in = false; },
+    +[](void *d, wl_pointer *, uint32_t, wl_surface *) { static_cast<Seat *>(d)->in = false; },
     +[](void *d, wl_pointer *, uint32_t, wl_fixed_t x, wl_fixed_t y) {
-      auto *p = static_cast<Impl *>(d);
-      p->ptr_x = static_cast<float>(wl_fixed_to_double(x)), p->ptr_y = static_cast<float>(wl_fixed_to_double(y));
-      if (p->button && p->menu->open) {
-        p->menu->drag(p->ptr_x);
-        p->dirty = true;
+      auto *s = static_cast<Seat *>(d);
+      s->x = static_cast<float>(wl_fixed_to_double(x)), s->y = static_cast<float>(wl_fixed_to_double(y));
+      if (s->button && s->p->dragging == s && s->p->menu->open) {
+        s->p->menu->drag(s->x);
+        s->p->dirty = true;
       }
     },
     +[](void *d, wl_pointer *, uint32_t, uint32_t time, uint32_t button, uint32_t state) {
-      auto *p = static_cast<Impl *>(d);
+      auto *s = static_cast<Seat *>(d);
+      auto *p = s->p;
       if (button != BTN_LEFT)
         return;
       p->dirty = true;
       if (state != WL_POINTER_BUTTON_STATE_PRESSED) {
-        p->button = false;
-        p->menu->release();
+        s->button = false;
+        if (p->dragging == s)
+          p->dragging = nullptr, p->menu->release();
         return;
       }
-      p->button = true;
+      s->button = true;
       if (p->menu->open) {
-        p->menu->press(p->ptr_x, p->ptr_y);
+        p->dragging = s;
+        p->menu->press(s->x, s->y);
         p->update_pointer();
         return;
       }
       // over the picture: one click opens the menu (fpvDROID's tap), two toggle full screen
-      if (p->last_click && time - p->last_click < 400) {
+      if (s->last_click && time - s->last_click < 400) {
         p->set_fullscreen(!p->is_fs);
-        p->last_click = 0, p->open_at = 0;
+        s->last_click = 0, p->open_at = 0;
       } else {
-        p->last_click = time, p->open_at = now_s() + 0.4;
+        s->last_click = time, p->open_at = now_s() + 0.4;
       }
     },
     +[](void *, wl_pointer *, uint32_t, uint32_t, wl_fixed_t) {},
@@ -254,14 +321,20 @@ const wl_pointer_listener kPointer = {
 
 const wl_seat_listener kSeat = {
     +[](void *d, wl_seat *seat, uint32_t caps) {
-      auto *p = static_cast<Impl *>(d);
-      if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !p->keyboard) {
-        p->keyboard = wl_seat_get_keyboard(seat);
-        wl_keyboard_add_listener(p->keyboard, &kKeyboard, p);
+      auto *s = static_cast<Seat *>(d);
+      if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !s->keyboard) {
+        s->keyboard = wl_seat_get_keyboard(seat);
+        wl_keyboard_add_listener(s->keyboard, &kKeyboard, s);
+      } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD)) { // (unplugged: a new one when it is back)
+        s->drop_keyboard();
       }
-      if ((caps & WL_SEAT_CAPABILITY_POINTER) && !p->pointer) {
-        p->pointer = wl_seat_get_pointer(seat);
-        wl_pointer_add_listener(p->pointer, &kPointer, p);
+      if ((caps & WL_SEAT_CAPABILITY_POINTER) && !s->pointer) {
+        s->pointer = wl_seat_get_pointer(seat);
+        wl_pointer_add_listener(s->pointer, &kPointer, s);
+      } else if (!(caps & WL_SEAT_CAPABILITY_POINTER)) {
+        if (s->p->dragging == s)
+          s->p->dragging = nullptr, s->p->menu->release();
+        s->drop_pointer();
       }
     },
     +[](void *, wl_seat *, const char *) {}};
@@ -272,9 +345,11 @@ void on_global(void *d, wl_registry *r, uint32_t name, const char *iface, uint32
     p->comp = static_cast<wl_compositor *>(wl_registry_bind(r, name, &wl_compositor_interface, 4));
   else if (!strcmp(iface, xdg_wm_base_interface.name))
     p->wm = static_cast<xdg_wm_base *>(wl_registry_bind(r, name, &xdg_wm_base_interface, 1));
-  else if (!strcmp(iface, wl_seat_interface.name) && !p->seat) {
-    p->seat = static_cast<wl_seat *>(wl_registry_bind(r, name, &wl_seat_interface, std::min(ver, 5u)));
-    wl_seat_add_listener(p->seat, &kSeat, p);
+  else if (!strcmp(iface, wl_seat_interface.name)) {
+    auto &s = *p->seats.emplace_back(std::make_unique<Seat>());
+    s.p = p, s.name = name;
+    s.seat = static_cast<wl_seat *>(wl_registry_bind(r, name, &wl_seat_interface, std::min(ver, 5u)));
+    wl_seat_add_listener(s.seat, &kSeat, &s);
   } else if (!strcmp(iface, wl_shm_interface.name))
     p->shm = static_cast<wl_shm *>(wl_registry_bind(r, name, &wl_shm_interface, 1));
   else if (!strcmp(iface, wp_presentation_interface.name))
@@ -283,18 +358,15 @@ void on_global(void *d, wl_registry *r, uint32_t name, const char *iface, uint32
     p->tearing = static_cast<wp_tearing_control_manager_v1 *>(wl_registry_bind(r, name, &wp_tearing_control_manager_v1_interface, 1));
 }
 
-GLuint shader(GLenum kind, const char *src) {
-  GLuint s = glCreateShader(kind);
-  glShaderSource(s, 1, &src, nullptr);
-  glCompileShader(s);
-  GLint ok = 0;
-  glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-  if (!ok) {
-    char log[512];
-    glGetShaderInfoLog(s, sizeof log, nullptr, log);
-    throw std::runtime_error(std::string("shader: ") + log);
-  }
-  return s;
+void on_global_remove(void *d, wl_registry *, uint32_t name) { // (a seat gone)
+  auto *p = static_cast<Impl *>(d);
+  std::erase_if(p->seats, [p, name](const std::unique_ptr<Seat> &s) {
+    if (s->name != name)
+      return false;
+    if (p->dragging == s.get())
+      p->dragging = nullptr, p->menu->release();
+    return true;
+  });
 }
 
 // A row's colour in the line-quality strip, from its noise over carrier (LineQuality: kNone unknown): as wsdr-studio's
@@ -316,6 +388,7 @@ Window::Window(Settings &s, MenuActions actions, bool fullscreen) : _p(new Impl)
   p.dpy = wl_display_connect(nullptr);
   if (!p.dpy)
     throw std::runtime_error("no Wayland display (WAYLAND_DISPLAY)");
+  p.xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
   p.reg = wl_display_get_registry(p.dpy);
   wl_registry_add_listener(p.reg, &kReg, &p);
   wl_display_roundtrip(p.dpy);
@@ -335,12 +408,10 @@ Window::Window(Settings &s, MenuActions actions, bool fullscreen) : _p(new Impl)
     xdg_toplevel_set_fullscreen(p.top, nullptr);
   if (p.tearing) {
     p.tear = wp_tearing_control_manager_v1_get_tearing_control(p.tearing, p.surf);
-    wp_tearing_control_v1_set_presentation_hint(p.tear, p.vsync ? WP_TEARING_CONTROL_V1_PRESENTATION_HINT_VSYNC
-                                                                : WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC);
+    p.hint_tearing();
   }
   if (p.shm) {
     p.cursor_theme = wl_cursor_theme_load(nullptr, 24, p.shm);
-    p.cursor_surf = wl_compositor_create_surface(p.comp);
   }
   wl_surface_commit(p.surf);
   while (!p.configured && wl_display_dispatch(p.dpy) >= 0) {
@@ -373,12 +444,15 @@ Window::Window(Settings &s, MenuActions actions, bool fullscreen) : _p(new Impl)
                    "  uv = vec2(c.x, 1.0 - c.y); gl_Position = vec4(c * 2.0 - 1.0, 0.0, 1.0); }\n";
   const char *fs = "#version 300 es\n"
                    "precision mediump float;\n"
-                   "in vec2 uv; uniform sampler2D pic; out vec4 o;\n"
-                   "void main() { o = vec4(texture(pic, uv).rgb, 1.0); }\n";
+                   "in vec2 uv; uniform sampler2D pic; uniform vec3 box; out vec4 o;\n" // box: w, h (px), corner radius
+                   "void main() { vec2 q = abs((uv - 0.5) * box.xy) - (0.5 * box.xy - box.z);\n"
+                   "  float d = length(max(q, 0.0)) - box.z;\n"
+                   "  o = vec4(texture(pic, uv).rgb, 1.0) * clamp(0.5 - d, 0.0, 1.0); }\n";
   p.prog = glCreateProgram();
-  glAttachShader(p.prog, shader(GL_VERTEX_SHADER, vs));
-  glAttachShader(p.prog, shader(GL_FRAGMENT_SHADER, fs));
+  glAttachShader(p.prog, compile_shader(GL_VERTEX_SHADER, vs));
+  glAttachShader(p.prog, compile_shader(GL_FRAGMENT_SHADER, fs));
   glLinkProgram(p.prog);
+  p.box = glGetUniformLocation(p.prog, "box");
   glGenVertexArrays(1, &p.vao);
   glGenTextures(1, &p.tex);
   glBindTexture(GL_TEXTURE_2D, p.tex);
@@ -399,18 +473,14 @@ Window::~Window() {
   wl_egl_window_destroy(p.ew);
   if (p.tear)
     wp_tearing_control_v1_destroy(p.tear);
-  if (p.keyboard)
-    wl_keyboard_destroy(p.keyboard);
-  if (p.pointer)
-    wl_pointer_destroy(p.pointer);
-  if (p.cursor_surf)
-    wl_surface_destroy(p.cursor_surf);
+  p.seats.clear();
   if (p.cursor_theme)
     wl_cursor_theme_destroy(p.cursor_theme);
   xdg_toplevel_destroy(p.top);
   xdg_surface_destroy(p.xs);
   wl_surface_destroy(p.surf);
   wl_display_disconnect(p.dpy);
+  xkb_context_unref(p.xkb);
   delete _p;
 }
 
@@ -461,6 +531,30 @@ void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w,
   };
   column(ov.left, lw, false);
   column(ov.right, rw, true);
+  if (!ov.osd.empty()) { // the ExpressLRS link's, down the top right: in the bar where it fits, else over the picture
+    float ow = 0;
+    for (const Figure &f : ov.osd)
+      ow = std::max(ow, pt.width(f.text, em_px));
+    const bool in_bar = static_cast<float>(px) >= ow + 1.5f * m;
+    const float edge = in_bar ? static_cast<float>(w) - m : static_cast<float>(px + pw) - m;
+    const float y0 = static_cast<float>(in_bar ? 0 : py) + m + em;
+    if (!in_bar)
+      pt.rect(edge - ow - m * 0.5f, y0 - em * 1.1f, ow + m, static_cast<float>(ov.osd.size() - 1) * lh + em * 1.55f, shade);
+    for (size_t i = 0; i < ov.osd.size(); i++)
+      pt.text(edge - pt.width(ov.osd[i].text, em_px), y0 + static_cast<float>(i) * lh, ov.osd[i].text, em_px, colour(ov.osd[i].level));
+  }
+  if (ov.sticks[0] >= 0) { // its sticks: two gimbals side by side at the picture's foot
+    const float g = std::round(em * 3.6f), gap = em, dot = std::round(em * 0.7f);
+    const float y = static_cast<float>(py + ph) - m - g, x0 = static_cast<float>(px) + static_cast<float>(pw) / 2 - g - gap / 2;
+    const auto gimbal = [&](float x, int across, int up) {
+      pt.rect(x, y, g, g, shade, em * 0.5f);
+      pt.outline(x, y, g, g, skin::kStroke, em * 0.5f, std::max(1.f, em / 12));
+      const float u = std::clamp(static_cast<float>(across) / 1023.f, 0.f, 1.f), v = std::clamp(static_cast<float>(up) / 1023.f, 0.f, 1.f);
+      pt.rect(x + u * (g - dot), y + (1 - v) * (g - dot), dot, dot, skin::kText, dot / 2);
+    };
+    gimbal(x0, ov.sticks[3], ov.sticks[2]);
+    gimbal(x0 + g + gap, ov.sticks[0], ov.sticks[1]);
+  }
   if (!ov.status.empty()) { // the wordmark, then what is to be said
     const float small = static_cast<float>(small_px), sp = std::round(small * 0.32f);
     const float y = m + em;
@@ -514,13 +608,19 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       ph = pw * ah / aw;
     const int px = (p.w - pw) / 2, py = (p.h - ph) / 2;
     // the picture texture into (x, y, w, h), window pixels from the top
-    const auto picture = [&](float x, float y, float w, float h) {
+    const auto picture = [&](float x, float y, float w, float h, float radius) {
       glViewport(static_cast<int>(x), p.h - static_cast<int>(y + h), static_cast<int>(w), static_cast<int>(h));
       glUseProgram(p.prog);
+      glUniform3f(p.box, w, h, radius);
       glActiveTexture(GL_TEXTURE0);
       glBindTexture(GL_TEXTURE_2D, p.tex);
       glBindVertexArray(p.vao);
+      if (radius > 0) { // (premultiplied: the corners show the menu under them)
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+      }
       glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+      glDisable(GL_BLEND);
     };
     glViewport(0, 0, p.w, p.h);
     glClearColor(0, 0, 0, 1);
@@ -530,12 +630,12 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       const Rect pv = p.menu->draw(*p.paint, p.w, p.h, ov.menu);
       p.paint->draw(p.w, p.h);
       if (have_field || card)
-        picture(pv.x, pv.y, pv.w, pv.h);
+        picture(pv.x, pv.y, pv.w, pv.h, p.menu->preview_radius());
       p.menu->over(*p.paint, ov.menu);
       p.paint->draw(p.w, p.h);
     } else {
       if (have_field || card)
-        picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph));
+        picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph), 0);
       // fpvDROID's sizes by a dp that fits its 470 dp menu to the window: figures 12.5 sp, labels 11
       const float dp = std::clamp(static_cast<float>(p.h) / 560.f, 0.8f, 3.f);
       lay_out(*p.paint, ov, card ? nullptr : &f.q, p.w, p.h, px, py, pw, ph, static_cast<int>(std::lround(12.5f * dp)),
@@ -573,13 +673,14 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       wl_display_read_events(p.dpy);
     else
       wl_display_cancel_read(p.dpy);
-    wl_display_dispatch_pending(p.dpy);
+    if (wl_display_dispatch_pending(p.dpy) < 0 || (fds[0].revents & (POLLHUP | POLLERR))) { // (the compositor is gone)
+      p.closed = true;
+      break;
+    }
     const double now = now_s();
     if (p.s->vsync != p.vsync) { // (the menu's Vsync switch)
       p.vsync = p.s->vsync, p.waiting = false;
-      if (p.tear)
-        wp_tearing_control_v1_set_presentation_hint(p.tear, p.vsync ? WP_TEARING_CONTROL_V1_PRESENTATION_HINT_VSYNC
-                                                                    : WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC);
+      p.hint_tearing();
     }
     if (p.open_at > 0 && now >= p.open_at) { // (one click on the picture, no second: the menu)
       p.open_at = 0, p.menu->open = true;
@@ -590,7 +691,7 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
     if (p.dirty)
       p.dirty = false, dirty = true;
     if (now >= next_overlay) {
-      next_overlay = now + 0.25;
+      next_overlay = now + (ov.sticks[0] >= 0 ? 0.04 : 0.25); // (sticks: as often as their packets come, near enough)
       Overlay o = overlay();
       if (!(o == ov))
         ov = std::move(o), dirty = true;

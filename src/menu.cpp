@@ -11,8 +11,7 @@ namespace fpv {
 
 namespace {
 
-const char *kTabs[] = {"Channel", "View", "Picture", "Signal"};
-constexpr int kTabCount = 4;
+const char *kTabs[] = {"Channel", "View", "Picture", "Signal", "ELRS"}; // (ELRS: with an adapter for it)
 
 // fpvDROID's sizes (dp; MenuView.kt and Widgets.kt)
 constexpr float kRailDp = 204, kTabDp = 42, kTabGapDp = 2, kCardGapDp = 12, kRadiusDp = 22, kPagePadDp = 20;
@@ -20,7 +19,9 @@ constexpr float kRowDp = 38, kTilesTopDp = 12, kTileDp = 60, kTileGapDp = 8, kSc
 
 } // namespace
 
-int bars_for(float snr) { return snr >= 35 ? 4 : snr >= 25 ? 3 : snr >= 15 ? 2 : snr > 0 ? 1 : 0; }
+namespace {
+int bars_for(float snr) { return snr >= 35 ? 4 : snr >= 25 ? 3 : snr >= 15 ? 2 : snr > 0 ? 1 : 0; } // fpvDROID's: 0..4
+} // namespace
 
 std::vector<std::string> Menu::wrap(Painter &p, const std::string &text, int px, float width) {
   std::vector<std::string> lines;
@@ -116,7 +117,9 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
   p.rect(rail.x, rail.y, rail.w, rail.h, skin::kPanel, dp(kRadiusDp));
   p.outline(rail.x, rail.y, rail.w, rail.h, skin::kStroke, dp(kRadiusDp), std::max(1.f, dp(1)));
   const float pad = dp(8);
-  for (int i = 0; i < kTabCount; i++) {
+  _tabs = st.elrs_tab ? 5 : 4;
+  _tab = std::min(_tab, _tabs - 1);
+  for (int i = 0; i < _tabs; i++) {
     const Rect t{rail.x + pad, rail.y + pad + static_cast<float>(i) * (dp(kTabDp) + dp(kTabGapDp)), rail.w - 2 * pad, dp(kTabDp)};
     if (i == _tab)
       p.rect(t.x, t.y, t.w, t.h, skin::kFillStrong, dp(13));
@@ -126,7 +129,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
   // the preview at the rail's foot, the picture's shape (a click on it closes the menu)
   const float pw = rail.w - 2 * pad, ph = pw / (_s.wide ? 16.f / 9.f : 4.f / 3.f);
   _preview = {rail.x + pad, rail.y + rail.h - pad - ph, pw, ph};
-  p.rect(_preview.x, _preview.y, _preview.w, _preview.h, {0, 0, 0, 1}, dp(13));
+  p.rect(_preview.x, _preview.y, _preview.w, _preview.h, {0, 0, 0, 1}, preview_radius());
   _hits.push_back({_preview, [this](float, float) { open = false; }});
   // the card: the chosen tab
   const Rect card{rail.x + rail.w + dp(kCardGapDp), top, x0 + total_w - (rail.x + rail.w + dp(kCardGapDp)), bottom - top};
@@ -137,7 +140,8 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
   case 0: page_channel(p, c, st); break;
   case 1: page_view(p, c); break;
   case 2: page_picture(p, c); break;
-  default: page_signal(p, c, st); break;
+  case 3: page_signal(p, c, st); break;
+  default: page_elrs(p, c, st); break;
   }
   return _preview;
 }
@@ -192,10 +196,8 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
     if (best >= 0)
       bars(p, t.x + t.w - dp(13), mid + dp(8), dp(3.2f), std::max(1, bars_for(best)), chosen ? Rgba{0, 150 / 255.f, 115 / 255.f, 1} : skin::kAccent,
            chosen ? Rgba{0, 0, 0, 50 / 255.f} : skin::kFillStrong);
-    _hits.push_back({t, [this, ch = chs[i]](float, float) {
-                       _s.channel_mhz = ch.mhz;
-                       _s.band = ch.band;
-                       _s.save();
+    _hits.push_back({t, [this, mhz = chs[i].mhz](float, float) {
+                       _s.watch(mhz);
                        _a.tune();
                      }});
   }
@@ -220,7 +222,8 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
   if (!words.empty())
     x = p.text(x, b.y + b.h / 2 + dp(4.5f), words, sp(12.5f), skin::kText2) + dp(12);
   for (const Found &f : st.found) {
-    const std::string title = f.name.empty() ? std::to_string(static_cast<int>(std::lround(f.mhz))) : f.name;
+    const Channel *ch = channel_at(static_cast<int>(std::lround(f.mhz)), _s.band);
+    const std::string title = ch ? ch->name() : std::to_string(static_cast<int>(std::lround(f.mhz)));
     const int tpx = sp(13.5f);
     const Rect chip{x, b.y + (b.h - dp(36)) / 2, p.width(title, tpx) + dp(52), dp(36)};
     if (chip.x + chip.w > c.x + c.w)
@@ -230,12 +233,8 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
     p.outline(chip.x, chip.y, chip.w, chip.h, on ? skin::kAccent : skin::kStroke, chip.h / 2, std::max(1.f, dp(1)));
     p.text(chip.x + dp(14), chip.y + chip.h / 2 + static_cast<float>(tpx) * 0.36f, title, tpx, skin::kText);
     bars(p, chip.x + chip.w - dp(13), chip.y + chip.h / 2 + dp(6), dp(2.6f), std::max(1, bars_for(f.snr_db)), skin::kAccent, skin::kFillStrong);
-    _hits.push_back({chip, [this, f](float, float) {
-                       const Channel *ch = channel_at(static_cast<int>(std::lround(f.mhz)), _s.band);
-                       _s.channel_mhz = ch ? ch->mhz : static_cast<int>(std::lround(f.mhz));
-                       if (ch)
-                         _s.band = ch->band;
-                       _s.save();
+    _hits.push_back({chip, [this, mhz = f.mhz](float, float) {
+                       _s.watch(mhz);
                        _a.tune();
                      }});
     x += chip.w + dp(8);
@@ -328,24 +327,102 @@ void Menu::page_signal(Painter &p, Rect c, const MenuState &st) {
                      }});
     y += rh;
   }
-  // the adapters' figures
-  p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
-  y += dp(14);
-  for (const std::string &l : st.stats) {
-    p.text(c.x, y + dp(12.5f), l, sp(12.5f), skin::kText2);
-    y += dp(19);
+  // the adapters: each its figures, and its job (at most one on ELRS: given to one, the other's goes back to the picture)
+  for (const AdapterRow &r : st.adapters) {
+    p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
+    const float cw = r.kind == AdapterRow::Kind::First ? p.width("Picture", sp(13.5f)) : dp(80) * (r.kind == AdapterRow::Kind::Mt ? 3 : 2);
+    const float rh = setting_row(p, c, y, r.title, r.detail, cw);
+    const Rect at{c.x + c.w - cw, y + (rh - dp(kRowDp)) / 2, cw, dp(kRowDp)};
+    switch (r.kind) {
+    case AdapterRow::Kind::First:
+      p.text(at.x, at.y + at.h / 2 + dp(4.5f), "Picture", sp(13.5f), skin::kText2);
+      break;
+    case AdapterRow::Kind::Second:
+      segmented(p, at, {"Picture", "ELRS"}, _s.rx2 == Job::Elrs ? 1 : 0, [this](int i) {
+        _s.rx2 = i == 1 ? Job::Elrs : Job::Picture;
+        if (_s.rx2 == Job::Elrs && _s.mt == Job::Elrs)
+          _s.mt = Job::Picture;
+        _s.save();
+        _a.jobs();
+      });
+      break;
+    case AdapterRow::Kind::Mt:
+      segmented(p, at, {"Off", "Picture", "ELRS"}, static_cast<int>(_s.mt), [this](int i) {
+        _s.mt = static_cast<Job>(i);
+        if (_s.mt == Job::Elrs && _s.rx2 == Job::Elrs)
+          _s.rx2 = Job::Picture;
+        _s.save();
+        _a.jobs();
+      });
+      break;
+    }
+    y += rh;
   }
 }
 
-bool Menu::press(float x, float y) {
+void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
+  float y = c.y;
+  { // the binding phrase: a field (a click types in it), and Forget
+    const float fw = std::min(dp(330), c.w * 0.5f), bw = dp(84), gap = dp(8);
+    const float h = setting_row(p, c, y, "Your binding phrase", st.phrase_note, fw + (_s.phrase.empty() ? 0 : bw + gap));
+    const Rect f{c.x + c.w - fw - (_s.phrase.empty() ? 0 : bw + gap), y + (h - dp(kRowDp)) / 2, fw, dp(kRowDp)};
+    p.rect(f.x, f.y, f.w, f.h, skin::kFill, dp(10));
+    p.outline(f.x, f.y, f.w, f.h, _typing ? Rgba{1, 1, 1, 0.85f} : skin::kStroke, dp(10), std::max(1.f, dp(_typing ? 1.5f : 1)));
+    const int px = sp(13.5f);
+    const float base = f.y + f.h / 2 + dp(5);
+    std::string shown = _s.phrase; // (its end, where it is longer than the field)
+    while (!shown.empty() && p.width(shown, px) > f.w - dp(28))
+      shown.erase(0, 1);
+    const float tx = f.x + dp(12);
+    if (shown.empty() && !_typing)
+      p.text(tx, base, "optional", px, skin::kText2);
+    const float end = p.text(tx, base, shown, px, skin::kText); // (where it ends)
+    if (_typing)
+      p.rect(end + dp(1), f.y + dp(9), std::max(1.f, dp(1.5f)), f.h - dp(18), skin::kText, 0);
+    _hits.push_back({f, [this](float, float) { _typing = true; }});
+    if (!_s.phrase.empty()) {
+      const Rect fb{f.x + f.w + gap, f.y, bw, f.h};
+      p.rect(fb.x, fb.y, fb.w, fb.h, skin::kFill, fb.h / 2);
+      p.text(fb.x + (fb.w - p.width("Forget", sp(13))) / 2, fb.y + fb.h / 2 + dp(4.5f), "Forget", sp(13), skin::kText);
+      _hits.push_back({fb, [this](float, float) { _s.phrase.clear(), _typing = false; }});
+    }
+    y += h + dp(12);
+  }
+  for (const std::string &l : wrap(p, st.elrs_note, sp(12.5f), c.w)) {
+    p.text(c.x, y + dp(12.5f), l, sp(12.5f), skin::kText2);
+    y += dp(17);
+  }
+  if (st.elrs.empty())
+    return;
+  y += dp(14);
+  // the links, a tile each (the one on the picture lit, as the channel watched is); a click puts it on the picture
+  for (const ElrsRow &r : st.elrs) {
+    const Rect t{c.x, y, c.w, dp(kTileDp)};
+    if (t.y + t.h > c.y + c.h)
+      break;
+    p.rect(t.x, t.y, t.w, t.h, r.shown ? Rgba{1, 1, 1, 235 / 255.f} : skin::kFill, dp(14));
+    if (!r.shown)
+      p.outline(t.x, t.y, t.w, t.h, skin::kStroke, dp(14), std::max(1.f, dp(1)));
+    const float mid = t.y + t.h / 2;
+    p.text(t.x + dp(14), mid - dp(2), r.title, sp(15), r.shown ? skin::kOnLight : skin::kText);
+    p.text(t.x + dp(14), mid + dp(16), r.detail, sp(11.5f), r.shown ? Rgba{16 / 255.f, 18 / 255.f, 22 / 255.f, 170 / 255.f} : skin::kText2);
+    _hits.push_back({t, [this, id = r.id](float, float) {
+                       _s.elrs_link = id;
+                       _s.save();
+                     }});
+    y += t.h + dp(kTileGapDp);
+  }
+}
+
+void Menu::press(float x, float y) {
   if (!open)
-    return false;
+    return;
+  _typing = false; // (a click anywhere ends the typing; one on the field starts it again)
   for (auto it = _hits.rbegin(); it != _hits.rend(); ++it)
     if (it->r.in(x, y)) {
       it->act(x, y);
       break;
     }
-  return true;
 }
 
 void Menu::drag(float x) {
@@ -360,15 +437,26 @@ void Menu::release() {
   }
 }
 
-bool Menu::key(unsigned code, bool shift) {
+bool Menu::key(unsigned code, bool shift, const char *typed) {
   if (!open)
-    return false;
+    return _typing = false;
+  if (_typing && _tab == 4) { // the binding phrase's field: every key
+    if (code == KEY_ENTER || code == KEY_KPENTER || code == KEY_ESC)
+      _typing = false;
+    else if (code == KEY_BACKSPACE) {
+      if (!_s.phrase.empty())
+        _s.phrase.pop_back();
+    } else if (typed[0] > 0x20 && typed[0] < 0x7F && !typed[1] && _s.phrase.size() < 128) // (ExpressLRS's: ASCII, no spaces)
+      _s.phrase += typed[0];
+    return true;
+  }
+  _typing = false;
   if (code == KEY_ESC)
     open = false;
   else if (code == KEY_TAB)
-    _tab = (_tab + (shift ? kTabCount - 1 : 1)) % kTabCount;
+    _tab = (_tab + (shift ? _tabs - 1 : 1)) % _tabs;
   else if (code == KEY_DOWN)
-    _tab = std::min(_tab + 1, kTabCount - 1);
+    _tab = std::min(_tab + 1, _tabs - 1);
   else if (code == KEY_UP)
     _tab = std::max(_tab - 1, 0);
   else

@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// ExpressLRS 2.4 GHz: the links one adapter hears (wsdr-studio's elrs::Scanner finds their packets), each with its
+// sticks and what its receiver sends back: its link statistics, and the flight controller's battery and flight mode
+// (CRSF frames in chunks). The part of wsdr-studio's web/src/look/elrs.ts that one stream needs.
+#pragma once
+#include <cmath>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "../external/wsdr-studio/src/elrs.h"
+
+namespace fpv {
+
+constexpr double kElrsHz = 2440e6; // the band's centre: 2400.4 .. 2479.4 MHz, all of it at 80 MS/s, half at 40
+
+// A link as of now
+struct ElrsLink {
+  uint16_t id = 0; // the seed its packets' CRC is right with: its binding phrase's (wsdr-studio's link id)
+  int rate = 0;    // packets a second
+  int seen = 0;    // %: its packets decoded in the last 2 s, of those it sent
+  float db = NAN;  // its transmitter's packets over the channels' noise, the last second's mean
+  bool lost = false;
+  int sticks[4] = {-1, -1, -1, -1}; // channels 1-4 (roll, pitch, throttle, yaw), 0..1023; -1: none yet
+  int arm = -1;                     // channel 5: 1 armed, 0 not, -1 not seen yet
+  // its receiver's (telemetry), the last of each
+  bool heard = false; // the transmitter as the receiver hears it:
+  int dbm = 0, lq = 0;
+  float snr = 0;
+  bool battery = false;
+  float volts = 0;
+  int percent = 0;
+  std::string mode; // the flight controller's flight mode ("" none yet)
+};
+
+class ElrsLinks {
+public:
+  // (the adapter's thread) the packets in samples scanned up to t_utc; channels: of the 80, those in its span
+  void add(const std::vector<studio::elrs::Packet> &pk, double t_utc, int channels);
+  void clear();
+  std::vector<ElrsLink> list(); // in the order found; one gone a minute is left out
+  int channels() const;         // (0: nothing scanned yet)
+
+private:
+  struct Recent {
+    double t;
+    int type;
+    float db;
+  };
+  struct State {
+    ElrsLink out;
+    double last = 0;
+    std::deque<Recent> recent; // the last 2 s
+    // the telemetry being read: the CRSF frame's chunks so far, the index due next, the last data packet, the last gaps
+    std::vector<uint8_t> frame;
+    int want = 1;
+    double at = -1e9;
+    std::deque<double> gaps;
+  };
+  void telemetry(State &l, const studio::elrs::Packet &p);
+  mutable std::mutex _m;
+  std::map<uint16_t, State> _links;
+  std::vector<uint16_t> _order;
+  double _scanned = 0, _fed_at = 0;
+  int _channels = 0;
+};
+
+} // namespace fpv

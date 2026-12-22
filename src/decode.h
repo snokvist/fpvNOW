@@ -21,6 +21,7 @@
 #include "../external/wsdr-studio/third_party/fpvdroid/combine.h"
 #include "../external/wsdr-studio/third_party/fpvdroid/video.h"
 #include "receiver.h"
+#include "elrs_links.h"
 #include "scan.h"
 
 namespace fpv {
@@ -51,6 +52,7 @@ public:
   // Decoder threads: adapter i's whole field, with its rows' noise over carrier; or none of moment t (searching)
   void field(int i, const kp::Frame &f, std::span<const float> q);
   void none(int i, double t);
+  void leave(int i); // adapter i gives no more fields (closed): not waited for
   void strip(const kp::Frame &f, std::span<const float> q); // (strips; q: the frame's rows, as for field())
   std::vector<float> shares(); // how much of the last merged picture each adapter gave, [0, 1]
   bool strips() const { return _strips; }
@@ -71,12 +73,14 @@ private:
   int _efd;
 };
 
-// One adapter: its receiver (40 MS/s, fixed gain) and its decoder on a thread of its own (the receiver's sink only
-// copies the banks: its thread is the USB one).
+// One adapter: its receiver and its decoder on two threads of their own (the receiver's sink only copies the banks:
+// its thread is the USB one).
 class Adapter {
 public:
-  // freq_hz 0: none yet (parked until tune()); agc: the chip's gain control, else gain_db; opts: the decoder's
-  Adapter(int index, int bus, double freq_hz, bool agc, double gain_db, const kp::PictureOpts &opts, Picture &pic);
+  // pid: wsdr::kPid8812bu (on bus), or the MediaTek card's (wsdr::mt_card_pid). 40 MS/s, both antennas; for ExpressLRS
+  // a MediaTek card 80 MS/s, one chain. freq_hz 0: none yet (parked until tune()); agc: the chip's gain control, else gain_db;
+  // opts: the decoder's
+  Adapter(int index, uint16_t pid, int bus, double freq_hz, bool agc, double gain_db, const kp::PictureOpts &opts, Picture &pic);
   // Or a recording instead of an adapter (wsdr-studio's two-antenna recordings: PREFIX.u64, the LA words, 40 MS/s,
   // centre 5805 MHz, PREFIX.banks: each bank's capture time), played at its own pace from `start` on: a bank's
   // capture time there plus (the time now at the start - base), so recordings made together stay together
@@ -100,8 +104,9 @@ public:
   void set_picture(const kp::PictureOpts &o); // the decoder anew with these (strips: one adapter only)
   void park();                                // no decoding (another adapter scans): the merge is not to wait for it
   void scan();                                // scan with this adapter, then parked until tune() (a recording: nothing found)
+  void listen_elrs(ElrsLinks *to);            // ExpressLRS: the 2.4 GHz band's centre, its links to `to`; until tune()
   struct ScanState {
-    bool running = false, done = false; // done: a scan has ended (since the last scan())
+    bool done = false; // a scan has ended (since the last scan())
     int step = 0, steps = 0;
     std::vector<Scanner::Found> found;
   };
@@ -120,7 +125,9 @@ private:
   std::thread _player;
   void decode(const Bank &b);
   void scan_bank(const Bank &b); // (_thread)
-  void retune(double hz);
+  void elrs_bank(const Bank &b); // (_thread)
+  void unpack_a(const Bank &b);  // (_thread) path A to _a
+  void retune(double hz, int rate_sel = 1);
   // Each adapter's work on two threads (a busy machine slows one; it must keep up at 40 MS/s): _thread unpacks, joins
   // the antennas and runs the demodulator (FrontEnd::demod), _decoder the line quality and the picture decoder
   // (FrontEnd::decode), as fpvDROID's FrontEnd allows
@@ -142,31 +149,40 @@ private:
   std::thread _decoder_thread;
 
   int _i;
+  bool _mt = false; // a MediaTek card
   std::atomic<double> _freq;
-  enum class Mode { Watch, Park, Scan };
+  enum class Mode { Watch, Park, Scan, Elrs };
   std::atomic<Mode> _mode{Mode::Watch};
-  std::atomic<bool> _redo{false}, _scan_req{false}; // the decoder anew at the next bank; a scan to begin
+  std::atomic<bool> _redo{false}, _scan_req{false}; // the decoder anew at the next bank; a scan to begin (_scan_m)
   mutable std::mutex _set_m; // the receiver's settings and the decoder's, as last set
   wsdr::RxSettings _rs;
   kp::PictureOpts _opts;
   Scanner _scanner; // (_thread)
+  // ExpressLRS (_thread): the scanner, made afresh on a new run, the next bank due, the links
+  std::unique_ptr<studio::elrs::Scanner> _es;
+  uint32_t _es_gen = ~0u;
+  uint64_t _es_next = 0;
+  std::atomic<bool> _es_fresh{false};
+  std::atomic<ElrsLinks *> _elrs{nullptr};
+  std::vector<studio::elrs::Packet> _pk;
   // The step's banks: at its hardware centre (the chip's 5 MHz grid), and of its own retune (past the settings generation
   // before it) unless the centre did not change (then wifi-sdr goes on streaming: the run is the step's)
   uint32_t _scan_cfg = 0;
   double _scan_hw = 0;
   bool _scan_same = false;
-  void step_to(double hz, const wsdr::BankMeta &now); // (_thread) the scan's next retune
-  mutable std::mutex _scan_m;
+  void next_step(const wsdr::BankMeta &now); // (_thread, under _scan_m) the scan's next retune, or its end
+  void set_mode(Mode m);                     // (and no scan to begin)
+  mutable std::mutex _scan_m; // the scan's state, _mode's changes and _scan_req
   ScanState _scan_st;
   Picture &_pic;
   wsdr::Receiver _rx;
   std::mutex _m;
   std::condition_variable _cv;
   std::deque<std::unique_ptr<Bank>> _queue, _spare;
-  bool _stop = false;
+  std::atomic<bool> _stop{false};
   std::atomic<uint64_t> _lost{0};
   std::thread _thread;
-  // the decoder (on _thread), made afresh on each stream run (gen)
+  // the decoder (its halves on _thread and _decoder_thread), made afresh on each stream run (gen)
   uint32_t _gen = ~0u;
   uint64_t _next_seq = 0;
   std::shared_ptr<kp::Combiner> _comb = std::make_shared<kp::Combiner>();

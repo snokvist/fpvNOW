@@ -33,20 +33,6 @@ std::string sans_serif() {
   return file;
 }
 
-GLuint compile(GLenum kind, const char *src) {
-  GLuint s = glCreateShader(kind);
-  glShaderSource(s, 1, &src, nullptr);
-  glCompileShader(s);
-  GLint ok = 0;
-  glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-  if (!ok) {
-    char log[512];
-    glGetShaderInfoLog(s, sizeof log, nullptr, log);
-    throw std::runtime_error(std::string("shader: ") + log);
-  }
-  return s;
-}
-
 // The next code point of UTF-8 text (Latin-1 is all that is drawn; anything else comes out as '?')
 uint32_t next_cp(const std::string &s, size_t &i) {
   const auto c = static_cast<unsigned char>(s[i++]);
@@ -60,6 +46,20 @@ uint32_t next_cp(const std::string &s, size_t &i) {
 }
 
 } // namespace
+
+GLuint compile_shader(GLenum kind, const char *src) {
+  GLuint s = glCreateShader(kind);
+  glShaderSource(s, 1, &src, nullptr);
+  glCompileShader(s);
+  GLint ok = 0;
+  glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+  if (!ok) {
+    char log[512];
+    glGetShaderInfoLog(s, sizeof log, nullptr, log);
+    throw std::runtime_error(std::string("shader: ") + log);
+  }
+  return s;
+}
 
 Painter::Painter() : _file(sans_serif()) {
   if (_file.empty())
@@ -87,8 +87,8 @@ Painter::Painter() : _file(sans_serif()) {
                    "  o = vec4(c.rgb, c.a * a);\n"
                    "}\n";
   _prog = glCreateProgram();
-  glAttachShader(_prog, compile(GL_VERTEX_SHADER, vs));
-  glAttachShader(_prog, compile(GL_FRAGMENT_SHADER, fs));
+  glAttachShader(_prog, compile_shader(GL_VERTEX_SHADER, vs));
+  glAttachShader(_prog, compile_shader(GL_FRAGMENT_SHADER, fs));
   glLinkProgram(_prog);
   _u_size = glGetUniformLocation(_prog, "size");
   glGenVertexArrays(1, &_vao);
