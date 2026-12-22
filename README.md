@@ -101,12 +101,16 @@ and the monitor's own delay).
 | one adapter, strips | 0.5 ms | 0.5 ms | 4.7 ms | ~7 ms |
 | one adapter, vsync (as a player) | 1.8 ms | 2.1 ms | 14.8 ms | 33.1 ms |
 | two adapters merged | 1.9 ms | 2.3 ms | 3.7 ms | 22.1 ms |
+| two adapters merged in strips (full screen) | 0.6 ms | 0.7 ms | 4.9 ms | 7.0 ms |
 | two merged, all 12 cores busy (12 busy loops) | 5.3 ms | 7.1 ms | 14.2 ms | 32.6 ms |
 | the same, run as root (real-time priority) | 2.7 ms | 3.1 ms | 6.8 ms | 25.1 ms |
 | with the figures and strip, full screen (replay, two merged) | 1.7 ms | 2.0 ms | 3.8 ms | 22.1 ms |
 
 - Whole fields come every 20 ms, so variable refresh flips each one at once (1.3 ms, steady). Strips come about
   450 a second, faster than the display's 100 Hz, so each waits for the next refresh (about 4 ms).
+- Without Vsync the adapters' strips are merged as they come (wsdr-studio's `kp::FieldMerge::strip`): each band of
+  rows goes up once every adapter keeping up has it, so two adapters show the top of the field as soon as one does
+  (7.0 ms against 22.8 with whole fields, live, 2026-12-22). An adapter more than 6 ms behind is not waited for.
 - Under load: each adapter's work runs on two threads (demodulator, picture decoder), and the trial ran in a scope
   with CPUWeight=10000 (`systemd-run --user --scope -p CPUWeight=10000`; no root needed). With one thread per
   adapter it fell behind (fields 34 ms late, a thousand banks dropped): with the other cores' threads busy, a
