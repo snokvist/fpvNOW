@@ -9,6 +9,11 @@ join the picture; the second 8812BU or the card can instead show an ExpressLRS l
   copied: its `third_party/fpvdroid`, `src/kp` and, through it, wifi-sdr. fpvDROID's NO SIGNAL card and scan plan
   are vendored unchanged in `third_party/fpvdroid-extra`; its OSD painter and the HDZero goggles' Betaflight font
   (MIT) in `third_party/fpvdroid-osd`.
+- **USB 3:** an 8812BU comes up at USB 2 when plugged in, where it gives a fraction of the samples (a picture with
+  gaps and no colour). At start fpvNOW switches each one at USB 2 to USB 3 (wifi-sdr's `request_usb3`, as
+  wsdr-studio and the kernel driver do) and waits for it to come back, up to 8 s; it stays at USB 3 until unplugged.
+  A USB 2 port or cable brings it back at USB 2 (said on stderr). Steam Deck, T3U on its USB-C port: 610 sample
+  blocks a second and no colour at USB 2, 4900 and colour after the switch.
 - **Screen:** a plain Wayland window, EGL and OpenGL ES 3. No vsync by default: each field (or strip) is drawn and
   handed to the compositor at once. The compositor's presentation times (wp_presentation) give the latency.
 
