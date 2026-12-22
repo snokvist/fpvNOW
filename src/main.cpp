@@ -605,12 +605,18 @@ int main(int argc, char **argv) {
     // (the decoders' threads ask the same for themselves)
     std::fprintf(stderr, "priority: %s (decoders and window)\n", fpv::raise_priority());
     const double t0 = fpv::now_s();
-    double next_status = t0 + 1;
+    double next_status = t0 + 1, next_gain = t0 + 1;
     const bool presents = win.presentation_times();
     win.run(
         pic.fd(), [&](fpv::Field &f) { return pic.take(f); },
         [&] {
           const double now = fpv::now_s();
+          if (now > next_gain) {
+            next_gain = now + 1;
+            for (size_t i = 0; s.gain_auto && i < adapters.size(); i++)
+              if (const double g = adapters[i]->steer_gain(); g >= 0)
+                std::fprintf(stderr, "%5.1f s adapter %zu: gain %.0f dB\n", now - t0, i, g);
+          }
           if (now > next_status) {
             next_status = now + 5;
             for (size_t i = 0; i < adapters.size(); i++) {

@@ -307,7 +307,7 @@ void Menu::page_picture(Painter &p, Rect c) {
 void Menu::page_signal(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
   const float cw = dp(80) * 2;
-  const float h = setting_row(p, c, y, "Gain", "Automatic: the adapter's own gain control. Manual holds the gain you set", cw);
+  const float h = setting_row(p, c, y, "Gain", "Automatic: set from the signal's level, once a second. Manual holds the gain you set", cw);
   segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, {"Auto", "Manual"}, _s.gain_auto ? 0 : 1, [this](int i) {
     _s.gain_auto = i == 0;
     _s.save();

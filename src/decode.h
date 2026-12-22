@@ -81,8 +81,9 @@ private:
 class Adapter {
 public:
   // pid: wsdr::kPid8812bu (on bus), or the MediaTek card's (wsdr::mt_card_pid). 40 MS/s, both antennas; for ExpressLRS
-  // a MediaTek card 80 MS/s, one chain. freq_hz 0: none yet (parked until tune()); agc: the chip's gain control, else gain_db;
-  // opts: the decoder's
+  // a MediaTek card 80 MS/s, one chain. freq_hz 0: none yet (parked until tune()); agc: an 8812BU's gain steered by
+  // steer_gain() from gain_db on (its chip's own control streaks analog video), a MediaTek card's its chip's; else
+  // gain_db; opts: the decoder's
   Adapter(int index, uint16_t pid, int bus, double freq_hz, bool agc, double gain_db, const kp::PictureOpts &opts, Picture &pic);
   // Or a recording instead of an adapter (wsdr-studio's two-antenna recordings: PREFIX.u64, the LA words, 40 MS/s,
   // centre 5805 MHz, PREFIX.banks: each bank's capture time), played at its own pace from `start` on: a bank's
@@ -104,6 +105,9 @@ public:
   // Live changes, from any thread
   void tune(double hz);                       // watch hz: a retune, and the decoder anew
   void set_gain(bool agc, double db);         // (a recording: nothing)
+  // Automatic gain (an 8812BU on the picture), called once a second: down to about -9 dBFS above -3, up 6 dB below
+  // -18 (one short glitch a step). Returns the gain set (dB), or -1: unchanged
+  double steer_gain();
   void set_picture(const kp::PictureOpts &o); // the decoder anew with these (strips: the Picture's)
   void park();                                // no decoding (another adapter scans): the merge is not to wait for it
   void scan();                                // scan with this adapter, then parked until tune() (a recording: nothing found)
@@ -194,6 +198,8 @@ private:
   mutable std::mutex _fe_m; // (stats() from another thread)
   double _fs = 0;
   std::atomic<float> _level{-999};
+  std::atomic<float> _level_avg{-999}; // (dB, over about 0.2 s)
+  bool _auto = false;                  // steer_gain()'s (under _set_m)
   std::atomic<double> _centre{0};
   std::atomic<float> _picture_db{NAN};
   std::vector<std::complex<float>> _a, _b;

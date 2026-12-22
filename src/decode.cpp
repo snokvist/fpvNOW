@@ -139,7 +139,8 @@ Adapter::Adapter(int index, uint16_t pid, int bus, double freq_hz, bool agc, dou
   _rs.freq = freq_hz > 0 ? freq_hz : 5806e6;
   _rs.rate_sel = 1; // 40 MS/s, 40 MHz channel (an MT7922's or MT7921's: both chains)
   _rs.wide = true;
-  _rs.agc = agc;
+  _auto = agc;
+  _rs.agc = agc && _mt;
   _rs.gain_db = gain_db;
   if (freq_hz <= 0)
     _mode = Mode::Park;
@@ -351,8 +352,27 @@ void Adapter::set_gain(bool agc, double db) {
   if (_replaying)
     return;
   std::lock_guard<std::mutex> l(_set_m);
-  _rs.agc = agc, _rs.gain_db = db;
+  _auto = agc;
+  _rs.agc = agc && _mt, _rs.gain_db = db;
   _rx.set(_rs);
+}
+
+double Adapter::steer_gain() {
+  std::lock_guard<std::mutex> l(_set_m);
+  const float lv = _level_avg;
+  if (!_auto || _replaying || _mt || _mode != Mode::Watch || lv < -150)
+    return -1;
+  double g = _rs.gain_db;
+  if (lv > -3)
+    g -= std::ceil(lv + 9);
+  else if (lv < -18)
+    g += 6;
+  g = std::clamp(g, 0.0, _rx.caps().gain_max);
+  if (g == _rs.gain_db)
+    return -1;
+  _rs.gain_db = g;
+  _rx.set(_rs);
+  return g;
 }
 
 void Adapter::set_picture(const kp::PictureOpts &o) {
@@ -539,7 +559,9 @@ void Adapter::decode(const Bank &b) {
     double p = 0;
     for (size_t k = 0; k < n; k += 16)
       p += std::norm(_a[k]);
-    _level = static_cast<float>(10 * std::log10(std::max(p / ((n + 15) / 16), 1e-9) / (2048.0 * 2048.0)));
+    const float lv = static_cast<float>(10 * std::log10(std::max(p / ((n + 15) / 16), 1e-9) / (2048.0 * 2048.0)));
+    _level = lv;
+    _level_avg = _level_avg < -900 ? lv : _level_avg * 0.999f + lv * 0.001f;
     _centre = m.centre_hz;
   }
   if (m.paths > 1)
