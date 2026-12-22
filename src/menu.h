@@ -4,7 +4,7 @@
 // menu), the chosen tab's settings on the right in a card, and the status line along the top, the whole width. It
 // changes the Settings itself (and saves them) and tells its Actions which kind of thing changed; it knows nothing
 // of the radio. The tabs that apply here: Channel (band, the eight channels, Scan and what it found), View, Picture,
-// Signal.
+// Signal; and with a second adapter, ELRS (its links, one chosen for the picture's figures).
 // Drawn anew each frame (immediate mode): what can be clicked is noted as it is drawn and looked up on a press.
 #pragma once
 #include <functional>
@@ -18,10 +18,15 @@ namespace fpv {
 
 struct Found { // a signal a scan found (fpvDROID's Found)
   double mhz;
-  std::string name; // its channel ("" off every channel)
   float snr_db;
-  std::string std;
   bool operator==(const Found &) const = default;
+};
+
+struct ElrsRow { // an ExpressLRS link in the ELRS tab
+  int id;
+  std::string title, detail;
+  bool shown; // its figures are on the picture
+  bool operator==(const ElrsRow &) const = default;
 };
 
 // What the menu shows about the radio, as main has it (four times a second)
@@ -35,6 +40,8 @@ struct MenuState {
   std::vector<Found> found; // the last scan's
   std::vector<std::string> stats; // the Signal tab's figures, a line each
   int gain_max = 63;
+  std::string elrs_how;       // what listening for ExpressLRS takes ("": no adapter for it, no ELRS tab)
+  std::vector<ElrsRow> elrs;  // the links heard, while on
   bool operator==(const MenuState &) const = default;
 };
 
@@ -44,6 +51,7 @@ struct MenuActions {
   std::function<void()> picture;   // comb, smooth lines, hold torn or vsync changed
   std::function<void()> gain;      // gain_auto or gain_db changed
   std::function<void()> fullscreen; // the full screen switch
+  std::function<void()> elrs;       // Settings::elrs changed (elrs_link the menu sets by itself: the figures follow)
 };
 
 struct Rect {
@@ -55,13 +63,14 @@ class Menu {
 public:
   Menu(Settings &s, MenuActions a) : _s(s), _a(std::move(a)) {}
   bool open = false;
-  void show(int tab) { open = true, _tab = tab; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal)
+  void show(int tab) { open = true, _tab = tab; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS)
   bool fullscreen = false; // (the window's, for the switch)
   // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over())
   Rect draw(Painter &p, int w, int h, const MenuState &st);
   void over(Painter &p, const MenuState &st); // the dot and headline over the preview
-  // Pointer: press, drag (with the button down) and release, in window pixels. True: the menu took it.
-  bool press(float x, float y);
+  float preview_radius() const { return dp(13); }
+  // Pointer: press, drag (with the button down) and release, in window pixels (press: with the menu open)
+  void press(float x, float y);
   void drag(float x);
   void release();
   // Keys (evdev codes): Esc closes; Tab and Shift+Tab, or Up and Down, change the tab. True: taken.
@@ -76,6 +85,7 @@ private:
   void page_view(Painter &p, Rect c);
   void page_picture(Painter &p, Rect c);
   void page_signal(Painter &p, Rect c, const MenuState &st);
+  void page_elrs(Painter &p, Rect c, const MenuState &st);
   // the controls; each notes its hit
   void segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   void toggle(Painter &p, Rect r, bool on, std::function<void(bool)> set);
@@ -87,13 +97,12 @@ private:
 
   Settings &_s;
   MenuActions _a;
-  int _tab = 0;
+  int _tab = 0, _tabs = 4; // (_tabs: as last drawn)
   float _dp = 1;
   Rect _preview;
   std::vector<Hit> _hits;
   std::function<void(float x)> _dragging; // the slider under the pointer, while it is held
 };
 
-int bars_for(float snr_db); // fpvDROID's: 0 none, 1..4
 
 } // namespace fpv

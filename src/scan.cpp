@@ -63,9 +63,9 @@ void Scanner::analyse(double centre_hz) {
     // one signal seen from two steps: once, the stronger reading
     auto same = std::find_if(_found.begin(), _found.end(), [&](const Found &f) { return std::abs(f.mhz - mhz) < 4; });
     if (same == _found.end())
-      _found.push_back({mhz, h.snr_db, vc.std_name});
+      _found.push_back({mhz, h.snr_db});
     else if (h.snr_db > same->snr_db)
-      *same = {mhz, h.snr_db, vc.std_name};
+      *same = {mhz, h.snr_db};
   }
   std::sort(_found.begin(), _found.end(), [](const Found &a, const Found &b) { return a.mhz < b.mhz; });
 }

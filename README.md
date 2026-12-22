@@ -1,7 +1,8 @@
 # fpvNOW
 
 A low-latency analog FPV viewer for the desktop: one or two RTL8812BUs on an analog video transmitter, the picture
-full screen, drawn as soon as it is decoded, with fpvDROID's look and menu.
+full screen, drawn as soon as it is decoded, with fpvDROID's look and menu; optionally an ExpressLRS link's figures
+and sticks on the picture, from a second adapter.
 
 - **Decoder:** fpvDROID's, both antennas of each adapter joined by its combiner; two adapters merged line by line
   (wsdr-studio's `kp::FieldMerge`). Taken from wsdr-studio as a pinned submodule (`external/wsdr-studio`), not
@@ -46,12 +47,20 @@ along the top.
 - **Picture:** comb filter, smooth lines, hide static rows, Vsync (off: drawn as decoded; with one adapter, in
   strips of about 32 lines).
 - **Signal:** gain (Auto: the chip's own; Manual: a slider), and each adapter's figures.
+- **ELRS** (with a second adapter): on, an adapter listens for ExpressLRS 2.4 GHz links with wsdr-studio's ELRS
+  decoder. The MediaTek card (MT7922 or MT7921), if its SDR module is loaded (mt-wifi-sdr `tools/sdr-up.sh`, as root;
+  `/dev/mt7921_sdr` is then open to every user), at 80 MS/s: the whole band,
+  both 8812BUs stay on the picture. Else the second 8812BU at 40 MS/s: the middle half of the band (about half of
+  each link's packets), and the picture has the first alone meanwhile. The links heard are listed; a click puts one
+  on the picture (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery, flight mode,
+  arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About 14 % of a core
+  at 40 MS/s.
 
 Settings are kept in `~/.config/fpvnow/settings.json`. The options above override them for the run.
 
 - Keys: F or F11 (or a double click) full screen on and off, Esc leaves it, Q quits; in the menu Tab / Shift+Tab or
   Up / Down change the tab.
-- `--window`: start in a window (1280 x 720). `--menu channel|view|picture|signal`: start with the menu open.
+- `--window`: start in a window (1280 x 720). `--menu channel|view|picture|signal|elrs`: start with the menu open.
   `--scan`: start with a scan.
 - At the end it prints, from the capture of the newest line: decoded, handed to the compositor (swapped), and on
   the screen; with `--log`, one row per present.

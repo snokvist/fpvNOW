@@ -22,7 +22,12 @@ struct Settings {
   // signal
   bool gain_auto = false; // the chip's own gain control (wifi-sdr RxSettings::agc); else gain_db
   int gain_db = 20;
+  // ExpressLRS: a second adapter listens for links (the MT7922 if there is one, else the last 8812BU), the chosen
+  // one's figures on the picture
+  bool elrs = false;
+  int elrs_link = -1; // its id (ElrsLink::id); -1: none chosen, the one heard best
 
+  void watch(double mhz); // channel_mhz: mhz's channel (and band) where it is one, else mhz; saved
   static Settings load();
   void save() const;
 };

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The screen: a plain Wayland window, EGL + OpenGL ES 3, laid out as fpvDROID lays out its picture with the menu
-// closed: the picture at 4:3 filling the height, the channel's figures up the left bar, the link's up the right
+// closed: the picture at 4:3 (or 16:9) filling the height, the channel's figures up the left bar, the link's up the right
 // bar against the screen's edge, the status line along the top while it has something to say. Beside the picture's
 // right edge, each line's quality (green good, yellow fair, red poor, grey unknown); with no picture for half a
-// second, fpvDROID's NO SIGNAL card. Each field is drawn as soon as it is in, and the compositor says when it went up
+// second, fpvDROID's NO SIGNAL card. With ExpressLRS on: its link's figures down the top right, its sticks at the
+// picture's foot (two gimbals, mode 2: throttle and yaw on the left). Each field is drawn as soon as it is in, and the compositor says when it went up
 // (wp_presentation): the latency figures come from there.
 //   vsync false: no wait for the compositor's frame callback (the newest buffer goes up at its next refresh), and
 //                the tearing hint (wp_tearing_control: async) where the compositor offers it
@@ -11,6 +12,7 @@
 // A click on the picture (or M, Enter, Space) opens the menu (menu.h). Keys: F or F11 (or a double click) full screen on
 // and off, Esc leaves it (or closes the menu), Q quits. The pointer is hidden over the picture at full screen.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -42,6 +44,8 @@ struct Overlay {
   std::string status;              // "" nothing to say
   std::vector<Figure> left, right; // the channel's, the link's; top to bottom
   std::string card;                // what the NO SIGNAL card says: the channel ("R5"), "" for NO SIGNAL
+  std::vector<Figure> osd;         // the chosen ExpressLRS link's, down the top right
+  std::array<int, 4> sticks{-1, -1, -1, -1}; // ... its sticks (roll, pitch, throttle, yaw: 0..1023; -1 none), at the foot
   MenuState menu;
   bool operator==(const Overlay &) const = default;
 };

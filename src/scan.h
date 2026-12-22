@@ -20,7 +20,6 @@ public:
   struct Found {
     double mhz;
     float snr_db;
-    std::string std; // "PAL", "NTSC"
   };
   static constexpr double kFs = 40e6;
   static constexpr int kSettleBanks = 40;  // ~8 ms after a retune (fpvDROID's Steps)

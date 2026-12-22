@@ -21,6 +21,15 @@ std::string dir() {
   return std::string(home ? home : ".") + "/.config/fpvnow";
 }
 
+// j[key] into v, if it is there and of v's type (one that is not keeps the default, the others are read all the same)
+template <class T> void get(const nlohmann::json &j, const char *key, T &v) {
+  try {
+    v = j.value(key, v);
+  } catch (const nlohmann::json::exception &) {
+    std::fprintf(stderr, "settings: %s is not what it should be\n", key);
+  }
+}
+
 const char *info_name(Info i) { return i == Info::None ? "none" : i == Info::Minimal ? "minimal" : "full"; }
 
 } // namespace
@@ -32,20 +41,23 @@ Settings Settings::load() {
     return s;
   try {
     const nlohmann::json j = nlohmann::json::parse(in);
-    s.channel_mhz = j.value("channel_mhz", s.channel_mhz);
-    const std::string band = j.value("band", std::string(1, s.band));
+    get(j, "channel_mhz", s.channel_mhz);
+    std::string band(1, s.band), info = info_name(s.info);
+    get(j, "band", band);
     for (const Band &b : bands())
       if (!band.empty() && band[0] == b.letter)
         s.band = b.letter;
-    s.wide = j.value("wide", s.wide);
-    const std::string info = j.value("info", std::string(info_name(s.info)));
+    get(j, "wide", s.wide);
+    get(j, "info", info);
     s.info = info == "none" ? Info::None : info == "minimal" ? Info::Minimal : Info::Full;
-    s.comb = j.value("comb", s.comb);
-    s.smooth_lines = j.value("smooth_lines", s.smooth_lines);
-    s.hold_torn = j.value("hold_torn", s.hold_torn);
-    s.vsync = j.value("vsync", s.vsync);
-    s.gain_auto = j.value("gain_auto", s.gain_auto);
-    s.gain_db = j.value("gain_db", s.gain_db);
+    get(j, "comb", s.comb);
+    get(j, "smooth_lines", s.smooth_lines);
+    get(j, "hold_torn", s.hold_torn);
+    get(j, "vsync", s.vsync);
+    get(j, "gain_auto", s.gain_auto);
+    get(j, "gain_db", s.gain_db);
+    get(j, "elrs", s.elrs);
+    get(j, "elrs_link", s.elrs_link);
   } catch (const std::exception &e) { // (a file that does not read: the defaults, and it is written over at the next set)
     std::fprintf(stderr, "settings: %s\n", e.what());
   }
@@ -58,7 +70,7 @@ void Settings::save() const {
   mkdir(d.c_str(), 0700);
   const nlohmann::json j = {{"channel_mhz", channel_mhz}, {"band", std::string(1, band)}, {"wide", wide}, {"info", info_name(info)},
                             {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_torn", hold_torn}, {"vsync", vsync},
-                            {"gain_auto", gain_auto}, {"gain_db", gain_db}};
+                            {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"elrs", elrs}, {"elrs_link", elrs_link}};
   const std::string tmp = d + "/settings.json.tmp";
   {
     std::ofstream out(tmp);
@@ -102,6 +114,14 @@ const Channel *channel_at(int mhz, char prefer) {
       best = &c;
   }
   return best;
+}
+
+void Settings::watch(double mhz) {
+  const Channel *ch = channel_at(static_cast<int>(std::lround(mhz)), band);
+  channel_mhz = ch ? ch->mhz : static_cast<int>(std::lround(mhz));
+  if (ch)
+    band = ch->band;
+  save();
 }
 
 } // namespace fpv

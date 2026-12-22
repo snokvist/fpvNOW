@@ -81,7 +81,8 @@ std::vector<float> Picture::shares() {
 void Picture::strip(const kp::Frame &f, std::span<const float> q) {
   std::lock_guard<std::mutex> l(_m);
   const size_t size = static_cast<size_t>(f.width) * f.height * 4;
-  if (_newest.px.size() != size || _newest.width != f.width) { // (a new size: the whole picture is new)
+  const bool resized = _newest.px.size() != size || _newest.width != f.width;
+  if (resized) { // (a new size: the whole picture is new)
     _newest.px.assign(size, 0);
     _newest.width = f.width, _newest.height = f.height;
     _newest.y0 = 0, _newest.y1 = f.height;
@@ -90,7 +91,9 @@ void Picture::strip(const kp::Frame &f, std::span<const float> q) {
   f.copy_rows(_newest.px.data(), f.y0, f.y1);
   std::copy(q.begin() + f.y0, q.begin() + f.y1, _newest.q.begin() + f.y0);
   if (!_new) // (the first strip since the last take)
-    _newest.y0 = f.y0, _newest.y1 = f.y1, _newest.t_first = f.times.t_first;
+    _newest.t_first = f.times.t_first;
+  if (!_new && !resized)
+    _newest.y0 = f.y0, _newest.y1 = f.y1;
   _newest.y0 = std::min(_newest.y0, f.y0), _newest.y1 = std::max(_newest.y1, f.y1);
   _newest.t_last = f.times.t_last;
   _newest.t_decoded = now_s();
@@ -113,25 +116,26 @@ bool Picture::take(Field &into) {
     into.width = _newest.width, into.height = _newest.height, into.y0 = _newest.y0, into.y1 = _newest.y1;
     into.t_first = _newest.t_first, into.t_last = _newest.t_last, into.t_decoded = _newest.t_decoded, into.seq = _newest.seq;
     into.q = _newest.q;
-    _new = false;
-    return true;
+  } else {
+    std::swap(into, _newest);
   }
-  std::swap(into, _newest);
   _new = false;
   return true;
 }
 
-Adapter::Adapter(int index, int bus, double freq_hz, bool agc, double gain_db, const kp::PictureOpts &opts, Picture &pic)
+Adapter::Adapter(int index, uint16_t pid, int bus, double freq_hz, bool agc, double gain_db, const kp::PictureOpts &opts,
+                 Picture &pic)
     : _i(index), _freq(freq_hz), _pic(pic), _rx(std::make_shared<Logger>()) {
   _opts = opts;
-  _rs.freq = freq_hz > 0 ? freq_hz : 5806e6;
-  _rs.rate_sel = 1; // 40 MS/s, 40 MHz channel
+  const bool mt = wsdr::mt_pid(pid);
+  _rs.freq = freq_hz > 0 ? freq_hz : mt ? kElrsHz : 5806e6;
+  _rs.rate_sel = mt ? 0 : 1; // 80 MS/s (one chain), or 40 MS/s, 40 MHz channel
   _rs.wide = true;
   _rs.agc = agc;
   _rs.gain_db = gain_db;
   if (freq_hz <= 0)
     _mode = Mode::Park;
-  _rx.open(wsdr::kPid8812bu, _rs, bus);
+  _rx.open(pid, _rs, bus);
   _thread = std::thread([this] { run(); });
   _decoder_thread = std::thread([this] { decoder(); });
   _rx.start([this](const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) { push(bank, bytes, m); });
@@ -187,8 +191,13 @@ void Adapter::replay(std::string path, double start, double base, double span) {
   struct stat st;
   fstat(fd, &st);
   const size_t words = static_cast<size_t>(st.st_size) / 8, per = 8192;
-  const auto *w = static_cast<const uint8_t *>(mmap(nullptr, static_cast<size_t>(st.st_size), PROT_READ, MAP_PRIVATE, fd, 0));
+  void *map = words >= per ? mmap(nullptr, static_cast<size_t>(st.st_size), PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
   close(fd);
+  if (banks.empty() || map == MAP_FAILED || span <= 0) { // (nothing to play: one bank at least, the recordings' common span)
+    std::fprintf(stderr, "%s: nothing to play\n", path.c_str());
+    return;
+  }
+  const auto *w = static_cast<const uint8_t *>(map);
   madvise(const_cast<uint8_t *>(w), static_cast<size_t>(st.st_size), MADV_SEQUENTIAL);
   wsdr::BankMeta m;
   m.fs = 40e6;
@@ -270,6 +279,8 @@ std::string Adapter::describe() const {
   if (_replaying)
     return "recording";
   const wsdr::RxCaps c = _rx.caps();
+  if (wsdr::mt_pid(c.pid))
+    return c.chip;
   return "8812BU " + c.mac.substr(c.mac.size() > 5 ? c.mac.size() - 5 : 0) + ", " + std::to_string(c.paths) + " antennas";
 }
 
@@ -312,12 +323,19 @@ void Adapter::retune(double hz) {
   _rx.set(_rs);
 }
 
+// (a mode is set under _scan_m: a scan's step then sees that it was ended, and neither retunes nor parks)
+void Adapter::set_mode(Mode m) {
+  std::lock_guard<std::mutex> l(_scan_m);
+  _scan_req = false;
+  _mode = m;
+}
+
 void Adapter::tune(double hz) {
   _freq = hz;
+  set_mode(Mode::Watch);
   if (!_replaying)
     retune(hz);
   _redo = true;
-  _mode = Mode::Watch;
 }
 
 void Adapter::set_gain(bool agc, double db) {
@@ -336,13 +354,53 @@ void Adapter::set_picture(const kp::PictureOpts &o) {
   _redo = true;
 }
 
-void Adapter::park() { _mode = Mode::Park; }
+void Adapter::park() { set_mode(Mode::Park); }
+
+void Adapter::listen_elrs(ElrsLinks *to) {
+  _elrs = to;
+  _es_fresh = true;
+  set_mode(Mode::Elrs);
+  if (!_replaying)
+    retune(kElrsHz);
+}
+
+void Adapter::unpack_a(const Bank &b) {
+  const size_t n = b.bytes / 8;
+  _a.resize(n);
+  for (size_t k = 0; k < n; k++) {
+    uint64_t w;
+    std::memcpy(&w, b.data.data() + 8 * k, 8);
+    _a[k] = {static_cast<float>(wsdr::la_i(w)), static_cast<float>(wsdr::la_q(w))};
+  }
+}
+
+// A bank while listening for ExpressLRS: those of the retune to the band, path A, to the scanner (afresh on a
+// new run; a bank missed: a gap, no burst spans it); its packets to the links
+void Adapter::elrs_bank(const Bank &b) {
+  const wsdr::BankMeta &m = b.meta;
+  ElrsLinks *links = _elrs;
+  if (!links || std::abs(m.centre_hz - kElrsHz) > 20e6) // (the chip's channel nearest: 2437 or 2442 MHz on an 8812BU)
+    return;
+  _centre = m.centre_hz;
+  if (!_es)
+    _es = std::make_unique<studio::elrs::Scanner>();
+  if (_es_fresh.exchange(false) || m.gen != _es_gen) {
+    _es->reset(m.fs, m.centre_hz);
+    _es_gen = m.gen;
+  } else if (m.seq != _es_next) {
+    _es->gap();
+  }
+  _es_next = m.seq + 1;
+  unpack_a(b);
+  const double t_end = m.t_utc + static_cast<double>(_a.size()) / m.fs;
+  _pk.clear();
+  _es->feed(_a.data(), _a.size(), t_end, t_end, _pk);
+  links->add(_pk, t_end, _es->channels());
+}
 
 void Adapter::scan() {
-  {
-    std::lock_guard<std::mutex> l(_scan_m);
-    _scan_st = {true, false, 0, 0, {}};
-  }
+  std::lock_guard<std::mutex> l(_scan_m);
+  _scan_st = {};
   _scan_req = true;
 }
 
@@ -351,41 +409,38 @@ Adapter::ScanState Adapter::scan_state() const {
   return _scan_st;
 }
 
-// A bank while scanning: the step's own (its retune's settings generation, past the one before), path A, to the
-// Scanner; its step taken, the next retune, or the end (parked)
-void Adapter::step_to(double hz, const wsdr::BankMeta &now) {
+// (under _scan_m) the scan's next step: its retune, or the end (parked; a recording does not retune: nothing found)
+void Adapter::next_step(const wsdr::BankMeta &now) {
+  const double hz = _scanner.next();
+  _scan_st.step = _scanner.step(), _scan_st.steps = _scanner.steps();
+  _scan_st.found = _scanner.found();
+  if (hz <= 0 || _replaying) {
+    _scan_st.done = true;
+    _mode = Mode::Park;
+    return;
+  }
   _scan_cfg = now.cfg;
   _scan_hw = std::round(hz / 5e6) * 5e6;
   _scan_same = std::abs(now.centre_hz - _scan_hw) < 1e3;
   retune(hz);
 }
 
+// A bank while scanning: the step's own (its retune's settings generation, past the one before), path A, to the
+// Scanner; its step taken, the next (unless the scan was ended meanwhile: tune, park)
 void Adapter::scan_bank(const Bank &b) {
   if (std::abs(b.meta.centre_hz - _scan_hw) >= 1e3 || (b.meta.cfg == _scan_cfg && !_scan_same))
     return;
-  const size_t n = b.bytes / 8;
-  _a.resize(n);
-  for (size_t k = 0; k < n; k++) {
-    uint64_t w;
-    std::memcpy(&w, b.data.data() + 8 * k, 8);
-    _a[k] = {static_cast<float>(wsdr::la_i(w)), static_cast<float>(wsdr::la_q(w))};
-  }
-  if (!_scanner.take(_a.data(), n, b.meta.seq, b.meta.centre_hz))
+  unpack_a(b);
+  if (!_scanner.take(_a.data(), _a.size(), b.meta.seq, b.meta.centre_hz))
     return;
-  const double hz = _scanner.next();
   std::lock_guard<std::mutex> l(_scan_m);
-  _scan_st.step = _scanner.step(), _scan_st.steps = _scanner.steps();
-  _scan_st.found = _scanner.found();
-  if (hz > 0) {
-    step_to(hz, b.meta);
-  } else {
-    _scan_st.running = false, _scan_st.done = true;
-    _mode = Mode::Park;
-  }
+  if (_mode == Mode::Scan)
+    next_step(b.meta);
 }
 
 void Adapter::run() {
-  raise_priority();
+  if (_i >= 0) // (ExpressLRS only: no hurry)
+    raise_priority();
   for (;;) {
     std::unique_ptr<Bank> b;
     {
@@ -396,21 +451,13 @@ void Adapter::run() {
       b = std::move(_queue.front());
       _queue.pop_front();
     }
-    if (_scan_req.exchange(false)) { // a scan begins: its first step
-      _scanner.start();
-      {
-        std::lock_guard<std::mutex> l(_scan_m);
-        _scan_st = {true, false, 0, _scanner.steps(), {}};
-      }
-      _mode = Mode::Scan;
-      if (const double hz = _scanner.next(); hz > 0 && !_replaying) {
-        step_to(hz, b->meta);
-        std::lock_guard<std::mutex> l(_scan_m);
-        _scan_st.step = _scanner.step();
-      } else { // (a recording does not retune: nothing found)
-        _mode = Mode::Park;
-        std::lock_guard<std::mutex> l(_scan_m);
-        _scan_st.running = false, _scan_st.done = true;
+    if (_scan_req) { // a scan begins: its first step
+      std::lock_guard<std::mutex> l(_scan_m);
+      if (_scan_req) {
+        _scan_req = false;
+        _scanner.start();
+        _mode = Mode::Scan;
+        next_step(b->meta);
       }
     }
     const Mode mode = _mode;
@@ -419,8 +466,10 @@ void Adapter::run() {
     } else {
       if (mode == Mode::Scan)
         scan_bank(*b);
-      // (not decoding: the merge is not to wait for this adapter)
-      _pic.none(_i, b->meta.t_utc + static_cast<double>(b->bytes / 8) / b->meta.fs);
+      else if (mode == Mode::Elrs)
+        elrs_bank(*b);
+      if (_i >= 0) // (not decoding: the merge is not to wait for this adapter)
+        _pic.none(_i, b->meta.t_utc + static_cast<double>(b->bytes / 8) / b->meta.fs);
     }
     std::lock_guard<std::mutex> l(_m);
     _spare.push_back(std::move(b));
@@ -433,7 +482,7 @@ void Adapter::decode(const Bank &b) {
   uint64_t lost_demod = 0;
   bool lost = false;
   // a new stream run, or new settings: a new decoder (the antennas' lag, once measured, is kept)
-  if (m.gen != _gen || !_fe || _redo.exchange(false)) {
+  if (const bool redo = _redo.exchange(false); m.gen != _gen || !_fe || redo) {
     drain();
     kp::PictureOpts opts;
     {

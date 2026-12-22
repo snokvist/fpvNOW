@@ -55,6 +55,7 @@ struct Window::Impl {
   int win_w = 1280, win_h = 720; // the size to go back to from full screen
   bool configured = false, closed = false;
   GLuint prog = 0, tex = 0, vao = 0;
+  GLint box = -1; // (the picture's size and corner radius: rounded in the menu's preview)
   int tex_w = 0, tex_h = 0;
   std::unique_ptr<Painter> paint;
   const std::function<void(const Shown &)> *shown = nullptr;
@@ -79,6 +80,11 @@ struct Window::Impl {
     update_pointer();
   }
   // The pointer: hidden over the picture at full screen, shown with the menu open
+  void hint_tearing() { // (where the compositor offers it)
+    if (tear)
+      wp_tearing_control_v1_set_presentation_hint(tear, vsync ? WP_TEARING_CONTROL_V1_PRESENTATION_HINT_VSYNC
+                                                              : WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC);
+  }
   void update_pointer() {
     if (!pointer || !pointer_in)
       return;
@@ -174,7 +180,7 @@ const wl_callback_listener kFrame = {+[](void *d, wl_callback *cb, uint32_t) {
   wl_callback_destroy(cb);
 }};
 
-// ---- input: F / F11 / a double click full screen, Esc / Q quit (evdev key codes: the keys' places, any layout)
+// ---- input: F / F11 / a double click full screen, Esc leaves it (or the menu), Q quits (evdev key codes: the keys' places, any layout)
 
 const wl_keyboard_listener kKeyboard = {
     +[](void *, wl_keyboard *, uint32_t, int32_t fd, uint32_t) { close(fd); },
@@ -283,20 +289,6 @@ void on_global(void *d, wl_registry *r, uint32_t name, const char *iface, uint32
     p->tearing = static_cast<wp_tearing_control_manager_v1 *>(wl_registry_bind(r, name, &wp_tearing_control_manager_v1_interface, 1));
 }
 
-GLuint shader(GLenum kind, const char *src) {
-  GLuint s = glCreateShader(kind);
-  glShaderSource(s, 1, &src, nullptr);
-  glCompileShader(s);
-  GLint ok = 0;
-  glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-  if (!ok) {
-    char log[512];
-    glGetShaderInfoLog(s, sizeof log, nullptr, log);
-    throw std::runtime_error(std::string("shader: ") + log);
-  }
-  return s;
-}
-
 // A row's colour in the line-quality strip, from its noise over carrier (LineQuality: kNone unknown): as wsdr-studio's
 // strip, red at 5 dB S/N and below, through yellow at 9, green from 13 up; grey unknown
 Rgba quality_colour(float q) {
@@ -335,8 +327,7 @@ Window::Window(Settings &s, MenuActions actions, bool fullscreen) : _p(new Impl)
     xdg_toplevel_set_fullscreen(p.top, nullptr);
   if (p.tearing) {
     p.tear = wp_tearing_control_manager_v1_get_tearing_control(p.tearing, p.surf);
-    wp_tearing_control_v1_set_presentation_hint(p.tear, p.vsync ? WP_TEARING_CONTROL_V1_PRESENTATION_HINT_VSYNC
-                                                                : WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC);
+    p.hint_tearing();
   }
   if (p.shm) {
     p.cursor_theme = wl_cursor_theme_load(nullptr, 24, p.shm);
@@ -373,12 +364,15 @@ Window::Window(Settings &s, MenuActions actions, bool fullscreen) : _p(new Impl)
                    "  uv = vec2(c.x, 1.0 - c.y); gl_Position = vec4(c * 2.0 - 1.0, 0.0, 1.0); }\n";
   const char *fs = "#version 300 es\n"
                    "precision mediump float;\n"
-                   "in vec2 uv; uniform sampler2D pic; out vec4 o;\n"
-                   "void main() { o = vec4(texture(pic, uv).rgb, 1.0); }\n";
+                   "in vec2 uv; uniform sampler2D pic; uniform vec3 box; out vec4 o;\n" // box: w, h (px), corner radius
+                   "void main() { vec2 q = abs((uv - 0.5) * box.xy) - (0.5 * box.xy - box.z);\n"
+                   "  float d = length(max(q, 0.0)) - box.z;\n"
+                   "  o = vec4(texture(pic, uv).rgb, 1.0) * clamp(0.5 - d, 0.0, 1.0); }\n";
   p.prog = glCreateProgram();
-  glAttachShader(p.prog, shader(GL_VERTEX_SHADER, vs));
-  glAttachShader(p.prog, shader(GL_FRAGMENT_SHADER, fs));
+  glAttachShader(p.prog, compile_shader(GL_VERTEX_SHADER, vs));
+  glAttachShader(p.prog, compile_shader(GL_FRAGMENT_SHADER, fs));
   glLinkProgram(p.prog);
+  p.box = glGetUniformLocation(p.prog, "box");
   glGenVertexArrays(1, &p.vao);
   glGenTextures(1, &p.tex);
   glBindTexture(GL_TEXTURE_2D, p.tex);
@@ -461,6 +455,30 @@ void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w,
   };
   column(ov.left, lw, false);
   column(ov.right, rw, true);
+  if (!ov.osd.empty()) { // the ExpressLRS link's, down the top right: in the bar where it fits, else over the picture
+    float ow = 0;
+    for (const Figure &f : ov.osd)
+      ow = std::max(ow, pt.width(f.text, em_px));
+    const bool in_bar = static_cast<float>(px) >= ow + 1.5f * m;
+    const float edge = in_bar ? static_cast<float>(w) - m : static_cast<float>(px + pw) - m;
+    const float y0 = static_cast<float>(in_bar ? 0 : py) + m + em;
+    if (!in_bar)
+      pt.rect(edge - ow - m * 0.5f, y0 - em * 1.1f, ow + m, static_cast<float>(ov.osd.size() - 1) * lh + em * 1.55f, shade);
+    for (size_t i = 0; i < ov.osd.size(); i++)
+      pt.text(edge - pt.width(ov.osd[i].text, em_px), y0 + static_cast<float>(i) * lh, ov.osd[i].text, em_px, colour(ov.osd[i].level));
+  }
+  if (ov.sticks[0] >= 0) { // its sticks: two gimbals side by side at the picture's foot
+    const float g = std::round(em * 3.6f), gap = em, dot = std::round(em * 0.7f);
+    const float y = static_cast<float>(py + ph) - m - g, x0 = static_cast<float>(px) + static_cast<float>(pw) / 2 - g - gap / 2;
+    const auto gimbal = [&](float x, int across, int up) {
+      pt.rect(x, y, g, g, shade, em * 0.5f);
+      pt.outline(x, y, g, g, skin::kStroke, em * 0.5f, std::max(1.f, em / 12));
+      const float u = std::clamp(static_cast<float>(across) / 1023.f, 0.f, 1.f), v = std::clamp(static_cast<float>(up) / 1023.f, 0.f, 1.f);
+      pt.rect(x + u * (g - dot), y + (1 - v) * (g - dot), dot, dot, skin::kText, dot / 2);
+    };
+    gimbal(x0, ov.sticks[3], ov.sticks[2]);
+    gimbal(x0 + g + gap, ov.sticks[0], ov.sticks[1]);
+  }
   if (!ov.status.empty()) { // the wordmark, then what is to be said
     const float small = static_cast<float>(small_px), sp = std::round(small * 0.32f);
     const float y = m + em;
@@ -514,13 +532,19 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       ph = pw * ah / aw;
     const int px = (p.w - pw) / 2, py = (p.h - ph) / 2;
     // the picture texture into (x, y, w, h), window pixels from the top
-    const auto picture = [&](float x, float y, float w, float h) {
+    const auto picture = [&](float x, float y, float w, float h, float radius) {
       glViewport(static_cast<int>(x), p.h - static_cast<int>(y + h), static_cast<int>(w), static_cast<int>(h));
       glUseProgram(p.prog);
+      glUniform3f(p.box, w, h, radius);
       glActiveTexture(GL_TEXTURE0);
       glBindTexture(GL_TEXTURE_2D, p.tex);
       glBindVertexArray(p.vao);
+      if (radius > 0) { // (premultiplied: the corners show the menu under them)
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+      }
       glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+      glDisable(GL_BLEND);
     };
     glViewport(0, 0, p.w, p.h);
     glClearColor(0, 0, 0, 1);
@@ -530,12 +554,12 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       const Rect pv = p.menu->draw(*p.paint, p.w, p.h, ov.menu);
       p.paint->draw(p.w, p.h);
       if (have_field || card)
-        picture(pv.x, pv.y, pv.w, pv.h);
+        picture(pv.x, pv.y, pv.w, pv.h, p.menu->preview_radius());
       p.menu->over(*p.paint, ov.menu);
       p.paint->draw(p.w, p.h);
     } else {
       if (have_field || card)
-        picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph));
+        picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph), 0);
       // fpvDROID's sizes by a dp that fits its 470 dp menu to the window: figures 12.5 sp, labels 11
       const float dp = std::clamp(static_cast<float>(p.h) / 560.f, 0.8f, 3.f);
       lay_out(*p.paint, ov, card ? nullptr : &f.q, p.w, p.h, px, py, pw, ph, static_cast<int>(std::lround(12.5f * dp)),
@@ -573,13 +597,14 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       wl_display_read_events(p.dpy);
     else
       wl_display_cancel_read(p.dpy);
-    wl_display_dispatch_pending(p.dpy);
+    if (wl_display_dispatch_pending(p.dpy) < 0 || (fds[0].revents & (POLLHUP | POLLERR))) { // (the compositor is gone)
+      p.closed = true;
+      break;
+    }
     const double now = now_s();
     if (p.s->vsync != p.vsync) { // (the menu's Vsync switch)
       p.vsync = p.s->vsync, p.waiting = false;
-      if (p.tear)
-        wp_tearing_control_v1_set_presentation_hint(p.tear, p.vsync ? WP_TEARING_CONTROL_V1_PRESENTATION_HINT_VSYNC
-                                                                    : WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC);
+      p.hint_tearing();
     }
     if (p.open_at > 0 && now >= p.open_at) { // (one click on the picture, no second: the menu)
       p.open_at = 0, p.menu->open = true;
@@ -590,7 +615,7 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
     if (p.dirty)
       p.dirty = false, dirty = true;
     if (now >= next_overlay) {
-      next_overlay = now + 0.25;
+      next_overlay = now + (ov.sticks[0] >= 0 ? 0.04 : 0.25); // (sticks: as often as their packets come, near enough)
       Overlay o = overlay();
       if (!(o == ov))
         ov = std::move(o), dirty = true;
