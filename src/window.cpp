@@ -468,13 +468,7 @@ Window::Window(Settings &s, MenuActions actions, bool fullscreen) : _p(new Impl)
                        "    vec4 s = texture(pic, uv + (float(i & 1) * 2.0 - 1.0) * dx + (float(i >> 1) * 2.0 - 1.0) * dy);\n"
                        "    float k = smoothstep(0.4, 0.6, s.a); a += k; c += k * s.rgb / max(s.a, 1e-3); }\n"
                        "  a *= 0.25; o = vec4(c * 0.25, a); }\n";
-  const auto program = [&](const char *frag) {
-    const GLuint g = glCreateProgram();
-    glAttachShader(g, compile_shader(GL_VERTEX_SHADER, vs));
-    glAttachShader(g, compile_shader(GL_FRAGMENT_SHADER, frag));
-    glLinkProgram(g);
-    return g;
-  };
+  const auto program = [&](const char *frag) { return link_program(vs, frag); };
   const auto texture = [](GLint filter) {
     GLuint t = 0;
     glGenTextures(1, &t);
@@ -624,8 +618,10 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       quad(p.prog, p.tex, x, y, w, h, radius > 0);
     };
     glViewport(0, 0, p.w, p.h);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE); // (the window stays opaque: blending keeps its alpha at 1)
     p.menu->fullscreen = p.is_fs;
     if (p.menu->open) { // the menu, the picture small in its preview
       const Rect pv = p.menu->draw(*p.paint, p.w, p.h, ov.menu);
