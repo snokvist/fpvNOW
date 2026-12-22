@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <thread>
+#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +25,7 @@
 #include "osd.h"
 #include "mt_chip.h"
 #include "session.h"
+#include "usbmode.h"
 #include "window.h"
 
 namespace {
@@ -31,21 +34,74 @@ std::atomic<bool> g_stop{false};
 // The MediaTek card left with no driver (a switch to SDR mode stopped half way): how to get Wi-Fi and Bluetooth back
 constexpr const char *kMtBack = "sudo modprobe -a mt7921e btusb; sudo rfkill unblock bluetooth brings Wi-Fi and Bluetooth back";
 
-// The buses the 8812BUs are on (one adapter a bus here; wifi-sdr's open picks it by bus)
-std::vector<int> adapter_buses() {
-  std::vector<int> buses;
+// The 8812BUs plugged in: where each is, whether at USB 3, and whether it can be opened yet (udev sets a new
+// device's permissions just after it appears)
+struct Plugged {
+  int bus, devnum;
+  std::string port; // port path: "1", "1.2"
+  bool usb3, can_open;
+};
+std::vector<Plugged> plugged_8812bus() {
+  std::vector<Plugged> v;
   libusb_context *ctx = nullptr;
   if (libusb_init(&ctx) != 0)
-    return buses;
+    return v;
   libusb_device **list = nullptr;
   const ssize_t n = libusb_get_device_list(ctx, &list);
   for (ssize_t i = 0; i < n; i++) {
     libusb_device_descriptor d;
-    if (libusb_get_device_descriptor(list[i], &d) == 0 && wsdr::realtek_pid(d.idVendor, d.idProduct) == wsdr::kPid8812bu)
-      buses.push_back(libusb_get_bus_number(list[i]));
+    if (libusb_get_device_descriptor(list[i], &d) != 0 || wsdr::realtek_pid(d.idVendor, d.idProduct) != wsdr::kPid8812bu)
+      continue;
+    uint8_t path[8];
+    const int k = libusb_get_port_numbers(list[i], path, sizeof path);
+    std::string port;
+    for (int j = 0; j < k; j++)
+      port += (j ? "." : "") + std::to_string(path[j]);
+    libusb_device_handle *h = nullptr;
+    const bool can_open = libusb_open(list[i], &h) == 0;
+    if (h)
+      libusb_close(h);
+    v.push_back({libusb_get_bus_number(list[i]), libusb_get_device_address(list[i]), port,
+                 libusb_get_device_speed(list[i]) >= LIBUSB_SPEED_SUPER, can_open});
   }
   libusb_free_device_list(list, 1);
   libusb_exit(ctx);
+  return v;
+}
+
+// The buses the 8812BUs are on (one adapter a bus here; wifi-sdr's open picks it by bus). One at USB 2 (each comes up
+// so when plugged in, and gives a fraction of the samples there: a picture with gaps, no colour) is switched to USB 3
+// first, as wsdr-studio and the kernel driver do: it re-enumerates on the SuperSpeed side of its port, and stays so
+// until it is unplugged. A port or cable without USB 3 brings it back at USB 2.
+std::vector<int> adapter_buses() {
+  std::vector<Plugged> now = plugged_8812bus();
+  std::vector<Plugged> asked;
+  for (const Plugged &a : now)
+    if (!a.usb3) {
+      std::string why;
+      const wsdr::Usb3Switch sw = wsdr::request_usb3(wsdr::kPid8812bu, a.bus, a.port, &why);
+      std::fprintf(stderr, "8812BU on bus %d port %s at USB 2: switch to USB 3 %s%s%s\n", a.bus, a.port.c_str(),
+                   wsdr::usb3_switch_name(sw), why.empty() ? "" : ": ", why.c_str());
+      if (sw == wsdr::Usb3Switch::Requested)
+        asked.push_back(a);
+    }
+  if (!asked.empty()) { // (back once each asked one is gone from where it was, as many as before, all openable: up to 8 s)
+    for (int i = 0; i < 40; i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      now = plugged_8812bus();
+      const bool gone = std::none_of(asked.begin(), asked.end(), [&](const Plugged &a) {
+        return std::any_of(now.begin(), now.end(), [&](const Plugged &b) { return b.bus == a.bus && b.devnum == a.devnum; });
+      });
+      if (gone && now.size() >= asked.size() && std::all_of(now.begin(), now.end(), [](const Plugged &b) { return b.can_open; }))
+        break;
+    }
+    for (const Plugged &b : now)
+      std::fprintf(stderr, "8812BU on bus %d port %s: %s\n", b.bus, b.port.c_str(),
+                   b.usb3 ? "USB 3" : "USB 2 (a USB 2 port or cable? fewer samples: a picture with gaps, no colour)");
+  }
+  std::vector<int> buses;
+  for (const Plugged &b : now)
+    buses.push_back(b.bus);
   std::sort(buses.begin(), buses.end());
   return buses;
 }
