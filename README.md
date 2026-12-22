@@ -31,7 +31,25 @@ build/wsdr-fpv --mhz 5806.2 --replay REC/bus2 --replay REC/bus8   # wsdr-studio 
 - At the end it prints, from the capture of the newest line: decoded, handed to the compositor (swapped), and on
   the screen; with `--log`, one row per present.
 
-## Measured so far (2026-12-21, replay of a two-adapter recording, screen off: up to the compositor only)
+## Measured so far
+
+**Live, 2026-12-22**, on screen: an 8812BU on a PAL VTX, a 100 Hz display with variable refresh (FreeSync), driftwm.
+Times from the capture of the newest line shown; the compositor's presentation time (the flip, before scan-out
+and the monitor's own delay).
+
+| | → decoded | → handed to the compositor | → on the screen | top of the field → on the screen |
+|---|---|---|---|---|
+| one adapter, whole fields | 1.6 ms | 1.8 ms | 3.1 ms | 21.5 ms |
+| one adapter, strips | 0.5 ms | 0.5 ms | 4.7 ms | ~7 ms |
+| one adapter, vsync (as a player) | 1.8 ms | 2.1 ms | 14.8 ms | 33.1 ms |
+
+- Whole fields come every 20 ms, so variable refresh flips each one at once (1.3 ms, steady). Strips come about
+  450 a second, faster than the display's 100 Hz, so each waits for the next refresh (about 4 ms).
+- Two adapters merged: not measured yet. Both runs overlapped a 12-core compile by another program; the decoders
+  run at normal priority, fell behind (thousands of banks dropped) and fields were 50 ms late. Needs a run on a
+  quiet machine, and decoder threads at raised priority for a busy one.
+
+**Replay, 2026-12-21**, screen off (up to the compositor only):
 
 | | captured → decoded | → handed to the compositor |
 |---|---|---|
@@ -40,7 +58,6 @@ build/wsdr-fpv --mhz 5806.2 --replay REC/bus2 --replay REC/bus8   # wsdr-studio 
 | two adapters merged | 1.5 ms | 1.9 ms |
 
 For comparison, wsdr-studio's page had the field on its canvas 12.4 ms (median) after capture, live, before
-Chromium's compositor. Still to measure: live adapters (adds the USB transfer), on the screen (the compositor and
-the refresh), and fpvDROID's own `kp_live | ffplay` as the baseline.
+Chromium's compositor.
 
 Licence: GPL-2.0-only (as wifi-sdr, wsdr-studio and fpvDROID).
