@@ -584,7 +584,7 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
   Field f;
   Overlay ov;
   bool have_field = false, card = false, full_upload = true, dirty = true;
-  double last_field = 0, next_overlay = 0, last_draw = 0;
+  double last_field = 0, next_overlay = 0, next_figures = 0, last_draw = 0;
   std::vector<uint8_t> card_px;
   std::string card_words;
   const int wfd = wl_display_get_fd(p.dpy);
@@ -706,8 +706,14 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
     if (p.dirty)
       p.dirty = false, dirty = true;
     if (now >= next_overlay) {
-      next_overlay = now + (ov.sticks[0] >= 0 ? 0.04 : 0.1); // (10 a second, as a flight controller's OSD; sticks: as often as their packets come, near enough)
+      next_overlay = now + (ov.sticks[0] >= 0 ? 0.04 : 0.1); // (sticks: 25 a second, as their packets come, near enough)
       Overlay o = overlay();
+      if (now < next_figures) { // (the figures: 10 a second, as a flight controller's OSD; in between only the sticks)
+        const auto sticks = o.sticks;
+        o = ov, o.sticks = sticks;
+      } else {
+        next_figures = next_figures + 0.1 > now ? next_figures + 0.1 : now + 0.1; // (10 a second on average)
+      }
       if (!(o == ov))
         ov = std::move(o), dirty = true;
       const hdz::Osd g = osd::grid(ov, now);
