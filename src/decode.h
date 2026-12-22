@@ -46,14 +46,14 @@ struct Field {
 
 class Picture {
 public:
-  // strips: one adapter's field in parts, each as it is decoded (no merge)
+  // strips: the fields in parts, each as it is decoded (merged in parts too: kp::FieldMerge::strip), else whole
   Picture(int adapters, bool strips);
   ~Picture();
   // Decoder threads: adapter i's whole field, with its rows' noise over carrier; or none of moment t (searching)
   void field(int i, const kp::Frame &f, std::span<const float> q);
   void none(int i, double t);
   void leave(int i); // adapter i gives no more fields (closed): not waited for
-  void strip(const kp::Frame &f, std::span<const float> q); // (strips; q: the frame's rows, as for field())
+  void strip(int i, const kp::Frame &f, std::span<const float> q); // (strips; q: the frame's rows, as for field())
   std::vector<float> shares(); // how much of the last merged picture each adapter gave, [0, 1]
   bool strips() const { return _strips; }
   void set_strips(bool on); // (then the decoders anew: Adapter::set_picture)
@@ -64,7 +64,9 @@ public:
   uint64_t fields() const { return _seq; }
 
 private:
+  kp::FieldMerge merge(); // (with its sink: into _newest)
   std::mutex _m;
+  int _adapters;
   kp::FieldMerge _merge;
   Field _newest;
   bool _new = false;
@@ -101,7 +103,7 @@ public:
   // Live changes, from any thread
   void tune(double hz);                       // watch hz: a retune, and the decoder anew
   void set_gain(bool agc, double db);         // (a recording: nothing)
-  void set_picture(const kp::PictureOpts &o); // the decoder anew with these (strips: one adapter only)
+  void set_picture(const kp::PictureOpts &o); // the decoder anew with these (strips: the Picture's)
   void park();                                // no decoding (another adapter scans): the merge is not to wait for it
   void scan();                                // scan with this adapter, then parked until tune() (a recording: nothing found)
   void listen_elrs(ElrsLinks *to);            // ExpressLRS: the 2.4 GHz band's centre, its links to `to`; until tune()

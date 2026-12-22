@@ -39,27 +39,42 @@ const char *raise_priority() {
 }
 
 Picture::Picture(int adapters, bool strips)
-    : _merge(adapters,
-             [this](const kp::Frame &f) { // (under _m: on the thread of the decoder whose field completed it)
-               _newest.px.resize(static_cast<size_t>(f.width) * f.height * 4);
-               f.copy_rows(_newest.px.data(), 0, f.height);
-               _newest.width = f.width, _newest.height = f.height;
-               _newest.y0 = 0, _newest.y1 = f.height;
-               _newest.t_first = f.times.t_first, _newest.t_last = f.times.t_last;
-               _newest.t_decoded = now_s();
-               _newest.q.assign(_merge.rows().begin(), _merge.rows().end());
-               _newest.seq = ++_seq;
-               _new = true;
-               const uint64_t one = 1;
-               [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
-             }),
-      _strips(strips), _efd(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) {}
+    : _adapters(adapters), _merge(merge()), _strips(strips), _efd(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) {}
+
+// The merge, its pictures into _newest: a whole field, or a strip's rows (with the rows not taken yet since the last
+// take, when strips)
+kp::FieldMerge Picture::merge() {
+  return kp::FieldMerge(_adapters, [this](const kp::Frame &f) { // (under _m: on the thread of the decoder that completed it)
+    const size_t size = static_cast<size_t>(f.width) * f.height * 4;
+    const bool resized = _newest.px.size() != size || _newest.width != f.width;
+    if (resized) { // (a new size, or taken by a swap: the whole picture is new)
+      _newest.px.assign(size, 0);
+      _newest.width = f.width, _newest.height = f.height;
+      _newest.y0 = 0, _newest.y1 = f.height;
+      _newest.q.assign(f.height, kp::LineQuality::kNone);
+    }
+    f.copy_rows(_newest.px.data(), f.y0, f.y1);
+    std::copy(_merge.rows().begin() + f.y0, _merge.rows().begin() + f.y1, _newest.q.begin() + f.y0);
+    if (!_new || (f.y0 == 0 && f.finished())) // (the first since the last take; a whole field, all of it)
+      _newest.t_first = f.times.t_first;
+    if (!_new && !resized)
+      _newest.y0 = f.y0, _newest.y1 = f.y1;
+    _newest.y0 = std::min(_newest.y0, f.y0), _newest.y1 = std::max(_newest.y1, f.y1);
+    _newest.t_last = f.times.t_last;
+    _newest.t_decoded = now_s();
+    _newest.seq = ++_seq;
+    _new = true;
+    const uint64_t one = 1;
+    [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
+  });
+}
 
 Picture::~Picture() { close(_efd); }
 
 void Picture::field(int i, const kp::Frame &f, std::span<const float> q) {
   std::lock_guard<std::mutex> l(_m);
-  _merge.field(i, f, q);
+  if (!_strips) // (a whole field that crossed a switch to strips: left out)
+    _merge.field(i, f, q);
 }
 
 void Picture::none(int i, double t) {
@@ -76,6 +91,7 @@ void Picture::set_strips(bool on) {
   std::lock_guard<std::mutex> l(_m);
   _strips = on;
   _new = false;
+  _merge = merge(); // (a merge takes whole fields or strips, not both)
 }
 
 std::vector<float> Picture::shares() {
@@ -83,29 +99,10 @@ std::vector<float> Picture::shares() {
   return {_merge.shares().begin(), _merge.shares().end()};
 }
 
-void Picture::strip(const kp::Frame &f, std::span<const float> q) {
+void Picture::strip(int i, const kp::Frame &f, std::span<const float> q) {
   std::lock_guard<std::mutex> l(_m);
-  const size_t size = static_cast<size_t>(f.width) * f.height * 4;
-  const bool resized = _newest.px.size() != size || _newest.width != f.width;
-  if (resized) { // (a new size: the whole picture is new)
-    _newest.px.assign(size, 0);
-    _newest.width = f.width, _newest.height = f.height;
-    _newest.y0 = 0, _newest.y1 = f.height;
-    _newest.q.assign(f.height, kp::LineQuality::kNone);
-  }
-  f.copy_rows(_newest.px.data(), f.y0, f.y1);
-  std::copy(q.begin() + f.y0, q.begin() + f.y1, _newest.q.begin() + f.y0);
-  if (!_new) // (the first strip since the last take)
-    _newest.t_first = f.times.t_first;
-  if (!_new && !resized)
-    _newest.y0 = f.y0, _newest.y1 = f.y1;
-  _newest.y0 = std::min(_newest.y0, f.y0), _newest.y1 = std::max(_newest.y1, f.y1);
-  _newest.t_last = f.times.t_last;
-  _newest.t_decoded = now_s();
-  _newest.seq = ++_seq;
-  _new = true;
-  const uint64_t one = 1;
-  [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
+  if (_strips)
+    _merge.strip(i, f, q);
 }
 
 bool Picture::take(Field &into) {
@@ -503,23 +500,15 @@ void Adapter::decode(const Bank &b) {
     _lq = std::make_unique<kp::LineQuality>(_fs, kp::LineQuality::kLag + (opts.comb ? 2 * kp::LineQuality::kLine : 0));
     _fe = std::make_unique<kp::FrontEnd>(
         _fs, _freq - m.centre_hz,
-        [this](const kp::Frame &f) {
-          if (_pic.strips()) { // (one adapter, no merge)
-            if (f.times.t_first > 0 && f.y1 > f.y0) {
-              _q.resize(f.height, kp::LineQuality::kNone);
-              _lq->rows(f, _q);
-              _pic.strip(f, _q);
-              if (f.finished())
-                note_picture();
-            }
+        [this](const kp::Frame &f) { // (to the merge: in strips, also with one adapter, or whole fields)
+          const bool strips = _pic.strips();
+          if (f.times.t_first <= 0 || f.y1 <= f.y0 || _fe->stats().acquiring || (!strips && !f.finished()))
             return;
-          }
-          if (!f.finished() || f.times.t_first <= 0 || _fe->stats().acquiring)
-            return;
-          _q.assign(f.height, kp::LineQuality::kNone);
+          _q.resize(f.height, kp::LineQuality::kNone);
           _lq->rows(f, _q);
-          note_picture();
-          _pic.field(_i, f, _q);
+          if (f.finished())
+            note_picture();
+          strips ? _pic.strip(_i, f, _q) : _pic.field(_i, f, _q);
         },
         kp::DecoderOpts{}, opts);
     _next_seq = m.seq;

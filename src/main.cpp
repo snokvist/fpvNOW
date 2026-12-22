@@ -131,7 +131,7 @@ int main(int argc, char **argv) {
   fpv::MtMode mt_mode;
   bool mt_ours = false, mt_switching = false;
   // (the picture and the links before the adapters that feed them: those go first)
-  fpv::Picture pic(want + (mt_name.empty() ? 0 : 1), want == 1 && !s.vsync);
+  fpv::Picture pic(want + (mt_name.empty() ? 0 : 1), !s.vsync);
   fpv::ElrsLinks links; // ExpressLRS: the second 8812BU's job, or the card's
   int mine_was = -1;    // the link the binding phrase gave last (a new one is put on the picture)
   bool rx2_elrs = false;
@@ -150,8 +150,8 @@ int main(int argc, char **argv) {
       v.push_back(mt_rx.get());
     return v;
   };
-  // Without Vsync one adapter's picture goes up in strips, as it is decoded (the merge takes whole fields)
-  const auto strips_now = [&] { return watching().size() == 1 && !s.vsync; };
+  // Without Vsync the picture goes up in strips, as it is decoded (and merged: kp::FieldMerge::strip)
+  const auto strips_now = [&] { return !s.vsync; };
   const auto picture_opts = [&] {
     return kp::PictureOpts{.comb = s.comb, .smooth_lines = s.smooth_lines, .hold_torn = s.hold_torn}; // (strips: the Picture's)
   };
@@ -249,8 +249,6 @@ int main(int argc, char **argv) {
       else if (s.mt == fpv::Job::Off && mt_ours)
         mt_mode.start(false), mt_switching = true;
     }
-    if (pic.strips() != strips_now()) // (one adapter on the picture: strips; more: merged fields)
-      actions.picture();
   };
   // A switch of the card's mode, once over: its mode now, and whether it is fpvNOW's to switch back (its SDR module in,
   // whole or half way: an undone switch to Wi-Fi, or one to SDR mode that stopped after loading it). True: just over
@@ -602,8 +600,8 @@ int main(int argc, char **argv) {
   }
   if (csv)
     std::fclose(csv);
-  std::fprintf(stderr, "%s %llu, drawn %llu (after the first 2 s), %llu never drawn (a newer one came first); the compositor: %llu on the screen, %llu discarded\n",
-               strips_now() ? "strips decoded" : "fields merged", static_cast<unsigned long long>(pic.fields()), static_cast<unsigned long long>(drawn),
+  std::fprintf(stderr, "%s %llu, drawn %llu (after the first 2 s), %llu never drawn (a newer one came first; strips: folded into one draw); the compositor: %llu on the screen, %llu discarded\n",
+               strips_now() ? "strips" : "fields", static_cast<unsigned long long>(pic.fields()), static_cast<unsigned long long>(drawn),
                static_cast<unsigned long long>(skipped), static_cast<unsigned long long>(shown), static_cast<unsigned long long>(discarded));
   std::fprintf(stderr, "from its newest line captured:  decoded   %s\n", decode.ms().c_str());
   std::fprintf(stderr, "                                swapped   %s\n", swap.ms().c_str());

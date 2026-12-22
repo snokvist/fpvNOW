@@ -58,7 +58,7 @@ public:
   std::string describe() const; // what the compositor offers
   void show_menu(int tab);      // the menu open on a tab
   // Runs until the window is closed or stop() is true: draws each new field from take(); shown() for each one the
-  // compositor reports on; overlay() four times a second for the figures
+  // compositor reports on; overlay() for the figures, 10 times a second (25 for the sticks, while there are some)
   void run(int field_fd, const std::function<bool(Field &)> &take, const std::function<bool()> &stop,
            const std::function<void(const Shown &)> &shown, const std::function<Overlay()> &overlay);
 

@@ -61,8 +61,8 @@ along the top.
 - **View:** aspect ratio (4:3, 16:9), the receiver's full-screen figures (None, Minimal, Full), the Ground OSD (on by
   default: the ELRS link's figures and sticks, which fpvNOW draws itself; an analog quad's own OSD is in the picture),
   full screen.
-- **Picture:** comb filter, smooth lines, hide static rows, Vsync (off: drawn as decoded; with one adapter, in
-  strips of about 32 lines).
+- **Picture:** comb filter, smooth lines, hide static rows, Vsync (off: drawn as decoded, in strips of about 32
+  lines, merged across adapters as they come).
 - **Signal:** gain (Auto: the chip's own; Manual: a slider; the 8812BUs'), and each adapter with its figures and its
   job: RX1 the picture; RX2 **Picture** or **ELRS**; a MediaTek card (MT7922 or MT7921) **Off**, **Picture** or
   **ELRS** (its own gain control). One adapter at most on ELRS: given to one, the other goes back to the picture. The
@@ -101,12 +101,18 @@ and the monitor's own delay).
 | one adapter, strips | 0.5 ms | 0.5 ms | 4.7 ms | ~7 ms |
 | one adapter, vsync (as a player) | 1.8 ms | 2.1 ms | 14.8 ms | 33.1 ms |
 | two adapters merged | 1.9 ms | 2.3 ms | 3.7 ms | 22.1 ms |
+| two adapters merged in strips (full screen) | 0.6 ms | 0.7 ms | 4.9 ms | 7.0 ms |
 | two merged, all 12 cores busy (12 busy loops) | 5.3 ms | 7.1 ms | 14.2 ms | 32.6 ms |
 | the same, run as root (real-time priority) | 2.7 ms | 3.1 ms | 6.8 ms | 25.1 ms |
 | with the figures and strip, full screen (replay, two merged) | 1.7 ms | 2.0 ms | 3.8 ms | 22.1 ms |
 
 - Whole fields come every 20 ms, so variable refresh flips each one at once (1.3 ms, steady). Strips come about
   450 a second, faster than the display's 100 Hz, so each waits for the next refresh (about 4 ms).
+- Without Vsync the adapters' strips are merged as they come (wsdr-studio's `kp::FieldMerge::strip`): each band of
+  rows goes up once every adapter keeping up has it: the top of the field on the screen 7.0 ms after capture, against
+  22.8 with whole fields (live, two 8812BUs, 2026-12-22; three adapters with the MT7922: 7.1 ms, its share about
+  11 %). An adapter more than 6 ms behind the others is not waited for, and gives nothing to the picture until it
+  has caught up.
 - Under load: each adapter's work runs on two threads (demodulator, picture decoder), and the trial ran in a scope
   with CPUWeight=10000 (`systemd-run --user --scope -p CPUWeight=10000`; no root needed). With one thread per
   adapter it fell behind (fields 34 ms late, a thousand banks dropped): with the other cores' threads busy, a
