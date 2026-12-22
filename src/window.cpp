@@ -627,7 +627,12 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
     } else {
       if (have_field || card)
         picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph), 0);
-      { // the figures as OSD characters, over the screen's 16:9 middle (the goggles' screen)
+      // fpvDROID's sizes by a dp that fits its 470 dp menu to the window: the status line 12.5 sp, labels 11
+      const float dp = std::clamp(static_cast<float>(p.h) / 560.f, 0.8f, 3.f);
+      lay_out(*p.paint, ov, card ? nullptr : &f.q, p.w, px, py, pw, ph, static_cast<int>(std::lround(12.5f * dp)),
+              static_cast<int>(std::lround(11 * dp)));
+      p.paint->draw(p.w, p.h);
+      { // the figures as OSD characters, over the screen's 16:9 middle (the goggles' screen), last: over the strip
         const int sw = std::min(p.w, p.h * 16 / 9), sh = sw * 9 / 16;
         if (auto layer = p.osd_layer.update(osd::painter(), p.osd_grid, sw, sh)) {
           glBindTexture(GL_TEXTURE_2D, p.osd_tex);
@@ -642,11 +647,6 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
                static_cast<float>(sh), true);
         }
       }
-      // fpvDROID's sizes by a dp that fits its 470 dp menu to the window: the status line 12.5 sp, labels 11
-      const float dp = std::clamp(static_cast<float>(p.h) / 560.f, 0.8f, 3.f);
-      lay_out(*p.paint, ov, card ? nullptr : &f.q, p.w, px, py, pw, ph, static_cast<int>(std::lround(12.5f * dp)),
-              static_cast<int>(std::lround(11 * dp)));
-      p.paint->draw(p.w, p.h);
     }
     if (p.vsync) {
       wl_callback_add_listener(wl_surface_frame(p.surf), &kFrame, &p);
