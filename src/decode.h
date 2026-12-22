@@ -52,6 +52,7 @@ public:
   // Decoder threads: adapter i's whole field, with its rows' noise over carrier; or none of moment t (searching)
   void field(int i, const kp::Frame &f, std::span<const float> q);
   void none(int i, double t);
+  void leave(int i); // adapter i gives no more fields (closed): not waited for
   void strip(const kp::Frame &f, std::span<const float> q); // (strips; q: the frame's rows, as for field())
   std::vector<float> shares(); // how much of the last merged picture each adapter gave, [0, 1]
   bool strips() const { return _strips; }

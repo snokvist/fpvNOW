@@ -67,6 +67,11 @@ void Picture::none(int i, double t) {
   _merge.none(i, t);
 }
 
+void Picture::leave(int i) {
+  std::lock_guard<std::mutex> l(_m);
+  _merge.leave(i);
+}
+
 void Picture::set_strips(bool on) {
   std::lock_guard<std::mutex> l(_m);
   _strips = on;

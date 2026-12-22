@@ -4,8 +4,8 @@
 // menu), the chosen tab's settings on the right in a card, and the status line along the top, the whole width. It
 // changes the Settings itself (and saves them) and tells its Actions which kind of thing changed; it knows nothing
 // of the radio. The tabs that apply here: Channel (band, the eight channels, Scan and what it found), View, Picture,
-// Signal (the gain, and each adapter: its figures and its job); and with a second adapter, ELRS (the binding phrase,
-// the links heard, one chosen for the picture's figures).
+// Signal (the gain, and each adapter: its figures and its job); and with a second adapter or the MediaTek card, ELRS
+// (the binding phrase, the links heard, one chosen for the picture's figures).
 // Drawn anew each frame (immediate mode): what can be clicked is noted as it is drawn and looked up on a press.
 #pragma once
 #include <functional>

@@ -41,6 +41,7 @@ struct Window::Impl {
   // Every seat the compositor offers, each with its own pointer and keyboard (a second seat: e.g. DriftWM's agent's)
   struct Seat {
     Impl *p = nullptr;
+    uint32_t name = 0; // (the registry's)
     wl_seat *seat = nullptr;
     wl_pointer *pointer = nullptr;
     wl_keyboard *keyboard = nullptr;
@@ -50,6 +51,23 @@ struct Window::Impl {
     uint32_t serial = 0, last_click = 0;
     bool in = false, button = false, shift = false;
     float x = 0, y = 0;
+    void drop_keyboard() { // (the seat has none now)
+      if (keyboard)
+        wl_keyboard_get_version(keyboard) >= WL_KEYBOARD_RELEASE_SINCE_VERSION ? wl_keyboard_release(keyboard) : wl_keyboard_destroy(keyboard);
+      xkb_state_unref(xkb), xkb_keymap_unref(keymap);
+      keyboard = nullptr, xkb = nullptr, keymap = nullptr, shift = false;
+    }
+    void drop_pointer() {
+      if (pointer)
+        wl_pointer_get_version(pointer) >= WL_POINTER_RELEASE_SINCE_VERSION ? wl_pointer_release(pointer) : wl_pointer_destroy(pointer);
+      pointer = nullptr, in = false, button = false;
+    }
+    ~Seat() {
+      drop_keyboard(), drop_pointer();
+      if (cursor_surf)
+        wl_surface_destroy(cursor_surf);
+      wl_seat_get_version(seat) >= WL_SEAT_RELEASE_SINCE_VERSION ? wl_seat_release(seat) : wl_seat_destroy(seat);
+    }
   };
   std::vector<std::unique_ptr<Seat>> seats;
   wp_presentation *pres = nullptr;
@@ -78,6 +96,7 @@ struct Window::Impl {
   wl_cursor_theme *cursor_theme = nullptr;
   bool dirty = false;
   xkb_context *xkb = nullptr;
+  Seat *dragging = nullptr; // the seat whose button is down on the menu (its slider follows that seat's pointer only)
   double open_at = 0; // a click on the picture opens the menu then, unless a second click (full screen) came first
 
   void set_fullscreen(bool on) {
@@ -90,12 +109,12 @@ struct Window::Impl {
     }
     update_pointer();
   }
-  // The pointer: hidden over the picture at full screen, shown with the menu open
   void hint_tearing() { // (where the compositor offers it)
     if (tear)
       wp_tearing_control_v1_set_presentation_hint(tear, vsync ? WP_TEARING_CONTROL_V1_PRESENTATION_HINT_VSYNC
                                                               : WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC);
   }
+  // The pointer: hidden over the picture at full screen, shown with the menu open
   void update_pointer() {
     for (auto &s : seats)
       update_pointer(*s);
@@ -135,7 +154,7 @@ struct Pending { // a present the compositor will report on
 // ---- the compositor's globals, the toplevel, presentation feedback
 
 void on_global(void *d, wl_registry *r, uint32_t name, const char *iface, uint32_t ver);
-void on_global_remove(void *, wl_registry *, uint32_t) {}
+void on_global_remove(void *d, wl_registry *, uint32_t name);
 const wl_registry_listener kReg = {on_global, on_global_remove};
 
 const xdg_wm_base_listener kWm = {+[](void *, xdg_wm_base *wm, uint32_t serial) { xdg_wm_base_pong(wm, serial); }};
@@ -260,7 +279,7 @@ const wl_pointer_listener kPointer = {
     +[](void *d, wl_pointer *, uint32_t, wl_fixed_t x, wl_fixed_t y) {
       auto *s = static_cast<Seat *>(d);
       s->x = static_cast<float>(wl_fixed_to_double(x)), s->y = static_cast<float>(wl_fixed_to_double(y));
-      if (s->button && s->p->menu->open) {
+      if (s->button && s->p->dragging == s && s->p->menu->open) {
         s->p->menu->drag(s->x);
         s->p->dirty = true;
       }
@@ -273,11 +292,13 @@ const wl_pointer_listener kPointer = {
       p->dirty = true;
       if (state != WL_POINTER_BUTTON_STATE_PRESSED) {
         s->button = false;
-        p->menu->release();
+        if (p->dragging == s)
+          p->dragging = nullptr, p->menu->release();
         return;
       }
       s->button = true;
       if (p->menu->open) {
+        p->dragging = s;
         p->menu->press(s->x, s->y);
         p->update_pointer();
         return;
@@ -304,10 +325,16 @@ const wl_seat_listener kSeat = {
       if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !s->keyboard) {
         s->keyboard = wl_seat_get_keyboard(seat);
         wl_keyboard_add_listener(s->keyboard, &kKeyboard, s);
+      } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD)) { // (unplugged: a new one when it is back)
+        s->drop_keyboard();
       }
       if ((caps & WL_SEAT_CAPABILITY_POINTER) && !s->pointer) {
         s->pointer = wl_seat_get_pointer(seat);
         wl_pointer_add_listener(s->pointer, &kPointer, s);
+      } else if (!(caps & WL_SEAT_CAPABILITY_POINTER)) {
+        if (s->p->dragging == s)
+          s->p->dragging = nullptr, s->p->menu->release();
+        s->drop_pointer();
       }
     },
     +[](void *, wl_seat *, const char *) {}};
@@ -320,7 +347,7 @@ void on_global(void *d, wl_registry *r, uint32_t name, const char *iface, uint32
     p->wm = static_cast<xdg_wm_base *>(wl_registry_bind(r, name, &xdg_wm_base_interface, 1));
   else if (!strcmp(iface, wl_seat_interface.name)) {
     auto &s = *p->seats.emplace_back(std::make_unique<Seat>());
-    s.p = p;
+    s.p = p, s.name = name;
     s.seat = static_cast<wl_seat *>(wl_registry_bind(r, name, &wl_seat_interface, std::min(ver, 5u)));
     wl_seat_add_listener(s.seat, &kSeat, &s);
   } else if (!strcmp(iface, wl_shm_interface.name))
@@ -329,6 +356,17 @@ void on_global(void *d, wl_registry *r, uint32_t name, const char *iface, uint32
     p->pres = static_cast<wp_presentation *>(wl_registry_bind(r, name, &wp_presentation_interface, 1));
   else if (!strcmp(iface, wp_tearing_control_manager_v1_interface.name))
     p->tearing = static_cast<wp_tearing_control_manager_v1 *>(wl_registry_bind(r, name, &wp_tearing_control_manager_v1_interface, 1));
+}
+
+void on_global_remove(void *d, wl_registry *, uint32_t name) { // (a seat gone)
+  auto *p = static_cast<Impl *>(d);
+  std::erase_if(p->seats, [p, name](const std::unique_ptr<Seat> &s) {
+    if (s->name != name)
+      return false;
+    if (p->dragging == s.get())
+      p->dragging = nullptr, p->menu->release();
+    return true;
+  });
 }
 
 // A row's colour in the line-quality strip, from its noise over carrier (LineQuality: kNone unknown): as wsdr-studio's
@@ -435,16 +473,7 @@ Window::~Window() {
   wl_egl_window_destroy(p.ew);
   if (p.tear)
     wp_tearing_control_v1_destroy(p.tear);
-  for (auto &s : p.seats) {
-    if (s->keyboard)
-      wl_keyboard_destroy(s->keyboard);
-    if (s->pointer)
-      wl_pointer_destroy(s->pointer);
-    if (s->cursor_surf)
-      wl_surface_destroy(s->cursor_surf);
-    xkb_state_unref(s->xkb), xkb_keymap_unref(s->keymap);
-    wl_seat_destroy(s->seat);
-  }
+  p.seats.clear();
   if (p.cursor_theme)
     wl_cursor_theme_destroy(p.cursor_theme);
   xdg_toplevel_destroy(p.top);

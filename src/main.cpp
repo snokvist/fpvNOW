@@ -27,6 +27,8 @@
 namespace {
 
 std::atomic<bool> g_stop{false};
+// The MediaTek card left with no driver (a switch to SDR mode stopped half way): how to get Wi-Fi and Bluetooth back
+constexpr const char *kMtBack = "sudo modprobe mt7921e btusb; sudo rfkill unblock bluetooth brings Wi-Fi and Bluetooth back";
 
 // The buses the 8812BUs are on (one adapter a bus here; wifi-sdr's open picks it by bus)
 std::vector<int> adapter_buses() {
@@ -101,8 +103,8 @@ int main(int argc, char **argv) {
       return 2;
     }
   }
-  std::signal(SIGINT, [](int) { g_stop = true; });
-  std::signal(SIGTERM, [](int) { g_stop = true; });
+  for (int sig : {SIGINT, SIGTERM, SIGHUP, SIGQUIT}) // (an end as any: the MediaTek card back to Wi-Fi first)
+    std::signal(sig, [](int) { g_stop = true; });
   if (mhz > 0 && mhz != s.channel_mhz) { // (--mhz: on its channel, if it is one)
     if (const fpv::Channel *ch = fpv::channel_at(static_cast<int>(std::lround(mhz)), s.band))
       s.band = ch->band;
@@ -120,20 +122,21 @@ int main(int argc, char **argv) {
     want = static_cast<int>(buses.size());
   buses.resize(want);
   // The MediaTek card (MT7922 or MT7921): a slot of its own in the picture, used while its job is the picture. Its jobs
-  // need SDR mode: switched to it for one (mt_mode.h), and back to Wi-Fi when its job is Off again or at the end, if it
-  // was switched here (mt_ours)
+  // need SDR mode: switched to it for one (mt_mode.h), and back to Wi-Fi when its job is Off again or at the end, if
+  // fpvNOW switched it (mt_ours: its SDR module is in, by a switch here)
   uint16_t mt_pid = replay.empty() ? wsdr::mt_card_pid() : 0; // (0: in Wi-Fi mode)
   const std::string mt_name = replay.empty() ? fpv::mt_card() : "";
   const int mt_slot = want;
   fpv::MtMode mt_mode;
   bool mt_ours = false, mt_switching = false;
-  std::unique_ptr<fpv::Adapter> mt_rx;
-  fpv::Job mt_job = fpv::Job::Off; // (as opened)
-  std::string mt_error;
-  // ExpressLRS: the second 8812BU's job, or the card's
-  fpv::ElrsLinks links;
-  int mine_was = -1; // the link the binding phrase gave last (a new one is put on the picture)
+  // (the picture and the links before the adapters that feed them: those go first)
+  fpv::Picture pic(want + (mt_name.empty() ? 0 : 1), want == 1 && !s.vsync);
+  fpv::ElrsLinks links; // ExpressLRS: the second 8812BU's job, or the card's
+  int mine_was = -1;    // the link the binding phrase gave last (a new one is put on the picture)
   bool rx2_elrs = false;
+  std::unique_ptr<fpv::Adapter> mt_rx; // (open while it has a job)
+  fpv::Job mt_job = fpv::Job::Off;
+  std::string mt_error;
   std::vector<std::unique_ptr<fpv::Adapter>> adapters; // the 8812BUs
   const auto takes = [&](size_t i) { return rx2_elrs && i == 1; }; // (8812BU i: on ExpressLRS)
   const auto elrs_listening = [&] { return rx2_elrs || mt_job == fpv::Job::Elrs; };
@@ -151,7 +154,6 @@ int main(int argc, char **argv) {
   const auto picture_opts = [&] {
     return kp::PictureOpts{.comb = s.comb, .smooth_lines = s.smooth_lines, .hold_torn = s.hold_torn}; // (strips: the Picture's)
   };
-  fpv::Picture pic(want + (mt_name.empty() ? 0 : 1), want == 1 && !s.vsync);
   double base = 0; // (replays: the latest first bank of them, so that all play from one moment)
   double end = 1e300;
   for (const std::string &r : replay) {
@@ -202,49 +204,59 @@ int main(int argc, char **argv) {
     adapters[0]->scan();
   };
   // The adapters' jobs as the settings say (the menu's Signal tab): the second 8812BU to ExpressLRS and back; the
-  // MediaTek card opened for its job (the rate differs: 40 MS/s for the picture, 80 for ExpressLRS), closed when off
+  // MediaTek card the same once opened (in SDR mode), closed when Off
+  const auto to_job = [&](fpv::Adapter &a, fpv::Job job) {
+    if (job == fpv::Job::Elrs)
+      a.listen_elrs(&links);
+    else if (mhz > 0 && !scanning)
+      a.tune(mhz * 1e6);
+    else
+      a.park();
+  };
   actions.jobs = [&] {
-    const bool rx2 = adapters.size() >= 2 && s.rx2 == fpv::Job::Elrs;
+    const bool rx2 = replay.empty() && adapters.size() >= 2 && s.rx2 == fpv::Job::Elrs;
     const fpv::Job mt = mt_pid && !mt_switching ? s.mt : fpv::Job::Off; // (opened once in SDR mode)
     if (rx2 != rx2_elrs || mt != mt_job)
       links.clear();
     if (rx2 != rx2_elrs) {
       rx2_elrs = rx2;
-      fpv::Adapter &a = *adapters[1];
-      if (rx2)
-        a.listen_elrs(&links);
-      else if (mhz > 0 && !scanning)
-        a.tune(mhz * 1e6);
-      else
-        a.park();
+      to_job(*adapters[1], rx2 ? fpv::Job::Elrs : fpv::Job::Picture);
     }
     if (mt != mt_job) {
-      mt_rx.reset();
-      mt_job = fpv::Job::Off;
       mt_error.clear();
-      if (mt != fpv::Job::Off) {
-        try { // (its own gain control)
-          mt_rx = std::make_unique<fpv::Adapter>(mt_slot, mt_pid, -1, mt == fpv::Job::Picture ? mhz * 1e6 : 0, true, 0, picture_opts(), pic);
-          if (mt == fpv::Job::Elrs)
-            mt_rx->listen_elrs(&links);
-          mt_job = mt;
+      if (mt == fpv::Job::Off) {
+        mt_rx.reset();
+        pic.leave(mt_slot); // (not waited for)
+      } else if (!mt_rx) {
+        try { // (its own gain control; parked until its job)
+          mt_rx = std::make_unique<fpv::Adapter>(mt_slot, mt_pid, -1, 0, true, 0, picture_opts(), pic);
         } catch (const std::exception &e) {
           mt_error = e.what();
           std::fprintf(stderr, "%s: %s\n", mt_name.c_str(), e.what());
         }
       }
+      if (mt_rx && mt != fpv::Job::Off)
+        to_job(*mt_rx, mt);
+      mt_job = mt_rx ? mt : fpv::Job::Off;
     }
     if (!mt_name.empty() && !mt_switching) { // the card to SDR mode for a job, or back to Wi-Fi with none
       if (s.mt != fpv::Job::Off && !mt_pid)
         mt_mode.start(true), mt_switching = true;
-      else if (s.mt == fpv::Job::Off && mt_pid && mt_ours)
+      else if (s.mt == fpv::Job::Off && mt_ours)
         mt_mode.start(false), mt_switching = true;
     }
-    if (pic.strips() != strips_now()) { // (one adapter on the picture: strips; more: merged fields)
-      pic.set_strips(strips_now());
-      for (fpv::Adapter *a : watching())
-        a->set_picture(picture_opts());
-    }
+    if (pic.strips() != strips_now()) // (one adapter on the picture: strips; more: merged fields)
+      actions.picture();
+  };
+  // A switch of the card's mode, once over: its mode now, and whether it is fpvNOW's to switch back (its SDR module in,
+  // whole or half way: an undone switch to Wi-Fi, or one to SDR mode that stopped after loading it). True: just over
+  const auto mt_settle = [&] {
+    if (!mt_switching || mt_mode.state() == fpv::MtMode::State::Running)
+      return false;
+    mt_switching = false;
+    mt_pid = wsdr::mt_card_pid();
+    mt_ours = fpv::mt_sdr_module();
+    return true;
   };
   actions.picture = [&] {
     pic.set_strips(strips_now());
@@ -317,6 +329,7 @@ int main(int argc, char **argv) {
       return "ExpressLRS: " + std::to_string(links.channels()) + " of the 80 channels heard, " + std::to_string(a.lost_banks()) +
              " banks dropped";
     };
+    const bool merged = watching().size() > 1;
     const auto video = [&](fpv::Adapter &a, const std::string &name, size_t slot) {
       const kp::DecoderStats st = a.stats();
       const float db = a.picture_db();
@@ -332,7 +345,7 @@ int main(int argc, char **argv) {
         if (st.lock_recent > lock)
           lock = st.lock_recent, pal = st.line_us > 63.8;
         std::string f = name + (std::isnan(db) ? std::string(" -") : " " + std::to_string(static_cast<int>(std::lround(db))) + " dB");
-        if (watching().size() > 1 && slot < shares.size())
+        if (merged && slot < shares.size())
           f += "  " + std::to_string(static_cast<int>(std::lround(100 * shares[slot]))) + "%";
         right.push_back({f, std::isnan(db) ? 0 : db < 7 ? 2 : db < 10 ? 1 : 0});
       }
@@ -345,25 +358,23 @@ int main(int argc, char **argv) {
                             takes(i) ? elrs_words(*adapters[i]) : video(*adapters[i], name, i)});
     }
     if (!mt_name.empty()) { // the MediaTek card: its job, and its mode
-      if (mt_switching && mt_mode.state() != fpv::MtMode::State::Running) { // (switched just now, or not)
-        mt_switching = false;
-        mt_pid = wsdr::mt_card_pid();
-        mt_ours = mt_pid && mt_mode.to_sdr() && mt_mode.state() == fpv::MtMode::State::Done;
-        if (mt_mode.state() == fpv::MtMode::State::Done && (mt_pid || !mt_mode.to_sdr())) // (failed: tried again only when the job is set again)
-          actions.jobs();
-      }
+      if (mt_settle() && mt_mode.state() == fpv::MtMode::State::Done) // (failed: tried again when the job is set again)
+        actions.jobs();
       fpv::AdapterRow r{Kind::Mt, mt_name + (mt_pid ? "" : " \xc2\xb7 Wi-Fi mode"), ""};
       if (mt_mode.state() == fpv::MtMode::State::Running)
         r.detail = mt_mode.to_sdr() ? "Switching it to SDR mode ..." : "Switching it back to Wi-Fi ...";
-      else if (mt_mode.state() == fpv::MtMode::State::Failed)
+      else if (mt_mode.state() == fpv::MtMode::State::Failed) {
         r.detail = std::string(mt_mode.to_sdr() ? "It did not switch to SDR mode: " : "It did not switch back to Wi-Fi: ") + mt_mode.message();
+        if (fpv::mt_card().empty())
+          r.detail = "It has no driver now, so no Wi-Fi: " + std::string(kMtBack) + ". (" + mt_mode.message() + ")";
+      }
       else if (!mt_error.empty())
         r.detail = "It did not open: " + mt_error;
       else if (!mt_pid)
         r.detail = "The PC's Wi-Fi. Picture or ELRS switches it to SDR mode (no Wi-Fi or Bluetooth until Off again, or "
                    "fpvNOW ends); needs root or passwordless sudo";
       else if (!mt_rx)
-        r.detail = "In SDR mode, not used here";
+        r.detail = mt_ours ? "In SDR mode, not used here" : "In SDR mode, by another program; not used here";
       else if (mt_job == fpv::Job::Elrs)
         r.detail = elrs_words(*mt_rx) + " (80 MS/s: the whole band)";
       else
@@ -380,14 +391,14 @@ int main(int argc, char **argv) {
       m.elrs_note = "The " + mt_name + " listens at 80 MS/s: the whole band.";
     else
       m.elrs_note = "No adapter listens for ExpressLRS: give one the ELRS job in Signal.";
-    if (elrs_listening())
-      m.elrs_note += links.list().empty() ? " Looking for links ..." : " A click on a link puts its figures and sticks on the picture";
     const std::vector<fpv::ElrsLink> ls = elrs_listening() ? links.list() : std::vector<fpv::ElrsLink>{};
+    if (elrs_listening())
+      m.elrs_note += ls.empty() ? " Looking for links ..." : " A click on a link puts its figures and sticks on the picture";
     // the binding phrase: its link is "yours", and put on the picture when it is found (or the phrase is typed)
     const fpv::ElrsLink *mine = nullptr;
     if (!s.phrase.empty())
       for (const fpv::ElrsLink &l : ls)
-        if (studio::elrs::seed_matches(static_cast<uint16_t>(l.id), s.phrase))
+        if (studio::elrs::seed_matches(l.id, s.phrase))
           mine = &l;
     if (mine && mine->id != mine_was && s.elrs_link != mine->id) {
       s.elrs_link = mine->id;
@@ -586,10 +597,15 @@ int main(int argc, char **argv) {
   }
   mt_rx.reset();
   mt_mode.wait(); // (a switch under way: its end)
-  if (mt_ours || (mt_switching && mt_mode.to_sdr() && mt_mode.state() == fpv::MtMode::State::Done)) { // back to Wi-Fi
+  mt_settle();
+  if (mt_ours) { // back to Wi-Fi
     mt_mode.start(false);
     mt_mode.wait();
+    if (mt_mode.state() == fpv::MtMode::State::Failed)
+      std::fprintf(stderr, "%s did not switch back to Wi-Fi: %s\n", mt_name.c_str(), mt_mode.message().c_str());
   }
+  if (!mt_name.empty() && fpv::mt_card().empty())
+    std::fprintf(stderr, "%s has no driver now, so no Wi-Fi: %s\n", mt_name.c_str(), kMtBack);
   adapters.clear();
   return code;
 }
