@@ -367,10 +367,10 @@ void Adapter::set_gain(bool agc, double db) {
 void Adapter::steer_gain() {
   std::lock_guard<std::mutex> l(_set_m);
   const float lv = _level;
-  if (_replaying || _mt || _mode != Mode::Watch || lv < -150 || (lv >= -18 && lv <= -3)) // (-150: no level yet)
+  if (_replaying || _mt || _mode != Mode::Watch || lv < -150 || (lv >= -22 && lv <= -7)) // (-150: no level yet)
     return;
-  // (clipped, above -1 dBFS, the level says too little: 20 dB down)
-  const double g = std::clamp(_rs.gain_db - (lv > -1 ? 20 : std::round(lv + 9)), 0.0, _rx.caps().gain_max);
+  // (saturated, above -5 dBFS, the level says too little: 20 dB down)
+  const double g = std::clamp(_rs.gain_db - (lv > -5 ? 20 : std::round(lv + 12)), 0.0, _rx.caps().gain_max);
   if (g != _rs.gain_db) {
     _rs.gain_db = g;
     _rx.set(_rs);

@@ -105,8 +105,9 @@ public:
   // Live changes, from any thread
   void tune(double hz);                       // watch hz: a retune, and the decoder anew
   void set_gain(bool agc, double db);         // (a recording: nothing)
-  // Automatic gain, called once a second: an 8812BU on the picture to about -9 dBFS when its level is above -3 dBFS or
-  // below -18 (one short glitch a step); scans and ExpressLRS at set_gain's
+  // Automatic gain, called once a second: an 8812BU on the picture to about -12 dBFS when its level is above -7 dBFS
+  // (where its receiver starts to saturate, at about -3.4: measured) or below -22 (one short glitch a step); scans and
+  // ExpressLRS at set_gain's
   void steer_gain();
   void set_picture(const kp::PictureOpts &o); // the decoder anew with these (strips: the Picture's)
   void park();                                // no decoding (another adapter scans): the merge is not to wait for it
