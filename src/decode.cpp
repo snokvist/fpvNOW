@@ -320,12 +320,8 @@ bool Adapter::lost() const {
 std::string Adapter::status() const {
   const wsdr::RxStatus s = _rx.status();
   char b[192];
-  std::string gain = "chip AGC";
-  {
-    std::lock_guard<std::mutex> l(_set_m);
-    if (!_rs.agc)
-      gain = std::to_string(static_cast<int>(std::lround(_rs.gain_db))) + " dB";
-  }
+  const int g = gain_now();
+  const std::string gain = g < 0 ? "chip AGC" : std::to_string(g) + " dB";
   std::snprintf(b, sizeof b, "state %d, %llu banks, %llu restarts, level %.1f dBFS, gain %s, centre %.1f MHz", static_cast<int>(s.state),
                 static_cast<unsigned long long>(s.banks), static_cast<unsigned long long>(s.restarts), _level.load(), gain.c_str(),
                 _centre.load() / 1e6);

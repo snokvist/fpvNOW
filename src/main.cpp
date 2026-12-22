@@ -569,14 +569,13 @@ int main(int argc, char **argv) {
     }
     if (replay.empty()) {
       if (s.gain_auto) { // (with each 8812BU's on the picture as steered now: "Gain auto 15 dB", "Gain auto 15/30 dB")
-        std::string fig = "Gain auto";
-        const char *sep = " ";
+        std::string figs;
         for (fpv::Adapter *a : watching())
           if (const int g = a->gain_now(); g >= 0) {
-            std::snprintf(b, sizeof b, "%s%2d", sep, g);
-            fig += b, sep = "/";
+            std::snprintf(b, sizeof b, "%s%2d", figs.empty() ? " " : "/", g);
+            figs += b;
           }
-        right.push_back({*sep == '/' ? fig + " dB" : fig});
+        right.push_back({"Gain auto" + (figs.empty() ? "" : figs + " dB")});
       } else {
         std::snprintf(b, sizeof b, "Gain %2d dB", s.gain_db);
         right.push_back({b});
