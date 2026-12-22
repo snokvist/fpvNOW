@@ -53,7 +53,8 @@ void MtMode::start(bool sdr) {
   _state = State::Running;
   _t = std::thread([this, script, root] {
     // (sudo -n without passwordless sudo: "a password is required", the last line; the submodule's path: no quote)
-    const std::string cmd = std::string("setsid -w ") + (root ? "'" : "sudo -n '") + script + "' 2>&1";
+    // (exec: no shell left in fpvNOW's process group for a Ctrl+C to end, and so to mark the switch failed)
+    const std::string cmd = std::string("exec setsid -w ") + (root ? "'" : "sudo -n '") + script + "' 2>&1";
     std::string last;
     int code = -1;
     if (FILE *p = popen(cmd.c_str(), "r")) {

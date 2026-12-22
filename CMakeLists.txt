@@ -60,4 +60,5 @@ target_include_directories(fpvnow PRIVATE ${PROTO_OUT} ${STUDIO}/third_party/fpv
 target_link_libraries(fpvnow PRIVATE wsdrcore fpvdroid fpvdroid_extra elrs nlohmann_json::nlohmann_json PkgConfig::WLCURSOR PkgConfig::WAYLAND PkgConfig::LIBUSB PkgConfig::FONTS Threads::Threads)
 target_compile_options(fpvnow PRIVATE -Wall -Wextra)
 # mt-wifi-sdr (the MediaTek card's SDR driver and its up / down scripts; its driver built there: tools/build.sh)
-target_compile_definitions(fpvnow PRIVATE FPVNOW_MT_SDR="${CMAKE_CURRENT_SOURCE_DIR}/external/mt-wifi-sdr")
+set(FPVNOW_MT_SDR "${CMAKE_CURRENT_SOURCE_DIR}/external/mt-wifi-sdr" CACHE PATH "mt-wifi-sdr checkout whose tools/ switch the card")
+target_compile_definitions(fpvnow PRIVATE FPVNOW_MT_SDR="${FPVNOW_MT_SDR}")

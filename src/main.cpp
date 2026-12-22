@@ -28,7 +28,7 @@ namespace {
 
 std::atomic<bool> g_stop{false};
 // The MediaTek card left with no driver (a switch to SDR mode stopped half way): how to get Wi-Fi and Bluetooth back
-constexpr const char *kMtBack = "sudo modprobe mt7921e btusb; sudo rfkill unblock bluetooth brings Wi-Fi and Bluetooth back";
+constexpr const char *kMtBack = "sudo modprobe -a mt7921e btusb; sudo rfkill unblock bluetooth brings Wi-Fi and Bluetooth back";
 
 // The buses the 8812BUs are on (one adapter a bus here; wifi-sdr's open picks it by bus)
 std::vector<int> adapter_buses() {
@@ -206,9 +206,12 @@ int main(int argc, char **argv) {
   // The adapters' jobs as the settings say (the menu's Signal tab): the second 8812BU to ExpressLRS and back; the
   // MediaTek card the same once opened (in SDR mode), closed when Off
   const auto to_job = [&](fpv::Adapter &a, fpv::Job job) {
-    if (job == fpv::Job::Elrs)
+    if (job == fpv::Job::Elrs) {
       a.listen_elrs(&links);
-    else if (mhz > 0 && !scanning)
+      return;
+    }
+    a.set_picture(picture_opts()); // (as set meanwhile: the picture's settings reach only the adapters on it)
+    if (mhz > 0 && !scanning)
       a.tune(mhz * 1e6);
     else
       a.park();
