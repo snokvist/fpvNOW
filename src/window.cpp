@@ -706,7 +706,7 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
     if (p.dirty)
       p.dirty = false, dirty = true;
     if (now >= next_overlay) {
-      next_overlay = now + (ov.sticks[0] >= 0 ? 0.04 : 0.25); // (sticks: as often as their packets come, near enough)
+      next_overlay = now + (ov.sticks[0] >= 0 ? 0.04 : 0.1); // (10 a second, as a flight controller's OSD; sticks: as often as their packets come, near enough)
       Overlay o = overlay();
       if (!(o == ov))
         ov = std::move(o), dirty = true;
