@@ -45,7 +45,8 @@ struct X11 : Host {
       p->w = DisplayWidth(d, scr), p->h = DisplayHeight(d, scr);
     XSetWindowAttributes a{};
     a.background_pixel = BlackPixel(d, scr);
-    a.event_mask = KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | Button1MotionMask | StructureNotifyMask;
+    a.event_mask = KeyPressMask | KeyReleaseMask | FocusChangeMask | ButtonPressMask | ButtonReleaseMask | Button1MotionMask |
+                   StructureNotifyMask;
     win = XCreateWindow(d, RootWindow(d, scr), 0, 0, static_cast<unsigned>(p->w), static_cast<unsigned>(p->h), 0, CopyFromParent,
                         InputOutput, CopyFromParent, CWBackPixel | CWEventMask, &a);
     XStoreName(d, win, "fpvNOW");
@@ -110,6 +111,9 @@ struct X11 : Host {
       case KeyRelease:
         if (e.xkey.keycode < 256)
           down[e.xkey.keycode] = false;
+        break;
+      case FocusOut: // (a key let go elsewhere: Steam's menu took the keyboard)
+        down.reset();
         break;
       case ButtonPress:
         if (e.xbutton.button == Button1)

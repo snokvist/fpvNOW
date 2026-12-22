@@ -163,6 +163,9 @@ int main(int argc, char **argv) {
   }
   for (int sig : {SIGINT, SIGTERM, SIGHUP, SIGQUIT}) // (an end as any: the MediaTek card back to Wi-Fi first)
     std::signal(sig, [](int) { g_stop = true; });
+  // A write to a closed connection (the X server gone mid-draw): an error, not the end, so that the cleanup runs. A
+  // handler rather than SIG_IGN: the scripts it starts get the default back
+  std::signal(SIGPIPE, [](int) {});
   if (mhz > 0 && mhz != s.channel_mhz) { // (--mhz: on its channel, if it is one)
     if (const fpv::Channel *ch = fpv::channel_at(static_cast<int>(std::lround(mhz)), s.band))
       s.band = ch->band;
