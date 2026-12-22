@@ -34,14 +34,14 @@ std::atomic<bool> g_stop{false};
 // The MediaTek card left with no driver (a switch to SDR mode stopped half way): how to get Wi-Fi and Bluetooth back
 constexpr const char *kMtBack = "sudo modprobe -a mt7921e btusb; sudo rfkill unblock bluetooth brings Wi-Fi and Bluetooth back";
 
-// The 8812BUs plugged in: where each is, whether at USB 3, and whether it can be opened yet (udev sets a new
-// device's permissions just after it appears)
+// The 8812BUs plugged in: where each is, whether at USB 3, and (check_open) whether it can be opened yet (udev sets a
+// new device's permissions just after it appears)
 struct Plugged {
   int bus, devnum;
   std::string port; // port path: "1", "1.2"
   bool usb3, can_open;
 };
-std::vector<Plugged> plugged_8812bus() {
+std::vector<Plugged> plugged_8812bus(bool check_open = false) {
   std::vector<Plugged> v;
   libusb_context *ctx = nullptr;
   if (libusb_init(&ctx) != 0)
@@ -58,7 +58,7 @@ std::vector<Plugged> plugged_8812bus() {
     for (int j = 0; j < k; j++)
       port += (j ? "." : "") + std::to_string(path[j]);
     libusb_device_handle *h = nullptr;
-    const bool can_open = libusb_open(list[i], &h) == 0;
+    const bool can_open = !check_open || libusb_open(list[i], &h) == 0;
     if (h)
       libusb_close(h);
     v.push_back({libusb_get_bus_number(list[i]), libusb_get_device_address(list[i]), port,
@@ -75,6 +75,7 @@ std::vector<Plugged> plugged_8812bus() {
 // until it is unplugged. A port or cable without USB 3 brings it back at USB 2.
 std::vector<int> adapter_buses() {
   std::vector<Plugged> now = plugged_8812bus();
+  const size_t before = now.size();
   std::vector<Plugged> asked;
   for (const Plugged &a : now)
     if (!a.usb3) {
@@ -88,11 +89,11 @@ std::vector<int> adapter_buses() {
   if (!asked.empty()) { // (back once each asked one is gone from where it was, as many as before, all openable: up to 8 s)
     for (int i = 0; i < 40; i++) {
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
-      now = plugged_8812bus();
+      now = plugged_8812bus(true);
       const bool gone = std::none_of(asked.begin(), asked.end(), [&](const Plugged &a) {
         return std::any_of(now.begin(), now.end(), [&](const Plugged &b) { return b.bus == a.bus && b.devnum == a.devnum; });
       });
-      if (gone && now.size() >= asked.size() && std::all_of(now.begin(), now.end(), [](const Plugged &b) { return b.can_open; }))
+      if (gone && now.size() >= before && std::all_of(now.begin(), now.end(), [](const Plugged &b) { return b.can_open; }))
         break;
     }
     for (const Plugged &b : now)
