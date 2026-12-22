@@ -348,10 +348,18 @@ int main(int argc, char **argv) {
       } else {
         if (st.lock_recent > lock)
           lock = st.lock_recent, pal = st.line_us > 63.8;
-        std::string f = name + (std::isnan(db) ? std::string(" -") : " " + std::to_string(static_cast<int>(std::lround(db))) + " dB");
-        if (merged && slot < shares.size())
-          f += "  " + std::to_string(static_cast<int>(std::lround(100 * shares[slot]))) + "%";
-        right.push_back({f, std::isnan(db) ? 0 : db < 7 ? 2 : db < 10 ? 1 : 0});
+        // (numbers at fixed widths, so that nothing on the OSD moves as they change)
+        char f[64];
+        if (std::isnan(db))
+          std::snprintf(f, sizeof f, "%s  - dB", name.c_str());
+        else
+          std::snprintf(f, sizeof f, "%s %2d dB", name.c_str(), std::clamp(static_cast<int>(std::lround(db)), 0, 99));
+        std::string fig = f;
+        if (merged && slot < shares.size()) {
+          std::snprintf(f, sizeof f, "  %3d%%", static_cast<int>(std::lround(100 * shares[slot])));
+          fig += f;
+        }
+        right.push_back({fig, std::isnan(db) ? 0 : db < 7 ? 2 : db < 10 ? 1 : 0});
       }
       return std::string(b);
     };
@@ -447,13 +455,15 @@ int main(int argc, char **argv) {
         std::snprintf(b, sizeof b, "ELRS %d Hz", pick->rate);
         o.osd.push_back(pick->lost ? fpv::Figure{"ELRS lost", 2} : fpv::Figure{b});
         if (!pick->lost) {
-          if (pick->heard)
-            o.osd.push_back({fpv::osd::kLq + std::to_string(pick->lq) + "% " + fpv::osd::kRssi + std::to_string(pick->dbm) + " dBm",
-                             pick->lq < 70 ? 2 : pick->lq < 90 ? 1 : 0});
-          else
-            o.osd.push_back({"Heard " + std::to_string(pick->seen) + "%"});
+          if (pick->heard) {
+            std::snprintf(b, sizeof b, "%s%3d%% %s%4d dBm", fpv::osd::kLq.c_str(), pick->lq, fpv::osd::kRssi.c_str(), pick->dbm);
+            o.osd.push_back({b, pick->lq < 70 ? 2 : pick->lq < 90 ? 1 : 0});
+          } else {
+            std::snprintf(b, sizeof b, "Heard %3d%%", pick->seen);
+            o.osd.push_back({b});
+          }
           if (pick->battery) {
-            std::snprintf(b, sizeof b, pick->percent > 0 ? "%.1f%s %d%%" : "%.1f%s", pick->volts, fpv::osd::kVolt.c_str(), pick->percent);
+            std::snprintf(b, sizeof b, pick->percent > 0 ? "%4.1f%s %3d%%" : "%4.1f%s", pick->volts, fpv::osd::kVolt.c_str(), pick->percent);
             o.osd.push_back({fpv::osd::battery(pick->percent) + b});
           }
           if (!pick->mode.empty())
@@ -474,11 +484,14 @@ int main(int argc, char **argv) {
       if (!recent.empty()) {
         std::vector<double> v(recent.begin(), recent.end());
         std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
-        std::snprintf(b, sizeof b, "Latency %.1f ms", 1e3 * v[v.size() / 2]);
+        const double ms = 1e3 * v[v.size() / 2];
+        std::snprintf(b, sizeof b, "Latency %.1f ms", ms);
         latency = b;
-        left.push_back({b, v[v.size() / 2] > 0.03 ? 1 : 0});
+        std::snprintf(b, sizeof b, "Latency %4.1f ms", std::min(ms, 99.9));
+        left.push_back({b, ms > 30 ? 1 : 0});
       }
-      right.push_back({"Lock " + std::to_string(static_cast<int>(std::lround(100 * lock))) + "%", lock < 0.7f ? 2 : lock < 0.9f ? 1 : 0});
+      std::snprintf(b, sizeof b, "Lock %3d%%", static_cast<int>(std::lround(100 * lock)));
+      right.push_back({b, lock < 0.7f ? 2 : lock < 0.9f ? 1 : 0});
       m.tone = fpv::MenuState::Tone::Locked;
     } else {
       recent.clear();
@@ -499,8 +512,10 @@ int main(int argc, char **argv) {
     if (replay.empty()) {
       if (s.gain_auto)
         right.push_back({"Gain auto"});
-      else
-        right.push_back({"Gain " + std::to_string(s.gain_db) + " dB"});
+      else {
+        std::snprintf(b, sizeof b, "Gain %2d dB", s.gain_db);
+        right.push_back({b});
+      }
     }
     if (!lost.empty())
       o.status = lost + " is gone: check its cable";

@@ -61,6 +61,21 @@ GLuint compile_shader(GLenum kind, const char *src) {
   return s;
 }
 
+GLuint link_program(const char *vs, const char *fs) {
+  const GLuint g = glCreateProgram();
+  glAttachShader(g, compile_shader(GL_VERTEX_SHADER, vs));
+  glAttachShader(g, compile_shader(GL_FRAGMENT_SHADER, fs));
+  glLinkProgram(g);
+  GLint ok = 0;
+  glGetProgramiv(g, GL_LINK_STATUS, &ok);
+  if (!ok) {
+    char log[512];
+    glGetProgramInfoLog(g, sizeof log, nullptr, log);
+    throw std::runtime_error(std::string("shader program: ") + log);
+  }
+  return g;
+}
+
 Painter::Painter() : _file(sans_serif()) {
   if (_file.empty())
     throw std::runtime_error("no sans-serif font (fontconfig)");
@@ -86,10 +101,7 @@ Painter::Painter() : _file(sans_serif()) {
                    "  }\n"
                    "  o = vec4(c.rgb, c.a * a);\n"
                    "}\n";
-  _prog = glCreateProgram();
-  glAttachShader(_prog, compile_shader(GL_VERTEX_SHADER, vs));
-  glAttachShader(_prog, compile_shader(GL_FRAGMENT_SHADER, fs));
-  glLinkProgram(_prog);
+  _prog = link_program(vs, fs);
   _u_size = glGetUniformLocation(_prog, "size");
   glGenVertexArrays(1, &_vao);
   glGenBuffers(1, &_vbo);

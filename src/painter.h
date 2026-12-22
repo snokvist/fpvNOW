@@ -16,6 +16,7 @@ namespace fpv {
 
 struct Rgba {
   float r, g, b, a;
+  bool operator==(const Rgba &) const = default;
 };
 
 // fpvDROID's skin (android/.../Widgets.kt, Skin)
@@ -35,6 +36,7 @@ constexpr Rgba kError{1, 112 / 255.f, 112 / 255.f, 1};
 } // namespace skin
 
 GLuint compile_shader(GLenum kind, const char *src); // (throws with its log)
+GLuint link_program(const char *vs, const char *fs); // the two compiled and linked (throws with its log)
 
 class Painter {
 public:
