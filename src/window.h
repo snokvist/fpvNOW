@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The screen: a plain Wayland window, EGL + OpenGL ES 3, laid out as fpvDROID lays out its picture with the menu
-// closed: the picture at 4:3 (or 16:9) filling the height, the channel's figures up the left bar, the link's up the right
-// bar against the screen's edge, the status line along the top while it has something to say. Beside the picture's
-// right edge, each line's quality (green good, yellow fair, red poor, grey unknown); with no picture for half a
-// second, fpvDROID's NO SIGNAL card. With ExpressLRS on: its link's figures down the top right, its sticks at the
-// picture's foot (two gimbals, mode 2: throttle and yaw on the left). Each field is drawn as soon as it is in, and the compositor says when it went up
+// closed: the picture at 4:3 (or 16:9) filling the height, the status line along the top while it has something to
+// say, and the figures as OSD characters (osd.h: the channel's up the bottom left, the link's up the bottom right, the
+// ExpressLRS link's down the top right). Beside the picture's right edge, each line's quality (green good, yellow
+// fair, red poor, grey unknown); with no picture for half a second, fpvDROID's NO SIGNAL card. With ExpressLRS on, its
+// sticks at the picture's foot (two gimbals, mode 2: throttle and yaw on the left). Each field is drawn as soon as it is in, and the compositor says when it went up
 // (wp_presentation): the latency figures come from there.
 //   vsync false: no wait for the compositor's frame callback (the newest buffer goes up at its next refresh), and
 //                the tearing hint (wp_tearing_control: async) where the compositor offers it

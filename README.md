@@ -7,7 +7,8 @@ join the picture; the second 8812BU or the card can instead show an ExpressLRS l
 - **Decoder:** fpvDROID's, both antennas of each adapter joined by its combiner; two adapters merged line by line
   (wsdr-studio's `kp::FieldMerge`). Taken from wsdr-studio as a pinned submodule (`external/wsdr-studio`), not
   copied: its `third_party/fpvdroid`, `src/kp` and, through it, wifi-sdr. fpvDROID's NO SIGNAL card and scan plan
-  are vendored unchanged in `third_party/fpvdroid-extra`.
+  are vendored unchanged in `third_party/fpvdroid-extra`; its OSD painter and the HDZero goggles' Betaflight font
+  (MIT) in `third_party/fpvdroid-osd`.
 - **Screen:** a plain Wayland window, EGL and OpenGL ES 3. No vsync by default: each field (or strip) is drawn and
   handed to the compositor at once. The compositor's presentation times (wp_presentation) give the latency.
 
@@ -40,10 +41,12 @@ build/fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--m
 build/fpvnow --mhz 5806.2 --replay REC/bus2 --replay REC/bus8   # wsdr-studio two-antenna recordings, in real time
 ```
 
-The screen is laid out as fpvDROID's with its menu closed: full screen, the picture filling the height, the
-channel's figures up the left bar (its name, frequency, PAL or NTSC, how old the picture is on the screen), the
-link's up the right bar (each adapter's lines' S/N and, merged, its share of the picture; the lock; the gain), amber
-or red where a figure is not as it should be, and the status line along the top while it has something to say.
+The screen is laid out as fpvDROID's with its menu closed: full screen, the picture filling the height, and the
+status line along the top while it has something to say. The figures are OSD characters, drawn as the HDZero goggles
+draw a flight controller's (fpvDROID's OSD painter, the goggles' Betaflight font, their 50 x 18 grid over the
+screen's 16:9 middle): the channel's up the bottom left (its name, frequency, PAL or NTSC, how old the picture is on
+the screen), the link's up the bottom right (each adapter's lines' S/N and, merged, its share of the picture; the
+lock; the gain), the Ground OSD down the top right. A figure that is badly off blinks.
 Beside the picture's right edge, each line's quality (green good, yellow fair, red poor). With no picture for half a
 second, fpvDROID's NO SIGNAL card, with the channel's name.
 
