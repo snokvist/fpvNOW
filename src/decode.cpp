@@ -523,7 +523,8 @@ void Adapter::decode(const Bank &b) {
     std::lock_guard<std::mutex> l(_fe_m);
     _gen = m.gen;
     _fs = m.fs;
-    _comb->reset(kp::Combiner::Stream{_fs, _freq - m.centre_hz});
+    // (the carrier within the stream: a bank from before a retune can have it far outside, and the weights come out NaN)
+    _comb->reset(kp::Combiner::Stream{_fs, std::clamp(_freq - m.centre_hz, -_fs / 2, _fs / 2)});
     // (with the comb filter a PAL line is drawn two lines later)
     _lq = std::make_unique<kp::LineQuality>(_fs, kp::LineQuality::kLag + (opts.comb ? 2 * kp::LineQuality::kLine : 0));
     _fe = std::make_unique<kp::FrontEnd>(
@@ -565,7 +566,6 @@ void Adapter::decode(const Bank &b) {
   }
   if (m.paths > 1)
     _comb->process(_a.data(), _b.data(), n);
-  const double t_end = m.t_utc + static_cast<double>(n) / _fs; // the capture time of the bank's last sample
   std::unique_ptr<Job> j;
   {
     std::lock_guard<std::mutex> l(_jm);
@@ -578,7 +578,7 @@ void Adapter::decode(const Bank &b) {
     j = std::make_unique<Job>();
   j->a.assign(_a.begin(), _a.begin() + n);
   _fe->demod(_a.data(), n, j->d, cut);
-  j->d.t_end = t_end;
+  j->d.t_end = m.t_utc + static_cast<double>(n) / _fs; // the capture time of the bank's last sample
   {
     std::lock_guard<std::mutex> l(_jm);
     _jobs.push_back(std::move(j));

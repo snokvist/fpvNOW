@@ -288,10 +288,10 @@ void Menu::page_picture(Painter &p, Rect c) {
       {"Comb filter", "A sharper picture with no rainbow fringes on text and fine detail. Off saves processing", &_s.comb},
       {"Smooth lines", "A steady picture with clean diagonals instead of stair steps", &_s.smooth_lines},
       {"Hide static rows", "Image rows destroyed by interference show the previous frame. Off saves processing", &_s.hold_torn},
-      {"Weak signal recovery", "Brings lines and shapes out of the static on a weak signal. Off saves processing", &_s.weak_recovery},
-      {"Noise filter", "Less colour speckle and grain in even areas. Needs the comb filter", &_s.noise_filter},
-      {"Auto levels", "Black and white set from the camera's picture, for more contrast", &_s.auto_levels},
-      {"Vsync", "On: Show only complete video frames\nOff: Draw each frame as soon as it is decoded, minimises latency (rows as they arrive, merged across adapters)", &_s.vsync},
+      {"Weak signal recovery", "Brings lines and shapes out of the static. Off saves processing", &_s.weak_recovery},
+      {"Noise filter", "Less colour speckle and grain in plain areas. Needs the comb filter", &_s.noise_filter},
+      {"Auto levels", "Fits black and white to your camera, for more contrast", &_s.auto_levels},
+      {"Vsync", "On: Show only complete video frames\nOff: Draw each frame as soon as it is decoded, minimises latency", &_s.vsync},
   };
   float y = c.y;
   for (size_t i = 0; i < std::size(rows); i++) {
