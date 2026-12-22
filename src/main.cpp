@@ -613,9 +613,9 @@ int main(int argc, char **argv) {
           const double now = fpv::now_s();
           if (now > next_gain) {
             next_gain = now + 1;
-            for (size_t i = 0; s.gain_auto && i < adapters.size(); i++)
-              if (const double g = adapters[i]->steer_gain(); g >= 0)
-                std::fprintf(stderr, "%5.1f s adapter %zu: gain %.0f dB\n", now - t0, i, g);
+            for (auto &a : adapters)
+              if (s.gain_auto)
+                a->steer_gain();
           }
           if (now > next_status) {
             next_status = now + 5;

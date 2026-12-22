@@ -139,9 +139,8 @@ Adapter::Adapter(int index, uint16_t pid, int bus, double freq_hz, bool agc, dou
   _rs.freq = freq_hz > 0 ? freq_hz : 5806e6;
   _rs.rate_sel = 1; // 40 MS/s, 40 MHz channel (an MT7922's or MT7921's: both chains)
   _rs.wide = true;
-  _auto = agc;
   _rs.agc = agc && _mt;
-  _rs.gain_db = gain_db;
+  _rs.gain_db = _gain = gain_db;
   if (freq_hz <= 0)
     _mode = Mode::Park;
   _rx.open(pid, _rs, bus);
@@ -320,9 +319,16 @@ bool Adapter::lost() const {
 
 std::string Adapter::status() const {
   const wsdr::RxStatus s = _rx.status();
-  char b[160];
-  std::snprintf(b, sizeof b, "state %d, %llu banks, %llu restarts, level %.1f dBFS, centre %.1f MHz", static_cast<int>(s.state),
-                static_cast<unsigned long long>(s.banks), static_cast<unsigned long long>(s.restarts), _level.load(), _centre.load() / 1e6);
+  char b[192];
+  std::string gain = "chip AGC";
+  {
+    std::lock_guard<std::mutex> l(_set_m);
+    if (!_rs.agc)
+      gain = std::to_string(static_cast<int>(std::lround(_rs.gain_db))) + " dB";
+  }
+  std::snprintf(b, sizeof b, "state %d, %llu banks, %llu restarts, level %.1f dBFS, gain %s, centre %.1f MHz", static_cast<int>(s.state),
+                static_cast<unsigned long long>(s.banks), static_cast<unsigned long long>(s.restarts), _level.load(), gain.c_str(),
+                _centre.load() / 1e6);
   return b;
 }
 
@@ -330,6 +336,8 @@ void Adapter::retune(double hz, int rate_sel) {
   std::lock_guard<std::mutex> l(_set_m);
   _rs.freq = hz;
   _rs.rate_sel = rate_sel;
+  if (_mode != Mode::Watch) // (a scan's or ExpressLRS's: set_gain's, not the picture's steered one)
+    _rs.gain_db = _gain;
   _rx.set(_rs);
 }
 
@@ -352,27 +360,21 @@ void Adapter::set_gain(bool agc, double db) {
   if (_replaying)
     return;
   std::lock_guard<std::mutex> l(_set_m);
-  _auto = agc;
-  _rs.agc = agc && _mt, _rs.gain_db = db;
+  _rs.agc = agc && _mt, _rs.gain_db = _gain = db;
   _rx.set(_rs);
 }
 
-double Adapter::steer_gain() {
+void Adapter::steer_gain() {
   std::lock_guard<std::mutex> l(_set_m);
-  const float lv = _level_avg;
-  if (!_auto || _replaying || _mt || _mode != Mode::Watch || lv < -150)
-    return -1;
-  double g = _rs.gain_db;
-  if (lv > -3)
-    g -= std::ceil(lv + 9);
-  else if (lv < -18)
-    g += 6;
-  g = std::clamp(g, 0.0, _rx.caps().gain_max);
-  if (g == _rs.gain_db)
-    return -1;
-  _rs.gain_db = g;
-  _rx.set(_rs);
-  return g;
+  const float lv = _level;
+  if (_replaying || _mt || _mode != Mode::Watch || lv < -150 || (lv >= -18 && lv <= -3)) // (-150: no level yet)
+    return;
+  // (clipped, above -1 dBFS, the level says too little: 20 dB down)
+  const double g = std::clamp(_rs.gain_db - (lv > -1 ? 20 : std::round(lv + 9)), 0.0, _rx.caps().gain_max);
+  if (g != _rs.gain_db) {
+    _rs.gain_db = g;
+    _rx.set(_rs);
+  }
 }
 
 void Adapter::set_picture(const kp::PictureOpts &o) {
@@ -556,12 +558,12 @@ void Adapter::decode(const Bank &b) {
     _b[k] = {static_cast<float>(wsdr::path_b_i(w, m.cu)), static_cast<float>(wsdr::path_b_q(w, m.cu))};
   }
   {
-    double p = 0;
+    double pa = 0, pb = 0;
     for (size_t k = 0; k < n; k += 16)
-      p += std::norm(_a[k]);
-    const float lv = static_cast<float>(10 * std::log10(std::max(p / ((n + 15) / 16), 1e-9) / (2048.0 * 2048.0)));
-    _level = lv;
-    _level_avg = _level_avg < -900 ? lv : _level_avg * 0.999f + lv * 0.001f;
+      pa += std::norm(_a[k]), pb += m.paths > 1 ? std::norm(_b[k]) : 0;
+    const double p = std::max(pa, pb) / static_cast<double>((n + 15) / 16);
+    const float lv = static_cast<float>(10 * std::log10(std::max(p, 1e-9) / (2048.0 * 2048.0)));
+    _level = _level < -900 ? lv : _level * 0.9996f + lv * 0.0004f; // (~2500 banks)
     _centre = m.centre_hz;
   }
   if (m.paths > 1)
