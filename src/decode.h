@@ -54,7 +54,7 @@ public:
   void none(int i, double t);
   void leave(int i); // adapter i gives no more fields (closed): not waited for
   void strip(int i, const kp::Frame &f, std::span<const float> q); // (strips; q: the frame's rows, as for field())
-  std::vector<float> shares(); // how much of the last merged picture each adapter gave, [0, 1]
+  std::vector<float> shares(); // how much of the merged picture each adapter gave, [0, 1]: over the last half second
   bool strips() const { return _strips; }
   void set_strips(bool on); // (then the decoders anew: Adapter::set_picture)
   // The screen's thread: an fd that is readable once a new field is in (eventfd), and the newest one (swapped with
@@ -72,6 +72,7 @@ private:
   bool _new = false;
   std::atomic<bool> _strips;
   uint64_t _seq = 0;
+  std::vector<float> _shares; // (shares(): smoothed)
   int _efd;
 };
 

@@ -680,7 +680,8 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
     // (vsync: the decoders' fd only once the compositor has taken the last present; their newest field waits)
     pollfd fds[2] = {{wfd, POLLIN, 0}, {field_fd, POLLIN, 0}};
     const bool can_draw = !(p.vsync && p.waiting);
-    if (poll(fds, can_draw ? 2 : 1, 50) > 0 && (fds[0].revents & POLLIN))
+    const int wait_ms = static_cast<int>(std::clamp(std::ceil((next_overlay - now_s()) * 1e3), 0.0, 50.0)); // (the figures' tick too)
+    if (poll(fds, can_draw ? 2 : 1, wait_ms) > 0 && (fds[0].revents & POLLIN))
       wl_display_read_events(p.dpy);
     else
       wl_display_cancel_read(p.dpy);
@@ -702,13 +703,15 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
     if (p.dirty)
       p.dirty = false, dirty = true;
     if (now >= next_overlay) {
-      next_overlay = now + (ov.sticks[0] >= 0 ? 0.04 : 0.1); // (sticks: 25 a second, as their packets come, near enough)
+      // On a steady grid: the sticks 40 a second (packets come at up to 250 Hz), the figures every fourth tick
+      const double step = ov.sticks[0] >= 0 ? 0.025 : 0.1;
+      next_overlay = next_overlay + step > now ? next_overlay + step : now + step;
       Overlay o = overlay();
-      if (now < next_figures) { // (the figures: 10 a second, as a flight controller's OSD; in between only the sticks)
+      if (now < next_figures - 0.005) { // (the figures: 10 a second, as a flight controller's OSD; in between only the sticks)
         const auto sticks = o.sticks;
         o = ov, o.sticks = sticks;
       } else {
-        next_figures = next_figures + 0.1 > now ? next_figures + 0.1 : now + 0.1; // (10 a second on average)
+        next_figures = next_figures + 0.1 > now ? next_figures + 0.1 : now + 0.1; // (on the same grid)
       }
       if (!(o == ov))
         ov = std::move(o), dirty = true;

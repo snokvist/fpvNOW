@@ -64,6 +64,12 @@ kp::FieldMerge Picture::merge() {
     _newest.t_decoded = now_s();
     _newest.seq = ++_seq;
     _new = true;
+    if (f.finished()) { // each adapter's share: a moving mean, about the last half second's fields (a 0.25 s time constant)
+      const auto s = _merge.shares();
+      _shares.resize(s.size(), 1.f / static_cast<float>(s.size()));
+      for (size_t i = 0; i < s.size(); i++)
+        _shares[i] += 0.08f * (s[i] - _shares[i]);
+    }
     const uint64_t one = 1;
     [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
   });
@@ -96,7 +102,7 @@ void Picture::set_strips(bool on) {
 
 std::vector<float> Picture::shares() {
   std::lock_guard<std::mutex> l(_m);
-  return {_merge.shares().begin(), _merge.shares().end()};
+  return _shares;
 }
 
 void Picture::strip(int i, const kp::Frame &f, std::span<const float> q) {
