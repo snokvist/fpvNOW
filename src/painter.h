@@ -16,6 +16,7 @@ namespace fpv {
 
 struct Rgba {
   float r, g, b, a;
+  bool operator==(const Rgba &) const = default;
 };
 
 // fpvDROID's skin (android/.../Widgets.kt, Skin)

@@ -484,10 +484,11 @@ int main(int argc, char **argv) {
       if (!recent.empty()) {
         std::vector<double> v(recent.begin(), recent.end());
         std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
-        std::snprintf(b, sizeof b, "Latency %.1f ms", 1e3 * v[v.size() / 2]);
+        const double ms = 1e3 * v[v.size() / 2];
+        std::snprintf(b, sizeof b, "Latency %.1f ms", ms);
         latency = b;
-        std::snprintf(b, sizeof b, "Latency %4.1f ms", std::min(1e3 * v[v.size() / 2], 99.9));
-        left.push_back({b, v[v.size() / 2] > 0.03 ? 1 : 0});
+        std::snprintf(b, sizeof b, "Latency %4.1f ms", std::min(ms, 99.9));
+        left.push_back({b, ms > 30 ? 1 : 0});
       }
       std::snprintf(b, sizeof b, "Lock %3d%%", static_cast<int>(std::lround(100 * lock)));
       right.push_back({b, lock < 0.7f ? 2 : lock < 0.9f ? 1 : 0});
@@ -511,8 +512,7 @@ int main(int argc, char **argv) {
     if (replay.empty()) {
       if (s.gain_auto)
         right.push_back({"Gain auto"});
-      else
-      {
+      else {
         std::snprintf(b, sizeof b, "Gain %2d dB", s.gain_db);
         right.push_back({b});
       }

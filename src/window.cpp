@@ -491,6 +491,7 @@ Window::Window(Settings &s, MenuActions actions, bool fullscreen) : _p(new Impl)
   glGenVertexArrays(1, &p.vao);
   p.tex = texture(GL_LINEAR);
   p.osd_tex = texture(GL_LINEAR);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1280, 720, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr); // (the OSD layer's size)
   p.paint = std::make_unique<Painter>();
 }
 
@@ -566,7 +567,7 @@ void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w,
     for (size_t r = 0; r < q->size();) { // (runs of one colour, one rectangle)
       const Rgba c = quality_colour((*q)[r]);
       size_t e = r + 1;
-      while (e < q->size() && quality_colour((*q)[e]).r == c.r && quality_colour((*q)[e]).g == c.g)
+      while (e < q->size() && quality_colour((*q)[e]) == c)
         e++;
       pt.rect(x, static_cast<float>(py) + rh * static_cast<float>(r), sw, rh * static_cast<float>(e - r), c);
       r = e;
@@ -646,10 +647,8 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
         const int sw = std::min(p.w, p.h * 16 / 9), sh = sw * 9 / 16;
         if (auto layer = p.osd_layer.update(osd::painter(), p.osd_grid, kW, kH)) {
           glBindTexture(GL_TEXTURE_2D, p.osd_tex);
-          if (layer != p.osd_shown) { // (a new layer: all of it)
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kW, kH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+          if (layer != p.osd_shown) // (a new layer: all of it)
             p.osd_shown = layer, p.osd_seen = 0;
-          }
           layer->changes(p.osd_seen, [&](int lo, int hi, const uint8_t *px) {
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, lo, kW, hi - lo, GL_RGBA, GL_UNSIGNED_BYTE, px);
           });
