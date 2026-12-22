@@ -364,6 +364,11 @@ void Adapter::set_gain(bool agc, double db) {
   _rx.set(_rs);
 }
 
+int Adapter::gain_now() const {
+  std::lock_guard<std::mutex> l(_set_m);
+  return _rs.agc ? -1 : static_cast<int>(std::lround(_rs.gain_db));
+}
+
 void Adapter::steer_gain() {
   std::lock_guard<std::mutex> l(_set_m);
   const float lv = _level;

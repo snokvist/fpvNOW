@@ -101,6 +101,7 @@ public:
   bool lost() const;          // the adapter is gone or has given up (wifi-sdr: Lost, Error)
   float picture_db() const { return _picture_db; } // its last picture's lines' median S/N (dB; NaN: none yet)
   int gain_max() const { return static_cast<int>(_rx.caps().gain_max); }
+  int gain_now() const; // the receiver's gain as set now (dB; Auto: as steered), or -1: its chip's own (a MediaTek card)
 
   // Live changes, from any thread
   void tune(double hz);                       // watch hz: a retune, and the decoder anew
