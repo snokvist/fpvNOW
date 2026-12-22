@@ -80,6 +80,7 @@ struct Wayland : Host {
   wl_cursor_theme *cursor_theme = nullptr;
   xkb_context *xkb = nullptr;
   bool configured = false;
+  int win_w = 1280, win_h = 720; // the size to go back to from full screen
 
   Wayland(Impl &impl, bool fullscreen);
   ~Wayland() override;
@@ -89,10 +90,12 @@ struct Wayland : Host {
     ew = wl_egl_window_create(surf, p->w, p->h);
     return eglCreatePlatformWindowSurface(ed, cfg, ew, nullptr);
   }
-  void resize(int w, int h) override { wl_egl_window_resize(ew, w, h, 0, 0); }
+  void resize() override { wl_egl_window_resize(ew, p->w, p->h, 0, 0); }
   void set_fullscreen(bool on) override {
-    if (on)
+    if (on) {
+      win_w = p->w, win_h = p->h;
       xdg_toplevel_set_fullscreen(top, nullptr);
+    }
     else
       xdg_toplevel_unset_fullscreen(top);
   }
@@ -109,7 +112,7 @@ struct Wayland : Host {
   void update_pointer(Seat &s) {
     if (!s.pointer || !s.in)
       return;
-    if (p->hide_pointer()) {
+    if (p->fullscreen && !p->menu->open) {
       wl_pointer_set_cursor(s.pointer, s.serial, nullptr, 0, 0);
       return;
     }
@@ -126,12 +129,11 @@ struct Wayland : Host {
     wl_surface_damage(s.cursor_surf, 0, 0, static_cast<int32_t>(img->width), static_cast<int32_t>(img->height));
     wl_surface_commit(s.cursor_surf);
   }
-  Shown *before_swap(bool vsync, const Shown *field) override;
+  double swap(const Shown *field) override;
   bool wait(int field_fd, bool want_field, int ms) override;
-  std::string name() const override { return "Wayland"; }
   bool presents() const override { return pres; }
-  std::string offers() const override {
-    return std::string(pres ? ", presentation times" : ", NO presentation times") + (tearing ? ", tearing control" : ", no tearing control");
+  std::string about() const override {
+    return std::string("Wayland") + (pres ? ", presentation times" : ", NO presentation times") + (tearing ? ", tearing control" : ", no tearing control");
   }
 };
 
@@ -157,14 +159,15 @@ const xdg_surface_listener kXs = {+[](void *d, xdg_surface *xs, uint32_t serial)
 
 const xdg_toplevel_listener kTop = {
     +[](void *d, xdg_toplevel *, int32_t w, int32_t h, wl_array *states) {
-      Impl *p = static_cast<Wayland *>(d)->p;
+      auto *host = static_cast<Wayland *>(d);
+      Impl *p = host->p;
       p->is_fs = false;
       for (auto *s = static_cast<uint32_t *>(states->data); reinterpret_cast<char *>(s) < static_cast<char *>(states->data) + states->size; s++)
         p->is_fs |= *s == XDG_TOPLEVEL_STATE_FULLSCREEN;
       if (w > 0 && h > 0)
         p->pend_w = w, p->pend_h = h;
       else // (the compositor leaves the size to us: back to the window's own)
-        p->pend_w = p->win_w, p->pend_h = p->win_h;
+        p->pend_w = host->win_w, p->pend_h = host->win_h;
     },
     +[](void *d, xdg_toplevel *) { static_cast<Wayland *>(d)->p->closed = true; },
     +[](void *, xdg_toplevel *, int32_t, int32_t) {},
@@ -376,16 +379,21 @@ Wayland::~Wayland() { // (after the EGL surface and display are gone: Impl's)
   xkb_context_unref(xkb);
 }
 
-Shown *Wayland::before_swap(bool vsync, const Shown *field) {
-  if (vsync) {
+double Wayland::swap(const Shown *field) {
+  if (p->vsync) {
     wl_callback_add_listener(wl_surface_frame(surf), &kFrame, this);
     p->waiting = true;
   }
-  if (!field || !pres)
-    return nullptr;
-  auto *q = new Pending{this, *field};
-  wp_presentation_feedback_add_listener(wp_presentation_feedback(pres, surf), &kFb, q);
-  return &q->s;
+  Pending *q = nullptr;
+  if (field && pres) {
+    q = new Pending{this, *field};
+    wp_presentation_feedback_add_listener(wp_presentation_feedback(pres, surf), &kFb, q);
+  }
+  eglSwapBuffers(p->ed, p->es);
+  const double t = now_s();
+  if (q) // (its report comes later, from the loop's dispatch)
+    q->s.t_swapped = t;
+  return t;
 }
 
 bool Wayland::wait(int field_fd, bool want_field, int ms) {

@@ -75,8 +75,6 @@ void Window::Impl::release(const void *who) {
 
 void Window::Impl::set_fullscreen(bool on) {
   fullscreen = on;
-  if (on)
-    win_w = w, win_h = h;
   host->set_fullscreen(on);
   host->update_pointer();
 }
@@ -186,9 +184,8 @@ void Window::show_menu(int tab) {
 bool Window::presentation_times() const { return _p->host->presents(); }
 
 std::string Window::describe() const {
-  std::string s = _p->host->name() + ", OpenGL ES ";
+  std::string s = _p->host->about() + ", OpenGL ES ";
   s += reinterpret_cast<const char *>(glGetString(GL_VERSION));
-  s += _p->host->offers();
   s += _p->vsync ? ", vsync" : ", no vsync";
   return s;
 }
@@ -255,7 +252,7 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
   const auto draw = [&](bool field) {
     if (p.pend_w > 0 && (p.pend_w != p.w || p.pend_h != p.h)) {
       p.w = p.pend_w, p.h = p.pend_h;
-      p.host->resize(p.w, p.h);
+      p.host->resize();
     }
     // the camera's shape (4:3 or 16:9), as large as fits, black beside it
     const int aw = p.s->wide ? 16 : 4, ah = p.s->wide ? 9 : 3;
@@ -322,15 +319,10 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       }
     }
     const Shown rec{f.seq, f.t_first, f.t_last, f.t_decoded, 0, 0, false, false};
-    Shown *q = p.host->before_swap(p.vsync, field ? &rec : nullptr);
-    eglSwapBuffers(p.ed, p.es);
-    const double t_swapped = now_s();
+    const double t_swapped = p.host->swap(field ? &rec : nullptr);
     last_draw = t_swapped, dirty = false;
-    if (field) { // (the swap's own record: t_presented -1; the compositor's comes later)
+    if (field) // (the swap's own record: t_presented -1; the compositor's comes later)
       shown(Shown{f.seq, f.t_first, f.t_last, f.t_decoded, t_swapped, -1, false, false});
-      if (q)
-        q->t_swapped = t_swapped;
-    }
   };
 
   while (!p.closed && !stop()) {

@@ -604,10 +604,6 @@ int main(int argc, char **argv) {
     const double t0 = fpv::now_s();
     double next_status = t0 + 1;
     const bool presents = win.presentation_times();
-    const auto log_row = [csv](const fpv::Shown &s) {
-      std::fprintf(csv, "%llu,%.6f,%.6f,%.6f,%.6f,%.6f,%d,%d\n", static_cast<unsigned long long>(s.seq), s.t_first, s.t_last,
-                   s.t_decoded, s.t_swapped, s.t_presented, s.vsync, s.zero_copy);
-    };
     win.run(
         pic.fd(), [&](fpv::Field &f) { return pic.take(f); },
         [&] {
@@ -632,6 +628,9 @@ int main(int argc, char **argv) {
         [&](const fpv::Shown &s) {
           if (s.t_first < t0 + 2) // (the first 2 s: the decoders find the picture)
             return;
+          if (csv && (s.t_presented >= 0 || !presents)) // (the compositor's records; with none to come, the swaps')
+            std::fprintf(csv, "%llu,%.6f,%.6f,%.6f,%.6f,%.6f,%d,%d\n", static_cast<unsigned long long>(s.seq), s.t_first, s.t_last,
+                         s.t_decoded, s.t_swapped, s.t_presented, s.vsync, s.zero_copy);
           if (s.t_presented < 0) { // just swapped: decoded and handed to the compositor
             drawn++;
             if (last_seq && s.seq > last_seq + 1)
@@ -639,12 +638,8 @@ int main(int argc, char **argv) {
             last_seq = s.seq;
             decode.add(s.t_decoded - s.t_last);
             swap.add(s.t_swapped - s.t_last);
-            if (csv && !presents) // (no compositor's record to come: the swap's, t_presented -1)
-              log_row(s);
             return;
           }
-          if (csv)
-            log_row(s);
           if (s.t_presented == 0) {
             discarded++;
             return;
