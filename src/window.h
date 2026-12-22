@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The screen: a plain Wayland window, EGL + OpenGL ES 3, the picture at 4:3 in it. Each field is drawn as soon as it
-// is in, and the compositor says when it went up (wp_presentation): the latency figures come from there.
-//   vsync false: eglSwapInterval 0, no wait for the compositor's frame callback (the newest buffer goes up at its
-//                next refresh), and the tearing hint (wp_tearing_control: async) where the compositor offers it
-//   vsync true:  eglSwapInterval 1, as an ordinary player does
+// The screen: a plain Wayland window, EGL + OpenGL ES 3, laid out as fpvDROID lays out its picture with the menu
+// closed: the picture at 4:3 filling the height, the channel's figures up the left bar, the link's up the right
+// bar against the screen's edge, the status line along the top while it has something to say. Beside the picture's
+// right edge, each line's quality (green good, yellow fair, red poor, grey unknown); with no picture for half a
+// second, fpvDROID's NO SIGNAL card. Each field is drawn as soon as it is in, and the compositor says when it went up
+// (wp_presentation): the latency figures come from there.
+//   vsync false: no wait for the compositor's frame callback (the newest buffer goes up at its next refresh), and
+//                the tearing hint (wp_tearing_control: async) where the compositor offers it
+//   vsync true:  paced by the frame callbacks, as an ordinary player is
+// Keys: F or F11 (or a double click) full screen on and off, Esc or Q quits. The pointer is hidden at full screen.
 #pragma once
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace fpv {
 
@@ -22,15 +28,27 @@ struct Shown { // one field on the screen
   bool zero_copy;                               // ... the display took the buffer as it is (direct scanout)
 };
 
+struct Figure {
+  std::string text;
+  int level = 0; // 0 as it should be, 1 amber, 2 red (fpvDROID's Levels)
+  bool operator==(const Figure &) const = default;
+};
+
+struct Overlay {
+  std::string status;              // "" nothing to say
+  std::vector<Figure> left, right; // the channel's, the link's; top to bottom
+  bool operator==(const Overlay &) const = default;
+};
+
 class Window {
 public:
   Window(bool vsync, bool fullscreen);
   ~Window();
   std::string describe() const; // what the compositor offers
   // Runs until the window is closed or stop() is true: draws each new field from take(); shown() for each one the
-  // compositor reports on
+  // compositor reports on; overlay() four times a second for the figures
   void run(int field_fd, const std::function<bool(Field &)> &take, const std::function<bool()> &stop,
-           const std::function<void(const Shown &)> &shown);
+           const std::function<void(const Shown &)> &shown, const std::function<Overlay()> &overlay);
 
   struct Impl;
 

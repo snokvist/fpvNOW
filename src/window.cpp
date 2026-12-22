@@ -3,16 +3,23 @@
 
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
+#include <linux/input-event-codes.h>
 #include <poll.h>
 #include <time.h>
+#include <unistd.h>
 #include <wayland-client.h>
 #include <wayland-egl.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 
+#include "../third_party/fpvdroid-render/no_signal.h"
 #include "decode.h"
+#include "painter.h"
 #include "presentation-time-client-protocol.h"
 #include "tearing-control-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
@@ -20,11 +27,17 @@
 namespace fpv {
 
 struct Window::Impl {
-  bool vsync, fullscreen;
+  bool vsync, fullscreen; // fullscreen: as asked; is_fs: as the compositor has it
+  bool is_fs = false;
   wl_display *dpy = nullptr;
   wl_registry *reg = nullptr;
   wl_compositor *comp = nullptr;
   xdg_wm_base *wm = nullptr;
+  wl_seat *seat = nullptr;
+  wl_pointer *pointer = nullptr;
+  wl_keyboard *keyboard = nullptr;
+  uint32_t pointer_serial = 0, last_click = 0;
+  bool pointer_in = false;
   wp_presentation *pres = nullptr;
   wp_tearing_control_manager_v1 *tearing = nullptr;
   clockid_t pclock = CLOCK_MONOTONIC;
@@ -36,58 +49,70 @@ struct Window::Impl {
   EGLDisplay ed = EGL_NO_DISPLAY;
   EGLContext ctx = EGL_NO_CONTEXT;
   EGLSurface es = EGL_NO_SURFACE;
-  int w = 1024, h = 768, pend_w = 0, pend_h = 0;
+  int w = 1280, h = 720, pend_w = 0, pend_h = 0;
+  int win_w = 1280, win_h = 720; // the size to go back to from full screen
   bool configured = false, closed = false;
   GLuint prog = 0, tex = 0, vao = 0;
   int tex_w = 0, tex_h = 0;
+  std::unique_ptr<Painter> paint;
   const std::function<void(const Shown &)> *shown = nullptr;
   bool waiting = false; // vsync: the frame callback of the last present has not come yet
+
+  void set_fullscreen(bool on) {
+    fullscreen = on;
+    if (on) {
+      win_w = w, win_h = h;
+      xdg_toplevel_set_fullscreen(top, nullptr);
+    } else {
+      xdg_toplevel_unset_fullscreen(top);
+    }
+    hide_pointer();
+  }
+  void hide_pointer() {
+    if (pointer && pointer_in && fullscreen)
+      wl_pointer_set_cursor(pointer, pointer_serial, nullptr, 0, 0);
+  }
 };
 
 namespace {
 
+using Impl = Window::Impl;
+
 struct Pending { // a present the compositor will report on
-  Window::Impl *w;
+  Impl *w;
   Shown s;
 };
 
-void on_global(void *d, wl_registry *r, uint32_t name, const char *iface, uint32_t ver) {
-  auto *p = static_cast<Window::Impl *>(d);
-  if (!strcmp(iface, wl_compositor_interface.name))
-    p->comp = static_cast<wl_compositor *>(wl_registry_bind(r, name, &wl_compositor_interface, 4));
-  else if (!strcmp(iface, xdg_wm_base_interface.name))
-    p->wm = static_cast<xdg_wm_base *>(wl_registry_bind(r, name, &xdg_wm_base_interface, 1));
-  else if (!strcmp(iface, wp_presentation_interface.name))
-    p->pres = static_cast<wp_presentation *>(wl_registry_bind(r, name, &wp_presentation_interface, 1));
-  else if (!strcmp(iface, wp_tearing_control_manager_v1_interface.name))
-    p->tearing = static_cast<wp_tearing_control_manager_v1 *>(wl_registry_bind(r, name, &wp_tearing_control_manager_v1_interface, 1));
-  (void)ver;
-}
+// ---- the compositor's globals, the toplevel, presentation feedback
+
+void on_global(void *d, wl_registry *r, uint32_t name, const char *iface, uint32_t ver);
 void on_global_remove(void *, wl_registry *, uint32_t) {}
 const wl_registry_listener kReg = {on_global, on_global_remove};
 
-void on_ping(void *, xdg_wm_base *wm, uint32_t serial) { xdg_wm_base_pong(wm, serial); }
-const xdg_wm_base_listener kWm = {on_ping};
+const xdg_wm_base_listener kWm = {+[](void *, xdg_wm_base *wm, uint32_t serial) { xdg_wm_base_pong(wm, serial); }};
 
-void on_xs_configure(void *d, xdg_surface *xs, uint32_t serial) {
-  auto *p = static_cast<Window::Impl *>(d);
+const xdg_surface_listener kXs = {+[](void *d, xdg_surface *xs, uint32_t serial) {
   xdg_surface_ack_configure(xs, serial);
-  p->configured = true;
-}
-const xdg_surface_listener kXs = {on_xs_configure};
+  static_cast<Impl *>(d)->configured = true;
+}};
 
-void on_top_configure(void *d, xdg_toplevel *, int32_t w, int32_t h, wl_array *) {
-  auto *p = static_cast<Window::Impl *>(d);
-  if (w > 0 && h > 0)
-    p->pend_w = w, p->pend_h = h;
-}
-void on_top_close(void *d, xdg_toplevel *) { static_cast<Window::Impl *>(d)->closed = true; }
-void on_top_bounds(void *, xdg_toplevel *, int32_t, int32_t) {}
-void on_top_caps(void *, xdg_toplevel *, wl_array *) {}
-const xdg_toplevel_listener kTop = {on_top_configure, on_top_close, on_top_bounds, on_top_caps};
+const xdg_toplevel_listener kTop = {
+    +[](void *d, xdg_toplevel *, int32_t w, int32_t h, wl_array *states) {
+      auto *p = static_cast<Impl *>(d);
+      p->is_fs = false;
+      for (auto *s = static_cast<uint32_t *>(states->data); reinterpret_cast<char *>(s) < static_cast<char *>(states->data) + states->size; s++)
+        p->is_fs |= *s == XDG_TOPLEVEL_STATE_FULLSCREEN;
+      if (w > 0 && h > 0)
+        p->pend_w = w, p->pend_h = h;
+      else // (the compositor leaves the size to us: back to the window's own)
+        p->pend_w = p->win_w, p->pend_h = p->win_h;
+    },
+    +[](void *d, xdg_toplevel *) { static_cast<Impl *>(d)->closed = true; },
+    +[](void *, xdg_toplevel *, int32_t, int32_t) {},
+    +[](void *, xdg_toplevel *, wl_array *) {}};
 
-void on_clock(void *d, wp_presentation *, uint32_t clk) { static_cast<Window::Impl *>(d)->pclock = static_cast<clockid_t>(clk); }
-const wp_presentation_listener kPres = {on_clock};
+const wp_presentation_listener kPres = {
+    +[](void *d, wp_presentation *, uint32_t clk) { static_cast<Impl *>(d)->pclock = static_cast<clockid_t>(clk); }};
 
 double clock_s(clockid_t c) {
   timespec ts;
@@ -119,11 +144,84 @@ void fb_discarded(void *d, struct wp_presentation_feedback *fb) {
 }
 const wp_presentation_feedback_listener kFb = {fb_sync_output, fb_presented, fb_discarded};
 
-void on_frame_done(void *d, wl_callback *cb, uint32_t) {
-  static_cast<Window::Impl *>(d)->waiting = false;
+const wl_callback_listener kFrame = {+[](void *d, wl_callback *cb, uint32_t) {
+  static_cast<Impl *>(d)->waiting = false;
   wl_callback_destroy(cb);
+}};
+
+// ---- input: F / F11 / a double click full screen, Esc / Q quit (evdev key codes: the keys' places, any layout)
+
+const wl_keyboard_listener kKeyboard = {
+    +[](void *, wl_keyboard *, uint32_t, int32_t fd, uint32_t) { close(fd); },
+    +[](void *, wl_keyboard *, uint32_t, wl_surface *, wl_array *) {},
+    +[](void *, wl_keyboard *, uint32_t, wl_surface *) {},
+    +[](void *d, wl_keyboard *, uint32_t, uint32_t, uint32_t key, uint32_t state) {
+      auto *p = static_cast<Impl *>(d);
+      if (state != WL_KEYBOARD_KEY_STATE_PRESSED)
+        return;
+      if (key == KEY_ESC || key == KEY_Q)
+        p->closed = true;
+      else if (key == KEY_F || key == KEY_F11)
+        p->set_fullscreen(!p->is_fs);
+    },
+    +[](void *, wl_keyboard *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {},
+    +[](void *, wl_keyboard *, int32_t, int32_t) {}};
+
+const wl_pointer_listener kPointer = {
+    +[](void *d, wl_pointer *, uint32_t serial, wl_surface *, wl_fixed_t, wl_fixed_t) {
+      auto *p = static_cast<Impl *>(d);
+      p->pointer_serial = serial, p->pointer_in = true;
+      p->hide_pointer();
+    },
+    +[](void *d, wl_pointer *, uint32_t, wl_surface *) { static_cast<Impl *>(d)->pointer_in = false; },
+    +[](void *, wl_pointer *, uint32_t, wl_fixed_t, wl_fixed_t) {},
+    +[](void *d, wl_pointer *, uint32_t, uint32_t time, uint32_t button, uint32_t state) {
+      auto *p = static_cast<Impl *>(d);
+      if (button != BTN_LEFT || state != WL_POINTER_BUTTON_STATE_PRESSED)
+        return;
+      if (p->last_click && time - p->last_click < 400) {
+        p->set_fullscreen(!p->is_fs);
+        p->last_click = 0;
+      } else {
+        p->last_click = time;
+      }
+    },
+    +[](void *, wl_pointer *, uint32_t, uint32_t, wl_fixed_t) {},
+    +[](void *, wl_pointer *) {},
+    +[](void *, wl_pointer *, uint32_t) {},
+    +[](void *, wl_pointer *, uint32_t, uint32_t) {},
+    +[](void *, wl_pointer *, uint32_t, int32_t) {},
+    +[](void *, wl_pointer *, uint32_t, int32_t) {},
+    +[](void *, wl_pointer *, uint32_t, uint32_t) {}};
+
+const wl_seat_listener kSeat = {
+    +[](void *d, wl_seat *seat, uint32_t caps) {
+      auto *p = static_cast<Impl *>(d);
+      if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !p->keyboard) {
+        p->keyboard = wl_seat_get_keyboard(seat);
+        wl_keyboard_add_listener(p->keyboard, &kKeyboard, p);
+      }
+      if ((caps & WL_SEAT_CAPABILITY_POINTER) && !p->pointer) {
+        p->pointer = wl_seat_get_pointer(seat);
+        wl_pointer_add_listener(p->pointer, &kPointer, p);
+      }
+    },
+    +[](void *, wl_seat *, const char *) {}};
+
+void on_global(void *d, wl_registry *r, uint32_t name, const char *iface, uint32_t ver) {
+  auto *p = static_cast<Impl *>(d);
+  if (!strcmp(iface, wl_compositor_interface.name))
+    p->comp = static_cast<wl_compositor *>(wl_registry_bind(r, name, &wl_compositor_interface, 4));
+  else if (!strcmp(iface, xdg_wm_base_interface.name))
+    p->wm = static_cast<xdg_wm_base *>(wl_registry_bind(r, name, &xdg_wm_base_interface, 1));
+  else if (!strcmp(iface, wl_seat_interface.name) && !p->seat) {
+    p->seat = static_cast<wl_seat *>(wl_registry_bind(r, name, &wl_seat_interface, std::min(ver, 5u)));
+    wl_seat_add_listener(p->seat, &kSeat, p);
+  } else if (!strcmp(iface, wp_presentation_interface.name))
+    p->pres = static_cast<wp_presentation *>(wl_registry_bind(r, name, &wp_presentation_interface, 1));
+  else if (!strcmp(iface, wp_tearing_control_manager_v1_interface.name))
+    p->tearing = static_cast<wp_tearing_control_manager_v1 *>(wl_registry_bind(r, name, &wp_tearing_control_manager_v1_interface, 1));
 }
-const wl_callback_listener kFrame = {on_frame_done};
 
 GLuint shader(GLenum kind, const char *src) {
   GLuint s = glCreateShader(kind);
@@ -137,6 +235,15 @@ GLuint shader(GLenum kind, const char *src) {
     throw std::runtime_error(std::string("shader: ") + log);
   }
   return s;
+}
+
+// A row's colour in the line-quality strip, from its noise over carrier (LineQuality: kNone unknown): as wsdr-studio's
+// strip, red at 5 dB S/N and below, through yellow at 9, green from 13 up; grey unknown
+Rgba quality_colour(float q) {
+  if (!(q > 0) || q >= 100)
+    return {70 / 255.f, 70 / 255.f, 70 / 255.f, 1};
+  const float t = std::clamp((-10.f * std::log10(q) - 5.f) / 8.f, 0.f, 1.f);
+  return {0.9f * std::min(1.f, 2 - 2 * t), 0.9f * std::min(1.f, 2 * t), 0, 1};
 }
 
 } // namespace
@@ -212,10 +319,12 @@ Window::Window(bool vsync, bool fullscreen) : _p(new Impl) {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  p.paint = std::make_unique<Painter>();
 }
 
 Window::~Window() {
   Impl &p = *_p;
+  p.paint.reset();
   eglMakeCurrent(p.ed, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   eglDestroySurface(p.ed, p.es);
   eglDestroyContext(p.ed, p.ctx);
@@ -223,6 +332,10 @@ Window::~Window() {
   wl_egl_window_destroy(p.ew);
   if (p.tear)
     wp_tearing_control_v1_destroy(p.tear);
+  if (p.keyboard)
+    wl_keyboard_destroy(p.keyboard);
+  if (p.pointer)
+    wl_pointer_destroy(p.pointer);
   xdg_toplevel_destroy(p.top);
   xdg_surface_destroy(p.xs);
   wl_surface_destroy(p.surf);
@@ -239,12 +352,120 @@ std::string Window::describe() const {
   return s;
 }
 
+namespace {
+
+// The figures, the status line and the strip over a w x h window whose picture is at (px, py, pw, ph)
+void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w, int h, int px, int py, int pw, int ph) {
+  const float em = static_cast<float>(pt.px(Painter::Normal));
+  const float m = std::round(em * 0.9f), lh = std::round(em * 1.5f);
+  float lw = 0, rw = 0;
+  for (const Figure &f : ov.left)
+    lw = std::max(lw, pt.width(f.text, Painter::Normal));
+  for (const Figure &f : ov.right)
+    rw = std::max(rw, pt.width(f.text, Painter::Normal));
+  // fpvDROID keeps to the screen's black: the columns in the bars where they fit, else over the picture's foot
+  const bool bars = static_cast<float>(px) >= std::max(lw, rw) + 1.5f * m;
+  const Rgba shade{skin::kPanel.r, skin::kPanel.g, skin::kPanel.b, 0.6f};
+  const auto colour = [](int level) { return level == 2 ? skin::kError : level == 1 ? skin::kWarn : skin::kText; };
+  const auto column = [&](const std::vector<Figure> &figs, float colw, bool right) {
+    if (figs.empty())
+      return;
+    const float edge = bars ? (right ? static_cast<float>(w) - m : m) : (right ? static_cast<float>(px + pw) - m : static_cast<float>(px) + m);
+    const float base = static_cast<float>(bars ? h : py + ph) - m;
+    if (!bars) {
+      const float top = base - static_cast<float>(figs.size() - 1) * lh - em * 1.1f;
+      pt.rect(right ? edge - colw - m * 0.5f : edge - m * 0.5f, top, colw + m, base - top + em * 0.45f, shade);
+    }
+    for (size_t i = 0; i < figs.size(); i++) {
+      const float y = base - static_cast<float>(figs.size() - 1 - i) * lh;
+      const float x = right ? edge - pt.width(figs[i].text, Painter::Normal) : edge;
+      pt.text(x, y, figs[i].text, Painter::Normal, colour(figs[i].level));
+    }
+  };
+  column(ov.left, lw, false);
+  column(ov.right, rw, true);
+  if (!ov.status.empty()) { // the wordmark, then what is to be said
+    const float small = static_cast<float>(pt.px(Painter::Small)), sp = std::round(small * 0.32f);
+    const float y = m + em;
+    const float ww = pt.width("WSDR-FPV", Painter::Small, sp), sw = pt.width(ov.status, Painter::Normal);
+    if (m + ww + em + sw > static_cast<float>(px) || py > 0) // (over the picture: on a shade)
+      pt.rect(m * 0.5f, y - em * 1.1f, ww + em + sw + m, em * 1.55f, shade);
+    pt.text(m, y, "WSDR-FPV", Painter::Small, skin::kText3, sp);
+    pt.text(m + ww + em, y, ov.status, Painter::Normal, skin::kText2);
+  }
+  if (q && !q->empty()) { // each row's quality beside the picture's right edge (over it where there is no bar)
+    const float sw = std::max(3.f, std::round(em * 0.3f));
+    const float x = static_cast<float>(px + pw) + (static_cast<float>(w - px - pw) >= sw ? 0.f : -sw);
+    const float rh = static_cast<float>(ph) / static_cast<float>(q->size());
+    for (size_t r = 0; r < q->size();) { // (runs of one colour, one rectangle)
+      const Rgba c = quality_colour((*q)[r]);
+      size_t e = r + 1;
+      while (e < q->size() && quality_colour((*q)[e]).r == c.r && quality_colour((*q)[e]).g == c.g)
+        e++;
+      pt.rect(x, static_cast<float>(py) + rh * static_cast<float>(r), sw, rh * static_cast<float>(e - r), c);
+      r = e;
+    }
+  }
+}
+
+} // namespace
+
 void Window::run(int field_fd, const std::function<bool(Field &)> &take, const std::function<bool()> &stop,
-                 const std::function<void(const Shown &)> &shown) {
+                 const std::function<void(const Shown &)> &shown, const std::function<Overlay()> &overlay) {
   Impl &p = *_p;
   p.shown = &shown;
   Field f;
+  Overlay ov;
+  bool have_field = false, card = false, full_upload = true, dirty = true;
+  double last_field = 0, next_overlay = 0, last_draw = 0;
+  std::vector<uint8_t> card_px;
   const int wfd = wl_display_get_fd(p.dpy);
+
+  // One frame: the picture (the field, or the card), the strip and the figures; with the field's record for shown()
+  const auto draw = [&](bool field) {
+    if (p.pend_w > 0 && (p.pend_w != p.w || p.pend_h != p.h)) {
+      p.w = p.pend_w, p.h = p.pend_h;
+      wl_egl_window_resize(p.ew, p.w, p.h, 0, 0);
+    }
+    p.paint->fit(p.h);
+    int pw = p.w, ph = p.h; // 4:3, black beside it
+    if (pw * 3 > ph * 4)
+      pw = ph * 4 / 3;
+    else
+      ph = pw * 3 / 4;
+    const int px = (p.w - pw) / 2, py = (p.h - ph) / 2;
+    glViewport(0, 0, p.w, p.h);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (have_field || card) {
+      glViewport(px, py, pw, ph);
+      glUseProgram(p.prog);
+      glActiveTexture(GL_TEXTURE0);
+      glBindTexture(GL_TEXTURE_2D, p.tex);
+      glBindVertexArray(p.vao);
+      glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+    lay_out(*p.paint, ov, card ? nullptr : &f.q, p.w, p.h, px, py, pw, ph);
+    p.paint->draw(p.w, p.h);
+    if (p.vsync) {
+      wl_callback_add_listener(wl_surface_frame(p.surf), &kFrame, &p);
+      p.waiting = true;
+    }
+    Pending *q = nullptr;
+    if (field && p.pres) {
+      q = new Pending{&p, {f.seq, f.t_first, f.t_last, f.t_decoded, 0, 0, false, false}};
+      wp_presentation_feedback_add_listener(wp_presentation_feedback(p.pres, p.surf), &kFb, q);
+    }
+    eglSwapBuffers(p.ed, p.es);
+    const double t_swapped = now_s();
+    last_draw = t_swapped, dirty = false;
+    if (field) { // (the swap's own record: t_presented -1; the compositor's comes later)
+      shown(Shown{f.seq, f.t_first, f.t_last, f.t_decoded, t_swapped, -1, false, false});
+      if (q)
+        q->s.t_swapped = t_swapped;
+    }
+  };
+
   while (!p.closed && !stop()) {
     // Wayland's events, then the decoders' fd: wait for either
     while (wl_display_prepare_read(p.dpy) != 0)
@@ -252,54 +473,47 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
     wl_display_flush(p.dpy);
     // (vsync: the decoders' fd only once the compositor has taken the last present; their newest field waits)
     pollfd fds[2] = {{wfd, POLLIN, 0}, {field_fd, POLLIN, 0}};
-    const bool want_field = !(p.vsync && p.waiting);
-    if (poll(fds, want_field ? 2 : 1, 100) > 0 && (fds[0].revents & POLLIN))
+    const bool can_draw = !(p.vsync && p.waiting);
+    if (poll(fds, can_draw ? 2 : 1, 50) > 0 && (fds[0].revents & POLLIN))
       wl_display_read_events(p.dpy);
     else
       wl_display_cancel_read(p.dpy);
     wl_display_dispatch_pending(p.dpy);
-    if (!want_field || !(fds[1].revents & POLLIN) || !take(f))
+    const double now = now_s();
+    if (now >= next_overlay) {
+      next_overlay = now + 0.25;
+      Overlay o = overlay();
+      if (!(o == ov))
+        ov = std::move(o), dirty = true;
+    }
+    if (p.pend_w > 0 && (p.pend_w != p.w || p.pend_h != p.h))
+      dirty = true;
+    if (can_draw && (fds[1].revents & POLLIN) && take(f)) {
+      glBindTexture(GL_TEXTURE_2D, p.tex);
+      if (f.width != p.tex_w || f.height != p.tex_h) {
+        p.tex_w = f.width, p.tex_h = f.height;
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, f.width, f.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, f.px.data());
+      } else if (full_upload) {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, f.width, f.height, GL_RGBA, GL_UNSIGNED_BYTE, f.px.data());
+      } else if (f.y1 > f.y0) { // (the rows that are new: a whole field, or the strips since the last draw)
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, f.y0, f.width, f.y1 - f.y0, GL_RGBA, GL_UNSIGNED_BYTE,
+                        f.px.data() + static_cast<size_t>(f.y0) * f.width * 4);
+      }
+      have_field = true, card = false, full_upload = false, last_field = now;
+      draw(true);
       continue;
-    if (p.pend_w > 0 && (p.pend_w != p.w || p.pend_h != p.h)) {
-      p.w = p.pend_w, p.h = p.pend_h;
-      wl_egl_window_resize(p.ew, p.w, p.h, 0, 0);
     }
-    glBindTexture(GL_TEXTURE_2D, p.tex);
-    if (f.width != p.tex_w || f.height != p.tex_h) {
-      p.tex_w = f.width, p.tex_h = f.height;
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, f.width, f.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, f.px.data());
-    } else if (f.y1 > f.y0) { // (the rows that are new: a whole field, or the strips since the last draw)
-      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, f.y0, f.width, f.y1 - f.y0, GL_RGBA, GL_UNSIGNED_BYTE,
-                      f.px.data() + static_cast<size_t>(f.y0) * f.width * 4);
+    if (!card && (!have_field || now - last_field > 0.5)) { // no picture: fpvDROID's card
+      card_px.assign(720 * 576 * 4, 0);
+      kp::no_signal_card(card_px, 720, 576);
+      glBindTexture(GL_TEXTURE_2D, p.tex);
+      p.tex_w = 720, p.tex_h = 576;
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 720, 576, 0, GL_RGBA, GL_UNSIGNED_BYTE, card_px.data());
+      card = true, have_field = false, full_upload = true, dirty = true;
     }
-    // 4:3, black beside it
-    int vw = p.w, vh = p.h;
-    if (vw * 3 > vh * 4)
-      vw = vh * 4 / 3;
-    else
-      vh = vw * 3 / 4;
-    glViewport(0, 0, p.w, p.h);
-    glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glViewport((p.w - vw) / 2, (p.h - vh) / 2, vw, vh);
-    glUseProgram(p.prog);
-    glBindVertexArray(p.vao);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    if (p.vsync) {
-      wl_callback_add_listener(wl_surface_frame(p.surf), &kFrame, &p);
-      p.waiting = true;
-    }
-    Pending *q = nullptr;
-    if (p.pres) {
-      q = new Pending{&p, {f.seq, f.t_first, f.t_last, f.t_decoded, 0, 0, false, false}};
-      wp_presentation_feedback_add_listener(wp_presentation_feedback(p.pres, p.surf), &kFb, q);
-    }
-    eglSwapBuffers(p.ed, p.es);
-    const double t_swapped = now_s();
-    // (the swap's own record: t_presented -1; the compositor's comes later)
-    shown(Shown{f.seq, f.t_first, f.t_last, f.t_decoded, t_swapped, -1, false, false});
-    if (q)
-      q->s.t_swapped = t_swapped;
+    // (the figures and a new size go up with the next field; without fields, by themselves)
+    if (dirty && can_draw && (card || now - last_draw > 0.1))
+      draw(false);
   }
 }
 

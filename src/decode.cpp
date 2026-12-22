@@ -47,6 +47,7 @@ Picture::Picture(int adapters, bool strips)
                _newest.y0 = 0, _newest.y1 = f.height;
                _newest.t_first = f.times.t_first, _newest.t_last = f.times.t_last;
                _newest.t_decoded = now_s();
+               _newest.q.assign(_merge.rows().begin(), _merge.rows().end());
                _newest.seq = ++_seq;
                _new = true;
                const uint64_t one = 1;
@@ -66,15 +67,22 @@ void Picture::none(int i, double t) {
   _merge.none(i, t);
 }
 
-void Picture::strip(const kp::Frame &f) {
+std::vector<float> Picture::shares() {
+  std::lock_guard<std::mutex> l(_m);
+  return {_merge.shares().begin(), _merge.shares().end()};
+}
+
+void Picture::strip(const kp::Frame &f, std::span<const float> q) {
   std::lock_guard<std::mutex> l(_m);
   const size_t size = static_cast<size_t>(f.width) * f.height * 4;
   if (_newest.px.size() != size || _newest.width != f.width) { // (a new size: the whole picture is new)
     _newest.px.assign(size, 0);
     _newest.width = f.width, _newest.height = f.height;
     _newest.y0 = 0, _newest.y1 = f.height;
+    _newest.q.assign(f.height, kp::LineQuality::kNone);
   }
   f.copy_rows(_newest.px.data(), f.y0, f.y1);
+  std::copy(q.begin() + f.y0, q.begin() + f.y1, _newest.q.begin() + f.y0);
   if (!_new) // (the first strip since the last take)
     _newest.y0 = f.y0, _newest.y1 = f.y1, _newest.t_first = f.times.t_first;
   _newest.y0 = std::min(_newest.y0, f.y0), _newest.y1 = std::max(_newest.y1, f.y1);
@@ -98,6 +106,7 @@ bool Picture::take(Field &into) {
     std::memcpy(into.px.data() + _newest.y0 * stride, _newest.px.data() + _newest.y0 * stride, (_newest.y1 - _newest.y0) * stride);
     into.width = _newest.width, into.height = _newest.height, into.y0 = _newest.y0, into.y1 = _newest.y1;
     into.t_first = _newest.t_first, into.t_last = _newest.t_last, into.t_decoded = _newest.t_decoded, into.seq = _newest.seq;
+    into.q = _newest.q;
     _new = false;
     return true;
   }
@@ -257,6 +266,26 @@ kp::DecoderStats Adapter::stats() const {
   return _fe ? _fe->stats() : kp::DecoderStats{};
 }
 
+void Adapter::note_picture() {
+  _sorted.clear();
+  for (float x : _q)
+    if (x > 0 && x < kp::LineQuality::kNone)
+      _sorted.push_back(x);
+  if (_sorted.empty()) {
+    _picture_db = NAN;
+    return;
+  }
+  std::nth_element(_sorted.begin(), _sorted.begin() + _sorted.size() / 2, _sorted.end());
+  _picture_db = -10.f * std::log10(_sorted[_sorted.size() / 2]);
+}
+
+bool Adapter::lost() const {
+  if (_replaying)
+    return false;
+  const wsdr::RxState s = _rx.status().state;
+  return s == wsdr::RxState::Lost || s == wsdr::RxState::Error;
+}
+
 std::string Adapter::status() const {
   const wsdr::RxStatus s = _rx.status();
   char b[160];
@@ -300,14 +329,20 @@ void Adapter::decode(const Bank &b) {
         _fs, _freq - m.centre_hz,
         [this](const kp::Frame &f) {
           if (_pic.strips()) { // (one adapter, no merge)
-            if (f.times.t_first > 0 && f.y1 > f.y0)
-              _pic.strip(f);
+            if (f.times.t_first > 0 && f.y1 > f.y0) {
+              _q.resize(f.height, kp::LineQuality::kNone);
+              _lq->rows(f, _q);
+              _pic.strip(f, _q);
+              if (f.finished())
+                note_picture();
+            }
             return;
           }
           if (!f.finished() || f.times.t_first <= 0 || _fe->stats().acquiring)
             return;
           _q.assign(f.height, kp::LineQuality::kNone);
           _lq->rows(f, _q);
+          note_picture();
           _pic.field(_i, f, _q);
         },
         kp::DecoderOpts{}, kp::PictureOpts{.comb = true, .smooth_lines = true, .strips = _pic.strips(), .hold_torn = true});

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // wsdr-fpv: the latency prototype. One or two RTL8812BUs on an analog transmitter, the picture in a Wayland window,
 // and how long each field took from the adapter to the screen.
-//   wsdr-fpv [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--strips] [--fullscreen] [--seconds S] [--log FILE.csv]
+//   wsdr-fpv [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--strips] [--window] [--seconds S] [--log FILE.csv]
 #include <libusb.h>
 
 #include <algorithm>
@@ -10,6 +10,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -60,7 +62,7 @@ struct Spread {
 int main(int argc, char **argv) {
   double mhz = 5806, gain = 20, seconds = 0;
   int want = 2;
-  bool vsync = false, fullscreen = false, strips = false;
+  bool vsync = false, fullscreen = true, strips = false;
   std::string log;
   std::vector<std::string> replay;
   for (int i = 1; i < argc; i++) {
@@ -80,9 +82,10 @@ int main(int argc, char **argv) {
     else if (a == "--replay") replay.push_back(next());
     else if (a == "--vsync") vsync = true;
     else if (a == "--fullscreen") fullscreen = true;
+    else if (a == "--window") fullscreen = false;
     else if (a == "--strips") strips = true;
     else {
-      std::fprintf(stderr, "usage: wsdr-fpv [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--strips] [--fullscreen] [--seconds S] [--log FILE.csv] [--replay PREFIX]...\n");
+      std::fprintf(stderr, "usage: wsdr-fpv [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--strips] [--window] [--seconds S] [--log FILE.csv] [--replay PREFIX]...\n");
       return 2;
     }
   }
@@ -131,6 +134,60 @@ int main(int argc, char **argv) {
   Spread decode, swap, glass, top;
   uint64_t drawn = 0, shown = 0, discarded = 0, last_seq = 0, skipped = 0;
   int code = 0;
+  std::deque<double> recent; // the last 50 fields' capture -> on the screen (s)
+  // The figures, in fpvDROID's words: the channel's on the left (frequency, format, how old the picture is on the
+  // screen), the link's on the right (each adapter's lines' S/N and, merged, its share; the lock; the gain)
+  const auto overlay = [&] {
+    fpv::Overlay o;
+    char b[64];
+    std::snprintf(b, sizeof b, mhz == std::floor(mhz) ? "%.0f MHz" : "%.1f MHz", mhz);
+    o.left.push_back({b});
+    const std::vector<float> shares = pic.shares();
+    float lock = -1;
+    bool pal = true, any_lost = false;
+    std::string lost;
+    for (size_t i = 0; i < adapters.size(); i++) {
+      const kp::DecoderStats st = adapters[i]->stats();
+      const std::string name = "RX" + std::to_string(i + 1);
+      if (adapters[i]->lost()) {
+        o.right.push_back({name + " lost", 2});
+        lost = name, any_lost = true;
+        continue;
+      }
+      if (st.acquiring) {
+        o.right.push_back({name + " searching", 1});
+        continue;
+      }
+      if (st.lock_recent > lock)
+        lock = st.lock_recent, pal = st.line_us > 63.8;
+      const float db = adapters[i]->picture_db();
+      std::string f = name + (std::isnan(db) ? std::string(" -") : " " + std::to_string(static_cast<int>(std::lround(db))) + " dB");
+      if (adapters.size() > 1 && i < shares.size())
+        f += "  " + std::to_string(static_cast<int>(std::lround(100 * shares[i]))) + "%";
+      o.right.push_back({f, std::isnan(db) ? 0 : db < 7 ? 2 : db < 10 ? 1 : 0});
+    }
+    if (lock >= 0) {
+      o.left.push_back({pal ? "PAL" : "NTSC"});
+      if (!recent.empty()) {
+        std::vector<double> v(recent.begin(), recent.end());
+        std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+        std::snprintf(b, sizeof b, "Latency %.1f ms", 1e3 * v[v.size() / 2]);
+        o.left.push_back({b, v[v.size() / 2] > 0.03 ? 1 : 0});
+      }
+      o.right.push_back({"Lock " + std::to_string(static_cast<int>(std::lround(100 * lock))) + "%", lock < 0.7f ? 2 : lock < 0.9f ? 1 : 0});
+    } else {
+      recent.clear();
+      std::snprintf(b, sizeof b, mhz == std::floor(mhz) ? "Searching on %.0f MHz" : "Searching on %.1f MHz", mhz);
+      o.status = b;
+    }
+    if (replay.empty()) {
+      std::snprintf(b, sizeof b, "Gain %.0f dB", gain);
+      o.right.push_back({b});
+    }
+    if (any_lost)
+      o.status = lost + " is gone: check its cable";
+    return o;
+  };
   try {
     fpv::Window win(vsync, fullscreen);
     std::fprintf(stderr, "window: %s\n", win.describe().c_str());
@@ -174,7 +231,11 @@ int main(int argc, char **argv) {
           shown++;
           glass.add(s.t_presented - s.t_last);
           top.add(s.t_presented - s.t_first);
-        });
+          recent.push_back(s.t_presented - s.t_last);
+          if (recent.size() > 50)
+            recent.pop_front();
+        },
+        [&] { return overlay(); });
   } catch (const std::exception &e) {
     std::fprintf(stderr, "window: %s\n", e.what());
     code = 1;

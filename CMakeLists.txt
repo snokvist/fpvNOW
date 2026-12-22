@@ -20,6 +20,7 @@ find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client wayland-egl egl glesv2)
 pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
+pkg_check_modules(FONTS REQUIRED IMPORTED_TARGET freetype2 fontconfig)
 pkg_get_variable(WL_PROTOCOLS wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 
@@ -41,7 +42,7 @@ foreach(p stable/xdg-shell/xdg-shell stable/presentation-time/presentation-time 
   list(APPEND PROTO_SOURCES ${PROTO_OUT}/${name}-client-protocol.h ${PROTO_OUT}/${name}-protocol.c)
 endforeach()
 
-add_executable(wsdr-fpv src/main.cpp src/decode.cpp src/window.cpp ${PROTO_SOURCES})
+add_executable(wsdr-fpv src/main.cpp src/decode.cpp src/window.cpp src/painter.cpp third_party/fpvdroid-render/no_signal.cpp ${PROTO_SOURCES})
 target_include_directories(wsdr-fpv PRIVATE ${PROTO_OUT})
-target_link_libraries(wsdr-fpv PRIVATE wsdrcore fpvdroid PkgConfig::WAYLAND PkgConfig::LIBUSB Threads::Threads)
+target_link_libraries(wsdr-fpv PRIVATE wsdrcore fpvdroid PkgConfig::WAYLAND PkgConfig::LIBUSB PkgConfig::FONTS Threads::Threads)
 target_compile_options(wsdr-fpv PRIVATE -Wall -Wextra)

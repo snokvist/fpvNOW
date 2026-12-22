@@ -17,19 +17,32 @@ git submodule update --init --recursive
 cmake -S . -B build && cmake --build build -j
 ```
 
-Needs libusb-1.0, FFTW 3 (float), wayland-client, wayland-egl, wayland-protocols, EGL and GLES 3.
+Needs libusb-1.0, FFTW 3 (float), wayland-client, wayland-egl, wayland-protocols, EGL, GLES 3, FreeType and
+fontconfig.
 
 ## Run
 
 ```
-build/wsdr-fpv [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--strips] [--fullscreen] [--seconds S] [--log FILE.csv]
+build/wsdr-fpv [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--strips] [--window] [--seconds S] [--log FILE.csv]
 build/wsdr-fpv --mhz 5806.2 --replay REC/bus2 --replay REC/bus8   # wsdr-studio two-antenna recordings, in real time
 ```
 
+The screen is laid out as fpvDROID's with its menu closed: full screen, the picture at 4:3 filling the height, the
+channel's figures up the left bar (frequency, PAL or NTSC, how old the picture is on the screen), the link's up the
+right bar (each adapter's lines' S/N and, merged, its share of the picture; the lock; the gain), amber or red
+where a figure is not as it should be, and the status line along the top while it has something to say. Beside
+the picture's right edge, each line's quality (green good, yellow fair, red poor). With no picture for half a
+second, fpvDROID's NO SIGNAL card (`third_party/fpvdroid-render`, unchanged). Text: the system's sans-serif
+(fontconfig, FreeType), fpvDROID's colours.
+
+- Keys: F or F11 (or a double click) full screen on and off, Esc or Q quits.
+- `--window`: start in a window (1280 x 720) instead of full screen.
 - `--strips`: one adapter, each strip of about 32 lines drawn as it is decoded (fpvDROID's low-latency mode).
 - `--vsync`: paced by the compositor's frame callbacks, as an ordinary player is.
 - At the end it prints, from the capture of the newest line: decoded, handed to the compositor (swapped), and on
   the screen; with `--log`, one row per present.
+- Real-time priority for the decoders and the window where allowed (root, CAP_SYS_NICE or an rtprio limit), else
+  nice -10, else normal: printed at start.
 
 ## Measured so far
 
@@ -45,6 +58,7 @@ and the monitor's own delay).
 | two adapters merged | 1.9 ms | 2.3 ms | 3.7 ms | 22.1 ms |
 | two merged, all 12 cores busy (12 busy loops) | 5.3 ms | 7.1 ms | 14.2 ms | 32.6 ms |
 | the same, run as root (real-time priority) | 2.7 ms | 3.1 ms | 6.8 ms | 25.1 ms |
+| with the figures and strip, full screen (replay, two merged) | 1.7 ms | 2.0 ms | 3.8 ms | 22.1 ms |
 
 - Whole fields come every 20 ms, so variable refresh flips each one at once (1.3 ms, steady). Strips come about
   450 a second, faster than the display's 100 Hz, so each waits for the next refresh (about 4 ms).

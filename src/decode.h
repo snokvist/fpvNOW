@@ -3,7 +3,9 @@
 // joined by its Combiner), merged line by line (wsdr-studio's kp::FieldMerge), the newest field kept for the screen.
 // The chain is wsdr-studio's video tap (src/video.cpp there), without the server.
 #pragma once
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <complex>
 #include <condition_variable>
 #include <cstdint>
@@ -36,6 +38,7 @@ struct Field {
   int y0 = 0, y1 = 0; // the rows new since the last take: a whole field [0, height), or strips
   double t_first = 0, t_last = 0; // capture times of the first and last of those rows (system clock)
   double t_decoded = 0;           // when it was ready (system clock)
+  std::vector<float> q;           // each row's noise over carrier (kp::LineQuality; kNone: unknown), height of them
   uint64_t seq = 0;
 };
 
@@ -47,7 +50,8 @@ public:
   // Decoder threads: adapter i's whole field, with its rows' noise over carrier; or none of moment t (searching)
   void field(int i, const kp::Frame &f, std::span<const float> q);
   void none(int i, double t);
-  void strip(const kp::Frame &f); // (strips)
+  void strip(const kp::Frame &f, std::span<const float> q); // (strips; q: the frame's rows, as for field())
+  std::vector<float> shares(); // how much of the last merged picture each adapter gave, [0, 1]
   bool strips() const { return _strips; }
   // The screen's thread: an fd that is readable once a new field is in (eventfd), and the newest one (swapped with
   // `into`'s storage); false: none new since the last take
@@ -82,6 +86,8 @@ public:
   uint64_t lost_banks() const { return _lost; }
   kp::DecoderStats stats() const;
   std::string status() const; // the receiver's state, banks so far, the level of path A (dBFS), the hardware centre
+  bool lost() const;          // the adapter is gone or has given up (wifi-sdr: Lost, Error)
+  float picture_db() const { return _picture_db; } // its last picture's lines' median S/N (dB; NaN: none yet)
 
 private:
   struct Bank {
@@ -107,6 +113,8 @@ private:
   };
   void decoder();
   void drain(); // (_thread) wait until _decoder has done every job
+  void note_picture(); // (_decoder) picture_db from _q
+  std::vector<float> _sorted;
   std::mutex _jm;
   std::condition_variable _jcv, _jdone;
   std::deque<std::unique_ptr<Job>> _jobs, _jspare;
@@ -133,6 +141,7 @@ private:
   double _fs = 0;
   std::atomic<float> _level{-999};
   std::atomic<double> _centre{0};
+  std::atomic<float> _picture_db{NAN};
   std::vector<std::complex<float>> _a, _b;
   std::vector<float> _d, _q;
 };
