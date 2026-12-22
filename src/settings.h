@@ -22,7 +22,7 @@ struct Settings {
   bool comb = true, smooth_lines = true, hold_torn = true;
   bool vsync = false; // each picture shown whole, paced by the compositor; off: drawn as it is decoded
   // signal
-  bool gain_auto = false; // the chip's own gain control (wifi-sdr RxSettings::agc); else gain_db
+  bool gain_auto = false; // automatic gain (fpvNOW's for the 8812BUs: Adapter::steer_gain); else gain_db
   int gain_db = 20;
   // the adapters' jobs: the second 8812BU's (Picture or Elrs), the MediaTek card's (in SDR mode); one at most on Elrs
   Job rx2 = Job::Picture, mt = Job::Off;
