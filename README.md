@@ -72,9 +72,10 @@ along the top.
   full screen.
 - **Picture:** comb filter, smooth lines, hide static rows, Vsync (off: drawn as decoded, in strips of about 32
   lines, merged across adapters as they come).
-- **Signal:** gain (Auto: set from each adapter's level once a second, to about -12 dBFS when above -7 dBFS (where the
-  8812BU starts to saturate: S/N 104 at 0 dB gain, 64 at 18 dB with a VTX on the desk) or below -22 dBFS; scans and ExpressLRS at the slider's gain; not the chip's own control, which pulls the gain down at every
-  line's sync and streaks the picture; Manual: a slider; the 8812BUs'), and each adapter with its figures and its
+- **Signal:** gain (Auto, on the OSD with each picture adapter's gain: set from each adapter's level once a second,
+  to about -12 dBFS when above -7 dBFS (where the 8812BU starts to saturate: S/N 104 at 0 dB gain, 64 at 18 dB with
+  a VTX on the desk) or below -22 dBFS; scans and ExpressLRS at the slider's gain; not the chip's own control, which
+  pulls the gain down at every line's sync and streaks the picture; Manual: a slider; the 8812BUs'), and each adapter with its figures and its
   job: RX1 the picture; RX2 **Picture** or **ELRS**; a MediaTek card (MT7922 or MT7921) **Off**, **Picture** or
   **ELRS** (its own gain control). One adapter at most on ELRS: given to one, the other goes back to the picture. The
   card's jobs need SDR mode: given one, the card is switched to it, and back to Wi-Fi when its job is Off again or
