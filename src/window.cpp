@@ -453,34 +453,35 @@ Window::Window(Settings &s, MenuActions actions, bool fullscreen) : _p(new Impl)
                    "precision mediump float;\n"
                    "in vec2 uv; uniform sampler2D pic; uniform vec3 box; out vec4 o;\n" // box: w, h (px), corner radius
                    "void main() { vec2 q = abs((uv - 0.5) * box.xy) - (0.5 * box.xy - box.z);\n"
-                   "  float d = length(max(q, 0.0)) - box.z;\n"
+                   "  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - box.z;\n" // (inside: < 0, whole)
                    "  o = vec4(texture(pic, uv).rgb, 1.0) * clamp(0.5 - d, 0.0, 1.0); }\n";
-  p.prog = glCreateProgram();
-  glAttachShader(p.prog, compile_shader(GL_VERTEX_SHADER, vs));
-  glAttachShader(p.prog, compile_shader(GL_FRAGMENT_SHADER, fs));
-  glLinkProgram(p.prog);
-  p.box = glGetUniformLocation(p.prog, "box");
   const char *osd_fs = "#version 300 es\n" // (the OSD's layer: each pixel clear or opaque)
                        "precision mediump float;\n"
                        "in vec2 uv; uniform sampler2D pic; out vec4 o;\n"
                        "void main() { o = texture(pic, uv); }\n";
-  p.osd_prog = glCreateProgram();
-  glAttachShader(p.osd_prog, compile_shader(GL_VERTEX_SHADER, vs));
-  glAttachShader(p.osd_prog, compile_shader(GL_FRAGMENT_SHADER, osd_fs));
-  glLinkProgram(p.osd_prog);
-  glGenTextures(1, &p.osd_tex);
-  glBindTexture(GL_TEXTURE_2D, p.osd_tex);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); // (drawn at the screen's own size)
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  const auto program = [&](const char *frag) {
+    const GLuint g = glCreateProgram();
+    glAttachShader(g, compile_shader(GL_VERTEX_SHADER, vs));
+    glAttachShader(g, compile_shader(GL_FRAGMENT_SHADER, frag));
+    glLinkProgram(g);
+    return g;
+  };
+  const auto texture = [](GLint filter) {
+    GLuint t = 0;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return t;
+  };
+  p.prog = program(fs);
+  p.box = glGetUniformLocation(p.prog, "box");
+  p.osd_prog = program(osd_fs);
   glGenVertexArrays(1, &p.vao);
-  glGenTextures(1, &p.tex);
-  glBindTexture(GL_TEXTURE_2D, p.tex);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  p.tex = texture(GL_LINEAR);
+  p.osd_tex = texture(GL_NEAREST); // (drawn at the screen's own size)
   p.paint = std::make_unique<Painter>();
 }
 
@@ -521,13 +522,13 @@ std::string Window::describe() const {
 
 namespace {
 
-// The figures, the status line and the strip over a w x h window whose picture is at (px, py, pw, ph)
+// The sticks, the status line and the strip over a window w wide whose picture is at (px, py, pw, ph) (the figures:
+// OSD characters, osd.h)
 void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w, int px, int py, int pw, int ph, int em_px,
              int small_px) {
   const float em = static_cast<float>(em_px);
   const float m = std::round(em * 0.9f);
   const Rgba shade{skin::kPanel.r, skin::kPanel.g, skin::kPanel.b, 0.6f};
-  // (the figures themselves: OSD characters, osd.h)
   if (ov.sticks[0] >= 0) { // its sticks: two gimbals side by side at the picture's foot
     const float g = std::round(em * 3.6f), gap = em, dot = std::round(em * 0.7f);
     const float y = static_cast<float>(py + ph) - m - g, x0 = static_cast<float>(px) + static_cast<float>(pw) / 2 - g - gap / 2;
@@ -593,19 +594,24 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       ph = pw * ah / aw;
     const int px = (p.w - pw) / 2, py = (p.h - ph) / 2;
     // the picture texture into (x, y, w, h), window pixels from the top
-    const auto picture = [&](float x, float y, float w, float h, float radius) {
+    // a texture into (x, y, w, h) by a program; blend: premultiplied over what is there
+    const auto quad = [&](GLuint prog, GLuint tex, float x, float y, float w, float h, bool blend) {
       glViewport(static_cast<int>(x), p.h - static_cast<int>(y + h), static_cast<int>(w), static_cast<int>(h));
-      glUseProgram(p.prog);
-      glUniform3f(p.box, w, h, radius);
+      glUseProgram(prog);
       glActiveTexture(GL_TEXTURE0);
-      glBindTexture(GL_TEXTURE_2D, p.tex);
+      glBindTexture(GL_TEXTURE_2D, tex);
       glBindVertexArray(p.vao);
-      if (radius > 0) { // (premultiplied: the corners show the menu under them)
+      if (blend) {
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
       }
       glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
       glDisable(GL_BLEND);
+    };
+    const auto picture = [&](float x, float y, float w, float h, float radius) { // (rounded: the corners show the menu)
+      glUseProgram(p.prog);
+      glUniform3f(p.box, w, h, radius);
+      quad(p.prog, p.tex, x, y, w, h, radius > 0);
     };
     glViewport(0, 0, p.w, p.h);
     glClearColor(0, 0, 0, 1);
@@ -632,18 +638,11 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
           layer->changes(p.osd_seen, [&](int lo, int hi, const uint8_t *px) {
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, lo, sw, hi - lo, GL_RGBA, GL_UNSIGNED_BYTE, px);
           });
-          glViewport((p.w - sw) / 2, (p.h - sh) / 2, sw, sh);
-          glUseProgram(p.osd_prog);
-          glActiveTexture(GL_TEXTURE0);
-          glBindVertexArray(p.vao);
-          glEnable(GL_BLEND);
-          glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-          glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-          glDisable(GL_BLEND);
-          glViewport(0, 0, p.w, p.h);
+          quad(p.osd_prog, p.osd_tex, static_cast<float>(p.w - sw) / 2, static_cast<float>(p.h - sh) / 2, static_cast<float>(sw),
+               static_cast<float>(sh), true);
         }
       }
-      // fpvDROID's sizes by a dp that fits its 470 dp menu to the window: figures 12.5 sp, labels 11
+      // fpvDROID's sizes by a dp that fits its 470 dp menu to the window: the status line 12.5 sp, labels 11
       const float dp = std::clamp(static_cast<float>(p.h) / 560.f, 0.8f, 3.f);
       lay_out(*p.paint, ov, card ? nullptr : &f.q, p.w, px, py, pw, ph, static_cast<int>(std::lround(12.5f * dp)),
               static_cast<int>(std::lround(11 * dp)));

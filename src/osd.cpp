@@ -5,12 +5,15 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <vector>
 
 // The font, built in (CMakeLists.txt: FPVNOW_OSD_FONT, the BMP's path)
 asm(".section .rodata\n"
     ".balign 4\n"
+    ".globl fpvnow_osd_font\n" // (global, hidden: found from any unit, as with link-time optimisation)
+    ".hidden fpvnow_osd_font\n"
+    ".globl fpvnow_osd_font_end\n"
+    ".hidden fpvnow_osd_font_end\n"
     "fpvnow_osd_font:\n"
     ".incbin \"" FPVNOW_OSD_FONT "\"\n"
     "fpvnow_osd_font_end:\n"
@@ -44,23 +47,12 @@ bool read_bmp(const unsigned char *b, size_t n, std::vector<uint32_t> &px, int &
   return true;
 }
 
-// A figure's text as the font's codes: ASCII as it is, small letters as capitals, Betaflight's symbols (osd.h) as they
-// are; any other character a space
+// A figure's text (ASCII, with Betaflight's symbols: osd.h) as the font's codes: small letters as capitals
 std::vector<uint16_t> codes(const std::string &s) {
   std::vector<uint16_t> out;
-  for (size_t i = 0; i < s.size(); i++) {
-    const auto c = static_cast<unsigned char>(s[i]);
-    if (c >= 0xc0) { // (a UTF-8 character of more than one byte)
-      while (i + 1 < s.size() && (static_cast<unsigned char>(s[i + 1]) & 0xc0) == 0x80)
-        i++;
-      out.push_back(' ');
-    } else if (c >= 'a' && c <= 'z') {
-      out.push_back(static_cast<uint16_t>(c - 'a' + 'A'));
-    } else if ((c >= 0x20 && c < 0x60) || c == 0x01 || c == 0x06 || c == 0x7b || (c >= 0x90 && c <= 0x97)) {
-      out.push_back(c);
-    } else {
-      out.push_back(' ');
-    }
+  for (const char ch : s) {
+    const auto c = static_cast<unsigned char>(ch);
+    out.push_back(c >= 'a' && c <= 'z' ? static_cast<uint16_t>(c - 'a' + 'A') : c);
   }
   return out;
 }
@@ -98,16 +90,18 @@ hdz::Osd grid(const Overlay &ov, double t) {
 }
 
 const kp::OsdPainter &painter() {
-  static const kp::OsdPainter *p = [] {
-    auto *q = new kp::OsdPainter;
+  static kp::OsdPainter p;
+  static const bool read = [] {
     std::vector<uint32_t> px;
     int w = 0, h = 0;
-    if (!read_bmp(fpvnow_osd_font, static_cast<size_t>(fpvnow_osd_font_end - fpvnow_osd_font), px, w, h) ||
-        !q->set_font(px.data(), w, h))
+    const bool ok = read_bmp(fpvnow_osd_font, static_cast<size_t>(fpvnow_osd_font_end - fpvnow_osd_font), px, w, h) &&
+                    p.set_font(px.data(), w, h);
+    if (!ok)
       std::fprintf(stderr, "osd: the built-in font does not read\n");
-    return q;
+    return ok;
   }();
-  return *p;
+  (void)read;
+  return p;
 }
 
 } // namespace fpv::osd

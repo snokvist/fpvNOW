@@ -36,7 +36,7 @@ struct Shown { // one field on the screen
 
 struct Figure {
   std::string text;
-  int level = 0; // 0 as it should be, 1 amber, 2 red (fpvDROID's Levels)
+  int level = 0; // 0 as it should be, 1 not quite (shown as it is), 2 badly off (blinks on the OSD)
   bool operator==(const Figure &) const = default;
 };
 
