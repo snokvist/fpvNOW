@@ -1,8 +1,8 @@
 # fpvNOW
 
 A low-latency analog FPV viewer for the desktop: one or two RTL8812BUs on an analog video transmitter, the picture
-full screen, drawn as soon as it is decoded, with fpvDROID's look and menu; optionally an ExpressLRS link's figures
-and sticks on the picture, from a second adapter.
+full screen, drawn as soon as it is decoded, with fpvDROID's look and menu. A MediaTek card (MT7922 or MT7921) can
+join the picture; the second 8812BU or the card can instead show an ExpressLRS link's figures and sticks on it.
 
 - **Decoder:** fpvDROID's, both antennas of each adapter joined by its combiner; two adapters merged line by line
   (wsdr-studio's `kp::FieldMerge`). Taken from wsdr-studio as a pinned submodule (`external/wsdr-studio`), not
@@ -46,15 +46,17 @@ along the top.
 - **View:** aspect ratio (4:3, 16:9), the full-screen figures (None, Minimal, Full), full screen.
 - **Picture:** comb filter, smooth lines, hide static rows, Vsync (off: drawn as decoded; with one adapter, in
   strips of about 32 lines).
-- **Signal:** gain (Auto: the chip's own; Manual: a slider), and each adapter's figures.
-- **ELRS** (with a second adapter): on, an adapter listens for ExpressLRS 2.4 GHz links with wsdr-studio's ELRS
-  decoder. The MediaTek card (MT7922 or MT7921), if its SDR module is loaded (mt-wifi-sdr `tools/sdr-up.sh`, as root;
-  `/dev/mt7921_sdr` is then open to every user), at 80 MS/s: the whole band,
-  both 8812BUs stay on the picture. Else the second 8812BU at 40 MS/s: the middle half of the band (about half of
-  each link's packets), and the picture has the first alone meanwhile. The links heard are listed; a click puts one
-  on the picture (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery, flight mode,
-  arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About 14 % of a core
-  at 40 MS/s.
+- **Signal:** gain (Auto: the chip's own; Manual: a slider; the 8812BUs'), and each adapter with its figures and its
+  job: RX1 the picture; RX2 **Picture** or **ELRS**; a MediaTek card (MT7922 or MT7921) **Off**, **Picture** or
+  **ELRS** (its own gain control). One adapter at most on ELRS: given to one, the other goes back to the picture. A
+  card still in Wi-Fi mode has **Switch to SDR**: mt-wifi-sdr's `tools/sdr-up.sh` (looked for in `$FPVNOW_MT_SDR`,
+  then `~/mt-wifi-sdr`), run directly as root or by `sudo -n` (passwordless sudo; it never prompts). It takes the PC's
+  Wi-Fi and Bluetooth until `tools/sdr-down.sh`.
+- **ELRS** (with a second adapter): the ExpressLRS 2.4 GHz links the ELRS adapter hears (wsdr-studio's ELRS decoder):
+  the card at 80 MS/s hears the whole band, RX2 at 40 MS/s the middle half (about half of each link's packets). A
+  click puts a link on the picture (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
+  flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
+  14 % of a core at 40 MS/s.
 
 Settings are kept in `~/.config/fpvnow/settings.json`. The options above override them for the run.
 

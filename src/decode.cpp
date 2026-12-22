@@ -127,9 +127,9 @@ Adapter::Adapter(int index, uint16_t pid, int bus, double freq_hz, bool agc, dou
                  Picture &pic)
     : _i(index), _freq(freq_hz), _pic(pic), _rx(std::make_shared<Logger>()) {
   _opts = opts;
-  const bool mt = wsdr::mt_pid(pid);
-  _rs.freq = freq_hz > 0 ? freq_hz : mt ? kElrsHz : 5806e6;
-  _rs.rate_sel = mt ? 0 : 1; // 80 MS/s (one chain), or 40 MS/s, 40 MHz channel
+  _mt = wsdr::mt_pid(pid);
+  _rs.freq = freq_hz > 0 ? freq_hz : 5806e6;
+  _rs.rate_sel = 1; // 40 MS/s, 40 MHz channel (an MT7922's or MT7921's: both chains)
   _rs.wide = true;
   _rs.agc = agc;
   _rs.gain_db = gain_db;
@@ -317,9 +317,10 @@ std::string Adapter::status() const {
   return b;
 }
 
-void Adapter::retune(double hz) {
+void Adapter::retune(double hz, int rate_sel) {
   std::lock_guard<std::mutex> l(_set_m);
   _rs.freq = hz;
+  _rs.rate_sel = rate_sel;
   _rx.set(_rs);
 }
 
@@ -360,8 +361,8 @@ void Adapter::listen_elrs(ElrsLinks *to) {
   _elrs = to;
   _es_fresh = true;
   set_mode(Mode::Elrs);
-  if (!_replaying)
-    retune(kElrsHz);
+  if (!_replaying) // (a MediaTek card: 80 MS/s, one chain, the whole band)
+    retune(kElrsHz, _mt ? 0 : 1);
 }
 
 void Adapter::unpack_a(const Bank &b) {
@@ -439,8 +440,7 @@ void Adapter::scan_bank(const Bank &b) {
 }
 
 void Adapter::run() {
-  if (_i >= 0) // (ExpressLRS only: no hurry)
-    raise_priority();
+  raise_priority();
   for (;;) {
     std::unique_ptr<Bank> b;
     {
@@ -468,8 +468,8 @@ void Adapter::run() {
         scan_bank(*b);
       else if (mode == Mode::Elrs)
         elrs_bank(*b);
-      if (_i >= 0) // (not decoding: the merge is not to wait for this adapter)
-        _pic.none(_i, b->meta.t_utc + static_cast<double>(b->bytes / 8) / b->meta.fs);
+      // (not decoding: the merge is not to wait for this adapter)
+      _pic.none(_i, b->meta.t_utc + static_cast<double>(b->bytes / 8) / b->meta.fs);
     }
     std::lock_guard<std::mutex> l(_m);
     _spare.push_back(std::move(b));

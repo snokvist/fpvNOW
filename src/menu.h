@@ -4,7 +4,8 @@
 // menu), the chosen tab's settings on the right in a card, and the status line along the top, the whole width. It
 // changes the Settings itself (and saves them) and tells its Actions which kind of thing changed; it knows nothing
 // of the radio. The tabs that apply here: Channel (band, the eight channels, Scan and what it found), View, Picture,
-// Signal; and with a second adapter, ELRS (its links, one chosen for the picture's figures).
+// Signal (the gain, and each adapter: its figures and its job); and with a second adapter, ELRS (the links heard, one
+// chosen for the picture's figures).
 // Drawn anew each frame (immediate mode): what can be clicked is noted as it is drawn and looked up on a press.
 #pragma once
 #include <functional>
@@ -20,6 +21,14 @@ struct Found { // a signal a scan found (fpvDROID's Found)
   double mhz;
   float snr_db;
   bool operator==(const Found &) const = default;
+};
+
+struct AdapterRow { // an adapter in the Signal tab: its name, its figures, and the jobs it can be given
+  enum class Kind { First, Second, Mt, MtWifi } kind; // the first 8812BU: the picture; the second: Picture or ELRS; the
+                                                      // MediaTek card: Off, Picture or ELRS, or in Wi-Fi mode
+  std::string title, detail;
+  bool can_switch = false, busy = false; // (MtWifi) a button switches it to SDR mode; ... it is being switched
+  bool operator==(const AdapterRow &) const = default;
 };
 
 struct ElrsRow { // an ExpressLRS link in the ELRS tab
@@ -38,10 +47,11 @@ struct MenuState {
   int scan_step = 0, scan_steps = 0;
   bool scanned = false;     // a scan has run since the start
   std::vector<Found> found; // the last scan's
-  std::vector<std::string> stats; // the Signal tab's figures, a line each
+  std::vector<AdapterRow> adapters; // the Signal tab's
   int gain_max = 63;
-  std::string elrs_how;       // what listening for ExpressLRS takes ("": no adapter for it, no ELRS tab)
-  std::vector<ElrsRow> elrs;  // the links heard, while on
+  bool elrs_tab = false;      // an adapter can listen for ExpressLRS: the ELRS tab
+  std::string elrs_note;      // ... its words over the links
+  std::vector<ElrsRow> elrs;  // ... the links heard
   bool operator==(const MenuState &) const = default;
 };
 
@@ -51,7 +61,8 @@ struct MenuActions {
   std::function<void()> picture;   // comb, smooth lines, hold torn or vsync changed
   std::function<void()> gain;      // gain_auto or gain_db changed
   std::function<void()> fullscreen; // the full screen switch
-  std::function<void()> elrs;       // Settings::elrs changed (elrs_link the menu sets by itself: the figures follow)
+  std::function<void()> mt_up;      // switch the MediaTek card to SDR mode
+  std::function<void()> jobs;       // Settings::rx2 or mt changed (elrs_link the menu sets by itself: the figures follow)
 };
 
 struct Rect {

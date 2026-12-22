@@ -117,7 +117,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
   p.rect(rail.x, rail.y, rail.w, rail.h, skin::kPanel, dp(kRadiusDp));
   p.outline(rail.x, rail.y, rail.w, rail.h, skin::kStroke, dp(kRadiusDp), std::max(1.f, dp(1)));
   const float pad = dp(8);
-  _tabs = st.elrs_how.empty() ? 4 : 5;
+  _tabs = st.elrs_tab ? 5 : 4;
   _tab = std::min(_tab, _tabs - 1);
   for (int i = 0; i < _tabs; i++) {
     const Rect t{rail.x + pad, rail.y + pad + static_cast<float>(i) * (dp(kTabDp) + dp(kTabGapDp)), rail.w - 2 * pad, dp(kTabDp)};
@@ -327,32 +327,64 @@ void Menu::page_signal(Painter &p, Rect c, const MenuState &st) {
                      }});
     y += rh;
   }
-  // the adapters' figures
-  p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
-  y += dp(14);
-  for (const std::string &l : st.stats) {
-    p.text(c.x, y + dp(12.5f), l, sp(12.5f), skin::kText2);
-    y += dp(19);
+  // the adapters: each its figures, and its job (at most one on ELRS: given to one, the other's goes back to the picture)
+  for (const AdapterRow &r : st.adapters) {
+    p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
+    const int bpx = sp(14);
+    const std::string button = r.busy ? "Switching ..." : "Switch to SDR";
+    const float cw = r.kind == AdapterRow::Kind::First    ? p.width("Picture", sp(13.5f))
+                     : r.kind == AdapterRow::Kind::Second ? dp(80) * 2
+                     : r.kind == AdapterRow::Kind::Mt     ? dp(80) * 3
+                     : r.can_switch                       ? p.width(button, bpx) + 2 * dp(18)
+                                                          : 0;
+    const float rh = setting_row(p, c, y, r.title, r.detail, cw);
+    const Rect at{c.x + c.w - cw, y + (rh - dp(kRowDp)) / 2, cw, dp(kRowDp)};
+    switch (r.kind) {
+    case AdapterRow::Kind::First:
+      p.text(at.x, at.y + at.h / 2 + dp(4.5f), "Picture", sp(13.5f), skin::kText2);
+      break;
+    case AdapterRow::Kind::Second:
+      segmented(p, at, {"Picture", "ELRS"}, _s.rx2 == Job::Elrs ? 1 : 0, [this](int i) {
+        _s.rx2 = i == 1 ? Job::Elrs : Job::Picture;
+        if (_s.rx2 == Job::Elrs && _s.mt == Job::Elrs)
+          _s.mt = Job::Picture;
+        _s.save();
+        _a.jobs();
+      });
+      break;
+    case AdapterRow::Kind::Mt:
+      segmented(p, at, {"Off", "Picture", "ELRS"}, static_cast<int>(_s.mt), [this](int i) {
+        _s.mt = static_cast<Job>(i);
+        if (_s.mt == Job::Elrs && _s.rx2 == Job::Elrs)
+          _s.rx2 = Job::Picture;
+        _s.save();
+        _a.jobs();
+      });
+      break;
+    case AdapterRow::Kind::MtWifi:
+      if (r.can_switch) {
+        const Rect b{at.x, y + (rh - dp(kScanRowDp)) / 2, cw, dp(kScanRowDp)};
+        p.rect(b.x, b.y, b.w, b.h, r.busy ? skin::kFill : skin::kFillStrong, b.h / 2);
+        p.outline(b.x, b.y, b.w, b.h, skin::kStroke, b.h / 2, std::max(1.f, dp(1)));
+        p.text(b.x + dp(18), b.y + b.h / 2 + static_cast<float>(bpx) * 0.36f, button, bpx, r.busy ? skin::kText3 : skin::kText);
+        if (!r.busy)
+          _hits.push_back({b, [this](float, float) { _a.mt_up(); }});
+      }
+      break;
+    }
+    y += rh;
   }
 }
 
 void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
-  const float h = setting_row(p, c, y, "ELRS", st.elrs_how, dp(50));
-  toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.elrs, [this](bool on) {
-    _s.elrs = on;
-    _s.save();
-    _a.elrs();
-  });
-  y += h;
-  if (!_s.elrs)
-    return;
-  p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
-  y += dp(14);
-  if (st.elrs.empty()) {
-    p.text(c.x, y + dp(12.5f), "Looking for ExpressLRS links ...", sp(12.5f), skin::kText2);
-    return;
+  for (const std::string &l : wrap(p, st.elrs_note, sp(12.5f), c.w)) {
+    p.text(c.x, y + dp(12.5f), l, sp(12.5f), skin::kText2);
+    y += dp(17);
   }
+  if (st.elrs.empty())
+    return;
+  y += dp(14);
   // the links, a tile each (the one on the picture lit, as the channel watched is); a click puts it on the picture
   for (const ElrsRow &r : st.elrs) {
     const Rect t{c.x, y, c.w, dp(kTileDp)};

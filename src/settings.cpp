@@ -30,6 +30,9 @@ template <class T> void get(const nlohmann::json &j, const char *key, T &v) {
   }
 }
 
+const char *job_name(Job j) { return j == Job::Off ? "off" : j == Job::Elrs ? "elrs" : "picture"; }
+Job job_of(const std::string &s) { return s == "off" ? Job::Off : s == "elrs" ? Job::Elrs : Job::Picture; }
+
 const char *info_name(Info i) { return i == Info::None ? "none" : i == Info::Minimal ? "minimal" : "full"; }
 
 } // namespace
@@ -56,7 +59,13 @@ Settings Settings::load() {
     get(j, "vsync", s.vsync);
     get(j, "gain_auto", s.gain_auto);
     get(j, "gain_db", s.gain_db);
-    get(j, "elrs", s.elrs);
+    std::string rx2 = job_name(s.rx2), mt = job_name(s.mt);
+    get(j, "rx2", rx2);
+    get(j, "mt", mt);
+    s.rx2 = job_of(rx2) == Job::Elrs ? Job::Elrs : Job::Picture;
+    s.mt = job_of(mt);
+    if (s.rx2 == Job::Elrs && s.mt == Job::Elrs)
+      s.mt = Job::Picture;
     get(j, "elrs_link", s.elrs_link);
   } catch (const std::exception &e) { // (a file that does not read: the defaults, and it is written over at the next set)
     std::fprintf(stderr, "settings: %s\n", e.what());
@@ -70,7 +79,8 @@ void Settings::save() const {
   mkdir(d.c_str(), 0700);
   const nlohmann::json j = {{"channel_mhz", channel_mhz}, {"band", std::string(1, band)}, {"wide", wide}, {"info", info_name(info)},
                             {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_torn", hold_torn}, {"vsync", vsync},
-                            {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"elrs", elrs}, {"elrs_link", elrs_link}};
+                            {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(rx2)}, {"mt", job_name(mt)},
+                            {"elrs_link", elrs_link}};
   const std::string tmp = d + "/settings.json.tmp";
   {
     std::ofstream out(tmp);

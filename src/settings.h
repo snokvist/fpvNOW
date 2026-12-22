@@ -8,6 +8,7 @@
 namespace fpv {
 
 enum class Info { None, Minimal, Full }; // the full-screen picture's figures
+enum class Job { Off, Picture, Elrs };   // an adapter's (the first 8812BU's: always the picture)
 
 struct Settings {
   // channel
@@ -22,10 +23,10 @@ struct Settings {
   // signal
   bool gain_auto = false; // the chip's own gain control (wifi-sdr RxSettings::agc); else gain_db
   int gain_db = 20;
-  // ExpressLRS: a second adapter listens for links (the MT7922 if there is one, else the last 8812BU), the chosen
-  // one's figures on the picture
-  bool elrs = false;
-  int elrs_link = -1; // its id (ElrsLink::id); -1: none chosen, the one heard best
+  // the adapters' jobs: the second 8812BU's (Picture or Elrs), the MediaTek card's (in SDR mode); one at most on Elrs
+  Job rx2 = Job::Picture, mt = Job::Off;
+  // ExpressLRS: the link whose figures are on the picture: its id (ElrsLink::id); -1: none chosen, the one heard best
+  int elrs_link = -1;
 
   void watch(double mhz); // channel_mhz: mhz's channel (and band) where it is one, else mhz; saved
   static Settings load();

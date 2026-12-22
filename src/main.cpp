@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // fpvNOW: a low-latency analog FPV viewer. One or two RTL8812BUs on an analog transmitter, the picture in a Wayland window,
-// and how long each field took from the adapter to the screen. With ExpressLRS on (the menu's ELRS tab), the MediaTek card (MT7922 or MT7921) if
-// there is one (its SDR module loaded), else the second 8812BU, listens for ExpressLRS links instead.
+// and how long each field took from the adapter to the screen. A MediaTek card (MT7922 or MT7921) in SDR mode can join the
+// picture too; the second 8812BU or the card can listen for an ExpressLRS link instead, its figures on the picture.
+// Each adapter's job: the menu's Signal tab.
 //   fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu channel|view|picture|signal|elrs] [--scan] [--seconds S] [--log FILE.csv]
 #include <libusb.h>
 
@@ -18,6 +19,7 @@
 #include <vector>
 
 #include "decode.h"
+#include "mt_bringup.h"
 #include "mt_chip.h"
 #include "session.h"
 #include "window.h"
@@ -117,13 +119,37 @@ int main(int argc, char **argv) {
   if (static_cast<int>(buses.size()) < want) // (fewer than asked for: those there are)
     want = static_cast<int>(buses.size());
   buses.resize(want);
+  // The MediaTek card (MT7922 or MT7921): a slot of its own in the picture, used while its job is the picture; in SDR
+  // mode (its module loaded: mt-wifi-sdr tools/sdr-up.sh), or switched to it from the Signal tab (mt_bringup.h)
+  uint16_t mt_pid = replay.empty() ? wsdr::mt_card_pid() : 0;
+  const std::string mt_name = replay.empty() ? fpv::mt_card() : "";
+  const int mt_slot = want;
+  fpv::MtBringup bringup;
+  const bool can_bring_up = !mt_pid && !mt_name.empty() && !bringup.script().empty();
+  std::unique_ptr<fpv::Adapter> mt_rx;
+  fpv::Job mt_job = fpv::Job::Off; // (as opened)
+  std::string mt_error;
+  // ExpressLRS: the second 8812BU's job, or the card's
+  fpv::ElrsLinks links;
+  bool rx2_elrs = false;
+  std::vector<std::unique_ptr<fpv::Adapter>> adapters; // the 8812BUs
+  const auto takes = [&](size_t i) { return rx2_elrs && i == 1; }; // (8812BU i: on ExpressLRS)
+  const auto elrs_listening = [&] { return rx2_elrs || mt_job == fpv::Job::Elrs; };
+  const auto watching = [&] { // the adapters on the picture
+    std::vector<fpv::Adapter *> v;
+    for (size_t i = 0; i < adapters.size(); i++)
+      if (!takes(i))
+        v.push_back(adapters[i].get());
+    if (mt_rx && mt_job == fpv::Job::Picture)
+      v.push_back(mt_rx.get());
+    return v;
+  };
   // Without Vsync one adapter's picture goes up in strips, as it is decoded (the merge takes whole fields)
-  const auto strips_now = [&] { return want == 1 && !s.vsync; };
+  const auto strips_now = [&] { return watching().size() == 1 && !s.vsync; };
   const auto picture_opts = [&] {
     return kp::PictureOpts{.comb = s.comb, .smooth_lines = s.smooth_lines, .hold_torn = s.hold_torn}; // (strips: the Picture's)
   };
-  fpv::Picture pic(want, strips_now());
-  std::vector<std::unique_ptr<fpv::Adapter>> adapters;
+  fpv::Picture pic(want + (mt_name.empty() ? 0 : 1), want == 1 && !s.vsync);
   double base = 0; // (replays: the latest first bank of them, so that all play from one moment)
   double end = 1e300;
   for (const std::string &r : replay) {
@@ -154,18 +180,6 @@ int main(int argc, char **argv) {
   int code = 0;
   std::deque<double> recent; // the last 50 fields' capture -> on the screen (s)
 
-  // ExpressLRS: by the MediaTek card in SDR mode (its module loaded: mt-wifi-sdr tools/sdr-up.sh; opened while on),
-  // else by the last 8812BU (taken from the picture while on)
-  const uint16_t mt_pid = replay.empty() ? wsdr::mt_card_pid() : 0;
-  const bool mt_there = mt_pid != 0;
-  const std::string mt_name = mt_pid == wsdr::kPidMt7921 ? "MT7921" : "MT7922";
-  const bool elrs_possible = replay.empty() && (mt_there || adapters.size() >= 2);
-  fpv::ElrsLinks links;
-  std::unique_ptr<fpv::Adapter> mt_rx;
-  bool elrs_on = false;
-  std::string elrs_error;
-  const auto takes = [&](size_t i) { return elrs_on && !mt_there && i + 1 == adapters.size(); }; // (adapter i: ELRS's)
-
   // What the menu does: a channel watched by every adapter; a scan by the first (the others parked), then the channel
   // it chose; the decoders' switches; the gain
   bool scanning = false, scanned = false;
@@ -173,52 +187,61 @@ int main(int argc, char **argv) {
   const auto tune = [&] {
     mhz = s.channel_mhz;
     scanning = false;
-    for (size_t i = 0; i < adapters.size(); i++)
-      if (!takes(i))
-        adapters[i]->tune(mhz * 1e6);
+    for (fpv::Adapter *a : watching())
+      a->tune(mhz * 1e6);
   };
   fpv::MenuActions actions;
   actions.tune = tune;
   actions.scan = [&] {
     scanning = true;
+    for (fpv::Adapter *a : watching())
+      if (a != adapters[0].get())
+        a->park();
     adapters[0]->scan();
-    for (size_t i = 1; i < adapters.size(); i++)
-      if (!takes(i))
-        adapters[i]->park();
   };
-  actions.elrs = [&] {
-    const bool on = s.elrs && elrs_possible;
-    if (on == elrs_on)
-      return;
-    links.clear();
-    elrs_error.clear();
-    if (!mt_there) {
-      elrs_on = on;
-      fpv::Adapter &a = *adapters.back();
-      if (on)
+  // The adapters' jobs as the settings say (the menu's Signal tab): the second 8812BU to ExpressLRS and back; the
+  // MediaTek card opened for its job (the rate differs: 40 MS/s for the picture, 80 for ExpressLRS), closed when off
+  actions.jobs = [&] {
+    const bool rx2 = adapters.size() >= 2 && s.rx2 == fpv::Job::Elrs;
+    const fpv::Job mt = mt_pid ? s.mt : fpv::Job::Off;
+    if (rx2 != rx2_elrs || mt != mt_job)
+      links.clear();
+    if (rx2 != rx2_elrs) {
+      rx2_elrs = rx2;
+      fpv::Adapter &a = *adapters[1];
+      if (rx2)
         a.listen_elrs(&links);
       else if (mhz > 0 && !scanning)
         a.tune(mhz * 1e6);
       else
         a.park();
-      return;
     }
-    mt_rx.reset();
-    elrs_on = false;
-    if (on) {
-      try { // (its own gain control: a link's transmitter can be next to it or far away)
-        mt_rx = std::make_unique<fpv::Adapter>(-1, mt_pid, -1, 0, true, 0, picture_opts(), pic);
-        mt_rx->listen_elrs(&links);
-        elrs_on = true;
-      } catch (const std::exception &e) {
-        elrs_error = e.what();
-        std::fprintf(stderr, "ELRS: %s\n", e.what());
+    if (mt != mt_job) {
+      mt_rx.reset();
+      mt_job = fpv::Job::Off;
+      mt_error.clear();
+      if (mt != fpv::Job::Off) {
+        try { // (its own gain control)
+          mt_rx = std::make_unique<fpv::Adapter>(mt_slot, mt_pid, -1, mt == fpv::Job::Picture ? mhz * 1e6 : 0, true, 0, picture_opts(), pic);
+          if (mt == fpv::Job::Elrs)
+            mt_rx->listen_elrs(&links);
+          mt_job = mt;
+        } catch (const std::exception &e) {
+          mt_error = e.what();
+          std::fprintf(stderr, "%s: %s\n", mt_name.c_str(), e.what());
+        }
       }
     }
+    if (pic.strips() != strips_now()) { // (one adapter on the picture: strips; more: merged fields)
+      pic.set_strips(strips_now());
+      for (fpv::Adapter *a : watching())
+        a->set_picture(picture_opts());
+    }
   };
+  actions.mt_up = [&] { bringup.start(); };
   actions.picture = [&] {
     pic.set_strips(strips_now());
-    for (auto &a : adapters)
+    for (fpv::Adapter *a : watching())
       a->set_picture(picture_opts());
   };
   actions.gain = [&] {
@@ -282,50 +305,77 @@ int main(int argc, char **argv) {
     float lock = -1;
     bool pal = true;
     std::string lost;
-    for (size_t i = 0; i < adapters.size(); i++) {
-      const kp::DecoderStats st = adapters[i]->stats();
-      const std::string name = "RX" + std::to_string(i + 1);
-      const float db = adapters[i]->picture_db();
-      if (takes(i)) {
-        m.stats.push_back(name + ": " + adapters[i]->describe() + ", ExpressLRS, " + std::to_string(links.channels()) + " of the 80 channels, " +
-                          std::to_string(adapters[i]->lost_banks()) + " banks dropped");
-        continue;
-      }
-      std::snprintf(b, sizeof b, "%s: %s, %s, sync S/N %.0f dB, lines %.0f dB, %.0f%% locked, %llu banks dropped", name.c_str(),
-                    adapters[i]->describe().c_str(), st.acquiring ? "searching" : st.colour ? "colour" : "black and white",
-                    st.sync_snr, std::isnan(db) ? 0.f : db, 100 * st.lock_recent, static_cast<unsigned long long>(adapters[i]->lost_banks()));
-      m.stats.push_back(b);
-      if (adapters[i]->lost()) {
+    // Each adapter: its row in the Signal tab (its figures, its job) and its figure on the picture's right
+    const auto elrs_words = [&](fpv::Adapter &a) {
+      return "ExpressLRS: " + std::to_string(links.channels()) + " of the 80 channels heard, " + std::to_string(a.lost_banks()) +
+             " banks dropped";
+    };
+    const auto video = [&](fpv::Adapter &a, const std::string &name, size_t slot) {
+      const kp::DecoderStats st = a.stats();
+      const float db = a.picture_db();
+      std::snprintf(b, sizeof b, "%s, sync S/N %.0f dB, lines %.0f dB, %.0f%% locked, %llu banks dropped",
+                    st.acquiring ? "searching" : st.colour ? "colour" : "black and white", st.sync_snr, std::isnan(db) ? 0.f : db,
+                    100 * st.lock_recent, static_cast<unsigned long long>(a.lost_banks()));
+      if (a.lost()) {
         right.push_back({name + " lost", 2});
         lost = name;
-        continue;
-      }
-      if (st.acquiring || scanning || mhz <= 0) {
+      } else if (st.acquiring || scanning || mhz <= 0) {
         right.push_back({name + " searching", 1});
-        continue;
+      } else {
+        if (st.lock_recent > lock)
+          lock = st.lock_recent, pal = st.line_us > 63.8;
+        std::string f = name + (std::isnan(db) ? std::string(" -") : " " + std::to_string(static_cast<int>(std::lround(db))) + " dB");
+        if (watching().size() > 1 && slot < shares.size())
+          f += "  " + std::to_string(static_cast<int>(std::lround(100 * shares[slot]))) + "%";
+        right.push_back({f, std::isnan(db) ? 0 : db < 7 ? 2 : db < 10 ? 1 : 0});
       }
-      if (st.lock_recent > lock)
-        lock = st.lock_recent, pal = st.line_us > 63.8;
-      std::string f = name + (std::isnan(db) ? std::string(" -") : " " + std::to_string(static_cast<int>(std::lround(db))) + " dB");
-      if (adapters.size() > 1 && i < shares.size())
-        f += "  " + std::to_string(static_cast<int>(std::lround(100 * shares[i]))) + "%";
-      right.push_back({f, std::isnan(db) ? 0 : db < 7 ? 2 : db < 10 ? 1 : 0});
+      return std::string(b);
+    };
+    using Kind = fpv::AdapterRow::Kind;
+    for (size_t i = 0; i < adapters.size(); i++) {
+      const std::string name = "RX" + std::to_string(i + 1);
+      m.adapters.push_back({i == 1 ? Kind::Second : Kind::First, name + " \xc2\xb7 " + adapters[i]->describe(),
+                            takes(i) ? elrs_words(*adapters[i]) : video(*adapters[i], name, i)});
     }
-    if (mt_rx)
-      m.stats.push_back(mt_name + ": ExpressLRS, " + std::to_string(links.channels()) + " of the 80 channels, " +
-                        std::to_string(mt_rx->lost_banks()) + " banks dropped");
+    if (!mt_name.empty()) { // the MediaTek card: its job, or in Wi-Fi mode a button to switch it
+      if (!mt_pid && bringup.state() == fpv::MtBringup::State::Done && (mt_pid = wsdr::mt_card_pid())) // (switched just now)
+        actions.jobs();
+      fpv::AdapterRow r{mt_pid ? Kind::Mt : Kind::MtWifi, mt_name, ""};
+      if (!mt_pid) {
+        const fpv::MtBringup::State st = bringup.state();
+        r.title += " \xc2\xb7 in Wi-Fi mode";
+        r.can_switch = can_bring_up, r.busy = st == fpv::MtBringup::State::Running;
+        r.detail = can_bring_up ? "Switch it to SDR mode to use it for the picture or ELRS. That takes this PC's Wi-Fi and Bluetooth "
+                                  "until mt-wifi-sdr's tools/sdr-down.sh. Needs root or passwordless sudo"
+                                : "mt-wifi-sdr's tools/sdr-up.sh switches it to SDR mode, for the picture or ELRS";
+        if (st == fpv::MtBringup::State::Failed)
+          r.detail += "\nIt did not switch: " + bringup.message();
+        else if (st == fpv::MtBringup::State::Done)
+          r.detail += "\nIt did not switch: no " + std::string(wsdr::kMt7922Dev) + " after it";
+      } else if (!mt_error.empty()) {
+        r.detail = "It did not open: " + mt_error;
+      } else if (!mt_rx) {
+        r.detail = "Off: free for other programs. Its own gain control when on";
+      } else if (mt_job == fpv::Job::Elrs) {
+        r.detail = elrs_words(*mt_rx) + " (80 MS/s: the whole band)";
+      } else {
+        r.detail = video(*mt_rx, "MT", static_cast<size_t>(mt_slot));
+      }
+      m.adapters.push_back(r);
+    }
     if (!adapters.empty())
       m.gain_max = std::max(1, adapters[0]->gain_max());
-    // ExpressLRS: what it takes, the links heard, and the chosen one's figures (none chosen: the one heard best)
-    if (elrs_possible)
-      m.elrs_how = mt_there ? "Finds ExpressLRS 2.4 GHz links with the " + mt_name + " (80 MS/s: the whole band) and shows the chosen "
-                              "one's link, battery, flight mode and sticks on the picture"
-                            : "Finds ExpressLRS 2.4 GHz links with RX2 (40 MS/s: the middle half of the band, so about half of the "
-                              "packets) and shows the chosen one's link, battery, flight mode and sticks on the picture. The picture "
-                              "has RX1 alone meanwhile";
-    if (!elrs_error.empty())
-      m.elrs_how += "\nThe " + mt_name + " did not open: " + elrs_error;
-    if (elrs_on) {
+    // ExpressLRS: who listens, the links heard, and the chosen one's figures (none chosen: the one heard best)
+    m.elrs_tab = replay.empty() && (adapters.size() >= 2 || !mt_name.empty());
+    if (rx2_elrs)
+      m.elrs_note = "RX2 listens at 40 MS/s: the middle half of the band, so about half of each link's packets.";
+    else if (mt_job == fpv::Job::Elrs)
+      m.elrs_note = "The " + mt_name + " listens at 80 MS/s: the whole band.";
+    else
+      m.elrs_note = "No adapter listens for ExpressLRS: give one the ELRS job in Signal.";
+    if (elrs_listening())
+      m.elrs_note += links.list().empty() ? " Looking for links ..." : " A click on a link puts its figures and sticks on the picture";
+    if (elrs_listening()) {
       const std::vector<fpv::ElrsLink> ls = links.list();
       const fpv::ElrsLink *pick = nullptr;
       for (const fpv::ElrsLink &l : ls)
@@ -422,7 +472,7 @@ int main(int argc, char **argv) {
       if (!left.empty())
         o.left.push_back(left.front());
       for (const fpv::Figure &f : right)
-        if (f.text.rfind("RX", 0) == 0)
+        if (f.text.rfind("RX", 0) == 0 || f.text.rfind("MT", 0) == 0)
           o.right.push_back(f);
       o.osd.resize(std::min<size_t>(o.osd.size(), 2)); // (the link, no sticks)
       o.sticks = {-1, -1, -1, -1};
@@ -437,7 +487,7 @@ int main(int argc, char **argv) {
       win.show_menu(menu_tab);
     if (scan_first)
       actions.scan();
-    actions.elrs(); // (on as it was left)
+    actions.jobs(); // (as they were left)
     std::fprintf(stderr, "window: %s\n", win.describe().c_str());
     // (the decoders' threads ask the same for themselves)
     std::fprintf(stderr, "priority: %s (decoders and window)\n", fpv::raise_priority());
@@ -454,7 +504,7 @@ int main(int argc, char **argv) {
               std::fprintf(stderr, "%5.1f s adapter %zu: %s; %s, sync S/N %.1f\n", now - t0, i, adapters[i]->status().c_str(),
                            st.acquiring ? "searching" : "locked", st.sync_snr);
             }
-            if (elrs_on) {
+            if (elrs_listening()) {
               std::fprintf(stderr, "%5.1f s ELRS: %d channels in the span\n", now - t0, links.channels());
               for (const fpv::ElrsLink &l : links.list())
                 std::fprintf(stderr, "  link %04X %d Hz: seen %d%%, %.0f dB%s; sticks %d %d %d %d, arm %d; receiver %s %d dBm LQ %d; %.1f V; mode '%s'\n", l.id,

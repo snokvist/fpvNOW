@@ -76,8 +76,8 @@ private:
 // its thread is the USB one).
 class Adapter {
 public:
-  // pid: wsdr::kPid8812bu (40 MS/s, on bus), or the MediaTek card's (wsdr::mt_card_pid: 80 MS/s, one chain; for
-  // ExpressLRS only, index -1: no part in the picture). freq_hz 0: none yet (parked until tune()); agc: the chip's gain control, else gain_db;
+  // pid: wsdr::kPid8812bu (on bus), or the MediaTek card's (wsdr::mt_card_pid). 40 MS/s, both antennas; for ExpressLRS
+  // a MediaTek card 80 MS/s, one chain. freq_hz 0: none yet (parked until tune()); agc: the chip's gain control, else gain_db;
   // opts: the decoder's
   Adapter(int index, uint16_t pid, int bus, double freq_hz, bool agc, double gain_db, const kp::PictureOpts &opts, Picture &pic);
   // Or a recording instead of an adapter (wsdr-studio's two-antenna recordings: PREFIX.u64, the LA words, 40 MS/s,
@@ -126,7 +126,7 @@ private:
   void scan_bank(const Bank &b); // (_thread)
   void elrs_bank(const Bank &b); // (_thread)
   void unpack_a(const Bank &b);  // (_thread) path A to _a
-  void retune(double hz);
+  void retune(double hz, int rate_sel = 1);
   // Each adapter's work on two threads (a busy machine slows one; it must keep up at 40 MS/s): _thread unpacks, joins
   // the antennas and runs the demodulator (FrontEnd::demod), _decoder the line quality and the picture decoder
   // (FrontEnd::decode), as fpvDROID's FrontEnd allows
@@ -148,6 +148,7 @@ private:
   std::thread _decoder_thread;
 
   int _i;
+  bool _mt = false; // a MediaTek card
   std::atomic<double> _freq;
   enum class Mode { Watch, Park, Scan, Elrs };
   std::atomic<Mode> _mode{Mode::Watch};

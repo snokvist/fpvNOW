@@ -55,7 +55,7 @@ target_compile_options(elrs PRIVATE -O3 -fcx-limited-range)
 
 find_package(nlohmann_json 3 REQUIRED)
 pkg_check_modules(WLCURSOR REQUIRED IMPORTED_TARGET wayland-cursor)
-add_executable(fpvnow src/main.cpp src/decode.cpp src/scan.cpp src/window.cpp src/painter.cpp src/menu.cpp src/settings.cpp src/elrs_links.cpp ${PROTO_SOURCES})
+add_executable(fpvnow src/main.cpp src/decode.cpp src/scan.cpp src/window.cpp src/painter.cpp src/menu.cpp src/settings.cpp src/elrs_links.cpp src/mt_bringup.cpp ${PROTO_SOURCES})
 target_include_directories(fpvnow PRIVATE ${PROTO_OUT} ${STUDIO}/third_party/fpvdroid)
 target_link_libraries(fpvnow PRIVATE wsdrcore fpvdroid fpvdroid_extra elrs nlohmann_json::nlohmann_json PkgConfig::WLCURSOR PkgConfig::WAYLAND PkgConfig::LIBUSB PkgConfig::FONTS Threads::Threads)
 target_compile_options(fpvnow PRIVATE -Wall -Wextra)
