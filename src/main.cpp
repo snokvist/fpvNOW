@@ -163,6 +163,9 @@ int main(int argc, char **argv) {
   }
   for (int sig : {SIGINT, SIGTERM, SIGHUP, SIGQUIT}) // (an end as any: the MediaTek card back to Wi-Fi first)
     std::signal(sig, [](int) { g_stop = true; });
+  // A write to a closed connection (the X server gone mid-draw): an error, not the end, so that the cleanup runs. A
+  // handler rather than SIG_IGN: the scripts it starts get the default back
+  std::signal(SIGPIPE, [](int) {});
   if (mhz > 0 && mhz != s.channel_mhz) { // (--mhz: on its channel, if it is one)
     if (const fpv::Channel *ch = fpv::channel_at(static_cast<int>(std::lround(mhz)), s.band))
       s.band = ch->band;
@@ -603,6 +606,7 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "priority: %s (decoders and window)\n", fpv::raise_priority());
     const double t0 = fpv::now_s();
     double next_status = t0 + 1;
+    const bool presents = win.presentation_times();
     win.run(
         pic.fd(), [&](fpv::Field &f) { return pic.take(f); },
         [&] {
@@ -627,6 +631,9 @@ int main(int argc, char **argv) {
         [&](const fpv::Shown &s) {
           if (s.t_first < t0 + 2) // (the first 2 s: the decoders find the picture)
             return;
+          if (csv && (s.t_presented >= 0 || !presents)) // (the compositor's records; with none to come, the swaps')
+            std::fprintf(csv, "%llu,%.6f,%.6f,%.6f,%.6f,%.6f,%d,%d\n", static_cast<unsigned long long>(s.seq), s.t_first, s.t_last,
+                         s.t_decoded, s.t_swapped, s.t_presented, s.vsync, s.zero_copy);
           if (s.t_presented < 0) { // just swapped: decoded and handed to the compositor
             drawn++;
             if (last_seq && s.seq > last_seq + 1)
@@ -636,9 +643,6 @@ int main(int argc, char **argv) {
             swap.add(s.t_swapped - s.t_last);
             return;
           }
-          if (csv)
-            std::fprintf(csv, "%llu,%.6f,%.6f,%.6f,%.6f,%.6f,%d,%d\n", static_cast<unsigned long long>(s.seq), s.t_first, s.t_last,
-                         s.t_decoded, s.t_swapped, s.t_presented, s.vsync, s.zero_copy);
           if (s.t_presented == 0) {
             discarded++;
             return;
