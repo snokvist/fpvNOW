@@ -55,7 +55,9 @@ along the top.
   retunes through fpvDROID's plan (5645-5945 MHz, then the low band, about 30 steps, 15 s), finds the signals and
   checks each for a picture; then the channel watched before if it was seen, else the strongest. What it found is
   listed with signal bars (a click watches it); a strong VTX's copy beside it is left out.
-- **View:** aspect ratio (4:3, 16:9), the full-screen figures (None, Minimal, Full), full screen.
+- **View:** aspect ratio (4:3, 16:9), the receiver's full-screen figures (None, Minimal, Full), the Ground OSD (on by
+  default: the ELRS link's figures and sticks, which fpvNOW draws itself; an analog quad's own OSD is in the picture),
+  full screen.
 - **Picture:** comb filter, smooth lines, hide static rows, Vsync (off: drawn as decoded; with one adapter, in
   strips of about 32 lines).
 - **Signal:** gain (Auto: the chip's own; Manual: a slider; the 8812BUs'), and each adapter with its figures and its

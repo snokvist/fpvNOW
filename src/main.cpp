@@ -396,7 +396,9 @@ int main(int argc, char **argv) {
       m.elrs_note = "No adapter listens for ExpressLRS: give one the ELRS job in Signal.";
     const std::vector<fpv::ElrsLink> ls = elrs_listening() ? links.list() : std::vector<fpv::ElrsLink>{};
     if (elrs_listening())
-      m.elrs_note += ls.empty() ? " Looking for links ..." : " A click on a link puts its figures and sticks on the picture";
+      m.elrs_note += ls.empty()       ? " Looking for links ..."
+                     : s.ground_osd ? " A click on a link puts its figures and sticks on the picture"
+                                    : " A click on a link picks it for the Ground OSD, which is off (View)";
     // the binding phrase: its link is "yours", and put on the picture when it is found (or the phrase is typed)
     const fpv::ElrsLink *mine = nullptr;
     if (!s.phrase.empty())
@@ -503,7 +505,7 @@ int main(int argc, char **argv) {
     m.detail = o.status.empty() ? "Watching " + (ch ? ch->name() + ", " : std::string()) + std::to_string(static_cast<int>(std::lround(mhz))) + " MHz" +
                                       (latency.empty() ? "" : ", " + latency)
                                 : o.status;
-    // the full-screen figures as View sets them: all, the essentials, or none
+    // the full-screen figures as View sets them: the receiver's all, the essentials, or none; the Ground OSD on or off
     if (s.info == fpv::Info::Full) {
       o.left = std::move(left), o.right = std::move(right);
     } else if (s.info == fpv::Info::Minimal) {
@@ -512,11 +514,9 @@ int main(int argc, char **argv) {
       for (const fpv::Figure &f : right)
         if (f.text.rfind("RX", 0) == 0 || f.text.rfind("MT", 0) == 0)
           o.right.push_back(f);
-      o.osd.resize(std::min<size_t>(o.osd.size(), 2)); // (the link, no sticks)
-      o.sticks = {-1, -1, -1, -1};
-    } else {
-      o.osd.clear(), o.sticks = {-1, -1, -1, -1};
     }
+    if (!s.ground_osd)
+      o.osd.clear(), o.sticks = {-1, -1, -1, -1};
     return o;
   };
   try {

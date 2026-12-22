@@ -16,7 +16,8 @@ struct Settings {
   char band = 'R';
   // view
   bool wide = false;      // the camera's shape: false 4:3, true 16:9
-  Info info = Info::Full;
+  Info info = Info::Full; // (the receiver's figures)
+  bool ground_osd = true; // the flight figures fpvNOW draws itself, from the ExpressLRS link (an analog OSD is in the picture)
   // picture
   bool comb = true, smooth_lines = true, hold_torn = true;
   bool vsync = false; // each picture shown whole, paced by the compositor; off: drawn as it is decoded

@@ -256,9 +256,18 @@ void Menu::page_view(Painter &p, Rect c) {
   divider();
   {
     const float cw = dp(80) * 3;
-    const float h = setting_row(p, c, y, "Fullscreen info", "Figures shown beside the picture", cw);
+    const float h = setting_row(p, c, y, "Fullscreen info", "The receiver's figures shown beside the picture", cw);
     segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, {"None", "Minimal", "Full"}, static_cast<int>(_s.info), [this](int i) {
       _s.info = static_cast<Info>(i);
+      _s.save();
+    });
+    y += h;
+  }
+  divider();
+  {
+    const float h = setting_row(p, c, y, "Ground OSD", "Your ELRS link's figures and sticks, drawn by fpvNOW (the quad's own OSD is in the picture)", dp(50));
+    toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.ground_osd, [this](bool on) {
+      _s.ground_osd = on;
       _s.save();
     });
     y += h;
