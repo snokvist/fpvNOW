@@ -42,12 +42,16 @@ and the monitor's own delay).
 | one adapter, whole fields | 1.6 ms | 1.8 ms | 3.1 ms | 21.5 ms |
 | one adapter, strips | 0.5 ms | 0.5 ms | 4.7 ms | ~7 ms |
 | one adapter, vsync (as a player) | 1.8 ms | 2.1 ms | 14.8 ms | 33.1 ms |
+| two adapters merged | 1.9 ms | 2.3 ms | 3.7 ms | 22.1 ms |
+| two merged, all 12 cores busy (12 busy loops) | 5.3 ms | 7.1 ms | 14.2 ms | 32.6 ms |
 
 - Whole fields come every 20 ms, so variable refresh flips each one at once (1.3 ms, steady). Strips come about
   450 a second, faster than the display's 100 Hz, so each waits for the next refresh (about 4 ms).
-- Two adapters merged: not measured yet. Both runs overlapped a 12-core compile by another program; the decoders
-  run at normal priority, fell behind (thousands of banks dropped) and fields were 50 ms late. Needs a run on a
-  quiet machine, and decoder threads at raised priority for a busy one.
+- Under load: each adapter's work runs on two threads (demodulator, picture decoder), and the trial ran in a scope
+  with CPUWeight=10000 (`systemd-run --user --scope -p CPUWeight=10000`; no root needed). With one thread per
+  adapter it fell behind (fields 34 ms late, a thousand banks dropped): with the other cores' threads busy, a
+  thread needs 80-90 % of a core instead of 36 %. What is left under load is waking up late and the compositor's
+  own share (handed over -> on the screen 7 ms instead of 1.4); real-time priority would need an rtprio limit.
 
 **Replay, 2026-12-21**, screen off (up to the compositor only):
 

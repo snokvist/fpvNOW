@@ -103,6 +103,7 @@ Adapter::Adapter(int index, int bus, double freq_hz, double gain_db, Picture &pi
   s.gain_db = gain_db;
   _rx.open(wsdr::kPid8812bu, s, bus);
   _thread = std::thread([this] { run(); });
+  _decoder_thread = std::thread([this] { decoder(); });
   _rx.start([this](const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) { push(bank, bytes, m); });
 }
 
@@ -110,6 +111,7 @@ Adapter::Adapter(int index, const std::string &path, double freq_hz, Picture &pi
     : _i(index), _freq(freq_hz), _pic(pic), _rx(std::make_shared<Logger>()) {
   _replaying = true;
   _thread = std::thread([this] { run(); });
+  _decoder_thread = std::thread([this] { decoder(); });
   _player = std::thread([this, path, start, base, span] { replay(path, start, base, span); });
 }
 
@@ -222,6 +224,12 @@ Adapter::~Adapter() {
   if (_player.joinable())
     _player.join();
   _thread.join();
+  {
+    std::lock_guard<std::mutex> l(_jm); // (decoder() reads _stop under _jm; nothing else runs now)
+    _stop = true;
+  }
+  _jcv.notify_one();
+  _decoder_thread.join();
   if (!_replaying)
     _rx.close();
 }
@@ -264,7 +272,10 @@ void Adapter::run() {
 void Adapter::decode(const Bank &b) {
   const wsdr::BankMeta &m = b.meta;
   const size_t n = b.bytes / 8;
+  uint64_t lost_demod = 0;
+  bool lost = false;
   if (m.gen != _gen || !_fe) { // a new stream run: a new decoder (the antennas' lag, once measured, is kept)
+    drain();
     std::lock_guard<std::mutex> l(_fe_m);
     _gen = m.gen;
     _fs = m.fs;
@@ -288,11 +299,11 @@ void Adapter::decode(const Bank &b) {
         kp::DecoderOpts{}, kp::PictureOpts{.comb = true, .smooth_lines = true, .strips = _pic.strips(), .hold_torn = true});
     _next_seq = m.seq;
   } else if (m.seq != _next_seq) { // banks lost in between
-    const uint64_t lost = (m.seq - _next_seq) * n;
-    _lq->lost();
+    const uint64_t gone = (m.seq - _next_seq) * n;
+    lost = true;
     _comb->cut();
-    if (const double s = static_cast<double>(lost) / _fs; s <= kp::FrontEnd::kLostMostS)
-      _fe->lost(static_cast<uint64_t>(std::llround(s * _fe->fs_demod())));
+    if (const double s = static_cast<double>(gone) / _fs; s <= kp::FrontEnd::kLostMostS)
+      lost_demod = static_cast<uint64_t>(std::llround(s * _fe->fs_demod()));
   }
   _next_seq = m.seq + 1;
   _a.resize(n);
@@ -314,13 +325,61 @@ void Adapter::decode(const Bank &b) {
   if (m.paths > 1)
     _comb->process(_a.data(), _b.data(), n);
   const double t_end = m.t_utc + static_cast<double>(n) / _fs; // the capture time of the bank's last sample
-  _lq->feed(_a.data(), n, t_end);
-  _d.clear();
-  std::lock_guard<std::mutex> l(_fe_m);
-  _fe->demod(_a.data(), n, _d);
-  _fe->decode(_d, t_end);
-  if (_fe->stats().acquiring) // (searching gives no fields: the other adapter is not to wait for it)
-    _pic.none(_i, t_end);
+  std::unique_ptr<Job> j;
+  {
+    std::lock_guard<std::mutex> l(_jm);
+    if (!_jspare.empty()) {
+      j = std::move(_jspare.back());
+      _jspare.pop_back();
+    }
+  }
+  if (!j)
+    j = std::make_unique<Job>();
+  j->a.assign(_a.begin(), _a.begin() + n);
+  j->d.clear();
+  _fe->demod(_a.data(), n, j->d);
+  j->t_end = t_end, j->lost_demod = lost_demod, j->lost = lost;
+  {
+    std::lock_guard<std::mutex> l(_jm);
+    _jobs.push_back(std::move(j));
+  }
+  _jcv.notify_one();
+}
+
+void Adapter::drain() {
+  std::unique_lock<std::mutex> l(_jm);
+  _jdone.wait(l, [&] { return _jobs.empty() && !_jbusy; });
+}
+
+void Adapter::decoder() {
+  for (;;) {
+    std::unique_ptr<Job> j;
+    {
+      std::unique_lock<std::mutex> l(_jm);
+      _jcv.wait(l, [&] { return _stop || !_jobs.empty(); });
+      if (_stop && _jobs.empty())
+        return;
+      j = std::move(_jobs.front());
+      _jobs.pop_front();
+      _jbusy = true;
+    }
+    {
+      std::lock_guard<std::mutex> l(_fe_m);
+      if (j->lost)
+        _lq->lost();
+      if (j->lost_demod)
+        _fe->lost(j->lost_demod);
+      _lq->feed(j->a.data(), j->a.size(), j->t_end);
+      _fe->decode(j->d, j->t_end);
+      if (_fe->stats().acquiring) // (searching gives no fields: the other adapter is not to wait for it)
+        _pic.none(_i, j->t_end);
+    }
+    std::lock_guard<std::mutex> l(_jm);
+    _jspare.push_back(std::move(j));
+    _jbusy = false;
+    if (_jobs.empty())
+      _jdone.notify_all();
+  }
 }
 
 } // namespace fpv

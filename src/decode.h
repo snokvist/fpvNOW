@@ -90,6 +90,23 @@ private:
   bool _replaying = false;
   std::thread _player;
   void decode(const Bank &b);
+  // Each adapter's work on two threads (a busy machine slows one; it must keep up at 40 MS/s): _thread unpacks, joins
+  // the antennas and runs the demodulator (FrontEnd::demod), _decoder the line quality and the picture decoder
+  // (FrontEnd::decode), as fpvDROID's FrontEnd allows
+  struct Job {
+    std::vector<std::complex<float>> a; // the joined samples (for the line quality)
+    std::vector<float> d;               // the discriminator's output
+    double t_end = 0;
+    uint64_t lost_demod = 0; // samples at fs_demod lost just before (0: none)
+    bool lost = false;
+  };
+  void decoder();
+  void drain(); // (_thread) wait until _decoder has done every job
+  std::mutex _jm;
+  std::condition_variable _jcv, _jdone;
+  std::deque<std::unique_ptr<Job>> _jobs, _jspare;
+  bool _jbusy = false;
+  std::thread _decoder_thread;
 
   int _i;
   double _freq;
