@@ -61,8 +61,8 @@ along the top.
 - **View:** aspect ratio (4:3, 16:9), the receiver's full-screen figures (None, Minimal, Full), the Ground OSD (on by
   default: the ELRS link's figures and sticks, which fpvNOW draws itself; an analog quad's own OSD is in the picture),
   full screen.
-- **Picture:** comb filter, smooth lines, hide static rows, Vsync (off: drawn as decoded; with one adapter, in
-  strips of about 32 lines).
+- **Picture:** comb filter, smooth lines, hide static rows, Vsync (off: drawn as decoded, in strips of about 32
+  lines, merged across adapters as they come).
 - **Signal:** gain (Auto: the chip's own; Manual: a slider; the 8812BUs'), and each adapter with its figures and its
   job: RX1 the picture; RX2 **Picture** or **ELRS**; a MediaTek card (MT7922 or MT7921) **Off**, **Picture** or
   **ELRS** (its own gain control). One adapter at most on ELRS: given to one, the other goes back to the picture. The
@@ -109,8 +109,10 @@ and the monitor's own delay).
 - Whole fields come every 20 ms, so variable refresh flips each one at once (1.3 ms, steady). Strips come about
   450 a second, faster than the display's 100 Hz, so each waits for the next refresh (about 4 ms).
 - Without Vsync the adapters' strips are merged as they come (wsdr-studio's `kp::FieldMerge::strip`): each band of
-  rows goes up once every adapter keeping up has it, so two adapters show the top of the field as soon as one does
-  (7.0 ms against 22.8 with whole fields, live, 2026-12-22). An adapter more than 6 ms behind is not waited for.
+  rows goes up once every adapter keeping up has it: the top of the field on the screen 7.0 ms after capture, against
+  22.8 with whole fields (live, two 8812BUs, 2026-12-22; three adapters with the MT7922: 7.1 ms, its share about
+  11 %). An adapter more than 6 ms behind the others is not waited for, and gives nothing to the picture until it
+  has caught up.
 - Under load: each adapter's work runs on two threads (demodulator, picture decoder), and the trial ran in a scope
   with CPUWeight=10000 (`systemd-run --user --scope -p CPUWeight=10000`; no root needed). With one thread per
   adapter it fell behind (fields 34 ms late, a thousand banks dropped): with the other cores' threads busy, a

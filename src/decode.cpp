@@ -73,7 +73,7 @@ Picture::~Picture() { close(_efd); }
 
 void Picture::field(int i, const kp::Frame &f, std::span<const float> q) {
   std::lock_guard<std::mutex> l(_m);
-  if (!_strips) // (a decoder not yet told of a switch: left out)
+  if (!_strips) // (a whole field that crossed a switch to strips: left out)
     _merge.field(i, f, q);
 }
 

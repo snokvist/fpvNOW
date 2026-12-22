@@ -249,8 +249,6 @@ int main(int argc, char **argv) {
       else if (s.mt == fpv::Job::Off && mt_ours)
         mt_mode.start(false), mt_switching = true;
     }
-    if (pic.strips() != strips_now())
-      actions.picture();
   };
   // A switch of the card's mode, once over: its mode now, and whether it is fpvNOW's to switch back (its SDR module in,
   // whole or half way: an undone switch to Wi-Fi, or one to SDR mode that stopped after loading it). True: just over
@@ -602,7 +600,7 @@ int main(int argc, char **argv) {
   }
   if (csv)
     std::fclose(csv);
-  std::fprintf(stderr, "%s %llu, drawn %llu (after the first 2 s), %llu never drawn (a newer one came first); the compositor: %llu on the screen, %llu discarded\n",
+  std::fprintf(stderr, "%s %llu, drawn %llu (after the first 2 s), %llu never drawn (a newer one came first; strips: folded into one draw); the compositor: %llu on the screen, %llu discarded\n",
                strips_now() ? "strips" : "fields", static_cast<unsigned long long>(pic.fields()), static_cast<unsigned long long>(drawn),
                static_cast<unsigned long long>(skipped), static_cast<unsigned long long>(shown), static_cast<unsigned long long>(discarded));
   std::fprintf(stderr, "from its newest line captured:  decoded   %s\n", decode.ms().c_str());

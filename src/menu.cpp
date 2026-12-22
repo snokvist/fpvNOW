@@ -288,7 +288,7 @@ void Menu::page_picture(Painter &p, Rect c) {
       {"Comb filter", "A sharper picture with no rainbow fringes on text and fine detail. Off saves processing", &_s.comb},
       {"Smooth lines", "A steady picture with clean diagonals instead of stair steps", &_s.smooth_lines},
       {"Hide static rows", "Image rows destroyed by interference show the previous frame. Off saves processing", &_s.hold_torn},
-      {"Vsync", "On: Show only complete video frames\nOff: Draw each frame as soon as it is decoded, minimises latency (with one adapter, rows as they arrive)", &_s.vsync},
+      {"Vsync", "On: Show only complete video frames\nOff: Draw each frame as soon as it is decoded, minimises latency (rows as they arrive, merged across adapters)", &_s.vsync},
   };
   float y = c.y;
   for (size_t i = 0; i < std::size(rows); i++) {

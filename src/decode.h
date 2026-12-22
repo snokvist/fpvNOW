@@ -103,7 +103,7 @@ public:
   // Live changes, from any thread
   void tune(double hz);                       // watch hz: a retune, and the decoder anew
   void set_gain(bool agc, double db);         // (a recording: nothing)
-  void set_picture(const kp::PictureOpts &o); // the decoder anew with these (strips: one adapter only)
+  void set_picture(const kp::PictureOpts &o); // the decoder anew with these (strips: the Picture's)
   void park();                                // no decoding (another adapter scans): the merge is not to wait for it
   void scan();                                // scan with this adapter, then parked until tune() (a recording: nothing found)
   void listen_elrs(ElrsLinks *to);            // ExpressLRS: the 2.4 GHz band's centre, its links to `to`; until tune()
