@@ -586,6 +586,7 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       p.update_pointer();
       dirty = true;
     }
+    const bool input = p.dirty; // (a click or a key: drawn at once)
     if (p.dirty)
       p.dirty = false, dirty = true;
     if (now >= next_overlay) {
@@ -623,7 +624,9 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       card = true, have_field = false, full_upload = true, dirty = true;
     }
     // (the figures and a new size go up with the next field; without fields, by themselves)
-    if (dirty && can_draw && (card || p.menu->open || now - last_draw > 0.1))
+    // (new figures wait for the next field, unless none comes: a present between two fields would hold the next one
+    // back by up to a refresh where the display's refresh follows the presents)
+    if (dirty && can_draw && (card || input || now - last_draw > 0.1))
       draw(false);
   }
 }
