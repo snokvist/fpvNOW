@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <future>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -45,6 +46,8 @@ public:
     int channel = 0, moving_to = 0;                    // where the link is; a move under way (0: none)
     bool commands = false;                             // the camera takes some: both ways, the same key
     std::string quality;                               // the camera's, as quality() takes it; "" unknown
+    // The camera's settings, as setting() names them (waybeam-now's docs/ARCHITECTURE.md, wbn_set); empty: it does not say them
+    std::map<std::string, std::string> settings;
     std::optional<double> received, lost, repaired, rssi; // video packets a second; % of frames; % of packets; dBm
   };
 
@@ -68,16 +71,25 @@ public:
   void scan();                              // every channel for cameras: about 4 s, no picture meanwhile, nothing sent
   const Scan &scanned() const { return _scan; } // the last scan
   // Commands to the camera, which keeps them (Live::commands: when it takes them; Live says what came of them)
-  void quality(const std::string &q) { ask("POST /mode?kbps=" + q); } // "auto", "auto60" or kbit/s: "4000", "8000", "12000"
-  void move(int channel) { ask("POST /jump?channel=" + std::to_string(channel)); } // both ends; back by themselves where it does not hold
+  // Neither while a setting is asked for: they stop the picture a new transmit power is tried by
+  void quality(const std::string &q) { if (!busy()) ask("POST /mode?kbps=" + q); } // "auto", "auto60" or kbit/s: "4000", "8000", "12000"
+  void move(int channel) { if (!busy()) ask("POST /jump?channel=" + std::to_string(channel)); } // both ends; back by themselves where it does not hold
+  // One of the camera's settings: "fec", "on". One at a time: until busy() is over, another is not taken. A new transmit
+  // power ("txpwr_qdb") is on trial: the camera goes back to the old one after 20 s unless it is told to keep it, which
+  // this does once the link and the picture have been good for 10 s
+  void setting(const std::string &name, const std::string &value);
+  bool busy() const { return _ask.n > 0; }
+  const std::string &said() const { return _said; } // what becomes of it, or became of the last one; "": nothing to say
   int channel() const { return _want.channel; } // (follows a move that held)
-  void tick(); // often, on the thread that made it (the child ends with that thread)
+  // Often, on the thread that made it (the child ends with that thread). There is a picture now; most of it is undamaged
+  void tick(bool picture, bool clean);
   Live live() const;
   const std::string &problem() const { return _problem; }     // why it does not run; "" nothing wrong
 
 private:
   void read_live();
   void read_scan();
+  void follow_setting(bool picture, bool clean);
   std::string ask(const std::string &request) const; // now_link's web page on this PC: "GET /scan"; "" no answer
   void start(const std::vector<Plugged> &there);
   void ended(int status);
@@ -97,6 +109,13 @@ private:
   int _port = 0; // of its web page
   Scan _scan;
   int _scan_seq = 0; // now_link's number of the last scan read
+  struct { // a setting asked for: now_link's number of it (0: none), what it was
+    int n = 0;
+    std::string name, value;
+    bool seen = false, trying = false, lower = false; // the camera has it; the power is on trial; lower than the one before
+    double at = 0, good = 0; // asked, or the trial begun; the link and the picture good since
+  } _ask;
+  std::string _said;
 };
 
 } // namespace fpv

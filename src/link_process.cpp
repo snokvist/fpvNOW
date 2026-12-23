@@ -113,7 +113,7 @@ std::string LinkProcess::ask(const std::string &request) const {
   const timeval tv{0, 300000};
   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
   const sockaddr_in a = local(_port);
-  const std::string q = request + " HTTP/1.0\r\n\r\n";
+  const std::string q = request + " HTTP/1.0\r\nHost: 127.0.0.1\r\nX-Waybeam: 1\r\n\r\n"; // (the last two: /set wants them)
   if (connect(fd, reinterpret_cast<const sockaddr *>(&a), sizeof a) == 0 && send(fd, q.data(), q.size(), MSG_NOSIGNAL) > 0) {
     char b[8192];
     for (ssize_t n; (n = recv(fd, b, sizeof b, 0)) > 0;)
@@ -155,8 +155,75 @@ void LinkProcess::read_scan() {
   }
 }
 
-void LinkProcess::tick() {
+void LinkProcess::setting(const std::string &name, const std::string &value) {
+  if (busy())
+    return;
+  const int n = std::atoi(ask("POST /set?" + name + "=" + value).c_str());
+  _said = n > 0 ? "Asking the camera" : "Not sent: the link is busy or not both ways. Try again";
+  if (n <= 0)
+    return;
+  const auto below = [&](const char *k) { // (one not said: taken as lower, the careful side)
+    const auto i = _live.settings.find(k);
+    return i == _live.settings.end() || std::atoi(value.c_str()) < std::atoi(i->second.c_str());
+  };
+  _ask = {n, name, value}, _ask.at = now_s();
+  _ask.lower = below("txpwr_qdb") || below("txpwr_saved"); // (the first can be on trial itself)
+}
+
+// What the camera says of the setting asked for. It answers with the request's number, so an older answer is not taken for it
+void LinkProcess::follow_setting(bool picture, bool clean) {
+  if (!busy())
+    return;
+  const double now = now_s();
+  const Live l = live();
+  const auto says = [&](const char *k) {
+    const auto i = l.settings.find(k);
+    return i != l.settings.end() ? i->second : std::string();
+  };
+  const auto over = [&](const std::string &words) { _ask = {}, _said = words; };
+  const bool keep = _ask.name == "txpwr_keep";
+  // Kept by what the camera has saved: also where now_link's answer to the keep was lost
+  if ((keep || _ask.trying) && says("txpwr_saved") == _ask.value && says("trial").empty() && says("st") != "applying")
+    return over("The new transmit power is kept");
+  if (says("n") == std::to_string(_ask.n)) {
+    const std::string st = says("st"), why = says("why");
+    _ask.seen = true;
+    if (st == "ok")
+      return over(keep ? "The new transmit power is kept" : "");
+    if (st == "back" || why == "no_trial")
+      return over("The camera went back to its old transmit power: the link or the picture did not hold");
+    if (st == "refused")
+      return over(why == "no_card"  ? "The camera has no memory card"
+                  : why == "moving" ? "Not while the camera changes channel: try again"
+                  : why == "trial"  ? "Not while a transmit power is being tried: try again in 20 s"
+                  : why == "busy"   ? "The camera is busy: try again"
+                                    : "The camera refused it" + (why.empty() ? "" : " (" + why + ")"));
+    if (st == "trying" && !_ask.trying) {
+      _ask.trying = true, _ask.at = _ask.good = now;
+      _said = "Trying the new transmit power: kept after 10 s of good picture, else the camera goes back by itself";
+    }
+  }
+  if (_ask.trying) {
+    if (!l.up || !picture || (_ask.lower && !clean)) // (a higher one is asked for because the picture is bad)
+      _ask.good = now;
+    // Kept only while the camera says the trial is on, which it can leave out for a moment: "back" is what ends it. The
+    // power asked for, not the one read back: the chip may round it
+    if (now > _ask.good + 10 && !says("trial").empty()) {
+      if (const int n = std::atoi(ask("POST /set?txpwr_keep=" + _ask.value).c_str()); n > 0)
+        _ask = {n, "txpwr_keep", _ask.value}, _ask.at = now;
+      else
+        _ask.good += 1; // (not sent: again in a second)
+    }
+  }
+  if (now > _ask.at + (_ask.seen ? 30 : 3))
+    over(keep            ? "Not known whether the camera kept the new transmit power: look at it here in a moment"
+         : _ask.trying ? "The new transmit power was not kept: the link or the picture did not hold"
+                       : "The camera did not answer: try again");
+}
+
+void LinkProcess::tick(bool picture, bool clean) {
   read_live();
+  follow_setting(picture, clean);
   if (_live_at > _started && _live.channel > 0 && _want.camera == _runs.camera && _want.channel == _runs.channel)
     _want.channel = _runs.channel = _live.channel; // (a move that held)
   if (_scan.running)
@@ -195,6 +262,8 @@ void LinkProcess::tick() {
 void LinkProcess::ended(int status) {
   _pid = -1;
   _scan.running = false, _scan_seq = 0;
+  _said = busy() && _want.camera == _runs.camera ? "The link was started again: look here whether the camera took it" : ""; // (and not of the camera before)
+  _ask = {};
   if (_asked)
     return; // (started again at once)
   _next = now_s() + 2; // by itself: again, in a moment
@@ -288,6 +357,10 @@ void LinkProcess::read_live() {
   l.channel = number("ch"), l.commands = number("cj") == 1;
   l.moving_to = text("jp").empty() || text("jp") == "idle" ? 0 : number("jc");
   l.quality = j.contains("auto60") ? "auto60" : j.contains("auto") ? "auto" : number("cap") > 0 ? std::to_string(number("cap")) : "";
+  if (const auto s = j.find("set"); s != j.end() && s->is_object())
+    for (const auto &[k, v] : s->items())
+      if (v.is_string())
+        l.settings[k] = v.get<std::string>();
   l.second = j.contains("ea") && j["ea"] == 1;
   l.key = text("km") == "unknown" ? "" : text("km");
   l.other_ground = text("view_only_why") == "other_ground" && now_s() > _started + 10; // (before: it can mean our own last run)
