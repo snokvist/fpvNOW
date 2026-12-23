@@ -77,9 +77,19 @@ kp::FieldMerge Picture::merge() {
 
 Picture::~Picture() { close(_efd); }
 
-void Picture::field(int i, const kp::Frame &f, std::span<const float> q) {
+bool Picture::left_out(int i, const kp::Frame &f, bool narrow) {
+  if (!narrow)
+    _whole_at = f.times.t_last;
+  else if (std::abs(f.times.t_last - _whole_at) < 0.5) {
+    _merge.none(i, f.times.t_last);
+    return true;
+  }
+  return false;
+}
+
+void Picture::field(int i, const kp::Frame &f, std::span<const float> q, bool narrow) {
   std::lock_guard<std::mutex> l(_m);
-  if (!_strips) // (a whole field that crossed a switch to strips: left out)
+  if (!_strips && !left_out(i, f, narrow)) // (a whole field that crossed a switch to strips: left out)
     _merge.field(i, f, q);
 }
 
@@ -105,9 +115,9 @@ std::vector<float> Picture::shares() {
   return _shares;
 }
 
-void Picture::strip(int i, const kp::Frame &f, std::span<const float> q) {
+void Picture::strip(int i, const kp::Frame &f, std::span<const float> q, bool narrow) {
   std::lock_guard<std::mutex> l(_m);
-  if (_strips)
+  if (_strips && !left_out(i, f, narrow))
     _merge.strip(i, f, q);
 }
 
@@ -553,7 +563,7 @@ void Adapter::decode(const Bank &b) {
     _lq = std::make_unique<kp::LineQuality>(_fs, kp::LineQuality::kLag + (opts.comb ? 2 * kp::LineQuality::kLine : 0));
     _fe = std::make_unique<kp::FrontEnd>(
         _fs, _freq - m.centre_hz,
-        [this](const kp::Frame &f) { // (to the merge: in strips, also with one adapter, or whole fields)
+        [this, narrow = m.fs < 20e6](const kp::Frame &f) { // (to the merge: in strips, also with one adapter, or whole fields)
           const bool strips = _pic.strips();
           if (f.times.t_first <= 0 || f.y1 <= f.y0 || _fe->stats().acquiring || (!strips && !f.finished()))
             return;
@@ -561,7 +571,7 @@ void Adapter::decode(const Bank &b) {
           _lq->rows(f, _q);
           if (f.finished())
             note_picture();
-          strips ? _pic.strip(_i, f, _q) : _pic.field(_i, f, _q);
+          strips ? _pic.strip(_i, f, _q, narrow) : _pic.field(_i, f, _q, narrow);
         },
         kp::DecoderOpts{}, opts);
     _next_seq = m.seq;
