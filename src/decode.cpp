@@ -17,6 +17,7 @@
 #include <cstring>
 
 #include "logger.h"
+#include "recorder.h"
 #include "stream88xx.h"
 #include "stream_cu.h"
 
@@ -38,8 +39,8 @@ const char *raise_priority() {
   return "normal";
 }
 
-Picture::Picture(int adapters, bool strips)
-    : _adapters(adapters), _merge(merge()), _strips(strips), _efd(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) {}
+Picture::Picture(int adapters, bool strips, Recorder &rec)
+    : _adapters(adapters), _merge(merge()), _strips(strips), _rec(rec), _efd(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) {}
 
 // The merge, its pictures into _newest: a whole field, or a strip's rows (with the rows not taken yet since the last
 // take, when strips)
@@ -72,6 +73,8 @@ kp::FieldMerge Picture::merge() {
     }
     const uint64_t one = 1;
     [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
+    if (f.finished() && _rec.on()) // (after the last lines are out: the copy is made in the field's blanking)
+      _rec.picture(_newest.px, _newest.width, _newest.height, f.times.t_last);
   });
 }
 

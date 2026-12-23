@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Records what is watched to Videos/fpvNOW (Matroska, H.265), without fpvNOW's own figures. Digital video and its sound
+// are saved as they came; analog video is encoded on the graphics chip. All is timed by when it came. What gives the
+// pictures never waits: they are queued, and written on a thread of the recorder's own.
+#pragma once
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "../external/waybeam-now/include/now/h265_depay.h"
+
+typedef struct _GstElement GstElement;
+
+namespace fpv {
+
+struct Overlay;
+
+class Recorder {
+public:
+  Recorder();
+  ~Recorder(); // (ends the file)
+  void toggle(bool wide); // begins a recording, or ends it (wide: analog's shape, 16:9 not 4:3)
+  bool on() const;
+  // Any thread; nothing while it is off. t: when it came (system clock)
+  void frame(const now::AccessUnit &au, double t);         // digital: a frame
+  void sound(const uint8_t *opus, size_t n, double t);     // ... a packet of its sound (20 ms)
+  void picture(std::vector<uint8_t> rgbx, int width, int height, double t); // analog: a whole field
+  struct State {
+    std::string clock; // "0:12": the file so far; "": not recording
+    std::string said; // where it was saved, or what went wrong: for a few seconds
+  };
+  State state() const;
+
+private:
+  struct Item {
+    enum class Kind { Frame, Sound, Picture, End } kind;
+    std::vector<uint8_t> data;
+    double t = 0;
+    std::string format; // a frame with the stream's parameters: those; a picture: its size. Another: a new file
+    bool damaged = false;
+    int width = 0, height = 0;
+  };
+  void add(Item i);
+  void run();
+  void write(Item &i);
+  bool open(const Item &first, std::string &why);
+  void close();
+  void give_up(const std::string &why); // (the recording ended, by itself)
+  void say(const std::string &what);
+  void silence(double until);
+  void push_sound(std::vector<uint8_t> opus);
+  bool stopping() const;
+
+  mutable std::mutex _m; // what follows
+  std::condition_variable _cv;
+  std::deque<Item> _queue;
+  size_t _bytes = 0; // in it
+  bool _on = false, _wide = false, _stop = false;
+  double _began = 0;    // the file's first picture (0: none yet)
+  double _sound_at = 0; // the last packet of sound, recorded or not
+  std::string _said;
+  double _said_at = 0;
+  uint64_t _dropped = 0; // no room for them
+  // _thread's: the file
+  GstElement *_pipe = nullptr, *_video = nullptr, *_sound = nullptr;
+  std::string _path, _format;
+  double _t0 = 0, _last = 0;           // its first picture, its last
+  double _marked = 0, _sound_next = 0; // the last frame marked as one to start from; where its sound is (from _t0)
+  std::atomic<uint64_t> _mark{0};      // ... that frame's time stamp
+  std::thread _thread;
+};
+
+void show_recording(Overlay &o, const Recorder::State &r); // on the picture and in the menu
+
+} // namespace fpv
