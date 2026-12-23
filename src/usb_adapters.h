@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The RTL8812BUs on USB: which there are, and each at USB 3.
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace fpv {
+
+// The 8812BUs plugged in: where each is, whether at USB 3, and (check_open) whether it can be opened yet (udev sets a
+// new device's permissions just after it appears)
+struct Plugged {
+  int bus, devnum;
+  uint16_t vid, pid;
+  std::string port; // port path: "1", "1.2"
+  bool usb3, can_open;
+};
+std::vector<Plugged> plugged_8812bus(bool check_open = false);
+
+// The buses the 8812BUs are on (one adapter a bus here; wifi-sdr's open picks it by bus). One at USB 2 (each comes up
+// so when plugged in, and gives a fraction of the samples there: a picture with gaps, no colour) is switched to USB 3
+// first, as wsdr-studio and the kernel driver do: it re-enumerates on the SuperSpeed side of its port, and stays so
+// until it is unplugged. A port or cable without USB 3 brings it back at USB 2. Switched
+// even if its chip says it has tried (one that kept its power and fell back to USB 2 says so, and would go to USB 3 in
+// the middle of the open). in_use: buses left alone, not listed; stop: ends the wait.
+std::vector<int> adapter_buses(const std::vector<int> &in_use, const std::atomic<bool> &stop);
+
+} // namespace fpv

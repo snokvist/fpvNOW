@@ -3,6 +3,7 @@
 
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -13,13 +14,6 @@
 namespace fpv {
 
 namespace {
-
-std::string dir() {
-  if (const char *x = std::getenv("XDG_CONFIG_HOME"); x && *x)
-    return std::string(x) + "/fpvnow";
-  const char *home = std::getenv("HOME");
-  return std::string(home ? home : ".") + "/.config/fpvnow";
-}
 
 // j[key] into v, if it is there and of v's type (one that is not keeps the default, the others are read all the same)
 template <class T> void get(const nlohmann::json &j, const char *key, T &v) {
@@ -37,13 +31,21 @@ const char *info_name(Info i) { return i == Info::None ? "none" : i == Info::Min
 
 } // namespace
 
+std::string config_dir() {
+  if (const char *x = std::getenv("XDG_CONFIG_HOME"); x && *x)
+    return std::string(x) + "/fpvnow";
+  const char *home = std::getenv("HOME");
+  return std::string(home ? home : ".") + "/.config/fpvnow";
+}
+
 Settings Settings::load() {
   Settings s;
-  std::ifstream in(dir() + "/settings.json");
+  std::ifstream in(config_dir() + "/settings.json");
   if (!in)
     return s;
   try {
     const nlohmann::json j = nlohmann::json::parse(in);
+    get(j, "digital", s.digital);
     get(j, "channel_mhz", s.channel_mhz);
     std::string band(1, s.band), info = info_name(s.info);
     get(j, "band", band);
@@ -72,6 +74,11 @@ Settings Settings::load() {
     if (s.rx2 == Job::Elrs && s.mt == Job::Elrs)
       s.mt = Job::Picture;
     get(j, "elrs_link", s.elrs_link);
+    get(j, "camera_id", s.camera_id);
+    get(j, "camera_channel", s.camera_channel);
+    get(j, "retransmit", s.retransmit);
+    get(j, "tx_qdb", s.tx_qdb);
+    s.tx_qdb = std::clamp(s.tx_qdb, -127, 0);
   } catch (const std::exception &e) { // (a file that does not read: the defaults, and it is written over at the next set)
     std::fprintf(stderr, "settings: %s\n", e.what());
   }
@@ -79,14 +86,15 @@ Settings Settings::load() {
 }
 
 void Settings::save() const {
-  const std::string d = dir();
+  const std::string d = config_dir();
   mkdir(d.substr(0, d.rfind('/')).c_str(), 0700);
   mkdir(d.c_str(), 0700);
-  const nlohmann::json j = {{"channel_mhz", channel_mhz}, {"band", std::string(1, band)}, {"wide", wide}, {"info", info_name(info)}, {"ground_osd", ground_osd},
+  const nlohmann::json j = {{"digital", digital}, {"channel_mhz", channel_mhz}, {"band", std::string(1, band)}, {"wide", wide}, {"info", info_name(info)}, {"ground_osd", ground_osd},
                             {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_torn", hold_torn},
                             {"weak_recovery", weak_recovery}, {"noise_filter", noise_filter}, {"auto_levels", auto_levels}, {"vsync", vsync},
                             {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(rx2)}, {"mt", job_name(mt)},
-                            {"elrs_link", elrs_link}};
+                            {"elrs_link", elrs_link}, {"camera_id", camera_id}, {"camera_channel", camera_channel},
+                            {"retransmit", retransmit}, {"tx_qdb", tx_qdb}};
   const std::string tmp = d + "/settings.json.tmp";
   {
     std::ofstream out(tmp);

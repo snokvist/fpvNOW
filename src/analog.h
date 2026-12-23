@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The analog viewer: the 8812BUs (and a MediaTek card in SDR mode) on an analog transmitter, their fields merged; one of
+// them can listen for an ExpressLRS link instead.
+#pragma once
+#include <atomic>
+#include <string>
+#include <vector>
+
+#include "settings.h"
+#include "window.h"
+
+namespace fpv {
+
+struct AnalogOptions {
+  double mhz = 0;                  // watched at first (0: the settings' channel)
+  int adapters = 2;                // 8812BUs at most
+  bool scan = false;               // start with a scan
+  std::vector<std::string> replay; // recordings in place of the adapters
+};
+
+// Until the window is closed, stop, `seconds` (0: no limit), or the menu's switch to digital. "", or why it could not run
+std::string run_analog(Window &win, Settings &s, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop);
+
+} // namespace fpv

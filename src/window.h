@@ -52,15 +52,17 @@ struct Overlay {
 
 class Window {
 public:
-  // s: read for the picture's shape and Vsync, and changed by the menu (actions: what it tells of)
-  Window(Settings &s, MenuActions actions, bool fullscreen);
+  // s: read for the picture's shape and Vsync, and changed by the menu
+  Window(Settings &s, bool fullscreen);
   ~Window();
   std::string describe() const; // what the compositor offers
   bool presentation_times() const; // the compositor says when each field went up (else shown() has the swaps only: X11)
   void show_menu(int tab);      // the menu open on a tab
-  // Runs until the window is closed or stop() is true: draws each new field from take(); shown() for each one the
+  bool closed() const;          // by its user
+  // Runs until the window is closed or stop() is true (and can run again, on another source; actions: what this one's
+  // menu tells of): draws each new field from take(); shown() for each one the
   // compositor reports on; overlay() for the figures, 10 times a second (40 for the sticks, while there are some)
-  void run(int field_fd, const std::function<bool(Field &)> &take, const std::function<bool()> &stop,
+  void run(MenuActions actions, int field_fd, const std::function<bool(Field &)> &take, const std::function<bool()> &stop,
            const std::function<void(const Shown &)> &shown, const std::function<Overlay()> &overlay);
 
   struct Impl;

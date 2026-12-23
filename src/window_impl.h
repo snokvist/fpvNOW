@@ -38,6 +38,8 @@ struct Host {
 std::unique_ptr<Host> wayland_host(Window::Impl &p, bool fullscreen); // throws with no compositor
 std::unique_ptr<Host> x11_host(Window::Impl &p, bool fullscreen);     // ... with no X server
 
+struct GpuFrame;
+
 struct Window::Impl {
   bool vsync, fullscreen; // fullscreen: as asked; is_fs: as the server has it
   bool is_fs = false;
@@ -50,6 +52,11 @@ struct Window::Impl {
   GLuint prog = 0, tex = 0, vao = 0;
   GLint box = -1; // (the picture's size and corner radius: rounded in the menu's preview)
   int tex_w = 0, tex_h = 0;
+  // Digital video's picture (h265.h), drawn from the decoder's own buffer: its texture, and the buffers of the last two
+  // draws, kept from the decoder while the graphics chip may still read them
+  GLuint gpu_tex = 0;
+  std::shared_ptr<GpuFrame> gpu, gpu_before;
+  bool import(std::shared_ptr<GpuFrame> f); // false: the driver does not take it
   // The figures as OSD characters (osd.h): their grid, its layer, and the layer's texture (as far as it was taken)
   GLuint osd_prog = 0, osd_tex = 0;
   hdz::Osd osd_grid;

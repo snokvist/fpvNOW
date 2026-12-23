@@ -2,7 +2,9 @@
 #include "window.h"
 
 #include <EGL/egl.h>
+#include <EGL/eglext.h>
 #include <GLES3/gl3.h>
+#include <GLES2/gl2ext.h>
 #include <linux/input-event-codes.h>
 
 #include <algorithm>
@@ -16,6 +18,7 @@
 
 #include "../third_party/fpvdroid-extra/no_signal.h"
 #include "decode.h"
+#include "h265.h"
 #include "menu.h"
 #include "osd.h"
 #include "painter.h"
@@ -79,6 +82,27 @@ void Window::Impl::set_fullscreen(bool on) {
   host->update_pointer();
 }
 
+// The decoder's buffer as the texture, without a copy
+bool Window::Impl::import(std::shared_ptr<GpuFrame> f) {
+  static const auto create = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
+  static const auto destroy = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
+  static const auto target = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
+  constexpr EGLint kXrgb = 'X' | 'R' << 8 | '2' << 16 | '4' << 24; // (DRM_FORMAT_XRGB8888: B, G, R, X in memory)
+  const EGLint attr[] = {EGL_WIDTH, f->width, EGL_HEIGHT, f->height, EGL_LINUX_DRM_FOURCC_EXT, kXrgb,
+                         EGL_DMA_BUF_PLANE0_FD_EXT, f->fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, static_cast<EGLint>(f->offset),
+                         EGL_DMA_BUF_PLANE0_PITCH_EXT, static_cast<EGLint>(f->stride),
+                         EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, static_cast<EGLint>(f->modifier & 0xffffffff),
+                         EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, static_cast<EGLint>(f->modifier >> 32), EGL_NONE};
+  const EGLImageKHR img = create && target ? create(ed, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, attr) : EGL_NO_IMAGE_KHR;
+  if (img == EGL_NO_IMAGE_KHR)
+    return false;
+  glBindTexture(GL_TEXTURE_2D, gpu_tex);
+  target(GL_TEXTURE_2D, img);
+  destroy(ed, img); // (the texture keeps what it needs)
+  gpu_before = std::move(gpu), gpu = std::move(f);
+  return true;
+}
+
 namespace {
 
 // A row's colour in the line-quality strip, from its noise over carrier (LineQuality: kNone unknown): as wsdr-studio's
@@ -93,11 +117,10 @@ Rgba quality_colour(float q) {
 
 } // namespace
 
-Window::Window(Settings &s, MenuActions actions, bool fullscreen) : _p(new Impl) {
+Window::Window(Settings &s, bool fullscreen) : _p(new Impl) {
   Impl &p = *_p;
   p.vsync = s.vsync, p.fullscreen = fullscreen, p.s = &s;
-  actions.fullscreen = [&p] { p.set_fullscreen(!p.is_fs); };
-  p.menu = std::make_unique<Menu>(s, std::move(actions));
+  p.menu = std::make_unique<Menu>(s);
   // Wayland where there is one (the desktop, the Deck's Desktop Mode), else X11 (the Deck's Game Mode: its gamescope
   // takes X11 windows only, and Steam starts games there without WAYLAND_DISPLAY)
   const char *wl = std::getenv("WAYLAND_DISPLAY");
@@ -160,6 +183,7 @@ Window::Window(Settings &s, MenuActions actions, bool fullscreen) : _p(new Impl)
   p.osd_prog = program(osd_fs);
   glGenVertexArrays(1, &p.vao);
   p.tex = texture(GL_LINEAR);
+  p.gpu_tex = texture(GL_LINEAR);
   p.osd_tex = texture(GL_LINEAR);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1280, 720, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr); // (the OSD layer's size)
   p.paint = std::make_unique<Painter>();
@@ -180,6 +204,8 @@ void Window::show_menu(int tab) {
   _p->menu->show(tab);
   _p->host->update_pointer();
 }
+
+bool Window::closed() const { return _p->closed; }
 
 bool Window::presentation_times() const { return _p->host->presents(); }
 
@@ -237,10 +263,13 @@ void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w,
 
 } // namespace
 
-void Window::run(int field_fd, const std::function<bool(Field &)> &take, const std::function<bool()> &stop,
+void Window::run(MenuActions actions, int field_fd, const std::function<bool(Field &)> &take, const std::function<bool()> &stop,
                  const std::function<void(const Shown &)> &shown, const std::function<Overlay()> &overlay) {
   Impl &p = *_p;
+  actions.fullscreen = [&p] { p.set_fullscreen(!p.is_fs); };
+  p.menu->tell(std::move(actions));
   p.shown = &shown;
+  p.gpu.reset(), p.gpu_before.reset(); // (the last run's picture)
   Field f;
   Overlay ov;
   bool have_field = false, card = false, full_upload = true, dirty = true;
@@ -255,7 +284,8 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       p.host->resize();
     }
     // the camera's shape (4:3 or 16:9), as large as fits, black beside it
-    const int aw = p.s->wide ? 16 : 4, ah = p.s->wide ? 9 : 3;
+    // (a digital picture's own)
+    const int aw = p.gpu ? p.gpu->width : p.s->wide ? 16 : 4, ah = p.gpu ? p.gpu->height : p.s->wide ? 9 : 3;
     int pw = p.w, ph = p.h;
     if (pw * ah > ph * aw)
       pw = ph * aw / ah;
@@ -280,7 +310,7 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
     const auto picture = [&](float x, float y, float w, float h, float radius) { // (rounded: the corners show the menu)
       glUseProgram(p.prog);
       glUniform3f(p.box, w, h, radius);
-      quad(p.prog, p.tex, x, y, w, h, radius > 0);
+      quad(p.prog, p.gpu ? p.gpu_tex : p.tex, x, y, w, h, radius > 0);
     };
     glViewport(0, 0, p.w, p.h);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -369,7 +399,10 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       dirty = true;
     if (can_draw && field_in && take(f)) {
       glBindTexture(GL_TEXTURE_2D, p.tex);
-      if (f.width != p.tex_w || f.height != p.tex_h) {
+      if (f.gpu) {
+        if (!p.import(std::move(f.gpu)))
+          throw std::runtime_error("the graphics driver does not take the decoder's pictures");
+      } else if (f.width != p.tex_w || f.height != p.tex_h) {
         p.tex_w = f.width, p.tex_h = f.height;
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, f.width, f.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, f.px.data());
       } else if (full_upload) {
@@ -389,6 +422,7 @@ void Window::run(int field_fd, const std::function<bool(Field &)> &take, const s
       glBindTexture(GL_TEXTURE_2D, p.tex);
       p.tex_w = 720, p.tex_h = 576;
       glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 720, 576, 0, GL_RGBA, GL_UNSIGNED_BYTE, card_px.data());
+      p.gpu.reset(), p.gpu_before.reset();
       card = true, have_field = false, full_upload = true, dirty = true;
     }
     // (the figures and a new size go up with the next field; without fields, by themselves)

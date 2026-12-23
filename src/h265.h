@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Digital video: H.265 over RTP, as waybeam-now's now_link hands it out (--video-out), decoded on the graphics chip
+// (GStreamer's VA-API plugin) into GPU buffers that the window draws as they are, without a copy. waybeam-now's own
+// H265Depay puts the frames together. The camera sends no keyframes: the picture builds up over the first frames, and
+// one with a loss in it is shown all the same (it heals within the refresh).
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include "../external/waybeam-now/include/now/h265_depay.h"
+
+typedef struct _GstElement GstElement;
+typedef struct _GstAppSink GstAppSink;
+
+namespace fpv {
+
+struct Field;
+
+struct GpuFrame { // a decoded picture in the graphics chip's memory: one BGRX plane in a dmabuf
+  int fd = -1;    // (the buffer's: not closed here)
+  int width = 0, height = 0;
+  uint32_t stride = 0, offset = 0;
+  uint64_t modifier = 0;
+  std::shared_ptr<void> hold; // the decoder's buffer, its own again once this is gone
+};
+
+// A socket for datagrams from this PC: "@name" (an abstract Unix one). Throws when taken
+int bind_datagrams(const std::string &name);
+
+class H265Video {
+public:
+  // in: where the packets come (bind_datagrams). Throws when it is taken, or without a decoder
+  explicit H265Video(const std::string &in);
+  ~H265Video();
+  // The screen's thread: an fd that is readable once a new picture is in (eventfd), and the newest one (its gpu; its
+  // times: the first and the last of its packets in, and decoded); false: none new since the last take
+  int fd() const { return _efd; }
+  bool take(Field &into);
+  struct Stats {
+    now::DepayStats in;         // packets, frames, damaged ones
+    uint64_t bytes = 0;         // of the frames
+    uint64_t pictures = 0;      // decoded
+    uint64_t reopened = 0;      // the decoder, after an error
+    double t_picture = 0;       // when it came (system clock)
+  };
+  Stats stats() const;
+
+private:
+  struct Times { double first = 0, last = 0; };
+  void receive();
+  bool open(std::string &why);
+  void close();
+  void push(const now::AccessUnit &au, Times t);
+  bool push_one(const now::AccessUnit &au, Times t, std::string &why);
+  void picture(GstAppSink *sink); // (GStreamer's thread)
+
+  int _sock = -1, _efd = -1;
+  std::string _decode; // the decoder's part of the pipeline
+  GstElement *_pipe = nullptr, *_src = nullptr;
+  now::AccessUnit _params;   // the newest frame with the stream's parameters: a decoder opened anew needs one
+  double _retry_at = 0;      // the decoder, failed: not before
+  std::string _error;        // ... and why
+  double _waiting_since = 0; // frames that can be decoded go in since, and none has come out
+  mutable std::mutex _m;     // what follows
+  uint64_t _pushed = 0;
+  Times _times[64]; // of the frames pushed, by number (carried through as the buffer's time stamp)
+  std::shared_ptr<GpuFrame> _newest;
+  Times _newest_t;
+  bool _new = false;
+  Stats _st;
+  std::atomic<bool> _stop{false};
+  std::thread _thread;
+};
+
+} // namespace fpv

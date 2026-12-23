@@ -12,6 +12,7 @@ enum class Job { Off, Picture, Elrs };   // an adapter's (the first 8812BU's: al
 
 struct Settings {
   // channel
+  bool digital = false; // a waybeam-now camera's video, not an analog channel
   int channel_mhz = 0; // 0: none picked yet
   char band = 'R';
   // view
@@ -32,11 +33,18 @@ struct Settings {
   // ... the binding phrase typed in the ELRS tab: marks the link it gives "yours" and puts it on the picture. Kept until
   // fpvNOW ends, never saved
   std::string phrase;
+  // digital video: the camera (its link id, its Wi-Fi channel), whether lost video is sent again (then this end transmits),
+  // the transmit power in quarter dB under the adapter's own
+  int camera_id = 0, camera_channel = 0; // (0: none picked yet)
+  bool retransmit = true;
+  int tx_qdb = 0;
 
   void watch(double mhz); // channel_mhz: mhz's channel (and band) where it is one, else mhz; saved
   static Settings load();
   void save() const;
 };
+
+std::string config_dir(); // where the settings are
 
 // A standard analog 5.8 GHz channel (fpvDROID's table: Settings.kt Channels, native/dsp/spectrum.cpp)
 struct Channel {

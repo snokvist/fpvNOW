@@ -4,3 +4,6 @@
 [submodule "external/mt-wifi-sdr"]
 	path = external/mt-wifi-sdr
 	url = https://github.com/snokvist/mt-wifi-sdr.git
+[submodule "external/waybeam-now"]
+	path = external/waybeam-now
+	url = https://github.com/snokvist/waybeam-now.git

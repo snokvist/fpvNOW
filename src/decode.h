@@ -26,6 +26,8 @@
 
 namespace fpv {
 
+struct GpuFrame;
+
 double now_s(); // the system clock, s (the adapters' capture times are on it)
 
 // The calling thread to real-time priority (SCHED_FIFO 5: below wifi-sdr's USB stream thread, 10), where allowed (root,
@@ -42,6 +44,7 @@ struct Field {
   double t_decoded = 0;           // when it was ready (system clock)
   std::vector<float> q;           // each row's noise over carrier (kp::LineQuality; kNone: unknown), height of them
   uint64_t seq = 0;
+  std::shared_ptr<GpuFrame> gpu;  // digital video: the picture, in place of px (h265.h)
 };
 
 class Picture {
