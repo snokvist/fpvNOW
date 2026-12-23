@@ -33,7 +33,7 @@ cmake -S . -B build && cmake --build build -j
 ```
 
 Needs libusb-1.0, FFTW 3 (float), wayland-client, wayland-egl, wayland-protocols, libX11, EGL, GLES 3, FreeType,
-fontconfig and GStreamer (base and bad).
+fontconfig and GStreamer (base, good and bad).
 
 Digital video (H.265, `src/h265.h`) is decoded by the graphics chip through GStreamer's VA-API plugin. SteamOS has the
 rest of GStreamer but not that plugin: there its package's `libgstva.so` (`gst-plugin-va`, of the same version as the
@@ -108,7 +108,8 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
 
 - **Channel:** the camera, and **Scan** (every channel, 4 s): a click on one it found watches it. One that is linked to
   another viewer, or has another key than yours, is opened with Retransmission off, and it stays off until you turn it on.
-- **View:** the figures, full screen.
+- **View:** the figures, the camera's **sound** (on by default; played about 40 ms after it comes, a lost or late piece made
+  up for by the decoder), full screen.
 - **Signal:** **Retransmission** (on by default): the camera sends lost video again and adapts its bitrate. For that
   **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
   **Transmit power**, in dB under the adapter's own. A second 8812BU helps to receive. **The camera's key**: its

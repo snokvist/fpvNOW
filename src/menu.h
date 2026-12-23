@@ -57,6 +57,7 @@ struct MenuState {
   std::string camera, camera_note; // the camera, how it is heard
   std::vector<LinkRow> cameras;    // those the last scan found
   std::string adapters_note;       // what each adapter does
+  bool sound = false;              // sound comes with the video
   std::string key_note;            // under its key
   bool has_key = false;
   bool commands = false;           // the camera takes commands: its Camera tab
@@ -75,6 +76,7 @@ struct MenuActions { // (one not set: nothing to do)
   std::function<void()> fullscreen = [] {}; // the full screen switch
   std::function<void()> quit = [] {};       // EXIT pressed
   std::function<void()> link = [] {};       // Settings::retransmit or tx_qdb changed
+  std::function<void()> sound = [] {};      // Settings::sound changed
   std::function<void(int id)> camera = [](int) {}; // one of the cameras picked
   std::function<void(const std::string &)> quality = [](const std::string &) {}; // the camera's video quality picked
   std::function<void(int channel)> move = [](int) {}; // the camera to another channel
@@ -118,7 +120,7 @@ private:
   void page_link(Painter &p, Rect c, const MenuState &st);
   void page_camera(Painter &p, Rect c, const MenuState &st);
   void page_camera_channel(Painter &p, Rect c, const MenuState &st);
-  void page_view(Painter &p, Rect c);
+  void page_view(Painter &p, Rect c, const MenuState &st);
   void page_picture(Painter &p, Rect c);
   void page_signal(Painter &p, Rect c, const MenuState &st);
   void page_elrs(Painter &p, Rect c, const MenuState &st);

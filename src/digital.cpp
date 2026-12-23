@@ -12,6 +12,7 @@
 #include "decode.h"
 #include "h265.h"
 #include "link_process.h"
+#include "sound.h"
 #include "timing.h"
 #include "window.h"
 
@@ -78,7 +79,8 @@ const char *key_words(const std::string &camera_has, bool saved) {
 std::string run_digital(Window &win, Settings &s, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
   try {
     const std::string in = video_in.empty() ? "@fpvnow-video-" + std::to_string(getpid()) : video_in;
-    H265Video video(in);
+    Sound sound(s.sound);
+    H265Video video(in, [&](const uint8_t *opus, size_t n, uint16_t seq, uint32_t time) { sound.packet(opus, n, seq, time); });
     int moving = 0;       // the channel the camera was last moved to (0: not moved)
     std::string key_said; // (what became of the key typed last)
     // (no camera picked yet: now_link's own first id and channel, only to scan from: nothing is sent)
@@ -93,6 +95,7 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
     PerSecond rate;
     MenuActions actions;
     actions.quit = [&] { stop = true; };
+    actions.sound = [&] { sound.set(s.sound); };
     actions.link = [&] {
       if (link)
         link->set(config());
@@ -205,6 +208,7 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
       m.settings = live.settings;
       if (link)
         m.setting_note = link->said();
+      m.sound = st.in.audio > 0;
       m.has_key = has_link_key();
       m.key_note = !key_said.empty() ? key_said : key_words(live.key, m.has_key);
       o.card = picked ? "CH " + std::to_string(s.camera_channel) : "";
@@ -243,6 +247,8 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
                  static_cast<unsigned long long>(st.in.packets), static_cast<unsigned long long>(st.in.gaps),
                  static_cast<unsigned long long>(st.in.aus), static_cast<unsigned long long>(st.in.damaged_aus),
                  static_cast<unsigned long long>(st.pictures), static_cast<unsigned long long>(st.reopened));
+    std::fprintf(stderr, "sound: %llu packets, %llu lost; made up for %llu\n", static_cast<unsigned long long>(st.in.audio),
+                 static_cast<unsigned long long>(st.in.audio_lost), static_cast<unsigned long long>(sound.made_up()));
   } catch (const std::exception &e) {
     return e.what();
   }
