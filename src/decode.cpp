@@ -325,20 +325,27 @@ void Adapter::note_picture() {
 bool Adapter::lost() const {
   if (_replaying)
     return false;
-  const wsdr::RxState s = _rx.status().state;
-  return _away || s == wsdr::RxState::Lost || s == wsdr::RxState::Error;
+  const wsdr::RxStatus s = _rx.status(); // (Error without gave_up: a retune it tries again by itself)
+  return _away || s.state == wsdr::RxState::Lost || s.gave_up != wsdr::RxGaveUp::None;
 }
 
-// (its threads idle meanwhile: no banks; the new stream is a new run, so the decoder is made anew. The old connection
-// goes first: it holds the USB port's lock)
-void Adapter::reopen(int bus) {
-  wsdr::RxSettings rs;
+void Adapter::let_go() {
   {
     std::lock_guard<std::mutex> l(_set_m);
     _away = true;
+  }
+  _rx.close();
+}
+
+// (its threads idle meanwhile: no banks; the new stream is a new run, so the decoder is made anew)
+void Adapter::reopen(int bus) {
+  let_go();
+  wsdr::RxSettings rs;
+  {
+    std::lock_guard<std::mutex> l(_set_m);
     rs = _rs;
   }
-  _rx.open(wsdr::kPid8812bu, rs, bus); // (closes it first)
+  _rx.open(wsdr::kPid8812bu, rs, bus);
   std::lock_guard<std::mutex> l(_set_m);
   _caps = _rx.caps();
   _rx.set(_rs); // (as set meanwhile)
@@ -658,7 +665,7 @@ void Adapter::decoder() {
       if (st.acquiring) // (searching gives no fields: the other adapter is not to wait for it)
         _pic.none(_i, j->d.t_end);
       // Following a weak carrier, the decoder can hold on to noise once the signal is gone, or to a wrong start: with
-      // under half of the lines locked (averaged over 0.7 s), it starts anew. A picture has over 80 %, however weak
+      // under half of the lines locked (averaged over 0.7 s), it starts anew. A weak picture has over 80 %, one barely to be made out about 60
       _locked += st.acquiring || !_follow ? 1 - _locked : (st.lock_recent - _locked) * static_cast<float>(j->a.size() / _fs / 0.7);
       if (_locked < 0.5f)
         _locked = 1, _redo = true;

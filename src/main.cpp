@@ -355,20 +355,32 @@ int main(int argc, char **argv) {
       return;
     back_i = static_cast<size_t>(gone - adapters.begin());
     std::vector<int> in_use;
+    std::vector<fpv::Adapter *> lost;
     for (size_t i = 0; i < adapters.size(); i++)
-      if (!adapters[i]->lost())
+      if (adapters[i]->lost())
+        lost.push_back(adapters[i].get());
+      else
         in_use.push_back(buses[i]);
-    back = std::async(std::launch::async, [a = gone->get(), &bus = buses[back_i], in_use] {
+    back = std::async(std::launch::async, [a = gone->get(), &bus = buses[back_i], in_use, lost] {
       std::vector<Plugged> now = plugged_8812bus(true);
       std::erase_if(now, [&](const Plugged &p) { return std::count(in_use.begin(), in_use.end(), p.bus) > 0; });
       if (now.empty() || std::any_of(now.begin(), now.end(), [](const Plugged &p) { return !p.can_open; })) // (just plugged in)
         return false;
-      const std::vector<int> found = adapter_buses(in_use);
-      if (found.empty())
-        throw std::runtime_error("it did not come back from the switch to USB 3");
-      bus = found[0];
-      a->reopen(bus);
-      return true;
+      for (fpv::Adapter *l : lost) // (all: the one that is back may be another's)
+        l->let_go();
+      std::string why = "it did not come back from the switch to USB 3";
+      for (const int b : adapter_buses(in_use)) { // (one may be another program's)
+        if (g_stop)
+          return false;
+        try {
+          a->reopen(b);
+          bus = b;
+          return true;
+        } catch (const std::exception &e) {
+          why = e.what();
+        }
+      }
+      throw std::runtime_error(why);
     });
   };
   // A switch of the card's mode, once over: its mode now, and whether it is fpvNOW's to switch back (its SDR module in,
@@ -428,9 +440,13 @@ int main(int argc, char **argv) {
       const fpv::Adapter::ScanState st = adapters[0]->scan_state();
       if (st.done)
         scan_over(st);
-      else if (adapters[0]->lost()) // (no step will come)
+      else if (adapters[0]->lost()) { // (no step will come, and none is to once it is back)
         scanning = false;
-      else
+        if (s.channel_mhz > 0)
+          tune();
+        else
+          adapters[0]->park();
+      } else
         m.scan_step = st.step, m.scan_steps = st.steps;
     }
     m.scanning = scanning, m.scanned = scanned, m.found = found;

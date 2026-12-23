@@ -102,7 +102,8 @@ public:
   uint64_t lost_banks() const { return _lost; }
   kp::DecoderStats stats() const;
   std::string status() const; // the receiver's state, banks so far, the level of path A (dBFS), the hardware centre
-  bool lost() const;          // the adapter is gone or has given up (wifi-sdr: Lost, Error), or is being opened again
+  bool lost() const;          // the adapter is gone or has given up (for good), or is being opened again
+  void let_go();              // a lost one's old connection closed: it holds its USB port's lock, whichever adapter is there next
   void reopen(int bus);       // a lost 8812BU, back (or another): opened again as it was set; throws (then still lost)
   float picture_db() const { return _picture_db; } // its last picture's lines' median S/N (dB; NaN: none yet)
   int gain_max() const;
