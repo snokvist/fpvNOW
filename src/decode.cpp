@@ -77,9 +77,19 @@ kp::FieldMerge Picture::merge() {
 
 Picture::~Picture() { close(_efd); }
 
-void Picture::field(int i, const kp::Frame &f, std::span<const float> q) {
+bool Picture::left_out(int i, const kp::Frame &f, bool narrow) {
+  if (!narrow)
+    _whole_at = f.times.t_last;
+  else if (std::abs(f.times.t_last - _whole_at) < 0.5) {
+    _merge.none(i, f.times.t_last);
+    return true;
+  }
+  return false;
+}
+
+void Picture::field(int i, const kp::Frame &f, std::span<const float> q, bool narrow) {
   std::lock_guard<std::mutex> l(_m);
-  if (!_strips) // (a whole field that crossed a switch to strips: left out)
+  if (!_strips && !left_out(i, f, narrow)) // (a whole field that crossed a switch to strips: left out)
     _merge.field(i, f, q);
 }
 
@@ -105,9 +115,9 @@ std::vector<float> Picture::shares() {
   return _shares;
 }
 
-void Picture::strip(int i, const kp::Frame &f, std::span<const float> q) {
+void Picture::strip(int i, const kp::Frame &f, std::span<const float> q, bool narrow) {
   std::lock_guard<std::mutex> l(_m);
-  if (_strips)
+  if (_strips && !left_out(i, f, narrow))
     _merge.strip(i, f, q);
 }
 
@@ -144,6 +154,7 @@ Adapter::Adapter(int index, uint16_t pid, int bus, double freq_hz, bool agc, dou
   if (freq_hz <= 0)
     _mode = Mode::Park;
   _rx.open(pid, _rs, bus);
+  _caps = _rx.caps();
   _thread = std::thread([this] { run(); });
   _decoder_thread = std::thread([this] { decoder(); });
   _rx.start([this](const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) { push(bank, bytes, m); });
@@ -286,7 +297,8 @@ Adapter::~Adapter() {
 std::string Adapter::describe() const {
   if (_replaying)
     return "recording";
-  const wsdr::RxCaps c = _rx.caps();
+  std::lock_guard<std::mutex> l(_set_m);
+  const wsdr::RxCaps &c = _caps;
   if (wsdr::mt_pid(c.pid))
     return c.chip;
   return "8812BU " + c.mac.substr(c.mac.size() > 5 ? c.mac.size() - 5 : 0) + ", " + std::to_string(c.paths) + " antennas";
@@ -313,8 +325,37 @@ void Adapter::note_picture() {
 bool Adapter::lost() const {
   if (_replaying)
     return false;
-  const wsdr::RxState s = _rx.status().state;
-  return s == wsdr::RxState::Lost || s == wsdr::RxState::Error;
+  const wsdr::RxStatus s = _rx.status(); // (Error without gave_up: a retune it tries again by itself)
+  return _away || s.state == wsdr::RxState::Lost || s.gave_up != wsdr::RxGaveUp::None;
+}
+
+void Adapter::let_go() {
+  {
+    std::lock_guard<std::mutex> l(_set_m);
+    _away = true;
+  }
+  _rx.close();
+}
+
+// (its threads idle meanwhile: no banks; the new stream is a new run, so the decoder is made anew)
+void Adapter::reopen(int bus) {
+  let_go();
+  wsdr::RxSettings rs;
+  {
+    std::lock_guard<std::mutex> l(_set_m);
+    rs = _rs;
+  }
+  _rx.open(wsdr::kPid8812bu, rs, bus);
+  std::lock_guard<std::mutex> l(_set_m);
+  _caps = _rx.caps();
+  _rx.set(_rs); // (as set meanwhile)
+  _rx.start([this](const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) { push(bank, bytes, m); });
+  _away = false;
+}
+
+int Adapter::gain_max() const {
+  std::lock_guard<std::mutex> l(_set_m);
+  return static_cast<int>(_caps.gain_max);
 }
 
 std::string Adapter::status() const {
@@ -334,7 +375,7 @@ void Adapter::retune(double hz, int rate_sel) {
   _rs.rate_sel = rate_sel;
   if (_mode != Mode::Watch) // (a scan's or ExpressLRS's: set_gain's, not the picture's steered one)
     _rs.gain_db = _gain;
-  _rx.set(_rs);
+  apply();
 }
 
 // (a mode is set under _scan_m: a scan's step then sees that it was ended, and neither retunes nor parks)
@@ -357,7 +398,7 @@ void Adapter::set_gain(bool agc, double db) {
     return;
   std::lock_guard<std::mutex> l(_set_m);
   _rs.agc = agc && _mt, _rs.gain_db = _gain = db;
-  _rx.set(_rs);
+  apply();
 }
 
 int Adapter::gain_now() const {
@@ -368,13 +409,13 @@ int Adapter::gain_now() const {
 void Adapter::steer_gain() {
   std::lock_guard<std::mutex> l(_set_m);
   const float lv = _level;
-  if (_replaying || _mt || _mode != Mode::Watch || lv < -150 || (lv >= -22 && lv <= -7)) // (-150: no level yet)
+  if (_replaying || _mt || lost() || _mode != Mode::Watch || lv < -150 || (lv >= -22 && lv <= -7)) // (-150: no level yet)
     return;
   // (saturated, above -5 dBFS, the level says too little: 20 dB down)
-  const double g = std::clamp(_rs.gain_db - (lv > -5 ? 20 : std::round(lv + 12)), 0.0, _rx.caps().gain_max);
+  const double g = std::clamp(_rs.gain_db - (lv > -5 ? 20 : std::round(lv + 12)), 0.0, _caps.gain_max);
   if (g != _rs.gain_db) {
     _rs.gain_db = g;
-    _rx.set(_rs);
+    apply();
   }
 }
 
@@ -510,8 +551,14 @@ void Adapter::run() {
 void Adapter::decode(const Bank &b) {
   const wsdr::BankMeta &m = b.meta;
   const size_t n = b.bytes / 8;
-  uint64_t lost_demod = 0;
-  bool lost = false;
+  {
+    std::lock_guard<std::mutex> l(_jm);
+    if (_jobs.size() > 512) { // (_decoder 100 ms behind: this bank goes, and the next one finds it missing)
+      _lost++;
+      return;
+    }
+  }
+  kp::StreamCut cut;
   // a new stream run, or new settings: a new decoder (the antennas' lag, once measured, is kept)
   if (const bool redo = _redo.exchange(false); m.gen != _gen || !_fe || redo) {
     drain();
@@ -522,14 +569,18 @@ void Adapter::decode(const Bank &b) {
     }
     opts.strips = _pic.strips();
     std::lock_guard<std::mutex> l(_fe_m);
+    _follow = opts.follow_carrier, _locked = 1;
+    if (m.gen != _gen)
+      _comb->new_adapter(); // (maybe: reopen())
     _gen = m.gen;
     _fs = m.fs;
-    _comb->reset(_fs);
+    // (the carrier within the stream: a bank from before a retune can have it far outside, and the weights come out NaN)
+    _comb->reset(kp::Combiner::Stream{_fs, std::clamp(_freq - m.centre_hz, -_fs / 2, _fs / 2)});
     // (with the comb filter a PAL line is drawn two lines later)
     _lq = std::make_unique<kp::LineQuality>(_fs, kp::LineQuality::kLag + (opts.comb ? 2 * kp::LineQuality::kLine : 0));
     _fe = std::make_unique<kp::FrontEnd>(
         _fs, _freq - m.centre_hz,
-        [this](const kp::Frame &f) { // (to the merge: in strips, also with one adapter, or whole fields)
+        [this, narrow = m.fs < 20e6](const kp::Frame &f) { // (to the merge: in strips, also with one adapter, or whole fields)
           const bool strips = _pic.strips();
           if (f.times.t_first <= 0 || f.y1 <= f.y0 || _fe->stats().acquiring || (!strips && !f.finished()))
             return;
@@ -537,16 +588,13 @@ void Adapter::decode(const Bank &b) {
           _lq->rows(f, _q);
           if (f.finished())
             note_picture();
-          strips ? _pic.strip(_i, f, _q) : _pic.field(_i, f, _q);
+          strips ? _pic.strip(_i, f, _q, narrow) : _pic.field(_i, f, _q, narrow);
         },
         kp::DecoderOpts{}, opts);
     _next_seq = m.seq;
   } else if (m.seq != _next_seq) { // banks lost in between
-    const uint64_t gone = (m.seq - _next_seq) * n;
-    lost = true;
+    cut.lost = _fe->outputs((m.seq - _next_seq) * n); // (over a long hole it joins the stream: FrontEnd::torn_by)
     _comb->cut();
-    if (const double s = static_cast<double>(gone) / _fs; s <= kp::FrontEnd::kLostMostS)
-      lost_demod = static_cast<uint64_t>(std::llround(s * _fe->fs_demod()));
   }
   _next_seq = m.seq + 1;
   _a.resize(n);
@@ -569,7 +617,6 @@ void Adapter::decode(const Bank &b) {
   }
   if (m.paths > 1)
     _comb->process(_a.data(), _b.data(), n);
-  const double t_end = m.t_utc + static_cast<double>(n) / _fs; // the capture time of the bank's last sample
   std::unique_ptr<Job> j;
   {
     std::lock_guard<std::mutex> l(_jm);
@@ -581,9 +628,8 @@ void Adapter::decode(const Bank &b) {
   if (!j)
     j = std::make_unique<Job>();
   j->a.assign(_a.begin(), _a.begin() + n);
-  j->d.clear();
-  _fe->demod(_a.data(), n, j->d);
-  j->t_end = t_end, j->lost_demod = lost_demod, j->lost = lost;
+  _fe->demod(_a.data(), n, j->d, cut);
+  j->d.t_end = m.t_utc + static_cast<double>(n) / _fs; // the capture time of the bank's last sample
   {
     std::lock_guard<std::mutex> l(_jm);
     _jobs.push_back(std::move(j));
@@ -611,14 +657,19 @@ void Adapter::decoder() {
     }
     {
       std::lock_guard<std::mutex> l(_fe_m);
-      if (j->lost)
+      if (j->d.cut.lost)
         _lq->lost();
-      if (j->lost_demod)
-        _fe->lost(j->lost_demod);
-      _lq->feed(j->a.data(), j->a.size(), j->t_end);
-      _fe->decode(j->d, j->t_end);
-      if (_fe->stats().acquiring) // (searching gives no fields: the other adapter is not to wait for it)
-        _pic.none(_i, j->t_end);
+      _lq->feed(j->a.data(), j->a.size(), j->d.t_end);
+      _fe->decode(j->d);
+      const kp::DecoderStats st = _fe->stats();
+      if (st.acquiring) // (searching gives no fields: the other adapter is not to wait for it)
+        _pic.none(_i, j->d.t_end);
+      // Following a weak carrier, the decoder can hold on to noise once the signal is gone, or to a wrong start: with
+      // under half of the lines locked (averaged over 0.7 s), it starts anew. A weak
+      // picture has over 80 %, one barely to be made out about 60
+      _locked += st.acquiring || !_follow ? 1 - _locked : (st.lock_recent - _locked) * static_cast<float>(j->a.size() / _fs / 0.7);
+      if (_locked < 0.5f)
+        _locked = 1, _redo = true;
     }
     std::lock_guard<std::mutex> l(_jm);
     _jspare.push_back(std::move(j));

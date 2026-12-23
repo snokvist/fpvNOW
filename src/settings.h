@@ -20,6 +20,7 @@ struct Settings {
   bool ground_osd = true; // the flight figures fpvNOW draws itself, from the ExpressLRS link (an analog OSD is in the picture)
   // picture
   bool comb = true, smooth_lines = true, hold_torn = true;
+  bool weak_recovery = true, noise_filter = true, auto_levels = false;
   bool vsync = false; // each picture shown whole, paced by the compositor; off: drawn as it is decoded
   // signal
   bool gain_auto = true; // automatic gain (fpvNOW's for the 8812BUs: Adapter::steer_gain); else gain_db

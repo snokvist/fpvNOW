@@ -58,6 +58,9 @@ Settings Settings::load() {
     get(j, "comb", s.comb);
     get(j, "smooth_lines", s.smooth_lines);
     get(j, "hold_torn", s.hold_torn);
+    get(j, "weak_recovery", s.weak_recovery);
+    get(j, "noise_filter", s.noise_filter);
+    get(j, "auto_levels", s.auto_levels);
     get(j, "vsync", s.vsync);
     get(j, "gain_auto", s.gain_auto);
     get(j, "gain_db", s.gain_db);
@@ -80,7 +83,8 @@ void Settings::save() const {
   mkdir(d.substr(0, d.rfind('/')).c_str(), 0700);
   mkdir(d.c_str(), 0700);
   const nlohmann::json j = {{"channel_mhz", channel_mhz}, {"band", std::string(1, band)}, {"wide", wide}, {"info", info_name(info)}, {"ground_osd", ground_osd},
-                            {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_torn", hold_torn}, {"vsync", vsync},
+                            {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_torn", hold_torn},
+                            {"weak_recovery", weak_recovery}, {"noise_filter", noise_filter}, {"auto_levels", auto_levels}, {"vsync", vsync},
                             {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(rx2)}, {"mt", job_name(mt)},
                             {"elrs_link", elrs_link}};
   const std::string tmp = d + "/settings.json.tmp";

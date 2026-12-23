@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <future>
 #include <cmath>
 #include <memory>
 #include <string>
@@ -72,24 +73,31 @@ std::vector<Plugged> plugged_8812bus(bool check_open = false) {
 // The buses the 8812BUs are on (one adapter a bus here; wifi-sdr's open picks it by bus). One at USB 2 (each comes up
 // so when plugged in, and gives a fraction of the samples there: a picture with gaps, no colour) is switched to USB 3
 // first, as wsdr-studio and the kernel driver do: it re-enumerates on the SuperSpeed side of its port, and stays so
-// until it is unplugged. A port or cable without USB 3 brings it back at USB 2.
-std::vector<int> adapter_buses() {
-  std::vector<Plugged> now = plugged_8812bus();
+// until it is unplugged. A port or cable without USB 3 brings it back at USB 2. Switched
+// even if its chip says it has tried (one that kept its power and fell back to USB 2 says so, and would go to USB 3 in
+// the middle of the open). in_use: buses left alone, not listed.
+std::vector<int> adapter_buses(const std::vector<int> &in_use = {}) {
+  const auto plugged = [&](bool check_open) {
+    std::vector<Plugged> v = plugged_8812bus(check_open);
+    std::erase_if(v, [&](const Plugged &a) { return std::count(in_use.begin(), in_use.end(), a.bus) > 0; });
+    return v;
+  };
+  std::vector<Plugged> now = plugged(false);
   const size_t before = now.size();
   std::vector<Plugged> asked;
   for (const Plugged &a : now)
     if (!a.usb3) {
       std::string why;
-      const wsdr::Usb3Switch sw = wsdr::request_usb3(wsdr::kPid8812bu, a.bus, a.port, &why);
+      const wsdr::Usb3Switch sw = wsdr::request_usb3(wsdr::kPid8812bu, a.bus, a.port, &why, true);
       std::fprintf(stderr, "8812BU on bus %d port %s at USB 2: switch to USB 3 %s%s%s\n", a.bus, a.port.c_str(),
                    wsdr::usb3_switch_name(sw), why.empty() ? "" : ": ", why.c_str());
       if (sw == wsdr::Usb3Switch::Requested)
         asked.push_back(a);
     }
   if (!asked.empty()) { // (back once each asked one is gone from where it was, as many as before, all openable: up to 8 s)
-    for (int i = 0; i < 40; i++) {
+    for (int i = 0; i < 40 && !g_stop; i++) {
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
-      now = plugged_8812bus(true);
+      now = plugged(true);
       const bool gone = std::none_of(asked.begin(), asked.end(), [&](const Plugged &a) {
         return std::any_of(now.begin(), now.end(), [&](const Plugged &b) { return b.bus == a.bus && b.devnum == a.devnum; });
       });
@@ -213,7 +221,8 @@ int main(int argc, char **argv) {
   // Without Vsync the picture goes up in strips, as it is decoded (and merged: kp::FieldMerge::strip)
   const auto strips_now = [&] { return !s.vsync; };
   const auto picture_opts = [&] {
-    return kp::PictureOpts{.comb = s.comb, .smooth_lines = s.smooth_lines, .hold_torn = s.hold_torn}; // (strips: the Picture's)
+    return kp::PictureOpts{.comb = s.comb, .smooth_lines = s.smooth_lines, .hold_torn = s.hold_torn, .auto_levels = s.auto_levels,
+                           .noise_filter = s.noise_filter, .follow_carrier = s.weak_recovery}; // (strips: the Picture's)
   };
   double base = 0; // (replays: the latest first bank of them, so that all play from one moment)
   double end = 1e300;
@@ -256,6 +265,7 @@ int main(int argc, char **argv) {
       a->tune(mhz * 1e6);
   };
   fpv::MenuActions actions;
+  actions.quit = [] { g_stop = true; };
   actions.tune = tune;
   actions.scan = [&] {
     scanning = true;
@@ -309,6 +319,69 @@ int main(int argc, char **argv) {
       else if (s.mt == fpv::Job::Off && mt_ours)
         mt_mode.start(false), mt_switching = true;
     }
+  };
+  // An 8812BU that went away (unplugged, or its port off while the PC slept), opened again once it is back, on whatever
+  // bus, with the channel, gain and job it had: looked for once a second, on a thread of its own (the switch to USB 3 and
+  // the open take seconds; another adapter's picture goes on). One that keeps failing or going away: each try within a
+  // minute of the last doubles the wait for the next, 30 s at most
+  std::future<bool> back; // (after what it uses: waited for before that goes)
+  size_t back_i = 0;
+  std::string back_error; // (the last try's, said once)
+  double back_tried = 0, back_wait = 1;
+  const auto reconnect = [&] {
+    if (back.valid()) {
+      if (back.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
+      const auto tried = [&] {
+        const double now = fpv::now_s();
+        back_wait = now - back_tried < 60 ? std::min(30., 2 * back_wait) : 1;
+        back_tried = now;
+      };
+      try {
+        if (back.get()) {
+          tried();
+          std::fprintf(stderr, "adapter %zu: back, bus %d, %s\n", back_i, buses[back_i], adapters[back_i]->describe().c_str());
+          back_error.clear();
+        }
+      } catch (const std::exception &e) {
+        tried();
+        if (back_error != e.what())
+          std::fprintf(stderr, "adapter %zu: not open again yet: %s\n", back_i, e.what());
+        back_error = e.what();
+      }
+    }
+    const auto gone = std::find_if(adapters.begin(), adapters.end(), [](const auto &a) { return a->lost(); });
+    if (gone == adapters.end() || fpv::now_s() < back_tried + back_wait)
+      return;
+    back_i = static_cast<size_t>(gone - adapters.begin());
+    std::vector<int> in_use;
+    std::vector<fpv::Adapter *> lost;
+    for (size_t i = 0; i < adapters.size(); i++)
+      if (adapters[i]->lost())
+        lost.push_back(adapters[i].get());
+      else
+        in_use.push_back(buses[i]);
+    back = std::async(std::launch::async, [a = gone->get(), &bus = buses[back_i], in_use, lost] {
+      std::vector<Plugged> now = plugged_8812bus(true);
+      std::erase_if(now, [&](const Plugged &p) { return std::count(in_use.begin(), in_use.end(), p.bus) > 0; });
+      if (now.empty() || std::any_of(now.begin(), now.end(), [](const Plugged &p) { return !p.can_open; })) // (just plugged in)
+        return false;
+      for (fpv::Adapter *l : lost) // (all: the one that is back may be another's)
+        l->let_go();
+      std::string why = "it did not come back from the switch to USB 3";
+      for (const int b : adapter_buses(in_use)) { // (one may be another program's)
+        if (g_stop)
+          return false;
+        try {
+          a->reopen(b);
+          bus = b;
+          return true;
+        } catch (const std::exception &e) {
+          why = e.what();
+        }
+      }
+      throw std::runtime_error(why);
+    });
   };
   // A switch of the card's mode, once over: its mode now, and whether it is fpvNOW's to switch back (its SDR module in,
   // whole or half way: an undone switch to Wi-Fi, or one to SDR mode that stopped after loading it). True: just over
@@ -367,9 +440,13 @@ int main(int argc, char **argv) {
       const fpv::Adapter::ScanState st = adapters[0]->scan_state();
       if (st.done)
         scan_over(st);
-      else if (adapters[0]->lost()) // (no step will come)
+      else if (adapters[0]->lost()) { // (no step will come, and none is to once it is back)
         scanning = false;
-      else
+        if (s.channel_mhz > 0)
+          tune();
+        else
+          adapters[0]->park();
+      } else
         m.scan_step = st.step, m.scan_steps = st.steps;
     }
     m.scanning = scanning, m.scanned = scanned, m.found = found;
@@ -619,6 +696,7 @@ int main(int argc, char **argv) {
           const double now = fpv::now_s();
           if (now > next_gain) {
             next_gain = now + 1;
+            reconnect();
             for (auto &a : adapters)
               if (s.gain_auto)
                 a->steer_gain();
@@ -628,7 +706,7 @@ int main(int argc, char **argv) {
             for (size_t i = 0; i < adapters.size(); i++) {
               const kp::DecoderStats st = adapters[i]->stats();
               std::fprintf(stderr, "%5.1f s adapter %zu: %s; %s, sync S/N %.1f\n", now - t0, i, adapters[i]->status().c_str(),
-                           st.acquiring ? "searching" : "locked", st.sync_snr);
+                           adapters[i]->lost() ? "gone" : st.acquiring ? "searching" : "locked", st.sync_snr);
             }
             if (elrs_listening()) {
               std::fprintf(stderr, "%5.1f s ELRS: %d channels in the span\n", now - t0, links.channels());
@@ -671,6 +749,9 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "window: %s\n", e.what());
     code = 1;
   }
+  g_stop = true; // (an adapter being opened again: its waits end)
+  if (back.valid())
+    back.wait();
   if (csv)
     std::fclose(csv);
   std::fprintf(stderr, "%s %llu, drawn %llu (after the first 2 s), %llu never drawn (a newer one came first; strips: folded into one draw); the compositor: %llu on the screen, %llu discarded\n",
@@ -683,7 +764,7 @@ int main(int argc, char **argv) {
   for (size_t i = 0; i < adapters.size(); i++) {
     const kp::DecoderStats st = adapters[i]->stats();
     std::fprintf(stderr, "adapter %zu: %s, %s, %.0f %% of lines locked, banks dropped by us %llu\n", i,
-                 st.acquiring ? "searching" : "locked", st.colour ? "colour" : "no colour", 100 * st.lock_recent,
+                 adapters[i]->lost() ? "gone" : st.acquiring ? "searching" : "locked", st.colour ? "colour" : "no colour", 100 * st.lock_recent,
                  static_cast<unsigned long long>(adapters[i]->lost_banks()));
   }
   mt_rx.reset();
