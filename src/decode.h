@@ -49,11 +49,13 @@ public:
   // strips: the fields in parts, each as it is decoded (merged in parts too: kp::FieldMerge::strip), else whole
   Picture(int adapters, bool strips);
   ~Picture();
-  // Decoder threads: adapter i's whole field, with its rows' noise over carrier; or none of moment t (searching)
-  void field(int i, const kp::Frame &f, std::span<const float> q);
+  // Decoder threads: adapter i's whole field, with its rows' noise over carrier; or none of moment t (searching).
+  // narrow: from a stream too slow for video (an 8812BU at USB 2: 2.5 MS/s, not 40): its lines are nonsense and out of
+  // place, but with little noise in them for the merge to see, so it is left out while another adapter has a picture
+  void field(int i, const kp::Frame &f, std::span<const float> q, bool narrow);
   void none(int i, double t);
   void leave(int i); // adapter i gives no more fields (closed): not waited for
-  void strip(int i, const kp::Frame &f, std::span<const float> q); // (strips; q: the frame's rows, as for field())
+  void strip(int i, const kp::Frame &f, std::span<const float> q, bool narrow); // (strips; q: the frame's rows, as for field())
   std::vector<float> shares(); // how much of the merged picture each adapter gave, [0, 1]: over the last half second
   bool strips() const { return _strips; }
   void set_strips(bool on); // (then the decoders anew: Adapter::set_picture)
@@ -64,6 +66,8 @@ public:
   uint64_t fields() const { return _seq; }
 
 private:
+  bool left_out(int i, const kp::Frame &f, bool narrow); // (under _m; then the merge is not to wait for it)
+  double _whole_at = 0; // the capture time of the newest rows from a full stream
   kp::FieldMerge merge(); // (with its sink: into _newest)
   std::mutex _m;
   int _adapters;
@@ -98,9 +102,10 @@ public:
   uint64_t lost_banks() const { return _lost; }
   kp::DecoderStats stats() const;
   std::string status() const; // the receiver's state, banks so far, the level of path A (dBFS), the hardware centre
-  bool lost() const;          // the adapter is gone or has given up (wifi-sdr: Lost, Error)
+  bool lost() const;          // the adapter is gone or has given up (wifi-sdr: Lost, Error), or is being opened again
+  void reopen(int bus);       // a lost 8812BU, back (or another): opened again as it was set; throws (then still lost)
   float picture_db() const { return _picture_db; } // its last picture's lines' median S/N (dB; NaN: none yet)
-  int gain_max() const { return static_cast<int>(_rx.caps().gain_max); }
+  int gain_max() const;
   int gain_now() const; // the receiver's gain as set now (dB; Auto: as steered), or -1: its chip's own (a MediaTek card)
 
   // Live changes, from any thread
@@ -162,6 +167,9 @@ private:
   std::atomic<bool> _redo{false}, _scan_req{false}; // the decoder anew at the next bank; a scan to begin (_scan_m)
   mutable std::mutex _set_m; // the receiver's settings and the decoder's, as last set
   wsdr::RxSettings _rs;
+  wsdr::RxCaps _caps;            // the receiver's, as opened (_set_m: its own may be changing, in reopen())
+  std::atomic<bool> _away{false}; // in reopen(), or it failed: nothing to set but _rs
+  void apply() { if (!_away) _rx.set(_rs); } // (under _set_m)
   kp::PictureOpts _opts;
   Scanner _scanner; // (_thread)
   // ExpressLRS (_thread): the scanner, made afresh on a new run, the next bank due, the links

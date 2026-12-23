@@ -100,8 +100,15 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
   // a dp: the menu (470 dp high, 760 dp wide at least, as fpvDROID's) fits the window
   _dp = std::clamp(std::min(static_cast<float>(h) / 560.f, static_cast<float>(w) / 820.f), 0.8f, 3.f);
   const float m = dp(16);
-  // the status line along the top: the wordmark, then the detail
+  // the status line along the top: the wordmark, then the detail; EXIT (quits the app) at its right end
   {
+    const int epx = sp(13);
+    const float ew = p.width("EXIT", epx) + 2 * dp(16);
+    const Rect e{static_cast<float>(w) - m - ew, dp(8), ew, dp(30)};
+    p.rect(e.x, e.y, e.w, e.h, skin::kFillStrong, e.h / 2);
+    p.outline(e.x, e.y, e.w, e.h, skin::kStroke, e.h / 2, std::max(1.f, dp(1)));
+    p.text(e.x + dp(16), e.y + e.h / 2 + static_cast<float>(epx) * 0.36f, "EXIT", epx, skin::kText);
+    _hits.push_back({e, [this](float, float) { _a.quit(); }});
     const float y = m + dp(14);
     const int small = sp(11);
     const float spc = std::round(static_cast<float>(small) * 0.32f);

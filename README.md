@@ -14,6 +14,10 @@ join the picture; the second 8812BU or the card can instead show an ExpressLRS l
   wsdr-studio and the kernel driver do) and waits for it to come back, up to 8 s; it stays at USB 3 until unplugged.
   A USB 2 port or cable brings it back at USB 2 (said on stderr). Steam Deck, T3U on its USB-C port: 610 sample
   blocks a second and no colour at USB 2, 4900 and colour after the switch.
+- **An 8812BU that goes away** (unplugged, or its port off while the Deck slept) is opened again by itself once it is
+  back, in a few seconds, on the channel and with the job it had; another adapter's picture goes on meanwhile.
+  One that keeps failing is tried less and less often (every 30 s at most). One that comes back at USB 2 (a cable or
+  port without USB 3) is not tried again, and left out of the picture while another adapter has one.
 - **Screen:** a plain Wayland window, EGL and OpenGL ES 3. No vsync by default: each field (or strip) is drawn and
   handed to the compositor at once. The compositor's presentation times (wp_presentation) give the latency.
   With no `WAYLAND_DISPLAY` an X11 window instead: Steam Deck's Game Mode, whose gamescope takes X11 windows only
@@ -61,7 +65,7 @@ second, fpvDROID's NO SIGNAL card, with the channel's name.
 
 **The menu** (a click on the picture, or M, Enter, Space; Esc or a click on the small picture closes it) is
 fpvDROID's: the tabs on a rail with the live picture at its foot, the tab's settings in a card, the status line
-along the top.
+along the top with **EXIT** at its right end, which quits fpvNOW.
 
 - **Channel:** the band (R F A B E L), its eight channels (a click watches one), and **Scan**: the first adapter
   retunes through fpvDROID's plan (5645-5945 MHz, then the low band, about 30 steps, 15 s), finds the signals and

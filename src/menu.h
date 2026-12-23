@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The menu: fpvDROID's (MenuView.kt), drawn here with the Painter. Over a black screen: a rail on the left (the tabs,
 // and at its foot the picture, small, with the status dot and headline over its top left: a click on it closes the
-// menu), the chosen tab's settings on the right in a card, and the status line along the top, the whole width. It
+// menu), the chosen tab's settings on the right in a card, and the status line along the top, EXIT at its end. It
 // changes the Settings itself (and saves them) and tells its Actions which kind of thing changed; it knows nothing
 // of the radio. The tabs that apply here: Channel (band, the eight channels, Scan and what it found), View, Picture,
 // Signal (the gain, and each adapter: its figures and its job); and with a second adapter or the MediaTek card, ELRS
@@ -61,6 +61,7 @@ struct MenuActions {
   std::function<void()> picture;   // comb, smooth lines, hold torn or vsync changed
   std::function<void()> gain;      // gain_auto or gain_db changed
   std::function<void()> fullscreen; // the full screen switch
+  std::function<void()> quit;       // EXIT pressed
   std::function<void()> jobs;       // Settings::rx2 or mt changed (elrs_link the menu sets by itself: the figures follow)
 };
 
