@@ -5,14 +5,17 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <sstream>
+
+#include "link_process.h"
 
 namespace fpv {
 
 namespace {
 
 const char *kTabs[] = {"Channel", "View", "Picture", "Signal", "ELRS"}; // (ELRS: with an adapter for it)
-const char *kDigitalTabs[] = {"Channel", "View", "Signal"};
+const char *kDigitalTabs[] = {"Channel", "View", "Signal", "Camera"};
 
 // fpvDROID's sizes (dp; MenuView.kt and Widgets.kt)
 constexpr float kRailDp = 204, kTabDp = 42, kTabGapDp = 2, kCardGapDp = 12, kRadiusDp = 22, kPagePadDp = 20;
@@ -57,7 +60,8 @@ void Menu::bars(Painter &p, float right, float bottom, float unit, int n, Rgba l
 void Menu::segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick) {
   const float pad = dp(3), seg = (r.w - 2 * pad) / static_cast<float>(labels.size());
   p.rect(r.x, r.y, r.w, r.h, skin::kFill, r.h / 2);
-  p.rect(r.x + pad + static_cast<float>(selected) * seg, r.y + pad, seg, r.h - 2 * pad, skin::kWhite, (r.h - 2 * pad) / 2);
+  if (selected < static_cast<int>(labels.size())) // (else: none of them)
+    p.rect(r.x + pad + static_cast<float>(selected) * seg, r.y + pad, seg, r.h - 2 * pad, skin::kWhite, (r.h - 2 * pad) / 2);
   const int px = sp(13.5f);
   for (size_t i = 0; i < labels.size(); i++) {
     const float cx = r.x + pad + (static_cast<float>(i) + 0.5f) * seg;
@@ -125,7 +129,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
   p.rect(rail.x, rail.y, rail.w, rail.h, skin::kPanel, dp(kRadiusDp));
   p.outline(rail.x, rail.y, rail.w, rail.h, skin::kStroke, dp(kRadiusDp), std::max(1.f, dp(1)));
   const float pad = dp(8);
-  _tabs = _s.digital ? 3 : st.elrs_tab ? 5 : 4;
+  _tabs = _s.digital ? 4 : st.elrs_tab ? 5 : 4;
   _tab = std::min(_tab, _tabs - 1);
   segmented(p, {rail.x + pad, rail.y + pad, rail.w - 2 * pad, dp(kRowDp)}, {"Analog", "Digital"}, _s.digital ? 1 : 0, [this](int i) {
     _s.digital = i == 1; // (what runs sees it and ends; the other starts)
@@ -154,7 +158,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
   case 0: _s.digital ? page_cameras(p, c, st) : page_channel(p, c, st); break;
   case 1: page_view(p, c); break;
   case 2: _s.digital ? page_link(p, c, st) : page_picture(p, c); break;
-  case 3: page_signal(p, c, st); break;
+  case 3: _s.digital ? page_camera(p, c, st) : page_signal(p, c, st); break;
   default: page_elrs(p, c, st); break;
   }
   return _preview;
@@ -353,6 +357,34 @@ void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
   divider();
   text_row(p, c, y, "The camera's key", st.key_note, _key, st.has_key ? "saved" : "optional",
            st.has_key ? [this] { _a.key(""); } : std::function<void()>());
+}
+
+void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
+  float y = c.y;
+  if (!st.commands) {
+    setting_row(p, c, y, "The camera's settings", st.move_note, 0);
+    return;
+  }
+  static const std::vector<std::string> names{"Auto 50", "Auto 60", "4", "8", "12"}, values{"auto", "auto60", "4000", "8000", "12000"};
+  const float qw = dp(66) * static_cast<float>(names.size());
+  const float h = setting_row(p, c, y, "Video quality", "Auto follows the signal, at 50 or 60 fps. Or fixed, in Mbit/s: 4 reaches furthest. Change it on the ground: the picture can stop for 10 s", qw);
+  segmented(p, {c.x + c.w - qw, y + (h - dp(kRowDp)) / 2, qw, dp(kRowDp)}, names,
+            static_cast<int>(std::find(values.begin(), values.end(), st.quality) - values.begin()), [this](int i) { _a.quality(values[static_cast<size_t>(i)]); });
+  y += h;
+  p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
+  y += setting_row(p, c, y, "Channel", st.move_note, 0);
+  constexpr int kAcross = 9;
+  const float gap = dp(8), w = (c.w - (kAcross - 1) * gap) / kAcross, ch_h = dp(40);
+  for (size_t i = 0; i < std::size(kCameraChannels); i++) {
+    const int ch = kCameraChannels[i];
+    const Rect t{c.x + static_cast<float>(i % kAcross) * (w + gap), y + static_cast<float>(i / kAcross) * (ch_h + gap), w, ch_h};
+    const bool on = ch == st.camera_channel;
+    const std::string words = std::to_string(ch);
+    p.rect(t.x, t.y, t.w, t.h, on ? Rgba{1, 1, 1, 235 / 255.f} : skin::kFill, dp(12));
+    p.text(t.x + (t.w - p.width(words, sp(14))) / 2, t.y + t.h / 2 + dp(5), words, sp(14), on ? skin::kOnLight : skin::kText);
+    if (!on)
+      _hits.push_back({t, [this, ch](float, float) { _a.move(ch); }});
+  }
 }
 
 void Menu::page_view(Painter &p, Rect c) {

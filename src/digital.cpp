@@ -79,6 +79,7 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
   try {
     const std::string in = video_in.empty() ? "@fpvnow-video-" + std::to_string(getpid()) : video_in;
     H265Video video(in);
+    int moving = 0;       // the channel the camera was last moved to (0: not moved)
     std::string key_said; // (what became of the key typed last)
     // (no camera picked yet: now_link's own first id and channel, only to scan from: nothing is sent)
     const auto config = [&] {
@@ -103,7 +104,7 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
     actions.camera = [&](int id) {
       for (const LinkProcess::Camera &c : link->scanned().found)
         if (c.id == id) {
-          s.camera_id = id, s.camera_channel = c.channel;
+          s.camera_id = id, s.camera_channel = c.channel, moving = 0;
           if (only_watch(c))
             s.retransmit = false;
           s.save();
@@ -111,6 +112,8 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
           break;
         }
     };
+    actions.quality = [&](const std::string &q) { link->quality(q); };
+    actions.move = [&](int channel) { link->move(channel); };
     actions.key = [&](const std::string &typed) {
       key_said.clear();
       if (typed.empty())
@@ -126,6 +129,8 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
       if (link)
         link->tick();
       const LinkProcess::Live live = link ? link->live() : LinkProcess::Live{};
+      if (link && s.camera_id > 0 && link->channel() != s.camera_channel) // (moved)
+        s.camera_channel = link->channel(), s.save();
       const LinkProcess::Scan scan = link ? link->scanned() : LinkProcess::Scan{};
       const H265Video::Stats st = video.stats();
       rate.look(now, st);
@@ -185,6 +190,13 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
       m.camera = picked ? name(s.camera_id, s.camera_channel) : "No camera picked";
       m.camera_note = picked ? heard(live) : "Scan, then click yours";
       m.adapters_note = std::string(!live.known ? "The link is not running" : picked && s.retransmit ? "One receives and transmits" : "One receives") + (live.second ? ", the second helps it receive" : "");
+      m.commands = live.commands && live.moving_to == 0, m.quality = live.quality, m.camera_channel = s.camera_channel;
+      if (live.moving_to > 0)
+        moving = live.moving_to;
+      m.move_note = live.moving_to > 0                      ? "Moving to channel " + std::to_string(moving) + ": it goes back by itself if the link does not hold there"
+                    : !live.commands                        ? "Can be changed when the camera is linked both ways (Signal: Retransmission) and has your key (Signal: The camera's key)"
+                    : moving > 0 && moving != s.camera_channel ? "The link did not hold on channel " + std::to_string(moving) + ": back on " + std::to_string(s.camera_channel)
+                                                            : "Moves the camera and this adapter together. If the link does not hold there, both come back after 10 s. Do it on the ground";
       m.has_key = has_link_key();
       m.key_note = !key_said.empty() ? key_said : key_words(live.key, m.has_key);
       o.card = picked ? "CH " + std::to_string(s.camera_channel) : "";

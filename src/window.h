@@ -3,7 +3,7 @@
 // closed: the picture at 4:3 (or 16:9) filling the height, the status line along the top while it has something to
 // say, and the figures as OSD characters (osd.h: the channel's up the bottom left, the link's up the bottom right, the
 // ExpressLRS link's down the top right). Beside the picture's right edge, each line's quality (green good, yellow
-// fair, red poor, grey unknown); with no picture for half a second, fpvDROID's NO SIGNAL card. With ExpressLRS on, its
+// fair, red poor, grey unknown); with no picture for 30 s, fpvDROID's NO SIGNAL card. With ExpressLRS on, its
 // sticks at the picture's foot (two gimbals, mode 2: throttle and yaw on the left). Each field is drawn as soon as it is in, and the compositor says when it went up
 // (wp_presentation): the latency figures come from there.
 //   vsync false: no wait for the compositor's frame callback (the newest buffer goes up at its next refresh), and

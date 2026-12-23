@@ -114,6 +114,10 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   **Transmit power**, in dB under the adapter's own. A second 8812BU helps to receive. **The camera's key**: its
   passphrase or the key itself (32 hex digits), kept in `~/.config/fpvnow/camera_key`; neither video nor retransmission
   needs it.
+- **Camera** (linked both ways, with the camera's key): its **video quality** and its **channel**. A move takes both ends
+  along and goes back by itself where the link does not hold; a new quality can stop the picture for some 10 s: both are for the ground, not in flight.
+
+A picture that stops stays for 30 s, with PICTURE FROZEN and for how long over it (analog too); then the no-signal card.
 
 A source that cannot run (no adapter, no decoder) says why and is tried again every 2 s; the menu can switch to the other.
 Digital's adapters are switched to USB 3 where the port gives it; one that stays at USB 2 is used so. `now_link`'s output is in

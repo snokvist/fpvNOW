@@ -157,6 +157,8 @@ void LinkProcess::read_scan() {
 
 void LinkProcess::tick() {
   read_live();
+  if (_live_at > _started && _live.channel > 0 && _want.camera == _runs.camera && _want.channel == _runs.channel)
+    _want.channel = _runs.channel = _live.channel; // (a move that held)
   if (_scan.running)
     read_scan();
   const double now = now_s();
@@ -220,6 +222,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   }
   const auto second = std::find_if(there.begin(), there.end(), [&](const Plugged &p) { return p.can_open && &p != &*a; });
   const std::string adapter = usb_spec(*a), ear = _want.adapters > 1 && second != there.end() ? usb_spec(*second) : "";
+  std::filesystem::remove(_dir + "/channel", ec); // (what a move left: it would go before --channel)
   char id[8];
   std::snprintf(id, sizeof id, "%04x", _want.camera);
   std::vector<std::string> args{program, "--adapter", adapter, "--role", "1", "--link-id", id, "--channel", std::to_string(_want.channel),
@@ -281,6 +284,10 @@ void LinkProcess::read_live() {
   Live l;
   l.known = true;
   l.up = j.contains("up") && j["up"] == true;
+  const auto number = [&](const char *k) { return j.contains(k) && j[k].is_number_integer() ? j[k].get<int>() : 0; };
+  l.channel = number("ch"), l.commands = number("cj") == 1;
+  l.moving_to = text("jp").empty() || text("jp") == "idle" ? 0 : number("jc");
+  l.quality = j.contains("auto60") ? "auto60" : j.contains("auto") ? "auto" : number("cap") > 0 ? std::to_string(number("cap")) : "";
   l.second = j.contains("ea") && j["ea"] == 1;
   l.key = text("km") == "unknown" ? "" : text("km");
   l.other_ground = text("view_only_why") == "other_ground" && now_s() > _started + 10; // (before: it can mean our own last run)
