@@ -62,8 +62,8 @@ pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0 g
 
 # ... and its link, now_link: a program of its own beside fpvnow (link_process.h), built in a tree of its own for the same reason
 # Until OpenIPC/devourer #630 is merged and in waybeam-now: from a copy with that fix in its devourer (76f5766: an 8812BU
-# that stops transmitting until the link is started again). A copy for each waybeam-now commit and each fix. Then: this
-# goes, and third_party/devourer-630, and SOURCE_DIR is ${WAYBEAM} again
+# that stops transmitting until the link is started again). A copy for each waybeam-now commit and each fix (after moving
+# waybeam-now: cmake -S . -B build again). Then: this goes, and third_party/devourer-630, and SOURCE_DIR is ${WAYBEAM} again
 set(FIX ${CMAKE_CURRENT_SOURCE_DIR}/third_party/devourer-630/fix.patch)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${FIX})
 execute_process(COMMAND git -C ${WAYBEAM} rev-parse --short HEAD OUTPUT_VARIABLE NOW_REV OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
