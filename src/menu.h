@@ -30,11 +30,11 @@ struct AdapterRow { // an adapter in the Signal tab: its name, its figures, and 
   bool operator==(const AdapterRow &) const = default;
 };
 
-struct ElrsRow { // an ExpressLRS link in the ELRS tab
+struct LinkRow { // one to pick from: an ExpressLRS link in the ELRS tab, a camera in digital's Channel tab
   int id;
   std::string title, detail;
-  bool shown; // its figures are on the picture
-  bool operator==(const ElrsRow &) const = default;
+  bool shown; // the one on the picture
+  bool operator==(const LinkRow &) const = default;
 };
 
 // What the menu shows about the radio, as main has it (four times a second)
@@ -51,10 +51,12 @@ struct MenuState {
   bool elrs_tab = false;      // an adapter can listen for ExpressLRS: the ELRS tab
   std::string elrs_note;      // ... its words over the links
   std::string phrase_note;    // ... and under the binding phrase
-  std::vector<ElrsRow> elrs;  // ... the links heard
-  // Digital video: its own tabs (Link and View) in place of the analog ones
+  std::vector<LinkRow> elrs;  // ... the links heard
+  // Digital video: its own Channel, View and Signal in place of the analog tabs
   bool digital = false;
   std::string camera, camera_note; // the camera, how it is heard
+  std::vector<LinkRow> cameras;    // those the last scan found
+  std::string adapters_note;       // what each adapter does
   std::string key_note;            // under its key
   bool has_key = false;
   bool operator==(const MenuState &) const = default;
@@ -68,6 +70,8 @@ struct MenuActions {
   std::function<void()> fullscreen; // the full screen switch
   std::function<void()> quit;       // EXIT pressed
   std::function<void()> link;       // Settings::retransmit changed
+  std::function<void()> power;      // Settings::tx_qdb changed
+  std::function<void(int id)> camera; // one of the cameras picked
   std::function<void(const std::string &)> key; // the camera's key typed ("": forget it)
   std::function<void()> jobs;       // Settings::rx2 or mt changed (elrs_link the menu sets by itself: the figures follow)
 };
@@ -79,9 +83,10 @@ struct Rect {
 
 class Menu {
 public:
-  Menu(Settings &s, MenuActions a) : _s(s), _a(std::move(a)) {}
+  explicit Menu(Settings &s) : _s(s) {}
+  void tell(MenuActions a) { _a = std::move(a), _dragging = nullptr; }
   bool open = false;
-  void show(int tab) { open = true, _tab = tab, _typing = nullptr; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Link, 1 View)
+  void show(int tab) { open = true, _tab = tab, _typing = nullptr; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal)
   bool fullscreen = false; // (the window's, for the switch)
   // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over())
   Rect draw(Painter &p, int w, int h, const MenuState &st);
@@ -102,6 +107,7 @@ private:
     std::function<void(float x, float y)> act;
   };
   void page_channel(Painter &p, Rect c, const MenuState &st);
+  void page_cameras(Painter &p, Rect c, const MenuState &st);
   void page_link(Painter &p, Rect c, const MenuState &st);
   void page_view(Painter &p, Rect c, bool digital);
   void page_picture(Painter &p, Rect c);
@@ -110,6 +116,12 @@ private:
   // the controls; each notes its hit
   void segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   void toggle(Painter &p, Rect r, bool on, std::function<void(bool)> set);
+  // Scan and what it is doing (what: what it looks for, "video"), from y; returns where the words end
+  float scan_row(Painter &p, Rect c, float y, const MenuState &st, const std::string &what);
+  // The rows to pick from, a tile each as far as they fit, the one shown lit
+  void link_rows(Painter &p, Rect c, float y, const std::vector<LinkRow> &rows, std::function<void(int id)> pick);
+  // A slider with its value in words on its left; t: where it is, 0..1; returns its height
+  float slider(Painter &p, Rect c, float y, const std::string &value, float t, std::function<void(float t)> set);
   // A row with a text field (a click types in it; hint: shown while it is empty) and, where there is something to
   // forget, Forget beside it; returns the row's height
   float text_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, std::string &text, const char *hint,

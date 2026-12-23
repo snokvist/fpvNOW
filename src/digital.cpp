@@ -37,14 +37,54 @@ struct PerSecond {
   }
 };
 
+std::string name(int id, int channel) {
+  char b[48];
+  std::snprintf(b, sizeof b, "Camera %04X \xc2\xb7 channel %d", id, channel);
+  return b;
+}
+
+// A camera that is someone else's to fly: only watched, unless the menu then says otherwise
+bool only_watch(const LinkProcess::Camera &c) { return c.other_ground || c.key == "other"; }
+
+LinkRow row(const LinkProcess::Camera &c, bool shown) {
+  std::string d = std::to_string(c.rssi) + " dBm";
+  if (c.key == "ours")
+    d += " \xc2\xb7 has your key";
+  if (only_watch(c))
+    d += std::string(" \xc2\xb7 ") + (c.other_ground ? "linked to another viewer" : "has another key") + ": opens without Retransmission";
+  return {c.id, name(c.id, c.channel), d, shown};
+}
+
+const char *heard(const LinkProcess::Live &l) {
+  if (!l.known)
+    return "The link is not running";
+  if (l.received.value_or(0) <= 0)
+    return "Not heard";
+  return l.up ? "Heard, and it hears this adapter" : "Heard";
+}
+
+const char *key_words(const std::string &camera_has, bool saved) {
+  if (camera_has == "ours")
+    return "It matches the camera's";
+  if (camera_has == "other")
+    return "The camera has another key";
+  if (camera_has == "none")
+    return "The camera has no key";
+  return saved ? "Not checked with the camera yet" : "Optional: its passphrase or the key itself. Enter saves it";
+}
+
 } // namespace
 
-int run_digital(Settings &s, const std::string &video_in, bool fullscreen, int menu_tab, double seconds, const std::string &log, std::atomic<bool> &stop) {
+int run_digital(Window &win, Settings &s, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
   try {
     const std::string in = video_in.empty() ? "@fpvnow-video-" + std::to_string(getpid()) : video_in;
     H265Video video(in);
     std::string key_said; // (what became of the key typed last)
-    const auto config = [&] { return LinkProcess::Config{s.camera_id, s.camera_channel, s.retransmit, s.tx_qdb}; };
+    // (no camera picked yet: now_link's own first id and channel, only to scan from: nothing is sent)
+    const auto config = [&] {
+      return s.camera_id > 0 ? LinkProcess::Config{s.camera_id, s.camera_channel, s.retransmit, s.tx_qdb, adapters}
+                             : LinkProcess::Config{0x5742, 36, false, s.tx_qdb, adapters};
+    };
     std::optional<LinkProcess> link; // (none: something else feeds the socket)
     if (video_in.empty())
       link.emplace(config(), in);
@@ -56,6 +96,25 @@ int run_digital(Settings &s, const std::string &video_in, bool fullscreen, int m
       if (link)
         link->set(config());
     };
+    actions.power = [&] {
+      if (link)
+        link->power(s.tx_qdb);
+    };
+    actions.scan = [&] {
+      if (link)
+        link->scan();
+    };
+    actions.camera = [&](int id) {
+      for (const LinkProcess::Camera &c : link->scanned().found)
+        if (c.id == id) {
+          s.camera_id = id, s.camera_channel = c.channel;
+          if (only_watch(c))
+            s.retransmit = false;
+          s.save();
+          actions.link();
+          break;
+        }
+    };
     actions.key = [&](const std::string &typed) {
       key_said.clear();
       if (typed.empty())
@@ -65,18 +124,17 @@ int run_digital(Settings &s, const std::string &video_in, bool fullscreen, int m
       if (link && key_said.empty())
         link->restart();
     };
-    char camera[48];
-    std::snprintf(camera, sizeof camera, "Camera %04x \xc2\xb7 channel %d", s.camera_id, s.camera_channel);
     const auto overlay = [&] {
       Overlay o;
       const double now = now_s();
       if (link)
         link->tick();
       const LinkProcess::Live live = link ? link->live() : LinkProcess::Live{};
+      const LinkProcess::Scan scan = link ? link->scanned() : LinkProcess::Scan{};
       const H265Video::Stats st = video.stats();
       rate.look(now, st);
       char b[96];
-      std::vector<Figure> left{{link ? "Digital " + std::to_string(s.camera_channel) : "Digital"}}, right;
+      std::vector<Figure> left{{"Digital " + std::to_string(s.camera_channel)}}, right;
       const bool picture = now - st.t_picture < 0.5;
       if (picture) {
         const double ms = timing.recent_ms();
@@ -104,34 +162,37 @@ int run_digital(Settings &s, const std::string &video_in, bool fullscreen, int m
         std::snprintf(b, sizeof b, "Signal %4.0f dBm", *live.rssi);
         right.push_back({b, *live.rssi < -85 ? 2 : *live.rssi < -78 ? 1 : 0});
       }
-      if (live.known && !s.retransmit)
+      const bool picked = s.camera_id > 0;
+      if (picked && live.known && !s.retransmit)
         right.push_back({"View only"});
-      else if (live.known && !live.up)
+      else if (picked && live.known && !live.up)
         right.push_back({"Camera not reached", 1});
       if (link && !link->problem().empty())
         o.status = link->problem();
-      else if (link && s.retransmit && live.other_ground)
+      else if (s.retransmit && live.other_ground)
         o.status = "Another viewer is linked to this camera: turn Retransmission off to only watch";
+      else if (scan.running)
+        o.status = "Scanning: looking for cameras on every channel";
+      else if (!picked)
+        o.status = "Pick a camera: click the picture, then Scan";
+      else if (!live.known && !picture)
+        o.status = "Starting the link";
       else if (!picture)
-        o.status = !link        ? "Waiting for digital video on " + in
-                   : !live.known ? "Starting the link"
-                   : live.received.value_or(0) > 0 ? "Video is coming in, no picture yet"
-                                                   : std::string("No video from the camera on channel ") + std::to_string(s.camera_channel);
+        o.status = live.received.value_or(0) > 0 ? "Video is coming in, no picture yet" : "No video from the camera on channel " + std::to_string(s.camera_channel);
       MenuState &m = o.menu;
       m.digital = true;
       m.tone = picture ? MenuState::Tone::Locked : MenuState::Tone::Searching;
       m.headline = picture ? "" : "No video";
-      m.detail = o.status.empty() ? "Digital video" : o.status;
-      m.camera = link ? camera : "Digital video";
-      m.camera_note = link ? (!live.known ? "The link is not running" : live.received.value_or(0) <= 0 ? "Not heard" : live.up ? "Heard, and it hears this adapter" : "Heard") : "From " + in;
+      m.detail = o.status.empty() ? "Watching " + name(s.camera_id, s.camera_channel) : o.status;
+      m.scanning = scan.running, m.scanned = scan.done, m.scan_step = scan.step, m.scan_steps = scan.steps;
+      for (const LinkProcess::Camera &c : scan.found)
+        m.cameras.push_back(row(c, c.id == s.camera_id && c.channel == s.camera_channel));
+      m.camera = picked ? name(s.camera_id, s.camera_channel) : "No camera picked";
+      m.camera_note = picked ? heard(live) : "Scan, then click yours";
+      m.adapters_note = std::string(picked && s.retransmit ? "One receives and transmits" : "One receives") + (live.second ? ", the second helps it receive" : "");
       m.has_key = has_link_key();
-      m.key_note = !key_said.empty()       ? key_said
-                   : live.key == "ours"  ? "It matches the camera's"
-                   : live.key == "other" ? "The camera has another key"
-                   : live.key == "none"  ? "The camera has no key"
-                   : m.has_key           ? "Its passphrase, or the key itself. Not checked with the camera yet"
-                                         : "Optional: its passphrase or the key itself. Enter saves it";
-      o.card = link ? "CH " + std::to_string(s.camera_channel) : "";
+      m.key_note = !key_said.empty() ? key_said : key_words(live.key, m.has_key);
+      o.card = picked ? "CH " + std::to_string(s.camera_channel) : "";
       if (s.info == Info::Full) {
         o.left = std::move(left), o.right = std::move(right);
       } else if (s.info == Info::Minimal) {
@@ -142,15 +203,12 @@ int run_digital(Settings &s, const std::string &video_in, bool fullscreen, int m
       }
       return o;
     };
-    Window win(s, actions, fullscreen);
-    if (menu_tab >= 0)
-      win.show_menu(menu_tab);
-    std::fprintf(stderr, "window: %s\ndigital video on %s; priority: %s\n", win.describe().c_str(), in.c_str(), raise_priority());
+    std::fprintf(stderr, "digital video on %s; priority: %s\n", in.c_str(), raise_priority());
     const double t0 = now_s();
     double next_status = t0 + 5;
     const bool presents = win.presentation_times();
     win.run(
-        video.fd(), [&](Field &f) { return video.take(f); },
+        actions, video.fd(), [&](Field &f) { return video.take(f); },
         [&] {
           const double now = now_s();
           if (link && now > next_status) {
@@ -160,7 +218,7 @@ int run_digital(Settings &s, const std::string &video_in, bool fullscreen, int m
                          !l.known ? "not running" : l.up ? "both ways" : l.received.value_or(0) > 0 ? "one way" : "nothing heard", l.received.value_or(0), l.lost.value_or(NAN), l.repaired.value_or(NAN),
                          l.rssi.value_or(NAN), rate.fps, rate.mbps, rate.damaged);
           }
-          return stop.load() || (seconds > 0 && now > t0 + seconds);
+          return stop.load() || !s.digital || (seconds > 0 && now > t0 + seconds);
         },
         [&](const Shown &f) { timing.shown(f, presents, t0 + 2); }, overlay);
     link.reset();

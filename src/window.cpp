@@ -117,11 +117,10 @@ Rgba quality_colour(float q) {
 
 } // namespace
 
-Window::Window(Settings &s, MenuActions actions, bool fullscreen) : _p(new Impl) {
+Window::Window(Settings &s, bool fullscreen) : _p(new Impl) {
   Impl &p = *_p;
   p.vsync = s.vsync, p.fullscreen = fullscreen, p.s = &s;
-  actions.fullscreen = [&p] { p.set_fullscreen(!p.is_fs); };
-  p.menu = std::make_unique<Menu>(s, std::move(actions));
+  p.menu = std::make_unique<Menu>(s);
   // Wayland where there is one (the desktop, the Deck's Desktop Mode), else X11 (the Deck's Game Mode: its gamescope
   // takes X11 windows only, and Steam starts games there without WAYLAND_DISPLAY)
   const char *wl = std::getenv("WAYLAND_DISPLAY");
@@ -206,6 +205,8 @@ void Window::show_menu(int tab) {
   _p->host->update_pointer();
 }
 
+bool Window::closed() const { return _p->closed; }
+
 bool Window::presentation_times() const { return _p->host->presents(); }
 
 std::string Window::describe() const {
@@ -262,10 +263,13 @@ void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w,
 
 } // namespace
 
-void Window::run(int field_fd, const std::function<bool(Field &)> &take, const std::function<bool()> &stop,
+void Window::run(MenuActions actions, int field_fd, const std::function<bool(Field &)> &take, const std::function<bool()> &stop,
                  const std::function<void(const Shown &)> &shown, const std::function<Overlay()> &overlay) {
   Impl &p = *_p;
+  actions.fullscreen = [&p] { p.set_fullscreen(!p.is_fs); };
+  p.menu->tell(std::move(actions));
   p.shown = &shown;
+  p.gpu.reset(), p.gpu_before.reset(); // (the last run's picture)
   Field f;
   Overlay ov;
   bool have_field = false, card = false, full_upload = true, dirty = true;

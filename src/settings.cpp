@@ -45,6 +45,7 @@ Settings Settings::load() {
     return s;
   try {
     const nlohmann::json j = nlohmann::json::parse(in);
+    get(j, "digital", s.digital);
     get(j, "channel_mhz", s.channel_mhz);
     std::string band(1, s.band), info = info_name(s.info);
     get(j, "band", band);
@@ -88,7 +89,7 @@ void Settings::save() const {
   const std::string d = config_dir();
   mkdir(d.substr(0, d.rfind('/')).c_str(), 0700);
   mkdir(d.c_str(), 0700);
-  const nlohmann::json j = {{"channel_mhz", channel_mhz}, {"band", std::string(1, band)}, {"wide", wide}, {"info", info_name(info)}, {"ground_osd", ground_osd},
+  const nlohmann::json j = {{"digital", digital}, {"channel_mhz", channel_mhz}, {"band", std::string(1, band)}, {"wide", wide}, {"info", info_name(info)}, {"ground_osd", ground_osd},
                             {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_torn", hold_torn},
                             {"weak_recovery", weak_recovery}, {"noise_filter", noise_filter}, {"auto_levels", auto_levels}, {"vsync", vsync},
                             {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(rx2)}, {"mt", job_name(mt)},

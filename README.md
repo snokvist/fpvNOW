@@ -1,7 +1,7 @@
 # fpvNOW
 
-A low-latency analog FPV viewer for the desktop: one or two RTL8812BUs on an analog video transmitter, the picture
-full screen, drawn as soon as it is decoded, with fpvDROID's look and menu. A MediaTek card (MT7922 or MT7921) can
+A low-latency FPV viewer for the desktop: one or two RTL8812BUs on an analog video transmitter or on a waybeam-now
+camera (digital, H.265), the picture full screen, drawn as soon as it is decoded, with fpvDROID's look and menu. A MediaTek card (MT7922 or MT7921) can
 join the picture; the second 8812BU or the card can instead show an ExpressLRS link's figures and sticks on it.
 
 - **Decoder:** fpvDROID's, both antennas of each adapter joined by its combiner; two adapters merged line by line
@@ -74,6 +74,8 @@ second, fpvDROID's NO SIGNAL card, with the channel's name.
 fpvDROID's: the tabs on a rail with the live picture at its foot, the tab's settings in a card, the status line
 along the top with **EXIT** at its right end, which quits fpvNOW.
 
+The switch over the tabs: **Analog** or **Digital**, kept for the next start. Analog's tabs:
+
 - **Channel:** the band (R F A B E L), its eight channels (a click watches one), and **Scan**: the first adapter
   retunes through fpvDROID's plan (5645-5945 MHz, then the low band, about 30 steps, 15 s), finds the signals and
   checks each for a picture; then the channel watched before if it was seen, else the strongest. What it found is
@@ -102,19 +104,19 @@ along the top with **EXIT** at its right end, which quits fpvNOW.
   14 % of a core at 40 MS/s. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
   "yours" and picks it for the Ground OSD once it is found; it is kept until fpvNOW ends, never saved.
 
-**Digital video** (`--camera ID@CHANNEL`; H.265 from a waybeam-now camera): the same screen, with two tabs, Link and
-View. fpvNOW starts `now_link` on the first 8812BU (switched to USB 3 where the port gives it; one that stays at USB 2
-is used so, the video fits), starts it again when it ends, and ends it with itself, also when it is killed.
+Digital's tabs (`src/link_process.h`: waybeam-now's `now_link`, started, watched and ended by fpvNOW):
 
-- **Retransmission** (on by default): the camera sends lost video again and adapts its bitrate. For that **the adapter
-  transmits** (acknowledgements and receipts), and a camera serves one such viewer. Off, nothing is sent: any number can
-  watch, lost video is lost (the camera's error correction still repairs some). `--tx-qdb`: the transmit power, in
-  quarter dB under the adapter's own.
-- **The camera's key**: its passphrase (8 to 63 characters) or the key itself (32 hex digits), kept in
-  `~/.config/fpvnow/camera_key`, readable by its owner only. Neither video nor retransmission needs it; changing the
-  camera's quality or channel will.
-- The figures: frames and megabits a second, frames with a loss in them (Broken), packets the error correction repaired,
-  frames lost, the signal, and whether the camera hears this adapter. `now_link`'s own output: `~/.config/fpvnow/link`.
+- **Channel:** the camera, and **Scan** (every channel, 4 s): a click on one it found watches it. One that is linked to
+  another viewer, or has another key than yours, is opened with Retransmission off.
+- **View:** the figures, full screen.
+- **Signal:** **Retransmission** (on by default): the camera sends lost video again and adapts its bitrate. For that
+  **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
+  **Transmit power**, in dB under the adapter's own. A second 8812BU helps to receive. **The camera's key**: its
+  passphrase or the key itself (32 hex digits), kept in `~/.config/fpvnow/camera_key`; neither video nor retransmission
+  needs it.
+
+The adapters are switched to USB 3 where the port gives it; one that stays at USB 2 is used so. `now_link`'s output is in
+`~/.config/fpvnow/link`.
 
 Settings are kept in `~/.config/fpvnow/settings.json`. The options above override them for the run.
 

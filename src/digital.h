@@ -6,11 +6,12 @@
 #include <string>
 
 #include "settings.h"
+#include "window.h"
 
 namespace fpv {
 
-// The camera: s.camera_id on s.camera_channel; or, with video_in, that socket and no radio. menu_tab: the menu open on it
-// (-1: closed). Until the window is closed, stop, or `seconds` (0: no limit); the program's exit code
-int run_digital(Settings &s, const std::string &video_in, bool fullscreen, int menu_tab, double seconds, const std::string &log, std::atomic<bool> &stop);
+// The camera the settings have, on up to `adapters` 8812BUs; or, with video_in, that socket and no radio. Until the window
+// is closed, stop, `seconds` (0: no limit), or the menu's switch to analog; the program's exit code
+int run_digital(Window &win, Settings &s, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop);
 
 } // namespace fpv

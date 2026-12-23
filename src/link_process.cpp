@@ -3,6 +3,7 @@
 
 #include <fcntl.h>
 #include <glib.h>
+#include <netinet/in.h>
 #include <sched.h>
 #include <signal.h>
 #include <sys/prctl.h>
@@ -33,6 +34,25 @@ constexpr const char *kRangeKm = "15";
 constexpr double kEndS = 3; // asked to end, and still there after this long: killed
 
 std::string key_file() { return config_dir() + "/camera_key"; }
+
+sockaddr_in local(int port) {
+  sockaddr_in a{};
+  a.sin_family = AF_INET, a.sin_port = htons(static_cast<uint16_t>(port)), a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  return a;
+}
+int free_port() {
+  sockaddr_in a = local(0);
+  socklen_t n = sizeof a;
+  const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  const bool ok = bind(fd, reinterpret_cast<sockaddr *>(&a), n) == 0 && getsockname(fd, reinterpret_cast<sockaddr *>(&a), &n) == 0;
+  close(fd);
+  return ok ? ntohs(a.sin_port) : 0;
+}
+std::string usb_spec(const Plugged &p) { // as now_link takes it
+  char b[48];
+  std::snprintf(b, sizeof b, "%04x:%04x@%d-%s", p.vid, p.pid, p.bus, p.port.c_str());
+  return b;
+}
 
 } // namespace
 
@@ -86,8 +106,56 @@ LinkProcess::~LinkProcess() {
   close(_live_fd);
 }
 
+std::string LinkProcess::ask(const std::string &request) const {
+  std::string r;
+  if (_pid <= 0)
+    return r;
+  const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  const timeval tv{0, 300000};
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+  const sockaddr_in a = local(_port);
+  const std::string q = request + " HTTP/1.0\r\n\r\n";
+  if (connect(fd, reinterpret_cast<const sockaddr *>(&a), sizeof a) == 0 && send(fd, q.data(), q.size(), MSG_NOSIGNAL) > 0) {
+    char b[8192];
+    for (ssize_t n; (n = recv(fd, b, sizeof b, 0)) > 0;)
+      r.append(b, static_cast<size_t>(n));
+  }
+  close(fd);
+  const size_t body = r.find("\r\n\r\n");
+  return r.size() > 9 && r[9] == '2' && body != std::string::npos ? r.substr(body + 4) : ""; // ("HTTP/1.1 200 ...")
+}
+
+void LinkProcess::power(int tx_qdb) {
+  _want.tx_qdb = tx_qdb;
+  if (!ask("POST /txpwr?qdb=" + std::to_string(tx_qdb)).empty())
+    _runs.tx_qdb = tx_qdb; // (else, not up yet: tick() starts it again with it)
+}
+
+void LinkProcess::scan() {
+  if (!_scan.running && !ask("POST /scan").empty())
+    _scan = {}, _scan.running = true;
+}
+
+void LinkProcess::read_scan() {
+  const nlohmann::json j = nlohmann::json::parse(ask("GET /scan"), nullptr, false);
+  try {
+    const bool done = j.at("state") == "done";
+    if (done && j.at("seq") == _scan_seq) // (the one before: this one has not begun)
+      return;
+    _scan.step = j.value("i", 0) + 1, _scan.steps = j.at("n");
+    if (!done)
+      return;
+    _scan.running = false, _scan.done = true, _scan_seq = j.at("seq");
+    for (const auto &h : j.at("hits"))
+      _scan.found.push_back({std::stoi(h.at("id").get<std::string>(), nullptr, 16), h.at("ch"), h.at("rssi"), h.at("km"), h.at("view_only_why") == "other_ground"});
+  } catch (const std::exception &) { // (no answer: asked again at the next tick)
+  }
+}
+
 void LinkProcess::tick() {
   read_live();
+  if (_scan.running)
+    read_scan();
   const double now = now_s();
   if (_pid > 0) {
     int status = 0;
@@ -121,6 +189,7 @@ void LinkProcess::tick() {
 
 void LinkProcess::ended(int status) {
   _pid = -1;
+  _scan.running = false, _scan_seq = 0;
   if (_asked)
     return; // (started again at once)
   _next = now_s() + 2; // by itself: again, in a moment
@@ -146,11 +215,14 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
     _next = now_s() + 1;
     return;
   }
-  char adapter[48], id[8];
-  std::snprintf(adapter, sizeof adapter, "%04x:%04x@%d-%s", a->vid, a->pid, a->bus, a->port.c_str());
+  const auto second = std::find_if(there.begin(), there.end(), [&](const Plugged &p) { return p.can_open && &p != &*a; });
+  const std::string adapter = usb_spec(*a), ear = _want.adapters > 1 && second != there.end() ? usb_spec(*second) : "";
+  char id[8];
   std::snprintf(id, sizeof id, "%04x", _want.camera);
   std::vector<std::string> args{program, "--adapter", adapter, "--role", "1", "--link-id", id, "--channel", std::to_string(_want.channel),
-                                "--state", _dir, "--video-out", _video, "--live-out", _live_name, "--http-port", "0", "--range-km", kRangeKm};
+                                "--state", _dir, "--video-out", _video, "--live-out", _live_name, "--http-local", "--http-port", std::to_string(_port = free_port()), "--range-km", kRangeKm};
+  if (!ear.empty())
+    args.insert(args.end(), {"--ear", ear});
   if (_want.tx_qdb != 0)
     args.insert(args.end(), {"--txpwr-qdb", std::to_string(_want.tx_qdb)});
   if (has_link_key())
@@ -188,7 +260,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   }
   _pid = pid, _runs = _want, _asked = _first = false, _started = now_s();
   _problem.clear();
-  std::fprintf(stderr, "now_link: %s at USB %d, camera %s on channel %d, %s\n", adapter, a->usb3 ? 3 : 2, id, _want.channel,
+  std::fprintf(stderr, "now_link: %s at USB %d%s%s, camera %s on channel %d, %s\n", adapter.c_str(), a->usb3 ? 3 : 2, ear.empty() ? "" : ", helped by ", ear.c_str(), id, _want.channel,
                _want.retransmit ? "retransmission on (transmits)" : "receives only");
 }
 
@@ -206,6 +278,7 @@ void LinkProcess::read_live() {
   Live l;
   l.known = true;
   l.up = j.contains("up") && j["up"] == true;
+  l.second = j.contains("ea") && j["ea"] == 1;
   l.key = text("km") == "unknown" ? "" : text("km");
   l.other_ground = text("view_only_why") == "other_ground" && now_s() > _started + 10; // (before: it can mean our own last run)
   if (const auto r = j.find("per_s"); r != j.end() && r->is_object()) {

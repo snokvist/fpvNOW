@@ -12,6 +12,7 @@ enum class Job { Off, Picture, Elrs };   // an adapter's (the first 8812BU's: al
 
 struct Settings {
   // channel
+  bool digital = false; // a waybeam-now camera's video, not an analog channel
   int channel_mhz = 0; // 0: none picked yet
   char band = 'R';
   // view
@@ -34,7 +35,7 @@ struct Settings {
   std::string phrase;
   // digital video: the camera (its link id, its Wi-Fi channel), whether lost video is sent again (then this end transmits),
   // the transmit power in quarter dB under the adapter's own
-  int camera_id = -1, camera_channel = 0; // (-1: none known yet)
+  int camera_id = 0, camera_channel = 0; // (0: none picked yet)
   bool retransmit = true;
   int tx_qdb = 0;
 

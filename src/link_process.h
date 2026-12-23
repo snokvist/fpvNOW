@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The digital link: waybeam-now's now_link (the one beside this program), run as a child on the first 8812BU. It receives
+// The digital link: waybeam-now's now_link (the one beside this program), run as a child on the first 8812BU, a second one helping it receive. It receives
 // the camera's video and sends it on to a socket (h265.h), and says how the link is twenty times a second. With
 // retransmission it also TRANSMITS: the acknowledgements and receipts the camera resends by, and none of it needs the
 // camera's key. Started again when it ends or its settings change; ended with this program, however that ends.
@@ -29,6 +29,7 @@ public:
     int camera = 0, channel = 0; // its link id and Wi-Fi channel
     bool retransmit = true;      // false: nothing is sent at all (now_link --mute)
     int tx_qdb = 0;              // the transmit power, in quarter dB under the chip's own (0: that)
+    int adapters = 2;            // 8812BUs at most: the first the link's, the second only receives (now_link --ear)
     bool operator==(const Config &) const = default;
   };
   // What now_link last said, less than half a second ago (else all unknown)
@@ -37,7 +38,19 @@ public:
     bool up = false;                                   // both ways: the camera hears this ground
     std::string key;                                   // whose the camera holds: "ours", "other", "none", "" unknown
     bool other_ground = false;                         // the camera is linked to another one
+    bool second = false;                               // the second adapter receives too
     std::optional<double> received, lost, repaired, rssi; // video packets a second; % of frames; % of packets; dBm
+  };
+
+  struct Camera {
+    int id, channel, rssi;
+    std::string key;   // as Live::key
+    bool other_ground; // linked to another viewer
+  };
+  struct Scan {
+    bool running = false, done = false;
+    int step = 0, steps = 0;
+    std::vector<Camera> found;
   };
 
   LinkProcess(Config c, std::string video_out);
@@ -49,12 +62,17 @@ public:
       _want = c, _next = 0;
   }
   void restart() { _runs = {}, _next = 0; } // (with a new key)
+  void power(int tx_qdb);                   // at once, the link going on
+  void scan();                              // every channel for cameras: about 4 s, no picture meanwhile, nothing sent
+  const Scan &scanned() const { return _scan; } // the last scan
   void tick(); // often, on the thread that made it (the child ends with that thread)
   Live live() const;
   const std::string &problem() const { return _problem; }     // why it does not run; "" nothing wrong
 
 private:
   void read_live();
+  void read_scan();
+  std::string ask(const std::string &request) const; // now_link's web page on this PC: "GET /scan"; "" no answer
   void start(const std::vector<Plugged> &there);
   void ended(int status);
 
@@ -70,6 +88,9 @@ private:
   std::string _problem;
   Live _live;
   double _live_at = 0;
+  int _port = 0; // of its web page
+  Scan _scan;
+  int _scan_seq = 0; // now_link's number of the last scan read
 };
 
 } // namespace fpv
