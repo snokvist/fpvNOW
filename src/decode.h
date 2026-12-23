@@ -22,12 +22,14 @@
 #include "../external/wsdr-studio/third_party/fpvdroid/video.h"
 #include "receiver.h"
 #include "elrs_links.h"
+#include "fm_sound.h"
 #include "scan.h"
 
 namespace fpv {
 
 struct GpuFrame;
 class Recorder;
+class Sound;
 
 double now_s(); // the system clock, s (the adapters' capture times are on it)
 
@@ -51,8 +53,8 @@ struct Field {
 class Picture {
 public:
   // strips: the fields in parts, each as it is decoded (merged in parts too: kp::FieldMerge::strip), else whole
-  // rec: gets each whole field while it records
-  Picture(int adapters, bool strips, Recorder &rec);
+  // rec: gets each whole field and the sound while it records; sound: plays that
+  Picture(int adapters, bool strips, Recorder &rec, Sound &sound);
   ~Picture();
   // Decoder threads: adapter i's whole field, with its rows' noise over carrier; or none of moment t (searching).
   // narrow: from a stream too slow for video (an 8812BU at USB 2: 2.5 MS/s, not 40): its lines are nonsense and out of
@@ -62,6 +64,10 @@ public:
   void leave(int i); // adapter i gives no more fields (closed): not waited for
   void strip(int i, const kp::Frame &f, std::span<const float> q, bool narrow); // (strips; q: the frame's rows, as for field())
   std::vector<float> shares(); // how much of the merged picture each adapter gave, [0, 1]: over the last half second
+  // The transmitter's sound: from the adapter that gives most of the picture. Its decoder's thread; t: when its end came
+  bool sound_from(int i) const { return _best == i; }
+  void sound(const int16_t *s, size_t n, bool silent, double t);
+  bool has_sound() const { return now_s() - _heard < 1; } // (there is one now)
   bool strips() const { return _strips; }
   void set_strips(bool on); // (then the decoders anew: Adapter::set_picture)
   // The screen's thread: an fd that is readable once a new field is in (eventfd), and the newest one (swapped with
@@ -82,6 +88,9 @@ private:
   std::atomic<bool> _strips;
   uint64_t _seq = 0;
   Recorder &_rec;
+  Sound &_sound;
+  std::atomic<int> _best{0};
+  std::atomic<double> _heard{0};
   std::vector<float> _shares; // (shares(): smoothed)
   int _efd;
 };
@@ -159,6 +168,7 @@ private:
   void decoder();
   void drain(); // (_thread) wait until _decoder has done every job
   void note_picture(); // (_decoder) picture_db from _q
+  FmSound _fm; // (_decoder)
   std::vector<float> _sorted;
   std::mutex _jm;
   std::condition_variable _jcv, _jdone;

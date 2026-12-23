@@ -12,6 +12,7 @@
 namespace fpv {
 
 class Recorder;
+class Sound;
 
 struct AnalogOptions {
   double mhz = 0;                  // watched at first (0: the settings' channel)
@@ -21,6 +22,6 @@ struct AnalogOptions {
 };
 
 // Until the window is closed, stop, `seconds` (0: no limit), or the menu's switch to digital. "", or why it could not run
-std::string run_analog(Window &win, Settings &s, Recorder &recorder, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop);
+std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorder, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop);
 
 } // namespace fpv
