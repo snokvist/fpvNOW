@@ -12,8 +12,9 @@ constexpr double kWidth = 80e3, kAudio = 15e3; // half the carrier's channel; th
 constexpr float kFull = 50e3f;                  // the deviation that is full scale
 constexpr float kDeemphasis = 50e-6f;           // (s; PAL's)
 // How much the carrier's strength varies within a block, (deviation / mean)^2: noise alone 0.243 and more, a carrier 0.01
-// to 0.16 but for a rare block (on recordings, down to where the picture is noisy). Over this it is not let through
-constexpr double kNoise = 0.23;
+// to 0.16 but for a rare block (on recordings, down to where the picture is noisy). Over the first it is shut, and open again
+// only under the second: a signal at the edge does not flicker
+constexpr double kShut = 0.23, kOpen = 0.15;
 
 std::vector<double> low_pass(int taps, double cut, double rate) { // (a windowed sinc, its sum 1)
   std::vector<double> h(taps);
@@ -72,7 +73,7 @@ void FmSound::feed(const float *d, size_t n, const std::function<void(const std:
     if (_fill < kBlock)
       continue;
     _fill = 0;
-    const bool silent = !(_sum2 * _count < (1 + kNoise) * _sum * _sum); // (so also if they are not numbers)
+    const bool silent = !(_sum2 * _count < (1 + (_gain > 0 ? kShut : kOpen)) * _sum * _sum); // (so also if they are not numbers)
     const float to = silent ? 0.f : 1.f, step = (to - _gain) / kBlock; // (eased over the block: no click)
     for (int k = 0; k < kBlock; k++)
       _block[k] = static_cast<int16_t>(std::lround(32767 * std::clamp(_raw[k] * (_gain += step), -1.f, 1.f)));
