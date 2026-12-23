@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "sound.h"
 
+#include "fm_sound.h"
 #include "h265.h"
 
 #include <gst/app/gstappsrc.h>
@@ -13,14 +14,15 @@
 namespace fpv {
 namespace {
 
-// One packet waits (20 ms), so that the next may come late or be missing: then Opus makes one up (plc). The rest of the
-// delay is the output's reserve. Neither the camera's clock nor the sound card's is this PC's: the output corrects the
-// first in steps of 20 ms, the second of 10 (its own 40 ms are all of the reserve). Packets numbered half a second on or
-// back are a camera that started again
-constexpr const char *kPipeline = "appsrc name=src is-live=true format=time do-timestamp=true block=false max-bytes=0 max-buffers=16 leaky-type=downstream "
-                                  "caps=application/x-rtp,media=audio,clock-rate=48000,encoding-name=OPUS,payload=98 ! "
-                                  "rtpjitterbuffer name=wait latency=20 do-lost=true max-dropout-time=500 max-misorder-time=500 ! rtpopusdepay ! opusdec plc=true ! "
-                                  "pulsesink client-name=fpvNOW buffer-time=20000 latency-time=5000 alignment-threshold=20000000 discont-wait=200000000 drift-tolerance=10000";
+// Digital: one packet waits (20 ms), so that the next may come late or be missing: then Opus makes one up (plc). Packets
+// numbered half a second on or back are a camera that started again
+constexpr const char *kDigital = "caps=application/x-rtp,media=audio,clock-rate=48000,encoding-name=OPUS,payload=98 ! "
+                                 "rtpjitterbuffer latency=20 do-lost=true max-dropout-time=500 max-misorder-time=500 ! rtpopusdepay ! opusdec plc=true";
+constexpr const char *kAnalog = "caps=audio/x-raw,format=S16LE,layout=interleaved,channels=1,rate=";
+// The rest of the delay is the output's reserve. Neither the sender's clock nor the sound card's is this PC's: the output
+// corrects the first in steps of 20 ms, the second of 10 (its own 40 ms are all of the reserve)
+constexpr const char *kIn = "appsrc name=src is-live=true format=time do-timestamp=true block=false max-bytes=0 max-buffers=16 leaky-type=downstream ";
+constexpr const char *kOut = " ! pulsesink client-name=fpvNOW buffer-time=20000 latency-time=5000 alignment-threshold=20000000 discont-wait=200000000 drift-tolerance=10000";
 
 } // namespace
 
@@ -33,19 +35,35 @@ Sound::~Sound() {
 
 void Sound::packet(const uint8_t *opus, size_t n, uint16_t seq, uint32_t time) {
   _heard = true;
-  std::unique_lock l(_m, std::try_to_lock);
-  if (!l || !_pipe)
-    return;
   const uint8_t rtp[12] = {0x80, 98, uint8_t(seq >> 8), uint8_t(seq), uint8_t(time >> 24), uint8_t(time >> 16), uint8_t(time >> 8), uint8_t(time)};
-  GstBuffer *b = gst_buffer_new_allocate(nullptr, sizeof rtp + n, nullptr);
-  gst_buffer_fill(b, 0, rtp, sizeof rtp);
-  gst_buffer_fill(b, sizeof rtp, opus, n);
+  push(Of::Digital, rtp, sizeof rtp, opus, n);
+}
+
+void Sound::samples(const int16_t *s, size_t n, bool silent) {
+  if (!silent)
+    _heard = true;
+  push(Of::Analog, nullptr, 0, s, 2 * n);
+}
+
+void Sound::push(Of what, const void *head, size_t h, const void *data, size_t n) {
+  std::unique_lock l(_m, std::try_to_lock);
+  if (!l || !_pipe || _open != what)
+    return;
+  GstBuffer *b = gst_buffer_new_allocate(nullptr, h + n, nullptr);
+  gst_buffer_fill(b, 0, head, h);
+  gst_buffer_fill(b, h, data, n);
   gst_app_src_push_buffer(GST_APP_SRC(_src), b);
 }
 
 bool Sound::open() {
+  try {
+    find_element("pulsesink"); // (GStreamer started)
+  } catch (const std::exception &e) {
+    return say(e.what()), false;
+  }
+  const Of what = _want;
   GError *e = nullptr;
-  GstElement *pipe = gst_parse_launch(kPipeline, &e);
+  GstElement *pipe = gst_parse_launch((kIn + (what == Of::Digital ? std::string(kDigital) : kAnalog + std::to_string(FmSound::kRate)) + kOut).c_str(), &e);
   std::string why = e ? e->message : "";
   g_clear_error(&e);
   const bool failed = !pipe || !why.empty() || gst_element_set_state(pipe, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE;
@@ -58,7 +76,7 @@ bool Sound::open() {
     return false;
   }
   std::lock_guard l(_m);
-  _pipe = pipe, _src = gst_bin_get_by_name(GST_BIN(pipe), "src");
+  _open = what, _pipe = pipe, _src = gst_bin_get_by_name(GST_BIN(pipe), "src");
   return true;
 }
 
@@ -83,10 +101,10 @@ void Sound::run() {
   using Clock = std::chrono::steady_clock;
   Clock::time_point next; // (after a failure: again in 5 s)
   while (!_stop) {
-    if (!_on)
+    if (_want == Of::Off)
       _heard = false; // (opened at the first packet after it is on again)
     if (!_pipe) {
-      if (!_on || !_heard || Clock::now() < next)
+      if (_want == Of::Off || !_heard || Clock::now() < next)
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
       else if (!open())
         next = Clock::now() + std::chrono::seconds(5);
@@ -108,7 +126,9 @@ void Sound::run() {
     }
     if (m)
       gst_message_unref(m);
-    if (failed || !_on)
+    if (_want != _open)
+      _heard = false; // (the other's)
+    if (failed || _want != _open)
       close();
   }
   if (_pipe)

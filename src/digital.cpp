@@ -81,7 +81,8 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
   std::string why;
   try {
     const std::string in = video_in.empty() ? "@fpvnow-video-" + std::to_string(getpid()) : video_in;
-    sound.set(s.sound);
+    const auto sound_on = [&] { sound.set(s.sound ? Sound::Of::Digital : Sound::Of::Off); };
+    sound_on();
     H265Video video(
         in,
         [&](const uint8_t *opus, size_t n, uint16_t seq, uint32_t time) {
@@ -104,7 +105,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     MenuActions actions;
     actions.quit = [&] { stop = true; };
     actions.record = [&] { recorder.toggle(false); };
-    actions.sound = [&] { sound.set(s.sound); };
+    actions.sound = sound_on;
     actions.link = [&] {
       if (link)
         link->set(config());
@@ -261,7 +262,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
   } catch (const std::exception &e) {
     why = e.what();
   }
-  sound.set(false);
+  sound.set(Sound::Of::Off);
   recorder.end();
   return why;
 }

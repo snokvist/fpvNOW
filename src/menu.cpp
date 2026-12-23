@@ -481,8 +481,9 @@ void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
     });
     y += h;
     divider();
-  } else {
-    const float h = setting_row(p, c, y, "Sound", st.sound ? "From the camera's microphone" : "No sound comes from the camera", dp(50));
+  }
+  {
+    const float h = setting_row(p, c, y, "Sound", !st.sound ? "None comes just now" : _s.digital ? "From the camera's microphone" : "From the video transmitter", dp(50));
     toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.sound, [this](bool on) {
       _s.sound = on;
       _s.save();

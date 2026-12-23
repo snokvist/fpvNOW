@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "decode.h"
+#include "fm_sound.h"
 #include "h265.h"
 #include "window.h"
 
@@ -20,7 +21,6 @@ namespace fpv {
 namespace {
 
 constexpr size_t kRoom = 256 << 20; // waiting to be written, at most (analog: 3 s; digital: minutes)
-constexpr double kPacketS = 0.02;   // of sound in a packet
 constexpr double kJitterS = 0.06;   // sound this far from its place: a gap (or late, and what is in its place stays)
 constexpr double kBehindS = 0.5;    // no sound for this long: silence, as the file's writer waits for both
 constexpr double kMarkS = 2;        // the places to start from (seeking) marked here: this far apart (h265parse marks a stream's own)
@@ -125,6 +125,11 @@ void Recorder::sound(const uint8_t *opus, size_t n, double t) {
   add({.kind = Item::Kind::Sound, .data = {opus, opus + n}, .t = t, .format = {}});
 }
 
+void Recorder::samples(const int16_t *s, size_t n, double t) {
+  const auto *p = reinterpret_cast<const uint8_t *>(s);
+  add({.kind = Item::Kind::Sound, .data = {p, p + 2 * n}, .t = t, .format = {}});
+}
+
 void Recorder::picture(std::vector<uint8_t> rgbx, int width, int height, double t) {
   add({.kind = Item::Kind::Picture, .data = std::move(rgbx), .t = t, .format = std::to_string(width) + "x" + std::to_string(height),
        .width = width, .height = height});
@@ -194,16 +199,16 @@ void Recorder::write(Item &i) {
 }
 
 void Recorder::silence(double until) {
-  while (_sound_next + kPacketS <= until)
-    push_sound({0xf8, 0xff, 0xfe}); // (Opus: 20 ms of nothing)
+  while (_sound_next + _piece <= until)
+    push_sound(_silence);
 }
 
-// The packets one after another: each is 20 ms, however unevenly they came
-void Recorder::push_sound(std::vector<uint8_t> opus) {
-  GstBuffer *b = buffer(std::move(opus), _sound_next);
-  GST_BUFFER_DURATION(b) = static_cast<GstClockTime>(kPacketS * GST_SECOND);
+// The pieces one after another, however unevenly they came
+void Recorder::push_sound(std::vector<uint8_t> piece) {
+  GstBuffer *b = buffer(std::move(piece), _sound_next);
+  GST_BUFFER_DURATION(b) = static_cast<GstClockTime>(_piece * GST_SECOND);
   gst_app_src_push_buffer(GST_APP_SRC(_sound), b);
-  _sound_next += kPacketS;
+  _sound_next += _piece;
 }
 
 bool Recorder::open(const Item &first, std::string &why) {
@@ -211,7 +216,7 @@ bool Recorder::open(const Item &first, std::string &why) {
   bool sound, wide;
   {
     std::lock_guard l(_m);
-    sound = !raw && first.t - _sound_at < 1, wide = _wide;
+    sound = first.t - _sound_at < 1, wide = _wide;
   }
   try {
     if (raw && !find_element("vah265enc"))
@@ -230,7 +235,10 @@ bool Recorder::open(const Item &first, std::string &why) {
   }
   p += " ! matroskamux name=mux writing-app=fpvNOW ! filesink name=file";
   if (sound)
-    p += "  appsrc name=sound format=time block=false max-bytes=0 caps=audio/x-opus,rate=48000,channels=1,channel-mapping-family=0 ! mux.audio_0";
+    p += "  appsrc name=sound format=time block=false max-bytes=0 caps=" +
+         (raw ? "audio/x-raw,format=S16LE,layout=interleaved,channels=1,rate=" + std::to_string(FmSound::kRate) + " ! audioresample ! audio/x-raw,rate=48000 ! opusenc"
+              : std::string("audio/x-opus,rate=48000,channels=1,channel-mapping-family=0")) +
+         " ! mux.audio_0";
   GError *e = nullptr;
   _pipe = gst_parse_launch(p.c_str(), &e);
   if (e)
@@ -272,6 +280,8 @@ bool Recorder::open(const Item &first, std::string &why) {
     gst_object_unref(pad);
     gst_object_unref(parse);
   }
+  _piece = raw ? double(FmSound::kBlock) / FmSound::kRate : 0.02;
+  _silence = raw ? std::vector<uint8_t>(2 * FmSound::kBlock) : std::vector<uint8_t>{0xf8, 0xff, 0xfe}; // (Opus: 20 ms of nothing)
   _format = first.format, _t0 = first.t, _last = 0, _marked = 0, _sound_next = 0;
   std::lock_guard l(_m);
   _began = first.t;

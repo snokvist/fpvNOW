@@ -114,7 +114,7 @@ int main(int argc, char **argv) {
     std::string said;
     for (;;) { // analog or digital, and the other when the menu switches
       const bool digital = s.digital, trial = !analog.replay.empty() || !video_in.empty() || seconds > 0;
-      const std::string why = digital ? fpv::run_digital(win, s, sound, recorder, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, recorder, analog, seconds, log, g_stop);
+      const std::string why = digital ? fpv::run_digital(win, s, sound, recorder, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, analog, seconds, log, g_stop);
       if (!why.empty() && why != said)
         std::fprintf(stderr, "%s: %s\n", digital ? "digital" : "analog", why.c_str());
       said = why;

@@ -70,7 +70,7 @@ ExternalProject_Add(now_link BUILD_ALWAYS ON SOURCE_DIR ${WAYBEAM} BINARY_DIR ${
 find_package(nlohmann_json 3 REQUIRED)
 pkg_check_modules(WLCURSOR REQUIRED IMPORTED_TARGET wayland-cursor xkbcommon)
 pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11) # (the window where there is no Wayland: the Deck's Game Mode)
-add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/decode.cpp src/scan.cpp src/window.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/settings.cpp src/elrs_links.cpp src/mt_mode.cpp src/osd.cpp
+add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/fm_sound.cpp src/decode.cpp src/scan.cpp src/window.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/settings.cpp src/elrs_links.cpp src/mt_mode.cpp src/osd.cpp
                third_party/fpvdroid-osd/osd_draw.cpp ${PROTO_SOURCES})
 target_include_directories(fpvnow PRIVATE ${PROTO_OUT} ${STUDIO}/third_party/fpvdroid)
 target_link_libraries(fpvnow PRIVATE wsdrcore fpvdroid fpvdroid_extra elrs now_h265 PkgConfig::GST nlohmann_json::nlohmann_json PkgConfig::WLCURSOR PkgConfig::WAYLAND PkgConfig::X11 PkgConfig::LIBUSB PkgConfig::FONTS Threads::Threads)
@@ -78,6 +78,7 @@ target_compile_options(fpvnow PRIVATE -Wall -Wextra)
 # mt-wifi-sdr (the MediaTek card's SDR driver and its up / down scripts; its driver built there: tools/build.sh)
 set(FPVNOW_MT_SDR "${CMAKE_CURRENT_SOURCE_DIR}/external/mt-wifi-sdr" CACHE PATH "mt-wifi-sdr checkout whose tools/ switch the card")
 target_compile_definitions(fpvnow PRIVATE FPVNOW_MT_SDR="${FPVNOW_MT_SDR}")
+set_source_files_properties(src/fm_sound.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math") # (its filter, eight samples at a time)
 # The OSD's font (the HDZero goggles' Betaflight font, third_party/fpvdroid-osd), built into fpvnow by src/osd.cpp
 set(OSD_FONT ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fpvdroid-osd/BTFL_000.bmp)
 set_source_files_properties(src/osd.cpp PROPERTIES COMPILE_DEFINITIONS "FPVNOW_OSD_FONT=\"${OSD_FONT}\"" OBJECT_DEPENDS ${OSD_FONT})

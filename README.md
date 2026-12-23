@@ -88,6 +88,8 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
 - **View:** aspect ratio (4:3, 16:9), the receiver's full-screen figures (None, Minimal, Full), the Ground OSD (on by
   default: the ELRS link's figures and sticks, which fpvNOW draws itself; an analog quad's own OSD is in the picture),
   full screen.
+  **Sound** (on by default): the video transmitter's, from its carrier at 6.5 MHz; silent where it has none or the signal is
+  too weak for it. With two adapters, from the one that gives most of the picture.
 - **Picture:** comb filter, smooth lines, hide static rows, weak signal recovery (each line's carrier followed by the
   lines before: twice the demodulator's work while the signal is weak), noise filter, auto levels (off by
   default), Vsync (off: drawn as decoded, in strips of about 32 lines, merged across adapters as they come).

@@ -30,6 +30,7 @@ public:
   // Any thread; nothing while it is off. t: when it came (system clock)
   void frame(const now::AccessUnit &au, double t);         // digital: a frame
   void sound(const uint8_t *opus, size_t n, double t);     // ... a packet of its sound (20 ms)
+  void samples(const int16_t *s, size_t n, double t);      // analog: a block of its sound (FmSound's)
   void picture(std::vector<uint8_t> rgbx, int width, int height, double t); // analog: a whole field
   struct State {
     std::string clock; // "0:12": the file so far; "": not recording
@@ -55,7 +56,7 @@ private:
   void say(const std::string &what);
   bool jumped(double t) const { return t < _last - 1 || t > _last + 60; }
   void silence(double until);
-  void push_sound(std::vector<uint8_t> opus);
+  void push_sound(std::vector<uint8_t> piece);
   bool stopping() const;
 
   mutable std::mutex _m; // what follows
@@ -72,6 +73,8 @@ private:
   GstElement *_pipe = nullptr, *_video = nullptr, *_sound = nullptr;
   std::string _path, _format;
   double _t0 = 0, _last = 0;           // its first picture, its last
+  std::vector<uint8_t> _silence;       // a piece of its sound without any
+  double _piece = 0;                   // ... how long one is (s)
   double _marked = 0, _sound_next = 0; // the last frame marked as one to start from; where its sound is (from _t0)
   std::atomic<uint64_t> _mark{0};      // ... that frame's time stamp
   std::thread _thread;
