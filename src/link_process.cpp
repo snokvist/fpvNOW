@@ -157,7 +157,7 @@ void LinkProcess::read_scan() {
 
 void LinkProcess::tick() {
   read_live();
-  if (_live_at > _started && _want == _runs && _live.channel > 0)
+  if (_live_at > _started && _live.channel > 0 && _want.camera == _runs.camera && _want.channel == _runs.channel)
     _want.channel = _runs.channel = _live.channel; // (a move that held)
   if (_scan.running)
     read_scan();
@@ -222,8 +222,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   }
   const auto second = std::find_if(there.begin(), there.end(), [&](const Plugged &p) { return p.can_open && &p != &*a; });
   const std::string adapter = usb_spec(*a), ear = _want.adapters > 1 && second != there.end() ? usb_spec(*second) : "";
-  for (const char *kept : {"/channel", "/link_id"}) // (what a move left: these would go before the arguments)
-    std::filesystem::remove(_dir + kept, ec);
+  std::filesystem::remove(_dir + "/channel", ec); // (what a move left: it would go before --channel)
   char id[8];
   std::snprintf(id, sizeof id, "%04x", _want.camera);
   std::vector<std::string> args{program, "--adapter", adapter, "--role", "1", "--link-id", id, "--channel", std::to_string(_want.channel),

@@ -64,7 +64,7 @@ public:
   LinkProcess(const LinkProcess &) = delete;
   LinkProcess &operator=(const LinkProcess &) = delete;
   void set(const Config &c); // only another power: the link goes on; else started again with it
-  void restart() { _runs = {}, _next = 0; } // (with a new key)
+  void restart() { _runs.adapters = 0, _next = 0; } // (with a new key)
   void scan();                              // every channel for cameras: about 4 s, no picture meanwhile, nothing sent
   const Scan &scanned() const { return _scan; } // the last scan
   // Commands to the camera, which keeps them (Live::commands: when it takes them; Live says what came of them)

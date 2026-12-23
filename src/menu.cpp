@@ -365,9 +365,9 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
     setting_row(p, c, y, "The camera's settings", st.move_note, 0);
     return;
   }
-  static const std::vector<std::string> names{"Auto", "Auto 60", "4", "8", "12"}, values{"auto", "auto60", "4000", "8000", "12000"};
+  static const std::vector<std::string> names{"Auto 50", "Auto 60", "4", "8", "12"}, values{"auto", "auto60", "4000", "8000", "12000"};
   const float qw = dp(66) * static_cast<float>(names.size());
-  const float h = setting_row(p, c, y, "Video quality", "In Mbit/s: 4 reaches furthest, Auto follows the signal (60: at 60 fps). Not in flight: the picture can stop for 10 s", qw);
+  const float h = setting_row(p, c, y, "Video quality", "Auto follows the signal, at 50 or 60 fps. Or fixed, in Mbit/s: 4 reaches furthest. Change it on the ground: the picture can stop for 10 s", qw);
   segmented(p, {c.x + c.w - qw, y + (h - dp(kRowDp)) / 2, qw, dp(kRowDp)}, names,
             static_cast<int>(std::find(values.begin(), values.end(), st.quality) - values.begin()), [this](int i) { _a.quality(values[static_cast<size_t>(i)]); });
   y += h;

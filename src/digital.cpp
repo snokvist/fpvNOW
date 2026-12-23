@@ -104,7 +104,7 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
     actions.camera = [&](int id) {
       for (const LinkProcess::Camera &c : link->scanned().found)
         if (c.id == id) {
-          s.camera_id = id, s.camera_channel = c.channel;
+          s.camera_id = id, s.camera_channel = c.channel, moving = 0;
           if (only_watch(c))
             s.retransmit = false;
           s.save();
@@ -196,7 +196,7 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
       m.move_note = live.moving_to > 0                      ? "Moving to channel " + std::to_string(moving) + ": it goes back by itself if the link does not hold there"
                     : !live.commands                        ? "Can be changed when the camera is linked both ways (Signal: Retransmission) and has your key (Signal: The camera's key)"
                     : moving > 0 && moving != s.camera_channel ? "The link did not hold on channel " + std::to_string(moving) + ": back on " + std::to_string(s.camera_channel)
-                                                            : "Moves the camera and this adapter together. The picture stops for a moment";
+                                                            : "Moves the camera and this adapter together. If the link does not hold there, both come back after 10 s. Do it on the ground";
       m.has_key = has_link_key();
       m.key_note = !key_said.empty() ? key_said : key_words(live.key, m.has_key);
       o.card = picked ? "CH " + std::to_string(s.camera_channel) : "";

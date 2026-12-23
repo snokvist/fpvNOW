@@ -273,7 +273,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   Field f;
   Overlay ov;
   bool have_field = false, card = false, full_upload = true, dirty = true;
-  double last_field = 0, next_overlay = 0, next_figures = 0, last_draw = 0;
+  double last_field = 0, changed = 0, next_overlay = 0, next_figures = 0, last_draw = 0;
   std::vector<uint8_t> card_px;
   std::string card_words;
   // The last picture stays this long after it, the status line saying so and for how long; then the no-signal card
@@ -396,8 +396,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       const hdz::Osd g = osd::grid(ov, now);
       if (std::memcmp(g.cell, p.osd_grid.cell, sizeof g.cell) != 0) // (blinking too)
         p.osd_grid = g, dirty = true;
-      if (ov.card != card_words) // (another channel: the card names it, and the last one's picture does not stay)
-        card_words = ov.card, card = false, last_field = std::min(last_field, now - kHoldS + kFrozenS);
+      if (ov.card != card_words) // (another channel: the card names it)
+        card_words = ov.card, card = false, changed = now;
     }
     if (p.pend_w > 0 && (p.pend_w != p.w || p.pend_h != p.h))
       dirty = true;
@@ -419,7 +419,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       draw(true);
       continue;
     }
-    if (!card && (!have_field || now - last_field > kHoldS)) { // no picture: fpvDROID's card, with the channel
+    // (the last channel's picture does not stay: one that comes just after the change can still be its)
+    if (!card && (!have_field || now - last_field > (last_field < changed + 1 ? kFrozenS : kHoldS))) { // no picture: fpvDROID's card, with the channel
       card_px.assign(720 * 576 * 4, 0);
       kp::no_signal_card(card_px, 720, 576, card_words);
       glBindTexture(GL_TEXTURE_2D, p.tex);
