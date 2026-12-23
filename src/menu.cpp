@@ -15,7 +15,7 @@ namespace fpv {
 namespace {
 
 const char *kTabs[] = {"Channel", "View", "Picture", "Signal", "ELRS"}; // (ELRS: with an adapter for it)
-const char *kDigitalTabs[] = {"Channel", "View", "Signal", "Camera"};
+const char *kDigitalTabs[] = {"Channel", "View", "Signal", "Camera", "Camera channel"};
 
 // fpvDROID's sizes (dp; MenuView.kt and Widgets.kt)
 constexpr float kRailDp = 204, kTabDp = 42, kTabGapDp = 2, kCardGapDp = 12, kRadiusDp = 22, kPagePadDp = 20;
@@ -129,7 +129,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
   p.rect(rail.x, rail.y, rail.w, rail.h, skin::kPanel, dp(kRadiusDp));
   p.outline(rail.x, rail.y, rail.w, rail.h, skin::kStroke, dp(kRadiusDp), std::max(1.f, dp(1)));
   const float pad = dp(8);
-  _tabs = _s.digital ? 4 : st.elrs_tab ? 5 : 4;
+  _tabs = _s.digital || st.elrs_tab ? 5 : 4;
   _tab = std::min(_tab, _tabs - 1);
   segmented(p, {rail.x + pad, rail.y + pad, rail.w - 2 * pad, dp(kRowDp)}, {"Analog", "Digital"}, _s.digital ? 1 : 0, [this](int i) {
     _s.digital = i == 1; // (what runs sees it and ends; the other starts)
@@ -159,7 +159,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
   case 1: page_view(p, c); break;
   case 2: _s.digital ? page_link(p, c, st) : page_picture(p, c); break;
   case 3: _s.digital ? page_camera(p, c, st) : page_signal(p, c, st); break;
-  default: page_elrs(p, c, st); break;
+  default: _s.digital ? page_camera_channel(p, c, st) : page_elrs(p, c, st); break;
   }
   return _preview;
 }
@@ -361,8 +361,9 @@ void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
 
 void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
+  const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
   if (!st.commands) {
-    setting_row(p, c, y, "The camera's settings", st.move_note, 0);
+    setting_row(p, c, y, "The camera's settings", st.setting_busy ? st.setting_note : st.move_note, 0);
     return;
   }
   static const std::vector<std::string> names{"Auto 50", "Auto 60", "4", "8", "12"}, values{"auto", "auto60", "4000", "8000", "12000"};
@@ -371,8 +372,58 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
   segmented(p, {c.x + c.w - qw, y + (h - dp(kRowDp)) / 2, qw, dp(kRowDp)}, names,
             static_cast<int>(std::find(values.begin(), values.end(), st.quality) - values.begin()), [this](int i) { _a.quality(values[static_cast<size_t>(i)]); });
   y += h;
-  p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
-  y += setting_row(p, c, y, "Channel", st.move_note, 0);
+  divider();
+  const auto says = [&](const char *k) {
+    const auto i = st.settings.find(k);
+    return i != st.settings.end() ? i->second : std::string();
+  };
+  const auto choose = [&](const char *name, const std::string &title, const std::string &detail, const std::vector<std::string> &labels, const std::vector<std::string> &to, float seg, int now) {
+    const float w = dp(seg) * static_cast<float>(labels.size()), rh = setting_row(p, c, y, title, detail, w);
+    segmented(p, {c.x + c.w - w, y + (rh - dp(kRowDp)) / 2, w, dp(kRowDp)}, labels, now, [this, name, to, busy = st.setting_busy](int i) {
+      if (!busy)
+        _a.setting(name, to[static_cast<size_t>(i)]);
+    });
+    y += rh;
+    divider();
+  };
+  const auto on_off = [&](const char *name, const std::string &title, const std::string &detail) {
+    const float rh = setting_row(p, c, y, title, detail, dp(50));
+    toggle(p, {c.x + c.w - dp(50), y + (rh - dp(30)) / 2, dp(50), dp(30)}, says(name) == "1", [this, name, busy = st.setting_busy](bool on) {
+      if (!busy)
+        _a.setting(name, on ? "1" : "0");
+    });
+    y += rh;
+    divider();
+  };
+  if (const std::string q = says("txpwr_qdb"); !q.empty()) { // in quarter dB under the camera's own full power
+    static const std::vector<int> levels{0, -12, -24, -48, -72, -127};
+    static const std::vector<std::string> labels{"Full", "-3", "-6", "-12", "-18", "-31"}, to{"0", "-12", "-24", "-48", "-72", "-127"};
+    const auto now = std::find(levels.begin(), levels.end(), std::atoi(q.c_str()));
+    char other[24] = "";
+    if (now == levels.end()) // (set elsewhere)
+      std::snprintf(other, sizeof other, ", now %.4g", std::atoi(q.c_str()) / 4.0);
+    choose("txpwr_qdb", "Transmit power", std::string("In dB under full power") + other + ". Set too low it cannot be raised from here once the link is lost", labels, to, 48,
+           static_cast<int>(now - levels.begin()));
+  }
+  if (const std::string f = says("fec"); !f.empty()) {
+    static const std::vector<std::string> to{"auto", "on", "off"};
+    choose("fec", "Error correction", "Repairs lost video without asking for it again. On and Off last until the camera's video restarts", {"Auto", "On", "Off"}, to, 60, static_cast<int>(std::find(to.begin(), to.end(), f) - to.begin()));
+  }
+  if (says("card") == "0")
+    y += setting_row(p, c, y, "Recording", "The camera has no memory card", 0);
+  else if (!says("rec").empty())
+    on_off("rec", "Recording", "On the camera's memory card");
+  if (!says("rec_boot").empty())
+    on_off("rec_boot", "Record from power-on", "The camera starts recording by itself");
+  if (const std::string words = st.settings.empty() ? "Transmit power, error correction and recording: this camera does not offer them. It needs a newer waybeam-now" : st.setting_note; !words.empty())
+    for (const std::string &l : wrap(p, words, sp(12.5f), c.w))
+      p.text(c.x, y += dp(19), l, sp(12.5f), skin::kText2);
+}
+
+void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
+  float y = c.y + setting_row(p, c, c.y, "The camera's channel", st.move_note, 0);
+  if (!st.commands)
+    return;
   constexpr int kAcross = 9;
   const float gap = dp(8), w = (c.w - (kAcross - 1) * gap) / kAcross, ch_h = dp(40);
   for (size_t i = 0; i < std::size(kCameraChannels); i++) {
@@ -551,7 +602,7 @@ void Menu::release() {
 bool Menu::key(unsigned code, bool shift, const char *typed) {
   if (!open)
     return _typing = nullptr, false;
-  if (_typing && (_tab == 4 || _typing == &_key)) { // a text field: every key
+  if (_typing && ((_tab == 4 && !_s.digital) || _typing == &_key)) { // a text field: every key
     std::string &t = *_typing;
     const bool key = _typing == &_key;
     if (code == KEY_ENTER || code == KEY_KPENTER || code == KEY_ESC) {

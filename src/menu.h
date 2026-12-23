@@ -9,6 +9,7 @@
 // Drawn anew each frame (immediate mode): what can be clicked is noted as it is drawn and looked up on a press.
 #pragma once
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -61,6 +62,9 @@ struct MenuState {
   bool commands = false;           // the camera takes commands: its Camera tab
   std::string quality, move_note;  // ... its video quality (link_process.h); about its channel, or why it takes none
   int camera_channel = 0;
+  std::map<std::string, std::string> settings; // ... its other settings (link_process.h); empty: it does not say them
+  bool setting_busy = false;                   // ... one asked for: no other until it is answered
+  std::string setting_note;                    // ... and what became of it
   bool operator==(const MenuState &) const = default;
 };
 
@@ -75,6 +79,7 @@ struct MenuActions { // (one not set: nothing to do)
   std::function<void(int id)> camera = [](int) {}; // one of the cameras picked
   std::function<void(const std::string &)> quality = [](const std::string &) {}; // the camera's video quality picked
   std::function<void(int channel)> move = [](int) {}; // the camera to another channel
+  std::function<void(const std::string &, const std::string &)> setting = [](const std::string &, const std::string &) {}; // a setting of the camera's: its name, the value
   std::function<void(const std::string &)> key = [](const std::string &) {}; // the camera's key typed ("": forget it)
   std::function<void()> jobs = [] {};       // Settings::rx2 or mt changed (elrs_link the menu sets by itself: the figures follow)
 };
@@ -89,7 +94,7 @@ public:
   explicit Menu(Settings &s) : _s(s) {}
   void tell(MenuActions a) { release(), _a = std::move(a), _hits.clear(); } // (what was drawn before: another's)
   bool open = false;
-  void show(int tab) { open = true, _tab = tab, _typing = nullptr; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera)
+  void show(int tab) { open = true, _tab = tab, _typing = nullptr; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel)
   bool fullscreen = false; // (the window's, for the switch)
   // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over())
   Rect draw(Painter &p, int w, int h, const MenuState &st);
@@ -113,6 +118,7 @@ private:
   void page_cameras(Painter &p, Rect c, const MenuState &st);
   void page_link(Painter &p, Rect c, const MenuState &st);
   void page_camera(Painter &p, Rect c, const MenuState &st);
+  void page_camera_channel(Painter &p, Rect c, const MenuState &st);
   void page_view(Painter &p, Rect c);
   void page_picture(Painter &p, Rect c);
   void page_signal(Painter &p, Rect c, const MenuState &st);

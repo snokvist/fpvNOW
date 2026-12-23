@@ -113,7 +113,7 @@ std::string LinkProcess::ask(const std::string &request) const {
   const timeval tv{0, 300000};
   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
   const sockaddr_in a = local(_port);
-  const std::string q = request + " HTTP/1.0\r\n\r\n";
+  const std::string q = request + " HTTP/1.0\r\nHost: 127.0.0.1\r\nX-Waybeam: 1\r\n\r\n"; // (the last two: /set wants them)
   if (connect(fd, reinterpret_cast<const sockaddr *>(&a), sizeof a) == 0 && send(fd, q.data(), q.size(), MSG_NOSIGNAL) > 0) {
     char b[8192];
     for (ssize_t n; (n = recv(fd, b, sizeof b, 0)) > 0;)
@@ -155,8 +155,63 @@ void LinkProcess::read_scan() {
   }
 }
 
-void LinkProcess::tick() {
+void LinkProcess::setting(const std::string &name, const std::string &value) {
+  if (busy())
+    return;
+  const int n = std::atoi(ask("POST /set?" + name + "=" + value).c_str());
+  _ask = {}, _said = n > 0 ? "" : "Not sent: the link is busy or not both ways. Try again";
+  if (n > 0)
+    _ask.n = n, _ask.name = name, _ask.value = value, _ask.at = now_s();
+}
+
+// What the camera says of the setting asked for. It answers with the request's number, so an older answer is not taken for it
+void LinkProcess::follow_setting(bool picture) {
+  if (!busy())
+    return;
+  const double now = now_s();
+  const Live l = live();
+  const auto says = [&](const char *k) {
+    const auto i = l.settings.find(k);
+    return i != l.settings.end() ? i->second : std::string();
+  };
+  const auto over = [&](const std::string &words) { _ask = {}, _said = words; };
+  const bool power = _ask.name == "txpwr_qdb", keep = _ask.name == "txpwr_keep";
+  if (says("n") == std::to_string(_ask.n)) {
+    const std::string st = says("st"), why = says("why");
+    _ask.seen = true;
+    if (st == "ok")
+      return over(keep ? "The new transmit power is kept" : "");
+    if (st == "back" || (st == "refused" && keep))
+      return over("The camera went back to its old transmit power: the link or the picture did not hold");
+    if (st == "refused")
+      return over(why == "no_card"    ? "The camera has no memory card"
+                  : why == "moving"   ? "Not while the camera changes channel: try again"
+                  : why == "trial"    ? "Not while a transmit power is being tried: try again in 20 s"
+                  : why == "busy"     ? "The camera is busy: try again"
+                                      : "The camera refused it" + (why.empty() ? "" : " (" + why + ")"));
+    if (st == "trying" && power && !_ask.trying)
+      _ask.trying = true, _ask.at = _ask.good = now;
+  }
+  if (_ask.trying) {
+    if (!picture || !l.up)
+      _ask.good = now;
+    if (l.up && says("trial").empty()) {
+      over("The camera went back to its old transmit power: try again");
+    } else if (now > _ask.good + 10) { // (the power asked for, not the one read back: the chip may round it)
+      const std::string q = _ask.value;
+      _ask = {};
+      setting("txpwr_keep", q);
+    } else if (now > _ask.at + 25) {
+      over("The new transmit power was not kept: the link or the picture did not hold");
+    }
+  } else if (now > _ask.at + (_ask.seen ? 15 : 3)) {
+    over(keep ? "Not known whether the camera kept the new transmit power: look at it here in a moment" : "The camera did not answer: try again");
+  }
+}
+
+void LinkProcess::tick(bool picture) {
   read_live();
+  follow_setting(picture);
   if (_live_at > _started && _live.channel > 0 && _want.camera == _runs.camera && _want.channel == _runs.channel)
     _want.channel = _runs.channel = _live.channel; // (a move that held)
   if (_scan.running)
@@ -195,6 +250,8 @@ void LinkProcess::tick() {
 void LinkProcess::ended(int status) {
   _pid = -1;
   _scan.running = false, _scan_seq = 0;
+  if (busy())
+    _ask = {}, _said = "The link was started again: look here whether the camera took it";
   if (_asked)
     return; // (started again at once)
   _next = now_s() + 2; // by itself: again, in a moment
@@ -288,6 +345,10 @@ void LinkProcess::read_live() {
   l.channel = number("ch"), l.commands = number("cj") == 1;
   l.moving_to = text("jp").empty() || text("jp") == "idle" ? 0 : number("jc");
   l.quality = j.contains("auto60") ? "auto60" : j.contains("auto") ? "auto" : number("cap") > 0 ? std::to_string(number("cap")) : "";
+  if (const auto s = j.find("set"); s != j.end() && s->is_object())
+    for (const auto &[k, v] : s->items())
+      if (v.is_string())
+        l.settings[k] = v.get<std::string>();
   l.second = j.contains("ea") && j["ea"] == 1;
   l.key = text("km") == "unknown" ? "" : text("km");
   l.other_ground = text("view_only_why") == "other_ground" && now_s() > _started + 10; // (before: it can mean our own last run)

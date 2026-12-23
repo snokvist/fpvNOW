@@ -82,7 +82,7 @@ int main(int argc, char **argv) {
     else if (a == "--scan") analog.scan = true, s.digital = false; // start with a scan
     else if (a == "--menu") { // start with the menu open on a tab
       const std::string tab = next();
-      menu_tab = tab == "view" ? 1 : tab == "picture" ? 2 : tab == "signal" ? 3 : tab == "elrs" ? 4 : 0;
+      menu_tab = tab == "view" ? 1 : tab == "picture" ? 2 : tab == "signal" ? 3 : tab == "elrs" ? 4 : tab == "camera" ? 3 : 0; // (digital: signal is 2)
     }
     else {
       std::fprintf(stderr, "usage: fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu channel|view|picture|signal|elrs] [--scan] [--seconds S] [--log FILE.csv] [--replay PREFIX]... [--camera ID@CHANNEL [--view-only] [--tx-qdb -127..0]] [--video-in @NAME]\n");

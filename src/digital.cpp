@@ -114,6 +114,7 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
     };
     actions.quality = [&](const std::string &q) { link->quality(q); };
     actions.move = [&](int channel) { link->move(channel); };
+    actions.setting = [&](const std::string &name, const std::string &value) { link->setting(name, value); };
     actions.key = [&](const std::string &typed) {
       key_said.clear();
       if (typed.empty())
@@ -126,17 +127,17 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
     const auto overlay = [&] {
       Overlay o;
       const double now = now_s();
+      const H265Video::Stats st = video.stats();
+      const bool picture = now - st.t_picture < 0.5;
       if (link)
-        link->tick();
+        link->tick(picture);
       const LinkProcess::Live live = link ? link->live() : LinkProcess::Live{};
       if (link && s.camera_id > 0 && link->channel() != s.camera_channel) // (moved)
         s.camera_channel = link->channel(), s.save();
       const LinkProcess::Scan scan = link ? link->scanned() : LinkProcess::Scan{};
-      const H265Video::Stats st = video.stats();
       rate.look(now, st);
       char b[96];
       std::vector<Figure> left{{"Digital" + (s.camera_id > 0 ? " " + std::to_string(s.camera_channel) : "")}}, right;
-      const bool picture = now - st.t_picture < 0.5;
       if (picture) {
         const double ms = timing.recent_ms();
         if (ms >= 0) {
@@ -197,6 +198,10 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
                     : !live.commands                        ? "Can be changed when the camera is linked both ways (Signal: Retransmission) and has your key (Signal: The camera's key)"
                     : moving > 0 && moving != s.camera_channel ? "The link did not hold on channel " + std::to_string(moving) + ": back on " + std::to_string(s.camera_channel)
                                                             : "Moves the camera and this adapter together. If the link does not hold there, both come back after 10 s. Do it on the ground";
+      m.settings = live.settings;
+      m.setting_busy = link && link->busy();
+      m.setting_note = !link ? "" : link->trying() ? "Trying the new transmit power: kept after 10 s of good picture, else the camera goes back by itself"
+                       : link->busy() ? "Asking the camera" : link->said();
       m.has_key = has_link_key();
       m.key_note = !key_said.empty() ? key_said : key_words(live.key, m.has_key);
       o.card = picked ? "CH " + std::to_string(s.camera_channel) : "";
