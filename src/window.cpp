@@ -26,7 +26,7 @@
 
 namespace fpv {
 
-// ---- what input does: F / F11 / a double click full screen, Esc leaves it (or the menu), Q quits
+// ---- what input does: R records, F / F11 / a double click full screen, Esc leaves it (or the menu), Q quits
 
 void Window::Impl::key(uint32_t code, bool shift, const char *typed) {
   dirty = true;
@@ -36,6 +36,8 @@ void Window::Impl::key(uint32_t code, bool shift, const char *typed) {
   }
   if (code == KEY_Q)
     closed = true;
+  else if (code == KEY_R)
+    menu->record();
   else if (code == KEY_F || code == KEY_F11)
     set_fullscreen(!is_fs);
   else if (code == KEY_ESC && is_fs)
@@ -245,6 +247,12 @@ void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w,
       pt.rect(m * 0.5f, y - em * 1.1f, ww + em + sw + m, em * 1.55f, shade);
     pt.text(m, y, "fpvNOW", small_px, skin::kText3, sp);
     pt.text(m + ww + em, y, ov.status, em_px, skin::kText2);
+  }
+  if (!ov.recording.empty()) {
+    const float dot = std::round(em * 0.8f), tw = pt.width(ov.recording, em_px), all = dot + em * 0.5f + tw, x = std::round((static_cast<float>(w) - all) / 2), y = m + em;
+    pt.rect(x - em * 0.6f, y - em * 1.1f, all + em * 1.2f, em * 1.55f, shade, em * 0.75f);
+    pt.rect(x, y - em * 0.33f - dot / 2, dot, dot, skin::kRecord, dot / 2);
+    pt.text(x + dot + em * 0.5f, y, ov.recording, em_px, skin::kText);
   }
   if (q && !q->empty()) { // each row's quality beside the picture's right edge (over it where there is no bar)
     const float sw = std::max(3.f, std::round(em * 0.3f));

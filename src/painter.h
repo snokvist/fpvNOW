@@ -32,6 +32,7 @@ constexpr Rgba kOnLight{16 / 255.f, 18 / 255.f, 22 / 255.f, 1}; // text on a whi
 constexpr Rgba kWhite{1, 1, 1, 238 / 255.f};                    // a white control
 constexpr Rgba kAccent{61 / 255.f, 220 / 255.f, 180 / 255.f, 1};
 constexpr Rgba kWarn{1, 182 / 255.f, 72 / 255.f, 1};
+constexpr Rgba kRecord{214 / 255.f, 48 / 255.f, 49 / 255.f, 1};
 constexpr Rgba kError{1, 112 / 255.f, 112 / 255.f, 1};
 } // namespace skin
 

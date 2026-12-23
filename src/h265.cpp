@@ -27,25 +27,10 @@ namespace {
 
 constexpr double kStallS = 3; // frames go in and no picture has come for this long: the decoder anew
 
-// The decoder's part of the pipeline: VA-API to BGRX dmabufs, in the layouts vapostproc offers for them. The plugin is
-// the system's or, where it has none (SteamOS), the one in gst/ beside the program
+// The decoder's part of the pipeline: VA-API to BGRX dmabufs, in the layouts vapostproc offers for them
 std::string find_decoder() {
-  GError *e = nullptr;
-  if (!gst_init_check(nullptr, nullptr, &e)) {
-    const std::string why = e ? e->message : "?";
-    g_clear_error(&e);
-    throw std::runtime_error("GStreamer: " + why);
-  }
-  const auto find = [](const char *name) { return gst_element_factory_find(name); };
-  GstElementFactory *dec = find("vah265dec");
-  if (!dec) {
-    std::error_code ec;
-    const auto dir = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / "gst";
-    if (!ec && std::filesystem::exists(dir, ec))
-      gst_registry_scan_path(gst_registry_get(), dir.c_str());
-    dec = find("vah265dec");
-  }
-  GstElementFactory *post = find("vapostproc");
+  const bool both = find_element("vah265dec") && find_element("vapostproc");
+  GstElementFactory *post = gst_element_factory_find("vapostproc");
   std::string layouts;
   for (const GList *l = post ? gst_element_factory_get_static_pad_templates(post) : nullptr; l; l = l->next) {
     const auto *t = static_cast<const GstStaticPadTemplate *>(l->data);
@@ -68,9 +53,6 @@ std::string find_decoder() {
     }
     gst_caps_unref(caps);
   }
-  const bool both = dec && post;
-  if (dec)
-    gst_object_unref(dec);
   if (post)
     gst_object_unref(post);
   if (!both)
@@ -80,21 +62,45 @@ std::string find_decoder() {
   return "vah265dec max-errors=-1 ! vapostproc ! video/x-raw(memory:DMABuf),format=DMA_DRM,drm-format={" + layouts + "}";
 }
 
-std::string bus_error(GstElement *pipe) { // the first error since the last look; "" none
+} // namespace
+
+bool find_element(const char *name) {
+  GError *e = nullptr;
+  if (!gst_init_check(nullptr, nullptr, &e)) {
+    const std::string why = e ? e->message : "?";
+    g_clear_error(&e);
+    throw std::runtime_error("GStreamer: " + why);
+  }
+  GstElementFactory *f = gst_element_factory_find(name);
+  if (!f) {
+    std::error_code ec;
+    const auto dir = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / "gst";
+    if (!ec && std::filesystem::exists(dir, ec))
+      gst_registry_scan_path(gst_registry_get(), dir.c_str());
+    f = gst_element_factory_find(name);
+  }
+  if (f)
+    gst_object_unref(f);
+  return f != nullptr;
+}
+
+std::string bus_error(GstElement *pipe, double wait_s) {
   GstBus *bus = gst_element_get_bus(pipe);
   std::string why;
-  if (GstMessage *m = gst_bus_pop_filtered(bus, GST_MESSAGE_ERROR)) {
+  GstMessage *m = gst_bus_timed_pop_filtered(bus, static_cast<GstClockTime>(wait_s * GST_SECOND), static_cast<GstMessageType>(GST_MESSAGE_ERROR | (wait_s > 0 ? GST_MESSAGE_EOS : 0)));
+  if (m && GST_MESSAGE_TYPE(m) == GST_MESSAGE_ERROR) {
     GError *e = nullptr;
     gst_message_parse_error(m, &e, nullptr);
     why = std::string(GST_OBJECT_NAME(GST_MESSAGE_SRC(m))) + ": " + (e ? e->message : "error");
     g_clear_error(&e);
-    gst_message_unref(m);
+  } else if (!m && wait_s > 0) {
+    why = "it took too long";
   }
+  if (m)
+    gst_message_unref(m);
   gst_object_unref(bus);
   return why;
 }
-
-} // namespace
 
 int bind_datagrams(const std::string &name) {
   sockaddr_un a{};
@@ -114,7 +120,7 @@ int bind_datagrams(const std::string &name) {
   return fd;
 }
 
-H265Video::H265Video(const std::string &in) : _decode(find_decoder()) {
+H265Video::H265Video(const std::string &in, now::H265Depay::AudioSink sound, FrameSink frame) : _sound(std::move(sound)), _frame(std::move(frame)), _decode(find_decoder()) {
   _sock = bind_datagrams(in);
   const timeval tv{0, 100000}; // (the thread looks at _stop this often)
   setsockopt(_sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
@@ -220,11 +226,12 @@ void H265Video::receive() {
     const double now = now_s();
     push(au, {first > 0 ? first : now, now}); // (0: one packet ended two frames)
     first = 0;
+    _frame(au, now);
     std::lock_guard l(_m);
     _st.bytes += au.data.size();
     if (!au.sps.empty())
       _params = std::move(au);
-  });
+  }, _sound);
   std::vector<uint8_t> buf(65536);
   while (!_stop) {
     const ssize_t n = recv(_sock, buf.data(), buf.size(), 0);

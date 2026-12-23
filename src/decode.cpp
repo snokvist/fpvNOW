@@ -17,6 +17,8 @@
 #include <cstring>
 
 #include "logger.h"
+#include "recorder.h"
+#include "sound.h"
 #include "stream88xx.h"
 #include "stream_cu.h"
 
@@ -38,8 +40,8 @@ const char *raise_priority() {
   return "normal";
 }
 
-Picture::Picture(int adapters, bool strips)
-    : _adapters(adapters), _merge(merge()), _strips(strips), _efd(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) {}
+Picture::Picture(int adapters, bool strips, Recorder &rec, Sound &sound)
+    : _adapters(adapters), _merge(merge()), _strips(strips), _rec(rec), _sound(sound), _efd(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) {}
 
 // The merge, its pictures into _newest: a whole field, or a strip's rows (with the rows not taken yet since the last
 // take, when strips)
@@ -69,13 +71,25 @@ kp::FieldMerge Picture::merge() {
       _shares.resize(s.size(), 1.f / static_cast<float>(s.size()));
       for (size_t i = 0; i < s.size(); i++)
         _shares[i] += 0.08f * (s[i] - _shares[i]);
+      const auto best = static_cast<size_t>(std::max_element(_shares.begin(), _shares.end()) - _shares.begin());
+      if (_shares[best] > _shares[_best] + 0.3f) // (clearly: each change is heard)
+        _best = static_cast<int>(best);
     }
     const uint64_t one = 1;
     [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
+    if (f.finished() && _rec.on()) // (after the last lines are out: the copy is made in the field's blanking)
+      _rec.picture(_newest.px, _newest.width, _newest.height, f.times.t_last);
   });
 }
 
 Picture::~Picture() { close(_efd); }
+
+void Picture::sound(const int16_t *s, size_t n, bool silent, double t) {
+  if (!silent)
+    _heard = now_s();
+  _sound.samples(s, n, silent);
+  _rec.samples(s, n, t);
+}
 
 bool Picture::left_out(int i, const kp::Frame &f, bool narrow) {
   if (!narrow)
@@ -670,6 +684,10 @@ void Adapter::decoder() {
       _locked += st.acquiring || !_follow ? 1 - _locked : (st.lock_recent - _locked) * static_cast<float>(j->a.size() / _fs / 0.7);
       if (_locked < 0.5f)
         _locked = 1, _redo = true;
+    }
+    if (_fs == 40e6 && _pic.sound_from(_i)) { // (the discriminator's output: at half of that)
+      _fm.skip(j->d.cut.lost);
+      _fm.feed(j->d.d.data(), j->d.d.size(), [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, j->d.t_end); });
     }
     std::lock_guard<std::mutex> l(_jm);
     _jspare.push_back(std::move(j));

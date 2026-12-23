@@ -6,6 +6,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -31,10 +32,17 @@ struct GpuFrame { // a decoded picture in the graphics chip's memory: one BGRX p
 // A socket for datagrams from this PC: "@name" (an abstract Unix one). Throws when taken
 int bind_datagrams(const std::string &name);
 
+// GStreamer, started at the first call, has this element: in the system or, for those of its VA-API plugin where that has
+// none (SteamOS), in gst/ beside the program. Throws when it does not start
+bool find_element(const char *name);
+std::string bus_error(GstElement *pipe, double wait_s = 0); // the first error since the last look, or until all is through; "" none
+
 class H265Video {
 public:
-  // in: where the packets come (bind_datagrams). Throws when it is taken, or without a decoder
-  explicit H265Video(const std::string &in);
+  // in: where the packets come (bind_datagrams); sound: gets those of the camera's sound, on the thread that receives.
+  // frame: gets each frame there, and when it was in. Throws when `in` is taken, or without a decoder
+  using FrameSink = std::function<void(const now::AccessUnit &au, double t)>;
+  H265Video(const std::string &in, now::H265Depay::AudioSink sound, FrameSink frame);
   ~H265Video();
   // The screen's thread: an fd that is readable once a new picture is in (eventfd), and the newest one (its gpu; its
   // times: the first and the last of its packets in, and decoded); false: none new since the last take
@@ -59,6 +67,8 @@ private:
   void picture(GstAppSink *sink); // (GStreamer's thread)
 
   int _sock = -1, _efd = -1;
+  now::H265Depay::AudioSink _sound;
+  FrameSink _frame;
   std::string _decode; // the decoder's part of the pipeline
   GstElement *_pipe = nullptr, *_src = nullptr;
   now::AccessUnit _params;   // the newest frame with the stream's parameters: a decoder opened anew needs one

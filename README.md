@@ -33,7 +33,7 @@ cmake -S . -B build && cmake --build build -j
 ```
 
 Needs libusb-1.0, FFTW 3 (float), wayland-client, wayland-egl, wayland-protocols, libX11, EGL, GLES 3, FreeType,
-fontconfig, GStreamer (base and bad) and `patch`.
+fontconfig, GStreamer (base, good and bad) and `patch`.
 
 Digital video (H.265, `src/h265.h`) is decoded by the graphics chip through GStreamer's VA-API plugin. SteamOS has the
 rest of GStreamer but not that plugin: there its package's `libgstva.so` (`gst-plugin-va`, of the same version as the
@@ -72,7 +72,12 @@ second, fpvDROID's NO SIGNAL card, with the channel's name.
 
 **The menu** (a click on the picture, or M, Enter, Space; Esc or a click on the small picture closes it) is
 fpvDROID's: the tabs on a rail with the live picture at its foot, the tab's settings in a card, the status line
-along the top with **EXIT** at its right end, which quits fpvNOW.
+along the top with **REC** and **EXIT** at its right end; EXIT quits fpvNOW.
+
+**Recording:** REC (or the R key) starts and ends one; a red dot with its time is on the picture meanwhile. It goes to
+`Videos/fpvNOW`, one MKV file with H.265 video and without fpvNOW's own figures. Digital video and its sound are saved as
+they came (the camera's own OSD is in its picture); analog video is encoded on the graphics chip (`vah265enc`, about
+8 Mbit/s). It has sound if sound was coming when it began. A file that was cut off still plays.
 
 The switch over the tabs: **Analog** or **Digital**, kept for the next start. Analog's tabs:
 
@@ -83,6 +88,8 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
 - **View:** aspect ratio (4:3, 16:9), the receiver's full-screen figures (None, Minimal, Full), the Ground OSD (on by
   default: the ELRS link's figures and sticks, which fpvNOW draws itself; an analog quad's own OSD is in the picture),
   full screen.
+  **Sound** (on by default): the video transmitter's, from its carrier at 6.5 MHz (no other); silent where it has none or the signal is
+  too weak for it. With two adapters, from the one that gives most of the picture.
 - **Picture:** comb filter, smooth lines, hide static rows, weak signal recovery (each line's carrier followed by the
   lines before: twice the demodulator's work while the signal is weak), noise filter, auto levels (off by
   default), Vsync (off: drawn as decoded, in strips of about 32 lines, merged across adapters as they come).
@@ -108,7 +115,8 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
 
 - **Channel:** the camera, and **Scan** (every channel, 4 s): a click on one it found watches it. One that is linked to
   another viewer, or has another key than yours, is opened with Retransmission off, and it stays off until you turn it on.
-- **View:** the figures, full screen.
+- **View:** the figures, the camera's **sound** (on by default; played about 40 ms after it comes, a lost or late piece made
+  up for by the decoder), full screen.
 - **Signal:** **Retransmission** (on by default): the camera sends lost video again and adapts its bitrate. For that
   **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
   **Transmit power**, in dB under the adapter's own. A second 8812BU helps to receive. **The camera's key**: its
@@ -134,7 +142,7 @@ Digital's adapters are switched to USB 3 where the port gives it; one that stays
 
 Settings are kept in `~/.config/fpvnow/settings.json`. The options above override them for the run.
 
-- Keys: F or F11 (or a double click) full screen on and off, Esc leaves it, Q quits; in the menu Tab / Shift+Tab or
+- Keys: R starts and ends a recording, F or F11 (or a double click) full screen on and off, Esc leaves it, Q quits; in the menu Tab / Shift+Tab or
   Up / Down change the tab.
 - `--window`: start in a window (1280 x 720). `--menu channel|view|picture|signal|elrs|camera`: start with the menu open.
   `--scan`: start with a scan.

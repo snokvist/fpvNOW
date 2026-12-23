@@ -114,6 +114,19 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
     p.outline(e.x, e.y, e.w, e.h, skin::kStroke, e.h / 2, std::max(1.f, dp(1)));
     p.text(e.x + dp(16), e.y + e.h / 2 + static_cast<float>(epx) * 0.36f, "EXIT", epx, skin::kText);
     _hits.push_back({e, [this](float, float) { _a.quit(); }});
+    if (_a.record) { // REC beside it, a red dot in it; while it records STOP and for how long, all of it red
+      const bool on = !st.recording.empty();
+      const std::string words = on ? "STOP " + st.recording : "REC";
+      const float rw = p.width("STOP 00:00", epx) + 2 * dp(16), ww = p.width(words, epx) + (on ? 0 : dp(15));
+      const Rect r{e.x - dp(10) - rw, e.y, rw, e.h};
+      p.rect(r.x, r.y, r.w, r.h, on ? skin::kRecord : skin::kFillStrong, r.h / 2);
+      p.outline(r.x, r.y, r.w, r.h, skin::kStroke, r.h / 2, std::max(1.f, dp(1)));
+      float x = r.x + (r.w - ww) / 2;
+      if (!on)
+        p.rect(x, r.y + (r.h - dp(9)) / 2, dp(9), dp(9), skin::kRecord, dp(4.5f)), x += dp(15);
+      p.text(x, r.y + r.h / 2 + static_cast<float>(epx) * 0.36f, words, epx, skin::kText);
+      _hits.push_back({r, [this](float, float) { record(); }});
+    }
     const float y = m + dp(14);
     const int small = sp(11);
     const float spc = std::round(static_cast<float>(small) * 0.32f);
@@ -156,7 +169,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
   const Rect c{card.x + dp(kPagePadDp), card.y + dp(kPagePadDp), card.w - 2 * dp(kPagePadDp), card.h - 2 * dp(kPagePadDp)};
   switch (_tab) {
   case 0: _s.digital ? page_cameras(p, c, st) : page_channel(p, c, st); break;
-  case 1: page_view(p, c); break;
+  case 1: page_view(p, c, st); break;
   case 2: _s.digital ? page_link(p, c, st) : page_picture(p, c); break;
   case 3: _s.digital ? page_camera(p, c, st) : page_signal(p, c, st); break;
   default: _s.digital ? page_camera_channel(p, c, st) : page_elrs(p, c, st); break;
@@ -437,7 +450,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
   }
 }
 
-void Menu::page_view(Painter &p, Rect c) {
+void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
   const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
   if (!_s.digital) { // (digital video says its own shape)
@@ -465,6 +478,16 @@ void Menu::page_view(Painter &p, Rect c) {
     toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.ground_osd, [this](bool on) {
       _s.ground_osd = on;
       _s.save();
+    });
+    y += h;
+    divider();
+  }
+  {
+    const float h = setting_row(p, c, y, "Sound", !st.sound ? "None comes just now" : _s.digital ? "From the camera's microphone" : "From the video transmitter", dp(50));
+    toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.sound, [this](bool on) {
+      _s.sound = on;
+      _s.save();
+      _a.sound();
     });
     y += h;
     divider();

@@ -43,6 +43,7 @@ struct MenuState {
   enum class Tone { Idle, Searching, Locked } tone = Tone::Idle; // the preview's dot
   std::string headline;                // over the preview, beside the dot (not while locked)
   std::string detail;                  // the status line's words
+  std::string recording;               // how long it has recorded; "": it does not
   bool scanning = false;
   int scan_step = 0, scan_steps = 0;
   bool scanned = false;     // a scan has run since the start
@@ -57,6 +58,7 @@ struct MenuState {
   std::string camera, camera_note; // the camera, how it is heard
   std::vector<LinkRow> cameras;    // those the last scan found
   std::string adapters_note;       // what each adapter does
+  bool sound = false;              // sound comes with the video
   std::string key_note;            // under its key
   bool has_key = false;
   bool commands = false;           // the camera takes commands: its Camera tab
@@ -74,7 +76,9 @@ struct MenuActions { // (one not set: nothing to do)
   std::function<void()> gain = [] {};      // gain_auto or gain_db changed
   std::function<void()> fullscreen = [] {}; // the full screen switch
   std::function<void()> quit = [] {};       // EXIT pressed
+  std::function<void()> record;             // REC (or STOP) pressed; none: no such button
   std::function<void()> link = [] {};       // Settings::retransmit or tx_qdb changed
+  std::function<void()> sound = [] {};      // Settings::sound changed
   std::function<void(int id)> camera = [](int) {}; // one of the cameras picked
   std::function<void(const std::string &)> quality = [](const std::string &) {}; // the camera's video quality picked
   std::function<void(int channel)> move = [](int) {}; // the camera to another channel
@@ -99,6 +103,7 @@ public:
   Rect draw(Painter &p, int w, int h, const MenuState &st);
   void over(Painter &p, const MenuState &st); // the dot and headline over the preview
   float preview_radius() const { return dp(13); }
+  void record() { if (_a.record) _a.record(); } // (the R key too)
   // Pointer: press, drag (with the button down) and release, in window pixels (press: with the menu open)
   void press(float x, float y);
   void drag(float x);
@@ -118,7 +123,7 @@ private:
   void page_link(Painter &p, Rect c, const MenuState &st);
   void page_camera(Painter &p, Rect c, const MenuState &st);
   void page_camera_channel(Painter &p, Rect c, const MenuState &st);
-  void page_view(Painter &p, Rect c);
+  void page_view(Painter &p, Rect c, const MenuState &st);
   void page_picture(Painter &p, Rect c);
   void page_signal(Painter &p, Rect c, const MenuState &st);
   void page_elrs(Painter &p, Rect c, const MenuState &st);

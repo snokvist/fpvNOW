@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "recorder.h"
+
+#include <gst/app/gstappsrc.h>
+#include <gst/gst.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <filesystem>
+#include <utility>
+
+#include "decode.h"
+#include "fm_sound.h"
+#include "h265.h"
+#include "window.h"
+
+namespace fpv {
+namespace {
+
+constexpr size_t kRoom = 256 << 20; // waiting to be written, at most (analog: 3 s; digital: minutes)
+constexpr double kJitterS = 0.06;   // sound this far from its place: a gap (or late, and what is in its place stays)
+constexpr double kBehindS = 0.2;    // no sound for this long: silence, as the file's writer waits for both (analog's pictures
+                                    // meanwhile: 17 MB, well under what write() waits at)
+constexpr double kMarkS = 2;        // the places to start from (seeking) marked here: this far apart (h265parse marks a stream's own)
+
+std::string folder() {
+  const char *videos = g_get_user_special_dir(G_USER_DIRECTORY_VIDEOS), *home = std::getenv("HOME");
+  return (videos ? std::string(videos) : std::string(home ? home : ".") + "/Videos") + "/fpvNOW";
+}
+
+std::string new_file() {
+  const std::string dir = folder();
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec); // (failed: so does the file)
+  const time_t now = time(nullptr);
+  tm local{};
+  localtime_r(&now, &local);
+  char name[32];
+  std::strftime(name, sizeof name, "/%Y-%m-%d %H-%M-%S", &local);
+  std::string path = dir + name + ".mkv";
+  for (int i = 2; std::filesystem::exists(path, ec); i++)
+    path = dir + name + " " + std::to_string(i) + ".mkv";
+  return path;
+}
+
+GstBuffer *buffer(std::vector<uint8_t> data, double at) { // (kept, not copied)
+  auto *v = new std::vector<uint8_t>(std::move(data));
+  GstBuffer *b = gst_buffer_new_wrapped_full(GST_MEMORY_FLAG_READONLY, v->data(), v->size(), 0, v->size(), v, [](gpointer p) { delete static_cast<std::vector<uint8_t> *>(p); });
+  GST_BUFFER_PTS(b) = GST_BUFFER_DTS(b) = static_cast<GstClockTime>(std::max(0., at) * GST_SECOND);
+  return b;
+}
+
+} // namespace
+
+Recorder::Recorder() { _thread = std::thread(&Recorder::run, this); }
+
+Recorder::~Recorder() {
+  {
+    std::lock_guard l(_m);
+    _stop = true;
+  }
+  _cv.notify_one();
+  _thread.join();
+}
+
+void Recorder::toggle(bool wide) {
+  if (on())
+    return end();
+  std::lock_guard l(_m);
+  _on = true, _wide = wide, _began = 0, _said.clear();
+}
+
+void Recorder::end() {
+  std::lock_guard l(_m);
+  if (!_on)
+    return;
+  _on = false;
+  _queue.push_back({.kind = Item::Kind::End, .data = {}, .format = {}});
+  _cv.notify_one();
+}
+
+bool Recorder::on() const {
+  std::lock_guard l(_m);
+  return _on;
+}
+
+Recorder::State Recorder::state() const {
+  std::lock_guard l(_m);
+  const double now = now_s();
+  const int s = _began > 0 ? std::max(0, static_cast<int>(now - _began)) : 0;
+  char clock[16];
+  std::snprintf(clock, sizeof clock, "%d:%02d", s / 60, s % 60);
+  return {_on ? clock : "", now - _said_at < 6 ? _said : ""};
+}
+
+void Recorder::say(const std::string &what) {
+  std::fprintf(stderr, "recording: %s\n", what.c_str());
+  std::lock_guard l(_m);
+  _said = what, _said_at = now_s();
+}
+
+void Recorder::add(Item i) {
+  std::lock_guard l(_m);
+  if (i.kind == Item::Kind::Sound)
+    _sound_at = i.t;
+  if (!_on)
+    return;
+  if (_bytes + i.data.size() > kRoom) { // (a disk that does not keep up)
+    _gaps = true;
+    return;
+  }
+  _bytes += i.data.size();
+  _queue.push_back(std::move(i));
+  _cv.notify_one();
+}
+
+void Recorder::frame(const now::AccessUnit &au, double t) {
+  if (on())
+    add({.kind = Item::Kind::Frame, .data = au.data, .t = t, .format = {au.sps.begin(), au.sps.end()}, .damaged = au.damaged});
+}
+
+void Recorder::sound(const uint8_t *opus, size_t n, double t) {
+  add({.kind = Item::Kind::Sound, .data = {opus, opus + n}, .t = t, .format = {}});
+}
+
+void Recorder::samples(const int16_t *s, size_t n, double t) {
+  const auto *p = reinterpret_cast<const uint8_t *>(s);
+  add({.kind = Item::Kind::Sound, .data = {p, p + 2 * n}, .t = t, .format = {}});
+}
+
+void Recorder::picture(std::vector<uint8_t> rgbx, int width, int height, double t) {
+  add({.kind = Item::Kind::Picture, .data = std::move(rgbx), .t = t, .format = std::to_string(width) + "x" + std::to_string(height),
+       .width = width, .height = height});
+}
+
+void Recorder::run() {
+  std::unique_lock l(_m);
+  for (;;) {
+    _cv.wait(l, [&] { return _stop || !_queue.empty(); });
+    if (_queue.empty())
+      break;
+    {
+      Item i = std::move(_queue.front());
+      _queue.pop_front();
+      _bytes -= i.data.size();
+      l.unlock();
+      if (i.kind != Item::Kind::End)
+        write(i);
+      else if (_pipe)
+        close();
+      else
+        say("Nothing recorded: no picture came");
+    }
+    l.lock();
+  }
+  l.unlock();
+  if (_pipe)
+    close();
+}
+
+void Recorder::write(Item &i) {
+  std::string why;
+  if (i.kind != Item::Kind::Sound) {
+    // Other parameters or another size, a clock that was set, or no picture for a minute: a file of its own
+    if (_pipe && ((!i.format.empty() && i.format != _format) || jumped(i.t)))
+      close();
+    if (!_pipe && (i.format.empty() || i.damaged)) // (digital: it begins at the stream's parameters, a few times a second)
+      return;
+    if (!_pipe && !open(i, why))
+      return give_up(why);
+  }
+  if (!_pipe)
+    return;
+  // What the disk or the encoder has not taken yet stays here (then in the queue: kRoom)
+  while ((why = bus_error(_pipe)).empty() && gst_app_src_get_current_level_bytes(GST_APP_SRC(_video)) > (32 << 20) && !stopping())
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  if (!why.empty())
+    return give_up(why);
+  const double at = i.t - _t0;
+  if (i.kind == Item::Kind::Sound) {
+    if (!_sound || jumped(i.t) || at < _sound_next - kJitterS) // (jumped: the next picture begins another file)
+      return;
+    if (at > _sound_next + kJitterS)
+      silence(at);
+    push_sound(std::move(i.data));
+    return;
+  }
+  if (_last > 0 && i.t <= _last)
+    return;
+  _last = i.t;
+  if (_sound)
+    silence(at - kBehindS);
+  GstBuffer *b = buffer(std::move(i.data), at);
+  if (i.kind == Item::Kind::Frame && !i.format.empty() && !i.damaged && i.t >= _marked + kMarkS)
+    _marked = i.t, _mark = GST_BUFFER_PTS(b);
+  gst_app_src_push_buffer(GST_APP_SRC(_video), b);
+}
+
+void Recorder::silence(double until) {
+  while (_sound_next + _piece <= until)
+    push_sound(_silence);
+}
+
+// The pieces one after another, however unevenly they came
+void Recorder::push_sound(std::vector<uint8_t> piece) {
+  GstBuffer *b = buffer(std::move(piece), _sound_next);
+  GST_BUFFER_DURATION(b) = static_cast<GstClockTime>(_piece * GST_SECOND);
+  gst_app_src_push_buffer(GST_APP_SRC(_sound), b);
+  _sound_next += _piece;
+}
+
+bool Recorder::open(const Item &first, std::string &why) {
+  const bool raw = first.kind == Item::Kind::Picture;
+  bool sound, wide;
+  {
+    std::lock_guard l(_m);
+    sound = first.t - _sound_at < 1, wide = _wide;
+  }
+  try {
+    if (raw && !find_element("vah265enc"))
+      return why = "this graphics chip has no H.265 encoder", false;
+  } catch (const std::exception &e) {
+    return why = e.what(), false;
+  }
+  std::string p = "appsrc name=video format=time block=false max-bytes=0 caps=";
+  if (raw) {
+    const int fps = first.height > 500 ? 50 : 60, aw = wide ? 16 : 4, ah = wide ? 9 : 3; // (PAL: 576 lines; NTSC: 484)
+    p += "video/x-raw,format=RGBx,width=" + std::to_string(first.width) + ",height=" + std::to_string(first.height) + ",framerate=" + std::to_string(fps) +
+         "/1,pixel-aspect-ratio=" + std::to_string(aw * first.height) + "/" + std::to_string(ah * first.width) +
+         " ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah265enc rate-control=vbr bitrate=8000 b-frames=0 key-int-max=" + std::to_string(2 * fps) + " ! h265parse";
+  } else {
+    p += "video/x-h265,stream-format=byte-stream,alignment=au ! h265parse name=parse";
+  }
+  p += " ! matroskamux name=mux writing-app=fpvNOW ! filesink name=file";
+  if (sound)
+    p += "  appsrc name=sound format=time block=false max-bytes=0 caps=" +
+         (raw ? "audio/x-raw,format=S16LE,layout=interleaved,channels=1,rate=" + std::to_string(FmSound::kRate) + " ! audioresample ! audio/x-raw,rate=48000 ! opusenc"
+              : std::string("audio/x-opus,rate=48000,channels=1,channel-mapping-family=0")) +
+         " ! mux.audio_0";
+  GError *e = nullptr;
+  _pipe = gst_parse_launch(p.c_str(), &e);
+  if (e)
+    why = e->message;
+  g_clear_error(&e);
+  if (_pipe && why.empty()) {
+    _path = new_file();
+    GstElement *file = gst_bin_get_by_name(GST_BIN(_pipe), "file");
+    g_object_set(file, "location", _path.c_str(), nullptr);
+    gst_object_unref(file);
+    if (gst_element_set_state(_pipe, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+      why = bus_error(_pipe);
+      if (why.empty())
+        why = "it did not start";
+    }
+  }
+  if (!why.empty()) {
+    if (_pipe)
+      gst_element_set_state(_pipe, GST_STATE_NULL), gst_object_unref(_pipe);
+    _pipe = nullptr;
+    return false;
+  }
+  _video = gst_bin_get_by_name(GST_BIN(_pipe), "video");
+  _sound = sound ? gst_bin_get_by_name(GST_BIN(_pipe), "sound") : nullptr;
+  if (!raw) { // some cameras' streams have no frame that says a player can start there: those marked say so
+    GstElement *parse = gst_bin_get_by_name(GST_BIN(_pipe), "parse");
+    GstPad *pad = gst_element_get_static_pad(parse, "src");
+    gst_pad_add_probe(
+        pad, GST_PAD_PROBE_TYPE_BUFFER,
+        [](GstPad *, GstPadProbeInfo *info, gpointer mark) {
+          GstBuffer *b = GST_PAD_PROBE_INFO_BUFFER(info);
+          if (GST_BUFFER_PTS(b) == *static_cast<std::atomic<uint64_t> *>(mark)) {
+            info->data = b = gst_buffer_make_writable(b);
+            GST_BUFFER_FLAG_UNSET(b, GST_BUFFER_FLAG_DELTA_UNIT);
+          }
+          return GST_PAD_PROBE_OK;
+        },
+        &_mark, nullptr);
+    gst_object_unref(pad);
+    gst_object_unref(parse);
+  }
+  _piece = raw ? double(FmSound::kBlock) / FmSound::kRate : 0.02;
+  _silence = raw ? std::vector<uint8_t>(2 * FmSound::kBlock) : std::vector<uint8_t>{0xf8, 0xff, 0xfe}; // (Opus: 20 ms of nothing)
+  _format = first.format, _t0 = first.t, _last = 0, _marked = 0, _sound_next = 0;
+  std::lock_guard l(_m);
+  _began = first.t;
+  return true;
+}
+
+// The file whole: its index is written
+void Recorder::close() {
+  std::string why = bus_error(_pipe);
+  if (why.empty()) {
+    gst_app_src_end_of_stream(GST_APP_SRC(_video));
+    if (_sound)
+      gst_app_src_end_of_stream(GST_APP_SRC(_sound));
+    why = bus_error(_pipe, 5);
+  }
+  gst_element_set_state(_pipe, GST_STATE_NULL);
+  gst_object_unref(_video);
+  if (_sound)
+    gst_object_unref(_sound);
+  gst_object_unref(_pipe);
+  _pipe = _video = _sound = nullptr;
+  bool gaps;
+  {
+    std::lock_guard l(_m);
+    gaps = std::exchange(_gaps, false), _began = 0;
+  }
+  if (std::error_code ec; std::filesystem::file_size(_path, ec) == 0 || ec) { // (it never got going)
+    std::filesystem::remove(_path, ec);
+    return say("Nothing recorded" + (why.empty() ? "" : ": " + why));
+  }
+  const char *home = std::getenv("HOME");
+  say("Saved " + (home && _path.rfind(home, 0) == 0 ? "~" + _path.substr(std::string(home).size()) : _path) + (why.empty() ? "" : ", not whole: " + why) + (gaps ? ", with gaps: the disk was too slow" : ""));
+}
+
+void Recorder::give_up(const std::string &why) {
+  std::deque<Item> left; // (freed without the lock: it can be a lot)
+  {
+    std::lock_guard l(_m);
+    _on = false;
+    left.swap(_queue), _bytes = 0;
+  }
+  if (_pipe)
+    close();
+  say("Recording stopped: " + why); // (over what close() said)
+}
+
+bool Recorder::stopping() const {
+  std::lock_guard l(_m);
+  return _stop;
+}
+
+void show_recording(Overlay &o, const Recorder::State &r) {
+  o.recording = o.menu.recording = r.clock;
+  if (!r.said.empty())
+    o.status = o.menu.detail = r.said;
+}
+
+} // namespace fpv

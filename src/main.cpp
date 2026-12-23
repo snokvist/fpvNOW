@@ -16,7 +16,9 @@
 #include "decode.h"
 #include "digital.h"
 #include "link_process.h"
+#include "recorder.h"
 #include "settings.h"
+#include "sound.h"
 #include "window.h"
 
 namespace {
@@ -105,10 +107,14 @@ int main(int argc, char **argv) {
     if (menu_tab >= 0)
       win.show_menu(menu_tab);
     std::fprintf(stderr, "window: %s\n", win.describe().c_str());
+    // (for as long as fpvNOW runs: their ends can wait, on a sound server that hangs or a slow disk; and made before
+    // this thread has its priority: theirs is an ordinary one)
+    fpv::Sound sound;
+    fpv::Recorder recorder;
     std::string said;
     for (;;) { // analog or digital, and the other when the menu switches
       const bool digital = s.digital, trial = !analog.replay.empty() || !video_in.empty() || seconds > 0;
-      const std::string why = digital ? fpv::run_digital(win, s, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, analog, seconds, log, g_stop);
+      const std::string why = digital ? fpv::run_digital(win, s, sound, recorder, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, analog, seconds, log, g_stop);
       if (!why.empty() && why != said)
         std::fprintf(stderr, "%s: %s\n", digital ? "digital" : "analog", why.c_str());
       said = why;
