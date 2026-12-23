@@ -98,9 +98,10 @@ public:
   uint64_t lost_banks() const { return _lost; }
   kp::DecoderStats stats() const;
   std::string status() const; // the receiver's state, banks so far, the level of path A (dBFS), the hardware centre
-  bool lost() const;          // the adapter is gone or has given up (wifi-sdr: Lost, Error)
+  bool lost() const;          // the adapter is gone or has given up (wifi-sdr: Lost, Error), or is being opened again
+  void reopen(int bus);       // a lost 8812BU, back (or another): opened again as it was set; throws (then still lost)
   float picture_db() const { return _picture_db; } // its last picture's lines' median S/N (dB; NaN: none yet)
-  int gain_max() const { return static_cast<int>(_rx.caps().gain_max); }
+  int gain_max() const;
   int gain_now() const; // the receiver's gain as set now (dB; Auto: as steered), or -1: its chip's own (a MediaTek card)
 
   // Live changes, from any thread
@@ -165,6 +166,9 @@ private:
   std::atomic<bool> _redo{false}, _scan_req{false}; // the decoder anew at the next bank; a scan to begin (_scan_m)
   mutable std::mutex _set_m; // the receiver's settings and the decoder's, as last set
   wsdr::RxSettings _rs;
+  wsdr::RxCaps _caps;            // the receiver's, as opened (_set_m: its own may be changing, in reopen())
+  std::atomic<bool> _away{false}; // in reopen(), or it failed: nothing to set but _rs
+  void apply() { if (!_away) _rx.set(_rs); } // (under _set_m)
   kp::PictureOpts _opts;
   Scanner _scanner; // (_thread)
   // ExpressLRS (_thread): the scanner, made afresh on a new run, the next bank due, the links

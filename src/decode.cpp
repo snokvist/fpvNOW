@@ -144,6 +144,7 @@ Adapter::Adapter(int index, uint16_t pid, int bus, double freq_hz, bool agc, dou
   if (freq_hz <= 0)
     _mode = Mode::Park;
   _rx.open(pid, _rs, bus);
+  _caps = _rx.caps();
   _thread = std::thread([this] { run(); });
   _decoder_thread = std::thread([this] { decoder(); });
   _rx.start([this](const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) { push(bank, bytes, m); });
@@ -286,7 +287,8 @@ Adapter::~Adapter() {
 std::string Adapter::describe() const {
   if (_replaying)
     return "recording";
-  const wsdr::RxCaps c = _rx.caps();
+  std::lock_guard<std::mutex> l(_set_m);
+  const wsdr::RxCaps &c = _caps;
   if (wsdr::mt_pid(c.pid))
     return c.chip;
   return "8812BU " + c.mac.substr(c.mac.size() > 5 ? c.mac.size() - 5 : 0) + ", " + std::to_string(c.paths) + " antennas";
@@ -314,7 +316,29 @@ bool Adapter::lost() const {
   if (_replaying)
     return false;
   const wsdr::RxState s = _rx.status().state;
-  return s == wsdr::RxState::Lost || s == wsdr::RxState::Error;
+  return _away || s == wsdr::RxState::Lost || s == wsdr::RxState::Error;
+}
+
+// (its threads idle meanwhile: no banks; the new stream is a new run, so the decoder is made anew. The old connection
+// goes first: it holds the USB port's lock)
+void Adapter::reopen(int bus) {
+  wsdr::RxSettings rs;
+  {
+    std::lock_guard<std::mutex> l(_set_m);
+    _away = true;
+    rs = _rs;
+  }
+  _rx.open(wsdr::kPid8812bu, rs, bus); // (closes it first)
+  std::lock_guard<std::mutex> l(_set_m);
+  _caps = _rx.caps();
+  _rx.set(_rs); // (as set meanwhile)
+  _rx.start([this](const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) { push(bank, bytes, m); });
+  _away = false;
+}
+
+int Adapter::gain_max() const {
+  std::lock_guard<std::mutex> l(_set_m);
+  return static_cast<int>(_caps.gain_max);
 }
 
 std::string Adapter::status() const {
@@ -334,7 +358,7 @@ void Adapter::retune(double hz, int rate_sel) {
   _rs.rate_sel = rate_sel;
   if (_mode != Mode::Watch) // (a scan's or ExpressLRS's: set_gain's, not the picture's steered one)
     _rs.gain_db = _gain;
-  _rx.set(_rs);
+  apply();
 }
 
 // (a mode is set under _scan_m: a scan's step then sees that it was ended, and neither retunes nor parks)
@@ -357,7 +381,7 @@ void Adapter::set_gain(bool agc, double db) {
     return;
   std::lock_guard<std::mutex> l(_set_m);
   _rs.agc = agc && _mt, _rs.gain_db = _gain = db;
-  _rx.set(_rs);
+  apply();
 }
 
 int Adapter::gain_now() const {
@@ -368,13 +392,13 @@ int Adapter::gain_now() const {
 void Adapter::steer_gain() {
   std::lock_guard<std::mutex> l(_set_m);
   const float lv = _level;
-  if (_replaying || _mt || _mode != Mode::Watch || lv < -150 || (lv >= -22 && lv <= -7)) // (-150: no level yet)
+  if (_replaying || _mt || lost() || _mode != Mode::Watch || lv < -150 || (lv >= -22 && lv <= -7)) // (-150: no level yet)
     return;
   // (saturated, above -5 dBFS, the level says too little: 20 dB down)
-  const double g = std::clamp(_rs.gain_db - (lv > -5 ? 20 : std::round(lv + 12)), 0.0, _rx.caps().gain_max);
+  const double g = std::clamp(_rs.gain_db - (lv > -5 ? 20 : std::round(lv + 12)), 0.0, _caps.gain_max);
   if (g != _rs.gain_db) {
     _rs.gain_db = g;
-    _rx.set(_rs);
+    apply();
   }
 }
 
