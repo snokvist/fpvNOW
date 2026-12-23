@@ -46,7 +46,7 @@ public:
     int channel = 0, moving_to = 0;                    // where the link is; a move under way (0: none)
     bool commands = false;                             // the camera takes some: both ways, the same key
     std::string quality;                               // the camera's, as quality() takes it; "" unknown
-    // The camera's settings, as set() names them (waybeam-now's docs/ARCHITECTURE.md, wbn_set); empty: it does not say them
+    // The camera's settings, as setting() names them (waybeam-now's docs/ARCHITECTURE.md, wbn_set); empty: it does not say them
     std::map<std::string, std::string> settings;
     std::optional<double> received, lost, repaired, rssi; // video packets a second; % of frames; % of packets; dBm
   };
@@ -71,8 +71,9 @@ public:
   void scan();                              // every channel for cameras: about 4 s, no picture meanwhile, nothing sent
   const Scan &scanned() const { return _scan; } // the last scan
   // Commands to the camera, which keeps them (Live::commands: when it takes them; Live says what came of them)
-  void quality(const std::string &q) { ask("POST /mode?kbps=" + q); } // "auto", "auto60" or kbit/s: "4000", "8000", "12000"
-  void move(int channel) { ask("POST /jump?channel=" + std::to_string(channel)); } // both ends; back by themselves where it does not hold
+  // Neither while a setting is asked for: they stop the picture a new transmit power is tried by
+  void quality(const std::string &q) { if (!busy()) ask("POST /mode?kbps=" + q); } // "auto", "auto60" or kbit/s: "4000", "8000", "12000"
+  void move(int channel) { if (!busy()) ask("POST /jump?channel=" + std::to_string(channel)); } // both ends; back by themselves where it does not hold
   // One of the camera's settings: "fec", "on". One at a time: until busy() is over, another is not taken. A new transmit
   // power ("txpwr_qdb") is on trial: the camera goes back to the old one after 20 s unless it is told to keep it, which
   // this does once the link and the picture have been good for 10 s

@@ -63,8 +63,7 @@ struct MenuState {
   std::string quality, move_note;  // ... its video quality (link_process.h); about its channel, or why it takes none
   int camera_channel = 0;
   std::map<std::string, std::string> settings; // ... its other settings (link_process.h); empty: it does not say them
-  bool setting_busy = false;                   // ... one asked for: no other until it is answered
-  std::string setting_note;                    // ... and what became of it
+  std::string setting_note;                    // ... what becomes of one asked for
   bool operator==(const MenuState &) const = default;
 };
 

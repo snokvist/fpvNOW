@@ -162,9 +162,12 @@ void LinkProcess::setting(const std::string &name, const std::string &value) {
   _said = n > 0 ? "Asking the camera" : "Not sent: the link is busy or not both ways. Try again";
   if (n <= 0)
     return;
-  const auto power = _live.settings.find("txpwr_qdb");
+  const auto below = [&](const char *k) { // (one not said: taken as lower, the careful side)
+    const auto i = _live.settings.find(k);
+    return i == _live.settings.end() || std::atoi(value.c_str()) < std::atoi(i->second.c_str());
+  };
   _ask = {n, name, value}, _ask.at = now_s();
-  _ask.lower = power == _live.settings.end() || std::atoi(value.c_str()) < std::atoi(power->second.c_str());
+  _ask.lower = below("txpwr_qdb") || below("txpwr_saved"); // (the first can be on trial itself)
 }
 
 // What the camera says of the setting asked for. It answers with the request's number, so an older answer is not taken for it
@@ -179,6 +182,9 @@ void LinkProcess::follow_setting(bool picture, bool clean) {
   };
   const auto over = [&](const std::string &words) { _ask = {}, _said = words; };
   const bool keep = _ask.name == "txpwr_keep";
+  // Kept by what the camera has saved: also where now_link's answer to the keep was lost
+  if ((keep || _ask.trying) && says("txpwr_saved") == _ask.value && says("trial").empty() && says("st") != "applying")
+    return over("The new transmit power is kept");
   if (says("n") == std::to_string(_ask.n)) {
     const std::string st = says("st"), why = says("why");
     _ask.seen = true;
@@ -256,7 +262,7 @@ void LinkProcess::tick(bool picture, bool clean) {
 void LinkProcess::ended(int status) {
   _pid = -1;
   _scan.running = false, _scan_seq = 0;
-  _said = busy() ? "The link was started again: look here whether the camera took it" : ""; // (and not of the camera before)
+  _said = busy() && _want.camera == _runs.camera ? "The link was started again: look here whether the camera took it" : ""; // (and not of the camera before)
   _ask = {};
   if (_asked)
     return; // (started again at once)

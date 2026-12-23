@@ -118,7 +118,8 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   so on the ground, not in flight. And where the camera has waybeam-now's `wbn_set`: its **transmit power**, **error
   correction**, **recording** on its memory card and recording from power-on. A new power is on trial: kept after 10 s of good link and picture (a higher one: any picture), else
   the camera goes back to the old one by itself. One set too low cannot be raised from here once the link is lost.
-- **Camera channel:** a move takes both ends along and goes back by itself where the link does not hold: for the ground too.
+- **Camera channel** (the same conditions): a move takes both ends along and goes back by itself where the link does not
+  hold. On the ground, not in flight.
 
 A picture that stops stays for 30 s, with PICTURE FROZEN and for how long over it (analog too); then the no-signal card.
 
@@ -130,7 +131,7 @@ Settings are kept in `~/.config/fpvnow/settings.json`. The options above overrid
 
 - Keys: F or F11 (or a double click) full screen on and off, Esc leaves it, Q quits; in the menu Tab / Shift+Tab or
   Up / Down change the tab.
-- `--window`: start in a window (1280 x 720). `--menu channel|view|picture|signal|elrs`: start with the menu open.
+- `--window`: start in a window (1280 x 720). `--menu channel|view|picture|signal|elrs|camera`: start with the menu open.
   `--scan`: start with a scan.
 - At the end it prints, from the capture of the newest line: decoded, handed to the compositor (swapped), and on
   the screen; with `--log`, one row per present (X11: per swap, t_presented -1).

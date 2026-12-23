@@ -112,14 +112,8 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
           break;
         }
     };
-    actions.quality = [&](const std::string &q) { // (this and a move stop the picture: not while a transmit power is tried by it)
-      if (!link->busy())
-        link->quality(q);
-    };
-    actions.move = [&](int channel) {
-      if (!link->busy())
-        link->move(channel);
-    };
+    actions.quality = [&](const std::string &q) { link->quality(q); };
+    actions.move = [&](int channel) { link->move(channel); };
     actions.setting = [&](const std::string &name, const std::string &value) { link->setting(name, value); };
     actions.key = [&](const std::string &typed) {
       key_said.clear();
@@ -200,13 +194,14 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
       m.commands = live.commands && live.moving_to == 0, m.quality = live.quality, m.camera_channel = s.camera_channel;
       if (live.moving_to > 0)
         moving = live.moving_to;
-      m.move_note = live.moving_to > 0                      ? "Moving to channel " + std::to_string(moving) + ": it goes back by itself if the link does not hold there"
+      m.move_note = link && link->busy()                    ? link->said()
+                    : live.moving_to > 0                      ? "Moving to channel " + std::to_string(moving) + ": it goes back by itself if the link does not hold there"
                     : !live.commands                        ? "Can be changed when the camera is linked both ways (Signal: Retransmission) and has your key (Signal: The camera's key)"
                     : moving > 0 && moving != s.camera_channel ? "The link did not hold on channel " + std::to_string(moving) + ": back on " + std::to_string(s.camera_channel)
                                                             : "Moves the camera and this adapter together. If the link does not hold there, both come back after 10 s. Do it on the ground";
       m.settings = live.settings;
       if (link)
-        m.setting_busy = link->busy(), m.setting_note = link->said();
+        m.setting_note = link->said();
       m.has_key = has_link_key();
       m.key_note = !key_said.empty() ? key_said : key_words(live.key, m.has_key);
       o.card = picked ? "CH " + std::to_string(s.camera_channel) : "";
