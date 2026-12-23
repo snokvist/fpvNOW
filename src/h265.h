@@ -31,10 +31,13 @@ struct GpuFrame { // a decoded picture in the graphics chip's memory: one BGRX p
 // A socket for datagrams from this PC: "@name" (an abstract Unix one). Throws when taken
 int bind_datagrams(const std::string &name);
 
+std::string bus_error(GstElement *pipe); // the first error since the last look; "" none
+
 class H265Video {
 public:
-  // in: where the packets come (bind_datagrams). Throws when it is taken, or without a decoder
-  explicit H265Video(const std::string &in);
+  // in: where the packets come (bind_datagrams); sound: gets those of the camera's sound, on the thread that receives.
+  // Throws when it is taken, or without a decoder
+  H265Video(const std::string &in, now::H265Depay::AudioSink sound);
   ~H265Video();
   // The screen's thread: an fd that is readable once a new picture is in (eventfd), and the newest one (its gpu; its
   // times: the first and the last of its packets in, and decoded); false: none new since the last take
@@ -59,6 +62,7 @@ private:
   void picture(GstAppSink *sink); // (GStreamer's thread)
 
   int _sock = -1, _efd = -1;
+  now::H265Depay::AudioSink _sound;
   std::string _decode; // the decoder's part of the pipeline
   GstElement *_pipe = nullptr, *_src = nullptr;
   now::AccessUnit _params;   // the newest frame with the stream's parameters: a decoder opened anew needs one

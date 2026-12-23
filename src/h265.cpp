@@ -80,7 +80,9 @@ std::string find_decoder() {
   return "vah265dec max-errors=-1 ! vapostproc ! video/x-raw(memory:DMABuf),format=DMA_DRM,drm-format={" + layouts + "}";
 }
 
-std::string bus_error(GstElement *pipe) { // the first error since the last look; "" none
+} // namespace
+
+std::string bus_error(GstElement *pipe) {
   GstBus *bus = gst_element_get_bus(pipe);
   std::string why;
   if (GstMessage *m = gst_bus_pop_filtered(bus, GST_MESSAGE_ERROR)) {
@@ -93,8 +95,6 @@ std::string bus_error(GstElement *pipe) { // the first error since the last look
   gst_object_unref(bus);
   return why;
 }
-
-} // namespace
 
 int bind_datagrams(const std::string &name) {
   sockaddr_un a{};
@@ -114,7 +114,7 @@ int bind_datagrams(const std::string &name) {
   return fd;
 }
 
-H265Video::H265Video(const std::string &in) : _decode(find_decoder()) {
+H265Video::H265Video(const std::string &in, now::H265Depay::AudioSink sound) : _sound(std::move(sound)), _decode(find_decoder()) {
   _sock = bind_datagrams(in);
   const timeval tv{0, 100000}; // (the thread looks at _stop this often)
   setsockopt(_sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
@@ -224,7 +224,7 @@ void H265Video::receive() {
     _st.bytes += au.data.size();
     if (!au.sps.empty())
       _params = std::move(au);
-  });
+  }, _sound);
   std::vector<uint8_t> buf(65536);
   while (!_stop) {
     const ssize_t n = recv(_sock, buf.data(), buf.size(), 0);

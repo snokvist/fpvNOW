@@ -17,6 +17,7 @@
 #include "digital.h"
 #include "link_process.h"
 #include "settings.h"
+#include "sound.h"
 #include "window.h"
 
 namespace {
@@ -105,10 +106,11 @@ int main(int argc, char **argv) {
     if (menu_tab >= 0)
       win.show_menu(menu_tab);
     std::fprintf(stderr, "window: %s\n", win.describe().c_str());
+    fpv::Sound sound; // (for as long as fpvNOW runs: closing it can wait on a sound server that hangs)
     std::string said;
     for (;;) { // analog or digital, and the other when the menu switches
       const bool digital = s.digital, trial = !analog.replay.empty() || !video_in.empty() || seconds > 0;
-      const std::string why = digital ? fpv::run_digital(win, s, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, analog, seconds, log, g_stop);
+      const std::string why = digital ? fpv::run_digital(win, s, sound, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, analog, seconds, log, g_stop);
       if (!why.empty() && why != said)
         std::fprintf(stderr, "%s: %s\n", digital ? "digital" : "analog", why.c_str());
       said = why;
