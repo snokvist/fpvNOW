@@ -53,13 +53,20 @@ add_library(elrs STATIC ${STUDIO}/src/elrs.cpp)
 target_link_libraries(elrs PUBLIC wsdrcore iqdsp PkgConfig::FFTW3F)
 target_compile_options(elrs PRIVATE -O3 -fcx-limited-range)
 
+# Digital video (src/h265.cpp): waybeam-now's RTP H.265 receiver, by itself (its tree has a devourer of its own, another
+# one than wifi-sdr's), and GStreamer around the graphics chip's decoder
+set(WAYBEAM ${CMAKE_CURRENT_SOURCE_DIR}/external/waybeam-now)
+add_library(now_h265 STATIC ${WAYBEAM}/src/h265_depay.cpp)
+target_include_directories(now_h265 PRIVATE ${WAYBEAM}/include)
+pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0 gstreamer-allocators-1.0)
+
 find_package(nlohmann_json 3 REQUIRED)
 pkg_check_modules(WLCURSOR REQUIRED IMPORTED_TARGET wayland-cursor xkbcommon)
 pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11) # (the window where there is no Wayland: the Deck's Game Mode)
-add_executable(fpvnow src/main.cpp src/decode.cpp src/scan.cpp src/window.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/settings.cpp src/elrs_links.cpp src/mt_mode.cpp src/osd.cpp
+add_executable(fpvnow src/main.cpp src/digital.cpp src/h265.cpp src/decode.cpp src/scan.cpp src/window.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/settings.cpp src/elrs_links.cpp src/mt_mode.cpp src/osd.cpp
                third_party/fpvdroid-osd/osd_draw.cpp ${PROTO_SOURCES})
 target_include_directories(fpvnow PRIVATE ${PROTO_OUT} ${STUDIO}/third_party/fpvdroid)
-target_link_libraries(fpvnow PRIVATE wsdrcore fpvdroid fpvdroid_extra elrs nlohmann_json::nlohmann_json PkgConfig::WLCURSOR PkgConfig::WAYLAND PkgConfig::X11 PkgConfig::LIBUSB PkgConfig::FONTS Threads::Threads)
+target_link_libraries(fpvnow PRIVATE wsdrcore fpvdroid fpvdroid_extra elrs now_h265 PkgConfig::GST nlohmann_json::nlohmann_json PkgConfig::WLCURSOR PkgConfig::WAYLAND PkgConfig::X11 PkgConfig::LIBUSB PkgConfig::FONTS Threads::Threads)
 target_compile_options(fpvnow PRIVATE -Wall -Wextra)
 # mt-wifi-sdr (the MediaTek card's SDR driver and its up / down scripts; its driver built there: tools/build.sh)
 set(FPVNOW_MT_SDR "${CMAKE_CURRENT_SOURCE_DIR}/external/mt-wifi-sdr" CACHE PATH "mt-wifi-sdr checkout whose tools/ switch the card")

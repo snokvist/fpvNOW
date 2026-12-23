@@ -22,10 +22,12 @@
 #include <vector>
 
 #include "decode.h"
+#include "digital.h"
 #include "mt_mode.h"
 #include "osd.h"
 #include "mt_chip.h"
 #include "session.h"
+#include "timing.h"
 #include "usbmode.h"
 #include "window.h"
 
@@ -115,20 +117,6 @@ std::vector<int> adapter_buses(const std::vector<int> &in_use = {}) {
   return buses;
 }
 
-struct Spread {
-  std::vector<double> v;
-  void add(double x) { v.push_back(x); }
-  std::string ms() {
-    if (v.empty())
-      return "-";
-    std::sort(v.begin(), v.end());
-    const auto at = [&](double q) { return 1e3 * v[std::min(v.size() - 1, static_cast<size_t>(q * v.size()))]; };
-    char b[96];
-    std::snprintf(b, sizeof b, "median %5.1f, 90 %% %5.1f, max %5.1f ms", at(0.5), at(0.9), 1e3 * v.back());
-    return b;
-  }
-};
-
 } // namespace
 
 int main(int argc, char **argv) {
@@ -140,7 +128,7 @@ int main(int argc, char **argv) {
   bool fullscreen = true;
   int menu_tab = -1;
   bool scan_first = false;
-  std::string log;
+  std::string log, video_in;
   std::vector<std::string> replay;
   for (int i = 1; i < argc; i++) {
     const std::string a = argv[i];
@@ -157,6 +145,7 @@ int main(int argc, char **argv) {
     else if (a == "--seconds") seconds = std::atof(next());
     else if (a == "--log") log = next();
     else if (a == "--replay") replay.push_back(next());
+    else if (a == "--video-in") video_in = next(); // digital: H.265 over RTP, from a socket (h265.h)
     else if (a == "--vsync") s.vsync = true;
     else if (a == "--window") fullscreen = false;
     else if (a == "--scan") scan_first = true; // start with a scan
@@ -165,7 +154,7 @@ int main(int argc, char **argv) {
       menu_tab = tab == "view" ? 1 : tab == "picture" ? 2 : tab == "signal" ? 3 : tab == "elrs" ? 4 : 0;
     }
     else {
-      std::fprintf(stderr, "usage: fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu channel|view|picture|signal|elrs] [--scan] [--seconds S] [--log FILE.csv] [--replay PREFIX]...\n");
+      std::fprintf(stderr, "usage: fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu channel|view|picture|signal|elrs] [--scan] [--seconds S] [--log FILE.csv] [--replay PREFIX]... [--video-in @NAME|udp:PORT]\n");
       return 2;
     }
   }
@@ -174,6 +163,8 @@ int main(int argc, char **argv) {
   // A write to a closed connection (the X server gone mid-draw): an error, not the end, so that the cleanup runs. A
   // handler rather than SIG_IGN: the scripts it starts get the default back
   std::signal(SIGPIPE, [](int) {});
+  if (!video_in.empty())
+    return fpv::run_digital(s, video_in, fullscreen, seconds, log, g_stop);
   if (mhz > 0 && mhz != s.channel_mhz) { // (--mhz: on its channel, if it is one)
     if (const fpv::Channel *ch = fpv::channel_at(static_cast<int>(std::lround(mhz)), s.band))
       s.band = ch->band;
@@ -246,13 +237,8 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  FILE *csv = log.empty() ? nullptr : std::fopen(log.c_str(), "w");
-  if (csv)
-    std::fprintf(csv, "seq,t_first,t_last,t_decoded,t_swapped,t_presented,vsync,zero_copy\n");
-  Spread decode, swap, glass, top;
-  uint64_t drawn = 0, shown = 0, discarded = 0, last_seq = 0, skipped = 0;
+  fpv::Timing timing(log);
   int code = 0;
-  std::deque<double> recent; // the last 50 fields' capture -> on the screen (s)
 
   // What the menu does: a channel watched by every adapter; a scan by the first (the others parked), then the channel
   // it chose; the decoders' switches; the gain
@@ -616,10 +602,7 @@ int main(int argc, char **argv) {
     std::string latency;
     if (lock >= 0) {
       left.push_back({pal ? "PAL" : "NTSC"});
-      if (!recent.empty()) {
-        std::vector<double> v(recent.begin(), recent.end());
-        std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
-        const double ms = 1e3 * v[v.size() / 2];
+      if (const double ms = timing.recent_ms(); ms >= 0) {
         std::snprintf(b, sizeof b, "Latency %.1f ms", ms);
         latency = b;
         std::snprintf(b, sizeof b, "Latency %4.1f ms", std::min(ms, 99.9));
@@ -629,7 +612,7 @@ int main(int argc, char **argv) {
       right.push_back({b, lock < 0.7f ? 2 : lock < 0.9f ? 1 : 0});
       m.tone = fpv::MenuState::Tone::Locked;
     } else {
-      recent.clear();
+      timing.forget_recent();
       m.tone = fpv::MenuState::Tone::Searching;
       if (scanning) {
         o.status = "Scanning: looking for video on every channel";
@@ -718,32 +701,7 @@ int main(int argc, char **argv) {
           }
           return g_stop.load() || (seconds > 0 && now > t0 + seconds);
         },
-        [&](const fpv::Shown &s) {
-          if (s.t_first < t0 + 2) // (the first 2 s: the decoders find the picture)
-            return;
-          if (csv && (s.t_presented >= 0 || !presents)) // (the compositor's records; with none to come, the swaps')
-            std::fprintf(csv, "%llu,%.6f,%.6f,%.6f,%.6f,%.6f,%d,%d\n", static_cast<unsigned long long>(s.seq), s.t_first, s.t_last,
-                         s.t_decoded, s.t_swapped, s.t_presented, s.vsync, s.zero_copy);
-          if (s.t_presented < 0) { // just swapped: decoded and handed to the compositor
-            drawn++;
-            if (last_seq && s.seq > last_seq + 1)
-              skipped += s.seq - last_seq - 1;
-            last_seq = s.seq;
-            decode.add(s.t_decoded - s.t_last);
-            swap.add(s.t_swapped - s.t_last);
-            return;
-          }
-          if (s.t_presented == 0) {
-            discarded++;
-            return;
-          }
-          shown++;
-          glass.add(s.t_presented - s.t_last);
-          top.add(s.t_presented - s.t_first);
-          recent.push_back(s.t_presented - s.t_last);
-          if (recent.size() > 50)
-            recent.pop_front();
-        },
+        [&](const fpv::Shown &f) { timing.shown(f, presents, t0 + 2); }, // (the first 2 s: the decoders find the picture)
         overlay);
   } catch (const std::exception &e) {
     std::fprintf(stderr, "window: %s\n", e.what());
@@ -752,15 +710,7 @@ int main(int argc, char **argv) {
   g_stop = true; // (an adapter being opened again: its waits end)
   if (back.valid())
     back.wait();
-  if (csv)
-    std::fclose(csv);
-  std::fprintf(stderr, "%s %llu, drawn %llu (after the first 2 s), %llu never drawn (a newer one came first; strips: folded into one draw); the compositor: %llu on the screen, %llu discarded\n",
-               strips_now() ? "strips" : "fields", static_cast<unsigned long long>(pic.fields()), static_cast<unsigned long long>(drawn),
-               static_cast<unsigned long long>(skipped), static_cast<unsigned long long>(shown), static_cast<unsigned long long>(discarded));
-  std::fprintf(stderr, "from its newest line captured:  decoded   %s\n", decode.ms().c_str());
-  std::fprintf(stderr, "                                swapped   %s\n", swap.ms().c_str());
-  std::fprintf(stderr, "                                on screen %s\n", glass.ms().c_str());
-  std::fprintf(stderr, "from its first line captured:   on screen %s\n", top.ms().c_str());
+  timing.report((strips_now() ? "strips " : "fields ") + std::to_string(pic.fields()), "line captured");
   for (size_t i = 0; i < adapters.size(); i++) {
     const kp::DecoderStats st = adapters[i]->stats();
     std::fprintf(stderr, "adapter %zu: %s, %s, %.0f %% of lines locked, banks dropped by us %llu\n", i,

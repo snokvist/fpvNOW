@@ -32,8 +32,12 @@ git submodule update --init --recursive
 cmake -S . -B build && cmake --build build -j
 ```
 
-Needs libusb-1.0, FFTW 3 (float), wayland-client, wayland-egl, wayland-protocols, libX11, EGL, GLES 3, FreeType
-and fontconfig.
+Needs libusb-1.0, FFTW 3 (float), wayland-client, wayland-egl, wayland-protocols, libX11, EGL, GLES 3, FreeType,
+fontconfig and GStreamer (base and bad).
+
+Digital video (H.265, `src/h265.h`) is decoded by the graphics chip through GStreamer's VA-API plugin. SteamOS has the
+rest of GStreamer but not that plugin: there its package's `libgstva.so` (`gst-plugin-va`, of the same version as the
+Deck's GStreamer) goes into `gst/` beside `fpvnow`.
 
 A MediaTek card (MT7922 or MT7921), on a workstation built for it: its SDR driver is mt-wifi-sdr's (the submodule
 `external/mt-wifi-sdr`), built there for the running kernel. It needs the kernel headers, the mt76 source of that
@@ -52,6 +56,7 @@ identity gate).
 ```
 build/fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu TAB] [--scan] [--seconds S] [--log FILE.csv]
 build/fpvnow --mhz 5806.2 --replay REC/bus2 --replay REC/bus8   # wsdr-studio two-antenna recordings, in real time
+build/fpvnow --video-in @NAME                                    # digital video from a socket (RTP H.265), no radio
 ```
 
 The screen is laid out as fpvDROID's with its menu closed: full screen, the picture filling the height, and the
