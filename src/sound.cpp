@@ -19,8 +19,8 @@ namespace {
 // back are a camera that started again
 constexpr const char *kPipeline = "appsrc name=src is-live=true format=time do-timestamp=true block=false max-bytes=0 max-buffers=16 leaky-type=downstream "
                                   "caps=application/x-rtp,media=audio,clock-rate=48000,encoding-name=OPUS,payload=98 ! "
-                                  "rtpjitterbuffer name=wait latency=20 do-lost=true max-dropout-time=500 max-misorder-time=500 ! rtpopusdepay ! opusdec plc=true ! "
-                                  "pulsesink client-name=fpvNOW buffer-time=20000 latency-time=5000 alignment-threshold=20000000 discont-wait=200000000 drift-tolerance=10000";
+                                  "rtpjitterbuffer latency=20 do-lost=true max-dropout-time=500 max-misorder-time=500 ! rtpopusdepay ! opusdec plc=true ! "
+                                  "pulsesink name=out client-name=fpvNOW buffer-time=20000 latency-time=5000 alignment-threshold=20000000 discont-wait=200000000 drift-tolerance=10000";
 
 } // namespace
 
