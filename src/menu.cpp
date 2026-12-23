@@ -394,8 +394,9 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
   };
   if (!st.settings.empty()) { // (a value it leaves out for a moment: its row stays, so none moves under a finger)
     const std::string q = says("txpwr_qdb"); // in quarter dB under the camera's own full power
-    static const std::vector<int> levels{-124, -72, -48, -24, -12, 0};
-    static const std::vector<std::string> labels{"-31", "-18", "-12", "-6", "-3", "Full"}, to{"-124", "-72", "-48", "-24", "-12", "0"};
+    // (down to where the signal still follows: measured on a camera with a 0bda:f72b, below about -13 dB it hardly falls)
+    static const std::vector<int> levels{-48, -24, -12, 0};
+    static const std::vector<std::string> labels{"-12", "-6", "-3", "Full"}, to{"-48", "-24", "-12", "0"};
     const auto now = q.empty() ? levels.end() : std::find(levels.begin(), levels.end(), std::atoi(q.c_str()));
     char other[24] = "";
     if (now == levels.end() && !q.empty()) // (set elsewhere)
