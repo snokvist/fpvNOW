@@ -82,7 +82,7 @@ struct Rect {
 class Menu {
 public:
   explicit Menu(Settings &s) : _s(s) {}
-  void tell(MenuActions a) { _a = std::move(a), _dragging = nullptr, _hits.clear(); } // (what was drawn before: another's)
+  void tell(MenuActions a) { release(), _a = std::move(a), _hits.clear(); } // (what was drawn before: another's)
   bool open = false;
   void show(int tab) { open = true, _tab = tab, _typing = nullptr; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal)
   bool fullscreen = false; // (the window's, for the switch)

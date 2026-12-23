@@ -115,8 +115,11 @@ int main(int argc, char **argv) {
         return why.empty() ? 0 : 1;
       if (!why.empty())
         hold(win, s, why);
+      if (g_stop || win.closed())
+        return 1;
+      analog.mhz = 0; // (the settings have it, and what the menu makes of it)
       if (s.digital != digital)
-        analog.mhz = 0, analog.scan = false, video_in.clear(), log.clear(); // (as the menu has it from here on)
+        analog.scan = false, analog.replay.clear(), video_in.clear(), log.clear(); // (as the menu has it from here on)
     }
   } catch (const std::exception &e) {
     std::fprintf(stderr, "window: %s\n", e.what());
