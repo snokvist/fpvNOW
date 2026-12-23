@@ -3,9 +3,8 @@
 // and how long each field took from the adapter to the screen. A MediaTek card (MT7922 or MT7921) in SDR mode can join the
 // picture too; the second 8812BU or the card can listen for an ExpressLRS link instead, its figures on the picture.
 // Each adapter's job: the menu's Signal tab.
+// Or, with --camera, a waybeam-now camera's digital video (digital.h).
 //   fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu channel|view|picture|signal|elrs] [--scan] [--seconds S] [--log FILE.csv]
-#include <libusb.h>
-
 #include <algorithm>
 #include <atomic>
 #include <thread>
@@ -28,7 +27,7 @@
 #include "mt_chip.h"
 #include "session.h"
 #include "timing.h"
-#include "usbmode.h"
+#include "usb_adapters.h"
 #include "window.h"
 
 namespace {
@@ -36,86 +35,6 @@ namespace {
 std::atomic<bool> g_stop{false};
 // The MediaTek card left with no driver (a switch to SDR mode stopped half way): how to get Wi-Fi and Bluetooth back
 constexpr const char *kMtBack = "sudo modprobe -a mt7921e btusb; sudo rfkill unblock bluetooth brings Wi-Fi and Bluetooth back";
-
-// The 8812BUs plugged in: where each is, whether at USB 3, and (check_open) whether it can be opened yet (udev sets a
-// new device's permissions just after it appears)
-struct Plugged {
-  int bus, devnum;
-  std::string port; // port path: "1", "1.2"
-  bool usb3, can_open;
-};
-std::vector<Plugged> plugged_8812bus(bool check_open = false) {
-  std::vector<Plugged> v;
-  libusb_context *ctx = nullptr;
-  if (libusb_init(&ctx) != 0)
-    return v;
-  libusb_device **list = nullptr;
-  const ssize_t n = libusb_get_device_list(ctx, &list);
-  for (ssize_t i = 0; i < n; i++) {
-    libusb_device_descriptor d;
-    if (libusb_get_device_descriptor(list[i], &d) != 0 || wsdr::realtek_pid(d.idVendor, d.idProduct) != wsdr::kPid8812bu)
-      continue;
-    uint8_t path[8];
-    const int k = libusb_get_port_numbers(list[i], path, sizeof path);
-    std::string port;
-    for (int j = 0; j < k; j++)
-      port += (j ? "." : "") + std::to_string(path[j]);
-    libusb_device_handle *h = nullptr;
-    const bool can_open = !check_open || libusb_open(list[i], &h) == 0;
-    if (h)
-      libusb_close(h);
-    v.push_back({libusb_get_bus_number(list[i]), libusb_get_device_address(list[i]), port,
-                 libusb_get_device_speed(list[i]) >= LIBUSB_SPEED_SUPER, can_open});
-  }
-  libusb_free_device_list(list, 1);
-  libusb_exit(ctx);
-  return v;
-}
-
-// The buses the 8812BUs are on (one adapter a bus here; wifi-sdr's open picks it by bus). One at USB 2 (each comes up
-// so when plugged in, and gives a fraction of the samples there: a picture with gaps, no colour) is switched to USB 3
-// first, as wsdr-studio and the kernel driver do: it re-enumerates on the SuperSpeed side of its port, and stays so
-// until it is unplugged. A port or cable without USB 3 brings it back at USB 2. Switched
-// even if its chip says it has tried (one that kept its power and fell back to USB 2 says so, and would go to USB 3 in
-// the middle of the open). in_use: buses left alone, not listed.
-std::vector<int> adapter_buses(const std::vector<int> &in_use = {}) {
-  const auto plugged = [&](bool check_open) {
-    std::vector<Plugged> v = plugged_8812bus(check_open);
-    std::erase_if(v, [&](const Plugged &a) { return std::count(in_use.begin(), in_use.end(), a.bus) > 0; });
-    return v;
-  };
-  std::vector<Plugged> now = plugged(false);
-  const size_t before = now.size();
-  std::vector<Plugged> asked;
-  for (const Plugged &a : now)
-    if (!a.usb3) {
-      std::string why;
-      const wsdr::Usb3Switch sw = wsdr::request_usb3(wsdr::kPid8812bu, a.bus, a.port, &why, true);
-      std::fprintf(stderr, "8812BU on bus %d port %s at USB 2: switch to USB 3 %s%s%s\n", a.bus, a.port.c_str(),
-                   wsdr::usb3_switch_name(sw), why.empty() ? "" : ": ", why.c_str());
-      if (sw == wsdr::Usb3Switch::Requested)
-        asked.push_back(a);
-    }
-  if (!asked.empty()) { // (back once each asked one is gone from where it was, as many as before, all openable: up to 8 s)
-    for (int i = 0; i < 40 && !g_stop; i++) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(200));
-      now = plugged(true);
-      const bool gone = std::none_of(asked.begin(), asked.end(), [&](const Plugged &a) {
-        return std::any_of(now.begin(), now.end(), [&](const Plugged &b) { return b.bus == a.bus && b.devnum == a.devnum; });
-      });
-      if (gone && now.size() >= before && std::all_of(now.begin(), now.end(), [](const Plugged &b) { return b.can_open; }))
-        break;
-    }
-    for (const Plugged &b : now)
-      std::fprintf(stderr, "8812BU on bus %d port %s: %s\n", b.bus, b.port.c_str(),
-                   b.usb3 ? "USB 3" : "USB 2 (a USB 2 port or cable? fewer samples: a picture with gaps, no colour)");
-  }
-  std::vector<int> buses;
-  for (const Plugged &b : now)
-    buses.push_back(b.bus);
-  std::sort(buses.begin(), buses.end());
-  return buses;
-}
 
 } // namespace
 
@@ -127,7 +46,7 @@ int main(int argc, char **argv) {
   int want = 2;
   bool fullscreen = true;
   int menu_tab = -1;
-  bool scan_first = false;
+  bool scan_first = false, digital = false;
   std::string log, video_in;
   std::vector<std::string> replay;
   for (int i = 1; i < argc; i++) {
@@ -146,6 +65,16 @@ int main(int argc, char **argv) {
     else if (a == "--log") log = next();
     else if (a == "--replay") replay.push_back(next());
     else if (a == "--video-in") video_in = next(); // digital: H.265 over RTP, from a socket (h265.h)
+    else if (a == "--camera") { // digital, live: a waybeam-now camera, its link id (hex) and Wi-Fi channel
+      unsigned id = 0;
+      if (std::sscanf(next(), "%4x@%d", &id, &s.camera_channel) != 2 || id == 0) {
+        std::fprintf(stderr, "--camera wants ID@CHANNEL, as 5742@36\n");
+        return 2;
+      }
+      s.camera_id = static_cast<int>(id), digital = true;
+    }
+    else if (a == "--view-only") s.retransmit = false; // ... nothing is sent
+    else if (a == "--tx-qdb") s.tx_qdb = std::clamp(std::atoi(next()), -127, 0); // ... the transmit power, quarter dB under the chip's
     else if (a == "--vsync") s.vsync = true;
     else if (a == "--window") fullscreen = false;
     else if (a == "--scan") scan_first = true; // start with a scan
@@ -154,7 +83,7 @@ int main(int argc, char **argv) {
       menu_tab = tab == "view" ? 1 : tab == "picture" ? 2 : tab == "signal" ? 3 : tab == "elrs" ? 4 : 0;
     }
     else {
-      std::fprintf(stderr, "usage: fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu channel|view|picture|signal|elrs] [--scan] [--seconds S] [--log FILE.csv] [--replay PREFIX]... [--video-in @NAME|udp:PORT]\n");
+      std::fprintf(stderr, "usage: fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu channel|view|picture|signal|elrs] [--scan] [--seconds S] [--log FILE.csv] [--replay PREFIX]... [--camera ID@CHANNEL [--view-only] [--tx-qdb -127..0]] [--video-in @NAME|udp:PORT]\n");
       return 2;
     }
   }
@@ -163,8 +92,8 @@ int main(int argc, char **argv) {
   // A write to a closed connection (the X server gone mid-draw): an error, not the end, so that the cleanup runs. A
   // handler rather than SIG_IGN: the scripts it starts get the default back
   std::signal(SIGPIPE, [](int) {});
-  if (!video_in.empty())
-    return fpv::run_digital(s, video_in, fullscreen, seconds, log, g_stop);
+  if (digital || !video_in.empty())
+    return fpv::run_digital(s, video_in, fullscreen, menu_tab, seconds, log, g_stop);
   if (mhz > 0 && mhz != s.channel_mhz) { // (--mhz: on its channel, if it is one)
     if (const fpv::Channel *ch = fpv::channel_at(static_cast<int>(std::lround(mhz)), s.band))
       s.band = ch->band;
@@ -173,7 +102,7 @@ int main(int argc, char **argv) {
 
   if (!replay.empty())
     want = static_cast<int>(replay.size());
-  std::vector<int> buses = replay.empty() ? adapter_buses() : std::vector<int>(want, -1);
+  std::vector<int> buses = replay.empty() ? fpv::adapter_buses({}, g_stop) : std::vector<int>(want, -1);
   if (buses.empty()) {
     std::fprintf(stderr, "no RTL8812BU found\n");
     return 1;
@@ -348,14 +277,14 @@ int main(int argc, char **argv) {
       else
         in_use.push_back(buses[i]);
     back = std::async(std::launch::async, [a = gone->get(), &bus = buses[back_i], in_use, lost] {
-      std::vector<Plugged> now = plugged_8812bus(true);
-      std::erase_if(now, [&](const Plugged &p) { return std::count(in_use.begin(), in_use.end(), p.bus) > 0; });
-      if (now.empty() || std::any_of(now.begin(), now.end(), [](const Plugged &p) { return !p.can_open; })) // (just plugged in)
+      std::vector<fpv::Plugged> now = fpv::plugged_8812bus(true);
+      std::erase_if(now, [&](const fpv::Plugged &p) { return std::count(in_use.begin(), in_use.end(), p.bus) > 0; });
+      if (now.empty() || std::any_of(now.begin(), now.end(), [](const fpv::Plugged &p) { return !p.can_open; })) // (just plugged in)
         return false;
       for (fpv::Adapter *l : lost) // (all: the one that is back may be another's)
         l->let_go();
       std::string why = "it did not come back from the switch to USB 3";
-      for (const int b : adapter_buses(in_use)) { // (one may be another program's)
+      for (const int b : fpv::adapter_buses(in_use, g_stop)) { // (one may be another program's)
         if (g_stop)
           return false;
         try {

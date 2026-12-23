@@ -37,7 +37,8 @@ fontconfig and GStreamer (base and bad).
 
 Digital video (H.265, `src/h265.h`) is decoded by the graphics chip through GStreamer's VA-API plugin. SteamOS has the
 rest of GStreamer but not that plugin: there its package's `libgstva.so` (`gst-plugin-va`, of the same version as the
-Deck's GStreamer) goes into `gst/` beside `fpvnow`.
+Deck's GStreamer) goes into `gst/` beside `fpvnow`. The build also makes `now_link`, waybeam-now's link program: it
+goes beside `fpvnow` too.
 
 A MediaTek card (MT7922 or MT7921), on a workstation built for it: its SDR driver is mt-wifi-sdr's (the submodule
 `external/mt-wifi-sdr`), built there for the running kernel. It needs the kernel headers, the mt76 source of that
@@ -56,6 +57,7 @@ identity gate).
 ```
 build/fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu TAB] [--scan] [--seconds S] [--log FILE.csv]
 build/fpvnow --mhz 5806.2 --replay REC/bus2 --replay REC/bus8   # wsdr-studio two-antenna recordings, in real time
+build/fpvnow --camera 5742@36 [--view-only] [--tx-qdb -127..0]   # digital video from a waybeam-now camera: its link id and channel
 build/fpvnow --video-in @NAME                                    # digital video from a socket (RTP H.265), no radio
 ```
 
@@ -99,6 +101,20 @@ along the top with **EXIT** at its right end, which quits fpvNOW.
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
   14 % of a core at 40 MS/s. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
   "yours" and picks it for the Ground OSD once it is found; it is kept until fpvNOW ends, never saved.
+
+**Digital video** (`--camera ID@CHANNEL`; H.265 from a waybeam-now camera): the same screen, with two tabs, Link and
+View. fpvNOW starts `now_link` on the first 8812BU (switched to USB 3 where the port gives it; one that stays at USB 2
+is used so, the video fits), starts it again when it ends, and ends it with itself, also when it is killed.
+
+- **Retransmission** (on by default): the camera sends lost video again and adapts its bitrate. For that **the adapter
+  transmits** (acknowledgements and receipts), and a camera serves one such viewer. Off, nothing is sent: any number can
+  watch, lost video is lost (the camera's error correction still repairs some). `--tx-qdb`: the transmit power, in
+  quarter dB under the adapter's own.
+- **The camera's key**: its passphrase (8 to 63 characters) or the key itself (32 hex digits), kept in
+  `~/.config/fpvnow/camera_key`, readable by its owner only. Neither video nor retransmission needs it; changing the
+  camera's quality or channel will.
+- The figures: frames and megabits a second, frames with a loss in them (Broken), packets the error correction repaired,
+  frames lost, the signal, and whether the camera hears this adapter. `now_link`'s own output: `~/.config/fpvnow/link`.
 
 Settings are kept in `~/.config/fpvnow/settings.json`. The options above override them for the run.
 

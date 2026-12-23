@@ -30,37 +30,6 @@ namespace {
 
 constexpr double kStallS = 3; // frames go in and no picture has come for this long: the decoder anew
 
-int bind_input(const std::string &in) {
-  sockaddr_storage ss{};
-  socklen_t len = 0;
-  if (in.size() >= 2 && in[0] == '@' && in.size() < sizeof(sockaddr_un::sun_path)) {
-    auto *a = reinterpret_cast<sockaddr_un *>(&ss);
-    a->sun_family = AF_UNIX;
-    std::memcpy(a->sun_path + 1, in.data() + 1, in.size() - 1); // (abstract: a leading NUL)
-    len = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + in.size());
-  } else if (const int port = in.rfind("udp:", 0) == 0 ? std::atoi(in.c_str() + 4) : 0; port > 0 && port < 65536) {
-    auto *a = reinterpret_cast<sockaddr_in *>(&ss);
-    a->sin_family = AF_INET;
-    a->sin_port = htons(static_cast<uint16_t>(port));
-    a->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    len = sizeof *a;
-  } else {
-    throw std::runtime_error("video input " + in + ": want @name or udp:PORT");
-  }
-  const int fd = socket(ss.ss_family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-  if (fd < 0 || bind(fd, reinterpret_cast<sockaddr *>(&ss), len) != 0) {
-    const std::string why = std::strerror(errno);
-    if (fd >= 0)
-      ::close(fd);
-    throw std::runtime_error("video input " + in + ": " + why);
-  }
-  const int room = 4 << 20;
-  setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &room, sizeof room);
-  const timeval tv{0, 100000}; // (the thread looks at _stop this often)
-  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-  return fd;
-}
-
 // The decoder's part of the pipeline: VA-API to BGRX dmabufs, in the layouts vapostproc offers for them. The plugin is
 // the system's or, where it has none (SteamOS), the one in gst/ beside the program
 std::string find_decoder() {
@@ -130,8 +99,39 @@ std::string bus_error(GstElement *pipe) { // the first error since the last look
 
 } // namespace
 
+int bind_datagrams(const std::string &in) {
+  sockaddr_storage ss{};
+  socklen_t len = 0;
+  if (in.size() >= 2 && in[0] == '@' && in.size() < sizeof(sockaddr_un::sun_path)) {
+    auto *a = reinterpret_cast<sockaddr_un *>(&ss);
+    a->sun_family = AF_UNIX;
+    std::memcpy(a->sun_path + 1, in.data() + 1, in.size() - 1); // (abstract: a leading NUL)
+    len = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + in.size());
+  } else if (const int port = in.rfind("udp:", 0) == 0 ? std::atoi(in.c_str() + 4) : 0; port > 0 && port < 65536) {
+    auto *a = reinterpret_cast<sockaddr_in *>(&ss);
+    a->sin_family = AF_INET;
+    a->sin_port = htons(static_cast<uint16_t>(port));
+    a->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    len = sizeof *a;
+  } else {
+    throw std::runtime_error("socket " + in + ": want @name or udp:PORT");
+  }
+  const int fd = socket(ss.ss_family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  if (fd < 0 || bind(fd, reinterpret_cast<sockaddr *>(&ss), len) != 0) {
+    const std::string why = std::strerror(errno);
+    if (fd >= 0)
+      ::close(fd);
+    throw std::runtime_error("socket " + in + ": " + why);
+  }
+  const int room = 4 << 20;
+  setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &room, sizeof room);
+  return fd;
+}
+
 H265Video::H265Video(const std::string &in) : _decode(find_decoder()) {
-  _sock = bind_input(in);
+  _sock = bind_datagrams(in);
+  const timeval tv{0, 100000}; // (the thread looks at _stop this often)
+  setsockopt(_sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
   _efd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
   if (std::string why; !open(why)) {
     ::close(_sock);

@@ -60,10 +60,17 @@ add_library(now_h265 STATIC ${WAYBEAM}/src/h265_depay.cpp)
 target_include_directories(now_h265 PRIVATE ${WAYBEAM}/include)
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0 gstreamer-allocators-1.0)
 
+# ... and its link, now_link: a program of its own beside fpvnow (link_process.h), built in a tree of its own for the same reason
+include(ExternalProject)
+ExternalProject_Add(now_link SOURCE_DIR ${WAYBEAM} BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/waybeam-now
+                    CMAKE_ARGS -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+                    BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target now_link --parallel
+                    INSTALL_COMMAND ${CMAKE_COMMAND} -E copy_if_different <BINARY_DIR>/now_link ${CMAKE_CURRENT_BINARY_DIR}/now_link)
+
 find_package(nlohmann_json 3 REQUIRED)
 pkg_check_modules(WLCURSOR REQUIRED IMPORTED_TARGET wayland-cursor xkbcommon)
 pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11) # (the window where there is no Wayland: the Deck's Game Mode)
-add_executable(fpvnow src/main.cpp src/digital.cpp src/h265.cpp src/decode.cpp src/scan.cpp src/window.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/settings.cpp src/elrs_links.cpp src/mt_mode.cpp src/osd.cpp
+add_executable(fpvnow src/main.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/decode.cpp src/scan.cpp src/window.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/settings.cpp src/elrs_links.cpp src/mt_mode.cpp src/osd.cpp
                third_party/fpvdroid-osd/osd_draw.cpp ${PROTO_SOURCES})
 target_include_directories(fpvnow PRIVATE ${PROTO_OUT} ${STUDIO}/third_party/fpvdroid)
 target_link_libraries(fpvnow PRIVATE wsdrcore fpvdroid fpvdroid_extra elrs now_h265 PkgConfig::GST nlohmann_json::nlohmann_json PkgConfig::WLCURSOR PkgConfig::WAYLAND PkgConfig::X11 PkgConfig::LIBUSB PkgConfig::FONTS Threads::Threads)
