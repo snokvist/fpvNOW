@@ -112,8 +112,14 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
           break;
         }
     };
-    actions.quality = [&](const std::string &q) { link->quality(q); };
-    actions.move = [&](int channel) { link->move(channel); };
+    actions.quality = [&](const std::string &q) { // (this and a move stop the picture: not while a transmit power is tried by it)
+      if (!link->busy())
+        link->quality(q);
+    };
+    actions.move = [&](int channel) {
+      if (!link->busy())
+        link->move(channel);
+    };
     actions.setting = [&](const std::string &name, const std::string &value) { link->setting(name, value); };
     actions.key = [&](const std::string &typed) {
       key_said.clear();
@@ -130,7 +136,7 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
       const H265Video::Stats st = video.stats();
       const bool picture = now - st.t_picture < 0.5;
       if (link)
-        link->tick(picture);
+        link->tick(picture, rate.fps > 15 && rate.damaged < 20);
       const LinkProcess::Live live = link ? link->live() : LinkProcess::Live{};
       if (link && s.camera_id > 0 && link->channel() != s.camera_channel) // (moved)
         s.camera_channel = link->channel(), s.save();
@@ -199,9 +205,8 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
                     : moving > 0 && moving != s.camera_channel ? "The link did not hold on channel " + std::to_string(moving) + ": back on " + std::to_string(s.camera_channel)
                                                             : "Moves the camera and this adapter together. If the link does not hold there, both come back after 10 s. Do it on the ground";
       m.settings = live.settings;
-      m.setting_busy = link && link->busy();
-      m.setting_note = !link ? "" : link->trying() ? "Trying the new transmit power: kept after 10 s of good picture, else the camera goes back by itself"
-                       : link->busy() ? "Asking the camera" : link->said();
+      if (link)
+        m.setting_busy = link->busy(), m.setting_note = link->said();
       m.has_key = has_link_key();
       m.key_note = !key_said.empty() ? key_said : key_words(live.key, m.has_key);
       o.card = picked ? "CH " + std::to_string(s.camera_channel) : "";

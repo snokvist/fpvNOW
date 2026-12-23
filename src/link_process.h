@@ -78,17 +78,17 @@ public:
   // this does once the link and the picture have been good for 10 s
   void setting(const std::string &name, const std::string &value);
   bool busy() const { return _ask.n > 0; }
-  bool trying() const { return _ask.n > 0 && _ask.trying; } // ... with a power on trial
-  const std::string &said() const { return _said; }         // what became of the last one; "": nothing to say
+  const std::string &said() const { return _said; } // what becomes of it, or became of the last one; "": nothing to say
   int channel() const { return _want.channel; } // (follows a move that held)
-  void tick(bool picture); // often, on the thread that made it (the child ends with that thread); there is a picture now
+  // Often, on the thread that made it (the child ends with that thread). There is a picture now; most of it is undamaged
+  void tick(bool picture, bool clean);
   Live live() const;
   const std::string &problem() const { return _problem; }     // why it does not run; "" nothing wrong
 
 private:
   void read_live();
   void read_scan();
-  void follow_setting(bool picture);
+  void follow_setting(bool picture, bool clean);
   std::string ask(const std::string &request) const; // now_link's web page on this PC: "GET /scan"; "" no answer
   void start(const std::vector<Plugged> &there);
   void ended(int status);
@@ -111,8 +111,8 @@ private:
   struct { // a setting asked for: now_link's number of it (0: none), what it was
     int n = 0;
     std::string name, value;
-    bool seen = false, trying = false; // the camera has it; the power is on trial
-    double at = 0, good = 0;           // asked; the link and the picture good since
+    bool seen = false, trying = false, lower = false; // the camera has it; the power is on trial; lower than the one before
+    double at = 0, good = 0; // asked, or the trial begun; the link and the picture good since
   } _ask;
   std::string _said;
 };

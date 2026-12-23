@@ -379,17 +379,14 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
   };
   const auto choose = [&](const char *name, const std::string &title, const std::string &detail, const std::vector<std::string> &labels, const std::vector<std::string> &to, float seg, int now) {
     const float w = dp(seg) * static_cast<float>(labels.size()), rh = setting_row(p, c, y, title, detail, w);
-    segmented(p, {c.x + c.w - w, y + (rh - dp(kRowDp)) / 2, w, dp(kRowDp)}, labels, now, [this, name, to, busy = st.setting_busy](int i) {
-      if (!busy)
-        _a.setting(name, to[static_cast<size_t>(i)]);
-    });
+    segmented(p, {c.x + c.w - w, y + (rh - dp(kRowDp)) / 2, w, dp(kRowDp)}, labels, now, [this, name, to](int i) { _a.setting(name, to[static_cast<size_t>(i)]); });
     y += rh;
     divider();
   };
   const auto on_off = [&](const char *name, const std::string &title, const std::string &detail) {
     const float rh = setting_row(p, c, y, title, says(name).empty() ? "The camera does not say just now" : detail, dp(50));
-    toggle(p, {c.x + c.w - dp(50), y + (rh - dp(30)) / 2, dp(50), dp(30)}, says(name) == "1", [this, name, busy = st.setting_busy || says(name).empty()](bool on) {
-      if (!busy)
+    toggle(p, {c.x + c.w - dp(50), y + (rh - dp(30)) / 2, dp(50), dp(30)}, says(name) == "1", [this, name, known = !says(name).empty()](bool on) {
+      if (known)
         _a.setting(name, on ? "1" : "0");
     });
     y += rh;
@@ -397,8 +394,8 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
   };
   if (!st.settings.empty()) { // (a value it leaves out for a moment: its row stays, so none moves under a finger)
     const std::string q = says("txpwr_qdb"); // in quarter dB under the camera's own full power
-    static const std::vector<int> levels{0, -12, -24, -48, -72, -127};
-    static const std::vector<std::string> labels{"Full", "-3", "-6", "-12", "-18", "-31"}, to{"0", "-12", "-24", "-48", "-72", "-127"};
+    static const std::vector<int> levels{0, -12, -24, -48, -72, -124};
+    static const std::vector<std::string> labels{"Full", "-3", "-6", "-12", "-18", "-31"}, to{"0", "-12", "-24", "-48", "-72", "-124"};
     const auto now = q.empty() ? levels.end() : std::find(levels.begin(), levels.end(), std::atoi(q.c_str()));
     char other[24] = "";
     if (now == levels.end() && !q.empty()) // (set elsewhere)
@@ -415,7 +412,7 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
     }
     on_off("rec_boot", "Record from power-on", "The camera starts recording by itself");
   }
-  if (const std::string words = st.settings.empty() ? "Transmit power, error correction and recording: this camera does not offer them. It needs a newer waybeam-now" : st.setting_note; !words.empty())
+  if (const std::string words = !st.setting_note.empty() || !st.settings.empty() ? st.setting_note : "The camera does not say its transmit power, error correction and recording: they need waybeam-now's wbn_set on it"; !words.empty())
     for (const std::string &l : wrap(p, words, sp(12.5f), c.w))
       p.text(c.x, y += dp(19), l, sp(12.5f), skin::kText2);
 }
@@ -602,7 +599,7 @@ void Menu::release() {
 bool Menu::key(unsigned code, bool shift, const char *typed) {
   if (!open)
     return _typing = nullptr, false;
-  if (_typing && ((_tab == 4 && !_s.digital) || _typing == &_key)) { // a text field: every key
+  if (_typing && (_tab == 4 || _typing == &_key)) { // a text field: every key
     std::string &t = *_typing;
     const bool key = _typing == &_key;
     if (code == KEY_ENTER || code == KEY_KPENTER || code == KEY_ESC) {

@@ -116,7 +116,7 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   needs it.
 - **Camera** (linked both ways, with the camera's key): its **video quality**; a new one can stop the picture for some 10 s,
   so on the ground, not in flight. And where the camera has waybeam-now's `wbn_set`: its **transmit power**, **error
-  correction**, **recording** on its memory card and recording from power-on. A new power is on trial: kept after 10 s of good link and picture, else
+  correction**, **recording** on its memory card and recording from power-on. A new power is on trial: kept after 10 s of good link and picture (a higher one: any picture), else
   the camera goes back to the old one by itself. One set too low cannot be raised from here once the link is lost.
 - **Camera channel:** a move takes both ends along and goes back by itself where the link does not hold: for the ground too.
 
