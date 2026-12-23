@@ -387,34 +387,34 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
     divider();
   };
   const auto on_off = [&](const char *name, const std::string &title, const std::string &detail) {
-    const float rh = setting_row(p, c, y, title, detail, dp(50));
-    toggle(p, {c.x + c.w - dp(50), y + (rh - dp(30)) / 2, dp(50), dp(30)}, says(name) == "1", [this, name, busy = st.setting_busy](bool on) {
+    const float rh = setting_row(p, c, y, title, says(name).empty() ? "The camera does not say just now" : detail, dp(50));
+    toggle(p, {c.x + c.w - dp(50), y + (rh - dp(30)) / 2, dp(50), dp(30)}, says(name) == "1", [this, name, busy = st.setting_busy || says(name).empty()](bool on) {
       if (!busy)
         _a.setting(name, on ? "1" : "0");
     });
     y += rh;
     divider();
   };
-  if (const std::string q = says("txpwr_qdb"); !q.empty()) { // in quarter dB under the camera's own full power
+  if (!st.settings.empty()) { // (a value it leaves out for a moment: its row stays, so none moves under a finger)
+    const std::string q = says("txpwr_qdb"); // in quarter dB under the camera's own full power
     static const std::vector<int> levels{0, -12, -24, -48, -72, -127};
     static const std::vector<std::string> labels{"Full", "-3", "-6", "-12", "-18", "-31"}, to{"0", "-12", "-24", "-48", "-72", "-127"};
-    const auto now = std::find(levels.begin(), levels.end(), std::atoi(q.c_str()));
+    const auto now = q.empty() ? levels.end() : std::find(levels.begin(), levels.end(), std::atoi(q.c_str()));
     char other[24] = "";
-    if (now == levels.end()) // (set elsewhere)
+    if (now == levels.end() && !q.empty()) // (set elsewhere)
       std::snprintf(other, sizeof other, ", now %.4g", std::atoi(q.c_str()) / 4.0);
     choose("txpwr_qdb", "Transmit power", std::string("In dB under full power") + other + ". Set too low it cannot be raised from here once the link is lost", labels, to, 48,
            static_cast<int>(now - levels.begin()));
-  }
-  if (const std::string f = says("fec"); !f.empty()) {
-    static const std::vector<std::string> to{"auto", "on", "off"};
-    choose("fec", "Error correction", "Repairs lost video without asking for it again. On and Off last until the camera's video restarts", {"Auto", "On", "Off"}, to, 60, static_cast<int>(std::find(to.begin(), to.end(), f) - to.begin()));
-  }
-  if (says("card") == "0")
-    y += setting_row(p, c, y, "Recording", "The camera has no memory card", 0);
-  else if (!says("rec").empty())
-    on_off("rec", "Recording", "On the camera's memory card");
-  if (!says("rec_boot").empty())
+    static const std::vector<std::string> fec{"auto", "on", "off"};
+    choose("fec", "Error correction", "Repairs lost video without asking for it again. On and Off last until the camera's video restarts", {"Auto", "On", "Off"}, fec, 60, static_cast<int>(std::find(fec.begin(), fec.end(), says("fec")) - fec.begin()));
+    if (says("card") == "0") {
+      y += setting_row(p, c, y, "Recording", "The camera has no memory card", 0);
+      divider();
+    } else {
+      on_off("rec", "Recording", "On the camera's memory card");
+    }
     on_off("rec_boot", "Record from power-on", "The camera starts recording by itself");
+  }
   if (const std::string words = st.settings.empty() ? "Transmit power, error correction and recording: this camera does not offer them. It needs a newer waybeam-now" : st.setting_note; !words.empty())
     for (const std::string &l : wrap(p, words, sp(12.5f), c.w))
       p.text(c.x, y += dp(19), l, sp(12.5f), skin::kText2);

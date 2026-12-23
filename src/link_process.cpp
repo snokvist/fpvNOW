@@ -195,9 +195,9 @@ void LinkProcess::follow_setting(bool picture) {
   if (_ask.trying) {
     if (!picture || !l.up)
       _ask.good = now;
-    if (l.up && says("trial").empty()) {
-      over("The camera went back to its old transmit power: try again");
-    } else if (now > _ask.good + 10) { // (the power asked for, not the one read back: the chip may round it)
+    // (kept only while the camera says the trial is on, which it can leave out for a moment: "back" is what ends it. The
+    // power asked for, not the one read back: the chip may round it)
+    if (now > _ask.good + 10 && !says("trial").empty()) {
       const std::string q = _ask.value;
       _ask = {};
       setting("txpwr_keep", q);
