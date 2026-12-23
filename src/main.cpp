@@ -256,6 +256,7 @@ int main(int argc, char **argv) {
       a->tune(mhz * 1e6);
   };
   fpv::MenuActions actions;
+  actions.quit = [] { g_stop = true; };
   actions.tune = tune;
   actions.scan = [&] {
     scanning = true;

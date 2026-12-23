@@ -61,7 +61,7 @@ second, fpvDROID's NO SIGNAL card, with the channel's name.
 
 **The menu** (a click on the picture, or M, Enter, Space; Esc or a click on the small picture closes it) is
 fpvDROID's: the tabs on a rail with the live picture at its foot, the tab's settings in a card, the status line
-along the top.
+along the top with **EXIT** at its right end, which quits fpvNOW.
 
 - **Channel:** the band (R F A B E L), its eight channels (a click watches one), and **Scan**: the first adapter
   retunes through fpvDROID's plan (5645-5945 MHz, then the low band, about 30 steps, 15 s), finds the signals and
