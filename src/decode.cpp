@@ -665,7 +665,8 @@ void Adapter::decoder() {
       if (st.acquiring) // (searching gives no fields: the other adapter is not to wait for it)
         _pic.none(_i, j->d.t_end);
       // Following a weak carrier, the decoder can hold on to noise once the signal is gone, or to a wrong start: with
-      // under half of the lines locked (averaged over 0.7 s), it starts anew. A weak picture has over 80 %, one barely to be made out about 60
+      // under half of the lines locked (averaged over 0.7 s), it starts anew. A weak
+      // picture has over 80 %, one barely to be made out about 60
       _locked += st.acquiring || !_follow ? 1 - _locked : (st.lock_recent - _locked) * static_cast<float>(j->a.size() / _fs / 0.7);
       if (_locked < 0.5f)
         _locked = 1, _redo = true;

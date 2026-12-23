@@ -171,7 +171,7 @@ private:
   mutable std::mutex _set_m; // the receiver's settings and the decoder's, as last set
   wsdr::RxSettings _rs;
   wsdr::RxCaps _caps;            // the receiver's, as opened (_set_m: its own may be changing, in reopen())
-  std::atomic<bool> _away{false}; // in reopen(), or it failed: nothing to set but _rs
+  std::atomic<bool> _away{false}; // let_go() to the end of reopen(): nothing to set but _rs
   void apply() { if (!_away) _rx.set(_rs); } // (under _set_m)
   kp::PictureOpts _opts;
   Scanner _scanner; // (_thread)
