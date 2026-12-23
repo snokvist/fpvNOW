@@ -371,6 +371,9 @@ void LinkProcess::read_live() {
     };
     l.received = figure("received"), l.lost = figure("lost_pct"), l.repaired = figure("fec_pct"), l.rssi = figure("rssi_dbm");
   }
+  if (j.contains("blind") && j["blind"] == true)
+    _one_way_at = now_s();
+  l.one_way = l.received.value_or(0) > 0 && now_s() < _one_way_at + 3; // (held: it comes and goes where the link just fails)
   _live = l, _live_at = now_s();
 }
 

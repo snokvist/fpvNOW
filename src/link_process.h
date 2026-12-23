@@ -40,6 +40,7 @@ public:
   struct Live {
     bool known = false;
     bool up = false;                                   // both ways: the camera hears this ground
+    bool one_way = false;                              // video comes that the camera sent without hearing back, within the last 3 s
     std::string key;                                   // whose the camera holds: "ours", "other", "none", "" unknown
     bool other_ground = false;                         // the camera is linked to another one
     bool second = false;                               // the second adapter receives too
@@ -105,7 +106,7 @@ private:
   double _started = 0, _asked_at = 0, _next = 0;
   std::string _problem;
   Live _live;
-  double _live_at = 0;
+  double _live_at = 0, _one_way_at = 0;
   int _port = 0; // of its web page
   Scan _scan;
   int _scan_seq = 0; // now_link's number of the last scan read
