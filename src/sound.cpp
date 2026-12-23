@@ -23,7 +23,7 @@ constexpr const char *kAnalog = "min-latency=10000000 caps=audio/x-raw,format=S1
 // The rest of the delay is the output's reserve. Neither the sender's clock nor the sound card's is this PC's: the output
 // corrects the first in steps of 20 ms, the second of 10 (its own 40 ms are all of the reserve)
 constexpr const char *kIn = "appsrc name=src is-live=true format=time do-timestamp=true block=false max-bytes=0 max-buffers=16 leaky-type=downstream ";
-constexpr const char *kOut = " ! pulsesink client-name=fpvNOW buffer-time=20000 latency-time=5000 alignment-threshold=20000000 discont-wait=200000000 drift-tolerance=10000";
+constexpr const char *kOut = " ! pulsesink name=out client-name=fpvNOW buffer-time=20000 latency-time=5000 alignment-threshold=20000000 discont-wait=200000000 drift-tolerance=10000";
 
 } // namespace
 

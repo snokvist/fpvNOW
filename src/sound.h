@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The sound: a digital camera's (venc's Opus, 48 kHz mono, 20 ms a packet), which comes with the video, or an analog video
-// transmitter's (fm_sound.h: samples). Played through GStreamer, 40 ms or less after it came. Not tied to the picture: each
+// transmitter's (fm_sound.h: samples). Played through GStreamer, about 40 ms after it came. Not tied to the picture: each
 // is out as soon as it can be. Opened and closed on a thread of its own, so that a sound server that hangs or goes away
 // holds up neither the video nor the screen (only fpvNOW's end).
 #pragma once
