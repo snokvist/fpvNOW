@@ -544,6 +544,13 @@ void Adapter::run() {
 void Adapter::decode(const Bank &b) {
   const wsdr::BankMeta &m = b.meta;
   const size_t n = b.bytes / 8;
+  {
+    std::lock_guard<std::mutex> l(_jm);
+    if (_jobs.size() > 512) { // (_decoder 100 ms behind: this bank goes, and the next one finds it missing)
+      _lost++;
+      return;
+    }
+  }
   kp::StreamCut cut;
   // a new stream run, or new settings: a new decoder (the antennas' lag, once measured, is kept)
   if (const bool redo = _redo.exchange(false); m.gen != _gen || !_fe || redo) {
@@ -555,6 +562,9 @@ void Adapter::decode(const Bank &b) {
     }
     opts.strips = _pic.strips();
     std::lock_guard<std::mutex> l(_fe_m);
+    _follow = opts.follow_carrier, _locked = 1;
+    if (m.gen != _gen)
+      _comb->new_adapter(); // (maybe: reopen())
     _gen = m.gen;
     _fs = m.fs;
     // (the carrier within the stream: a bank from before a retune can have it far outside, and the weights come out NaN)
@@ -644,8 +654,14 @@ void Adapter::decoder() {
         _lq->lost();
       _lq->feed(j->a.data(), j->a.size(), j->d.t_end);
       _fe->decode(j->d);
-      if (_fe->stats().acquiring) // (searching gives no fields: the other adapter is not to wait for it)
+      const kp::DecoderStats st = _fe->stats();
+      if (st.acquiring) // (searching gives no fields: the other adapter is not to wait for it)
         _pic.none(_i, j->d.t_end);
+      // Following a weak carrier, the decoder can hold on to noise once the signal is gone, or to a wrong start: with
+      // under half of the lines locked (averaged over 0.7 s), it starts anew. A picture has over 80 %, however weak
+      _locked += st.acquiring || !_follow ? 1 - _locked : (st.lock_recent - _locked) * static_cast<float>(j->a.size() / _fs / 0.7);
+      if (_locked < 0.5f)
+        _locked = 1, _redo = true;
     }
     std::lock_guard<std::mutex> l(_jm);
     _jspare.push_back(std::move(j));

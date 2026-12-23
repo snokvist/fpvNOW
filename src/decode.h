@@ -157,6 +157,8 @@ private:
   std::condition_variable _jcv, _jdone;
   std::deque<std::unique_ptr<Job>> _jobs, _jspare;
   bool _jbusy = false;
+  bool _follow = false; // (under _fe_m) the decoder follows a weak carrier
+  float _locked = 1;    // ... the share of its lines locked, averaged
   std::thread _decoder_thread;
 
   int _i;

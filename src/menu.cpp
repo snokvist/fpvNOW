@@ -297,7 +297,7 @@ void Menu::page_picture(Painter &p, Rect c) {
       {"Hide static rows", "Image rows destroyed by interference show the previous frame. Off saves processing", &_s.hold_torn},
       {"Weak signal recovery", "Brings lines and shapes out of the static. Off saves processing", &_s.weak_recovery},
       {"Noise filter", "Less colour speckle and grain in plain areas. Needs the comb filter", &_s.noise_filter},
-      {"Auto levels", "Fits black and white to your camera, for more contrast", &_s.auto_levels},
+      {"Auto levels", "Fits black and white to your camera, for more contrast. Best with one adapter", &_s.auto_levels},
       {"Vsync", "On: Show only complete video frames\nOff: Draw each frame as soon as it is decoded, minimises latency", &_s.vsync},
   };
   float y = c.y;

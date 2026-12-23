@@ -106,8 +106,8 @@ Settings are kept in `~/.config/fpvnow/settings.json`. The options above overrid
 - Real-time priority for the decoders and the window where allowed (root, CAP_SYS_NICE or an rtprio limit), else
   nice -10, else normal: printed at start. Not on the Steam Deck in Game Mode: a file capability (setcap) closes the
   process's /proc entries, and Game Mode's performance overlay, reading them, crashes and restarts every few
-  seconds, each time stalling the screen 60-110 ms. The Deck keeps up without (60 s live, normal priority: nothing
-  dropped).
+  seconds, each time stalling the screen 60-110 ms. The Deck keeps up without (a 15 minute
+  walk, weak signal recovery on, 2026-12-23: 1.3 ms from capture to handed over, 98 % of lines locked, nothing dropped).
 
 ## Measured so far
 
