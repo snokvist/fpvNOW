@@ -377,9 +377,9 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
     const auto i = st.settings.find(k);
     return i != st.settings.end() ? i->second : std::string();
   };
-  const auto choose = [&](const char *name, const std::string &title, const std::string &detail, const std::vector<std::string> &labels, const std::vector<std::string> &to, float seg) {
+  const auto choose = [&](const char *name, const std::string &value, const std::string &title, const std::string &detail, const std::vector<std::string> &labels, const std::vector<std::string> &to, float seg) {
     const float w = dp(seg) * static_cast<float>(labels.size()), rh = setting_row(p, c, y, title, detail, w);
-    segmented(p, {c.x + c.w - w, y + (rh - dp(kRowDp)) / 2, w, dp(kRowDp)}, labels, static_cast<int>(std::find(to.begin(), to.end(), says(name)) - to.begin()),
+    segmented(p, {c.x + c.w - w, y + (rh - dp(kRowDp)) / 2, w, dp(kRowDp)}, labels, static_cast<int>(std::find(to.begin(), to.end(), value) - to.begin()),
               [this, name, to](int i) { _a.setting(name, to[static_cast<size_t>(i)]); });
     y += rh;
     divider();
@@ -396,13 +396,16 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
   if (!st.settings.empty()) { // (a value it leaves out for a moment: its row stays, so none moves under a finger)
     const std::string q = says("txpwr_qdb"); // in quarter dB under the camera's own full power
     // (down to where the signal still follows: measured on a camera with a 0bda:f72b, below about -13 dB it hardly falls)
-    static const std::vector<std::string> labels{"-12", "-6", "-3", "Full"}, to{"-48", "-24", "-12", "0"};
-    char other[24] = "";
-    if (!q.empty() && std::find(to.begin(), to.end(), q) == to.end()) // (set elsewhere)
-      std::snprintf(other, sizeof other, ", now %.4g", std::atoi(q.c_str()) / 4.0);
-    choose("txpwr_qdb", "Transmit power", std::string("In dB under full power") + other + ". Set too low it cannot be raised from here once the link is lost", labels, to, 48);
+    std::vector<std::string> labels{"-12", "-6", "-3", "Full"}, to{"-48", "-24", "-12", "0"};
+    const bool automatic = says("txpwr_auto") == "1" && says("trial").empty(); // (it stays on under a power on trial)
+    char now[24] = "";
+    if (!q.empty() && (automatic || std::find(to.begin(), to.end(), q) == to.end())) // (or set elsewhere)
+      std::snprintf(now, sizeof now, ", now %.4g", std::atoi(q.c_str()) / 4.0);
+    if (!says("txpwr_auto").empty()) // (else the camera is older than it)
+      labels.insert(labels.begin(), "Auto"), to.insert(to.begin(), "auto");
+    choose("txpwr_qdb", automatic ? "auto" : q, "Transmit power", std::string("In dB under full power") + now + (automatic ? ". Auto: only what the link needs, full where it gets weak" : ". Set too low it cannot be raised from here once the link is lost"), labels, to, 48);
     static const std::vector<std::string> fec{"auto", "on", "off"};
-    choose("fec", "Error correction", "Repairs lost video without asking for it again. On and Off last until the camera's video restarts", {"Auto", "On", "Off"}, fec, 60);
+    choose("fec", says("fec"), "Error correction", "Repairs lost video without asking for it again. On and Off last until the camera's video restarts", {"Auto", "On", "Off"}, fec, 60);
     if (says("card") == "0") {
       y += setting_row(p, c, y, "Recording", "The camera has no memory card", 0);
       divider();
