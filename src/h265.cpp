@@ -80,7 +80,9 @@ std::string find_decoder() {
   return "vah265dec max-errors=-1 ! vapostproc ! video/x-raw(memory:DMABuf),format=DMA_DRM,drm-format={" + layouts + "}";
 }
 
-std::string bus_error(GstElement *pipe) { // the first error since the last look; "" none
+} // namespace
+
+std::string bus_error(GstElement *pipe) {
   GstBus *bus = gst_element_get_bus(pipe);
   std::string why;
   if (GstMessage *m = gst_bus_pop_filtered(bus, GST_MESSAGE_ERROR)) {
@@ -93,8 +95,6 @@ std::string bus_error(GstElement *pipe) { // the first error since the last look
   gst_object_unref(bus);
   return why;
 }
-
-} // namespace
 
 int bind_datagrams(const std::string &name) {
   sockaddr_un a{};

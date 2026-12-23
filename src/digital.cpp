@@ -76,10 +76,11 @@ const char *key_words(const std::string &camera_has, bool saved) {
 
 } // namespace
 
-std::string run_digital(Window &win, Settings &s, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
+std::string run_digital(Window &win, Settings &s, Sound &sound, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
+  std::string why;
   try {
     const std::string in = video_in.empty() ? "@fpvnow-video-" + std::to_string(getpid()) : video_in;
-    Sound sound(s.sound);
+    sound.set(s.sound);
     H265Video video(in, [&](const uint8_t *opus, size_t n, uint16_t seq, uint32_t time) { sound.packet(opus, n, seq, time); });
     int moving = 0;       // the channel the camera was last moved to (0: not moved)
     std::string key_said; // (what became of the key typed last)
@@ -247,12 +248,12 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
                  static_cast<unsigned long long>(st.in.packets), static_cast<unsigned long long>(st.in.gaps),
                  static_cast<unsigned long long>(st.in.aus), static_cast<unsigned long long>(st.in.damaged_aus),
                  static_cast<unsigned long long>(st.pictures), static_cast<unsigned long long>(st.reopened));
-    std::fprintf(stderr, "sound: %llu packets, %llu lost; made up for %llu\n", static_cast<unsigned long long>(st.in.audio),
-                 static_cast<unsigned long long>(st.in.audio_lost), static_cast<unsigned long long>(sound.made_up()));
+    std::fprintf(stderr, "sound: %llu packets, %llu lost\n", static_cast<unsigned long long>(st.in.audio), static_cast<unsigned long long>(st.in.audio_lost));
   } catch (const std::exception &e) {
-    return e.what();
+    why = e.what();
   }
-  return "";
+  sound.set(false);
+  return why;
 }
 
 } // namespace fpv

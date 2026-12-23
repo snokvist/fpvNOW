@@ -31,6 +31,8 @@ struct GpuFrame { // a decoded picture in the graphics chip's memory: one BGRX p
 // A socket for datagrams from this PC: "@name" (an abstract Unix one). Throws when taken
 int bind_datagrams(const std::string &name);
 
+std::string bus_error(GstElement *pipe); // the first error since the last look; "" none
+
 class H265Video {
 public:
   // in: where the packets come (bind_datagrams); sound: gets those of the camera's sound, on the thread that receives.
