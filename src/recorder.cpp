@@ -22,7 +22,8 @@ namespace {
 
 constexpr size_t kRoom = 256 << 20; // waiting to be written, at most (analog: 3 s; digital: minutes)
 constexpr double kJitterS = 0.06;   // sound this far from its place: a gap (or late, and what is in its place stays)
-constexpr double kBehindS = 0.5;    // no sound for this long: silence, as the file's writer waits for both
+constexpr double kBehindS = 0.2;    // no sound for this long: silence, as the file's writer waits for both (analog's pictures
+                                    // meanwhile: 17 MB, well under what write() waits at)
 constexpr double kMarkS = 2;        // the places to start from (seeking) marked here: this far apart (h265parse marks a stream's own)
 
 std::string folder() {

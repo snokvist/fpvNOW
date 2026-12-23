@@ -61,9 +61,8 @@ bool Sound::open() {
   } catch (const std::exception &e) {
     return say(e.what()), false;
   }
-  const Of what = _want;
   GError *e = nullptr;
-  GstElement *pipe = gst_parse_launch((kIn + (what == Of::Digital ? std::string(kDigital) : kAnalog + std::to_string(FmSound::kRate)) + kOut).c_str(), &e);
+  GstElement *pipe = gst_parse_launch((kIn + (_open == Of::Digital ? std::string(kDigital) : kAnalog + std::to_string(FmSound::kRate)) + kOut).c_str(), &e);
   std::string why = e ? e->message : "";
   g_clear_error(&e);
   const bool failed = !pipe || !why.empty() || gst_element_set_state(pipe, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE;
@@ -76,7 +75,7 @@ bool Sound::open() {
     return false;
   }
   std::lock_guard l(_m);
-  _open = what, _pipe = pipe, _src = gst_bin_get_by_name(GST_BIN(pipe), "src");
+  _pipe = pipe, _src = gst_bin_get_by_name(GST_BIN(pipe), "src");
   return true;
 }
 
@@ -101,10 +100,14 @@ void Sound::run() {
   using Clock = std::chrono::steady_clock;
   Clock::time_point next; // (after a failure: again in 5 s)
   while (!_stop) {
-    if (_want == Of::Off)
-      _heard = false; // (opened at the first packet after it is on again)
+    if (_want != _open) { // (then opened at the first that comes)
+      if (_pipe)
+        close();
+      std::lock_guard l(_m);
+      _open = _want, _heard = false;
+    }
     if (!_pipe) {
-      if (_want == Of::Off || !_heard || Clock::now() < next)
+      if (_open == Of::Off || !_heard || Clock::now() < next)
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
       else if (!open())
         next = Clock::now() + std::chrono::seconds(5);
@@ -126,9 +129,7 @@ void Sound::run() {
     }
     if (m)
       gst_message_unref(m);
-    if (_want != _open)
-      _heard = false; // (the other's)
-    if (failed || _want != _open)
+    if (failed)
       close();
   }
   if (_pipe)

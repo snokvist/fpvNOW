@@ -22,8 +22,9 @@ private:
   static constexpr int kMix = 80, kMixTaps = 480, kLow = 5, kLowTaps = 50; // 20 MS/s to 250 kS/s to 50 kS/s
   std::vector<float> _mix_i, _mix_q, _low;
   std::vector<float> _in, _fm;
-  float _i = 1, _q = 0, _level = 0, _gain = 0; // the carrier's last sample; the de-emphasis; how far it is let through
-  double _sum = 0, _sum2 = 0, _count = 0;     // of the carrier's strength, over the last tenth of a second or so
+  float _i = 0, _q = 0, _level = 0, _gain = 0; // the carrier's last sample; the de-emphasis; how far it is let through
+  double _sum = 0, _sum2 = 0;                 // of the carrier's strength, over the block
+  int _count = 0;
   std::array<int16_t, kBlock> _block{};
   std::array<float, kBlock> _raw{};
   int _fill = 0;

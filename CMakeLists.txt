@@ -78,7 +78,7 @@ target_compile_options(fpvnow PRIVATE -Wall -Wextra)
 # mt-wifi-sdr (the MediaTek card's SDR driver and its up / down scripts; its driver built there: tools/build.sh)
 set(FPVNOW_MT_SDR "${CMAKE_CURRENT_SOURCE_DIR}/external/mt-wifi-sdr" CACHE PATH "mt-wifi-sdr checkout whose tools/ switch the card")
 target_compile_definitions(fpvnow PRIVATE FPVNOW_MT_SDR="${FPVNOW_MT_SDR}")
-set_source_files_properties(src/fm_sound.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math") # (its filter, eight samples at a time)
+set_source_files_properties(src/fm_sound.cpp PROPERTIES COMPILE_OPTIONS "-O3;-fassociative-math;-fno-signed-zeros;-fno-trapping-math;-fno-math-errno") # (its filter, several samples at a time)
 # The OSD's font (the HDZero goggles' Betaflight font, third_party/fpvdroid-osd), built into fpvnow by src/osd.cpp
 set(OSD_FONT ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fpvdroid-osd/BTFL_000.bmp)
 set_source_files_properties(src/osd.cpp PROPERTIES COMPILE_DEFINITIONS "FPVNOW_OSD_FONT=\"${OSD_FONT}\"" OBJECT_DEPENDS ${OSD_FONT})

@@ -11,9 +11,9 @@ constexpr double kIn = 20e6, kCarrier = 6.5e6;
 constexpr double kWidth = 80e3, kAudio = 15e3; // half the carrier's channel; the sound's band
 constexpr float kFull = 50e3f;                  // the deviation that is full scale
 constexpr float kDeemphasis = 50e-6f;           // (s; PAL's)
-// How much the carrier's strength varies, (deviation / mean)^2: noise alone 0.27 and more, a carrier 0.01 to 0.16 (on
-// recordings, down to where the picture is noisy). Over this it is not let through
-constexpr double kNoise = 0.21;
+// How much the carrier's strength varies within a block, (deviation / mean)^2: noise alone 0.243 and more, a carrier 0.01
+// to 0.16 but for a rare block (on recordings, down to where the picture is noisy). Over this it is not let through
+constexpr double kNoise = 0.23;
 
 std::vector<double> low_pass(int taps, double cut, double rate) { // (a windowed sinc, its sum 1)
   std::vector<double> h(taps);
@@ -39,7 +39,13 @@ FmSound::FmSound() {
   _low.assign(l.begin(), l.end());
 }
 
-void FmSound::skip(size_t n) { _in.insert(_in.end(), std::min<size_t>(n, static_cast<size_t>(kIn)), 0.f); }
+void FmSound::skip(size_t n) {
+  if (n == 0)
+    return;
+  _in.clear();
+  _fm.insert(_fm.end(), std::min<size_t>(n, static_cast<size_t>(kIn / 10)) / kMix, 0.f); // (a long loss: a tenth of a second)
+  _i = _q = 0;
+}
 
 void FmSound::feed(const float *d, size_t n, const std::function<void(const std::array<int16_t, kBlock> &, bool)> &out) {
   _in.insert(_in.end(), d, d + n);
@@ -49,7 +55,8 @@ void FmSound::feed(const float *d, size_t n, const std::function<void(const std:
     float i = 0, q = 0;
     for (int k = 0; k < kMixTaps; k++)
       i += x[k] * _mix_i[k], q += x[k] * _mix_q[k];
-    _fm.push_back(std::atan2(q * _i - i * _q, i * _i + q * _q) * static_cast<float>(kIn / kMix / (2 * M_PI)) / kFull);
+    const bool first = _i == 0 && _q == 0; // (no angle to the one before)
+    _fm.push_back(first ? 0.f : std::atan2(q * _i - i * _q, i * _i + q * _q) * static_cast<float>(kIn / kMix / (2 * M_PI)) / kFull);
     _i = i, _q = q;
     const double p = std::hypot(i, q);
     _sum += p, _sum2 += p * p, _count++;
@@ -65,12 +72,13 @@ void FmSound::feed(const float *d, size_t n, const std::function<void(const std:
     if (_fill < kBlock)
       continue;
     _fill = 0;
-    const double mean = _sum / _count;
-    const bool silent = !(mean > 0) || _sum2 / _count / (mean * mean) - 1 > kNoise;
+    const bool silent = !(_sum2 * _count < (1 + kNoise) * _sum * _sum); // (so also if they are not numbers)
     const float to = silent ? 0.f : 1.f, step = (to - _gain) / kBlock; // (eased over the block: no click)
     for (int k = 0; k < kBlock; k++)
       _block[k] = static_cast<int16_t>(std::lround(32767 * std::clamp(_raw[k] * (_gain += step), -1.f, 1.f)));
-    _gain = to, _sum *= 0.9, _sum2 *= 0.9, _count *= 0.9;
+    if (silent)
+      _level = 0;
+    _gain = to, _sum = _sum2 = 0, _count = 0;
     out(_block, silent);
   }
   _fm.erase(_fm.begin(), _fm.begin() + static_cast<std::ptrdiff_t>(at));
