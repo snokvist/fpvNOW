@@ -77,7 +77,7 @@ public:
   void move(int channel) { if (!busy()) ask("POST /jump?channel=" + std::to_string(channel)); } // both ends; back by themselves where it does not hold
   // One of the camera's settings: "fec", "on". One at a time: until busy() is over, another is not taken. A new transmit
   // power ("txpwr_qdb") is on trial: the camera goes back to the old one after 20 s unless it is told to keep it, which
-  // this does once the link and the picture have been good for 10 s
+  // this does once the link and the picture have been good for 10 s. "auto", where it says "txpwr_auto": at once, no trial
   void setting(const std::string &name, const std::string &value);
   bool busy() const { return _ask.n > 0; }
   const std::string &said() const { return _said; } // what becomes of it, or became of the last one; "": nothing to say
