@@ -77,12 +77,11 @@ const char *key_words(const std::string &camera_has, bool saved) {
 
 } // namespace
 
-std::string run_digital(Window &win, Settings &s, Sound &sound, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
+std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &recorder, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
   std::string why;
   try {
     const std::string in = video_in.empty() ? "@fpvnow-video-" + std::to_string(getpid()) : video_in;
     sound.set(s.sound);
-    Recorder recorder;
     H265Video video(
         in,
         [&](const uint8_t *opus, size_t n, uint16_t seq, uint32_t time) {
@@ -263,6 +262,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, const std::strin
     why = e.what();
   }
   sound.set(false);
+  recorder.end();
   return why;
 }
 

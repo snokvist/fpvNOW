@@ -21,9 +21,9 @@ namespace {
 
 constexpr size_t kRoom = 256 << 20; // waiting to be written, at most (analog: 3 s; digital: minutes)
 constexpr double kPacketS = 0.02;   // of sound in a packet
-constexpr double kJitterS = 0.15;   // sound this far from its place: a gap (or it came twice)
+constexpr double kJitterS = 0.06;   // sound this far from its place: a gap (or late, and what is in its place stays)
 constexpr double kBehindS = 0.5;    // no sound for this long: silence, as the file's writer waits for both
-constexpr double kMarkS = 2;        // the places to start from (seeking): this far apart
+constexpr double kMarkS = 2;        // the places to start from (seeking) marked here: this far apart (h265parse marks a stream's own)
 
 std::string folder() {
   const char *videos = g_get_user_special_dir(G_USER_DIRECTORY_VIDEOS), *home = std::getenv("HOME");
@@ -66,14 +66,19 @@ Recorder::~Recorder() {
 }
 
 void Recorder::toggle(bool wide) {
+  if (on())
+    return end();
   std::lock_guard l(_m);
-  _on = !_on;
-  if (_on) {
-    _began = 0, _wide = wide, _said.clear();
-  } else {
-    _queue.push_back({.kind = Item::Kind::End, .data = {}, .format = {}});
-    _cv.notify_one();
-  }
+  _on = true, _wide = wide, _began = 0, _said.clear();
+}
+
+void Recorder::end() {
+  std::lock_guard l(_m);
+  if (!_on)
+    return;
+  _on = false;
+  _queue.push_back({.kind = Item::Kind::End, .data = {}, .format = {}});
+  _cv.notify_one();
 }
 
 bool Recorder::on() const {
@@ -98,10 +103,12 @@ void Recorder::say(const std::string &what) {
 
 void Recorder::add(Item i) {
   std::lock_guard l(_m);
+  if (i.kind == Item::Kind::Sound)
+    _sound_at = i.t;
   if (!_on)
     return;
   if (_bytes + i.data.size() > kRoom) { // (a disk that does not keep up)
-    _dropped++;
+    _gaps = true;
     return;
   }
   _bytes += i.data.size();
@@ -115,10 +122,6 @@ void Recorder::frame(const now::AccessUnit &au, double t) {
 }
 
 void Recorder::sound(const uint8_t *opus, size_t n, double t) {
-  {
-    std::lock_guard l(_m);
-    _sound_at = t;
-  }
   add({.kind = Item::Kind::Sound, .data = {opus, opus + n}, .t = t, .format = {}});
 }
 
@@ -133,16 +136,18 @@ void Recorder::run() {
     _cv.wait(l, [&] { return _stop || !_queue.empty(); });
     if (_queue.empty())
       break;
-    Item i = std::move(_queue.front());
-    _queue.pop_front();
-    _bytes -= i.data.size();
-    l.unlock();
-    if (i.kind != Item::Kind::End)
-      write(i);
-    else if (_pipe)
-      close();
-    else
-      say("Nothing recorded: no picture came");
+    {
+      Item i = std::move(_queue.front());
+      _queue.pop_front();
+      _bytes -= i.data.size();
+      l.unlock();
+      if (i.kind != Item::Kind::End)
+        write(i);
+      else if (_pipe)
+        close();
+      else
+        say("Nothing recorded: no picture came");
+    }
     l.lock();
   }
   l.unlock();
@@ -154,7 +159,7 @@ void Recorder::write(Item &i) {
   std::string why;
   if (i.kind != Item::Kind::Sound) {
     // Other parameters or another size, a clock that was set, or no picture for a minute: a file of its own
-    if (_pipe && ((!i.format.empty() && i.format != _format) || i.t < _last - 1 || i.t > _last + 60))
+    if (_pipe && ((!i.format.empty() && i.format != _format) || jumped(i.t)))
       close();
     if (!_pipe && (i.format.empty() || i.damaged)) // (digital: it begins at the stream's parameters, a few times a second)
       return;
@@ -170,7 +175,7 @@ void Recorder::write(Item &i) {
     return give_up(why);
   const double at = i.t - _t0;
   if (i.kind == Item::Kind::Sound) {
-    if (!_sound || at < _sound_next - kJitterS)
+    if (!_sound || jumped(i.t) || at < _sound_next - kJitterS) // (jumped: the next picture begins another file)
       return;
     if (at > _sound_next + kJitterS)
       silence(at);
@@ -250,7 +255,7 @@ bool Recorder::open(const Item &first, std::string &why) {
   }
   _video = gst_bin_get_by_name(GST_BIN(_pipe), "video");
   _sound = sound ? gst_bin_get_by_name(GST_BIN(_pipe), "sound") : nullptr;
-  if (!raw) { // the stream has no keyframes: a player starts at the frames marked as one, and the picture builds up from there
+  if (!raw) { // some cameras' streams have no frame that says a player can start there: those marked say so
     GstElement *parse = gst_bin_get_by_name(GST_BIN(_pipe), "parse");
     GstPad *pad = gst_element_get_static_pad(parse, "src");
     gst_pad_add_probe(
@@ -280,13 +285,7 @@ void Recorder::close() {
     gst_app_src_end_of_stream(GST_APP_SRC(_video));
     if (_sound)
       gst_app_src_end_of_stream(GST_APP_SRC(_sound));
-    GstBus *bus = gst_element_get_bus(_pipe);
-    GstMessage *m = gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND, static_cast<GstMessageType>(GST_MESSAGE_EOS | GST_MESSAGE_ERROR));
-    if (!m || GST_MESSAGE_TYPE(m) != GST_MESSAGE_EOS)
-      why = "its end is missing";
-    if (m)
-      gst_message_unref(m);
-    gst_object_unref(bus);
+    why = bus_error(_pipe, 5);
   }
   gst_element_set_state(_pipe, GST_STATE_NULL);
   gst_object_unref(_video);
@@ -294,25 +293,25 @@ void Recorder::close() {
     gst_object_unref(_sound);
   gst_object_unref(_pipe);
   _pipe = _video = _sound = nullptr;
-  uint64_t missing;
+  bool gaps;
   {
     std::lock_guard l(_m);
-    missing = std::exchange(_dropped, 0);
-    _began = 0;
+    gaps = std::exchange(_gaps, false), _began = 0;
   }
   if (std::error_code ec; std::filesystem::file_size(_path, ec) == 0 || ec) { // (it never got going)
     std::filesystem::remove(_path, ec);
     return say("Nothing recorded" + (why.empty() ? "" : ": " + why));
   }
   const char *home = std::getenv("HOME");
-  say("Saved " + (home && _path.rfind(home, 0) == 0 ? "~" + _path.substr(std::string(home).size()) : _path) + (why.empty() ? "" : ", not whole: " + why) + (missing ? ", without " + std::to_string(missing) + " pictures the disk was too slow for" : ""));
+  say("Saved " + (home && _path.rfind(home, 0) == 0 ? "~" + _path.substr(std::string(home).size()) : _path) + (why.empty() ? "" : ", not whole: " + why) + (gaps ? ", with gaps: the disk was too slow" : ""));
 }
 
 void Recorder::give_up(const std::string &why) {
+  std::deque<Item> left; // (freed without the lock: it can be a lot)
   {
     std::lock_guard l(_m);
     _on = false;
-    _queue.clear(), _bytes = 0;
+    left.swap(_queue), _bytes = 0;
   }
   if (_pipe)
     close();

@@ -10,10 +10,11 @@
 
 namespace fpv {
 
+class Recorder;
 class Sound;
 
 // The camera the settings have, on up to `adapters` 8812BUs; or, with video_in, that socket and no radio. Until the window
 // is closed, stop, `seconds` (0: no limit), or the menu's switch to analog. "", or why it could not run. sound: on while it runs
-std::string run_digital(Window &win, Settings &s, Sound &sound, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop);
+std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &recorder, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop);
 
 } // namespace fpv

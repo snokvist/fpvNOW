@@ -25,6 +25,7 @@ public:
   Recorder();
   ~Recorder(); // (ends the file)
   void toggle(bool wide); // begins a recording, or ends it (wide: analog's shape, 16:9 not 4:3)
+  void end();             // ... ends it, if there is one
   bool on() const;
   // Any thread; nothing while it is off. t: when it came (system clock)
   void frame(const now::AccessUnit &au, double t);         // digital: a frame
@@ -52,6 +53,7 @@ private:
   void close();
   void give_up(const std::string &why); // (the recording ended, by itself)
   void say(const std::string &what);
+  bool jumped(double t) const { return t < _last - 1 || t > _last + 60; }
   void silence(double until);
   void push_sound(std::vector<uint8_t> opus);
   bool stopping() const;
@@ -65,7 +67,7 @@ private:
   double _sound_at = 0; // the last packet of sound, recorded or not
   std::string _said;
   double _said_at = 0;
-  uint64_t _dropped = 0; // no room for them
+  bool _gaps = false; // no room for some of it
   // _thread's: the file
   GstElement *_pipe = nullptr, *_video = nullptr, *_sound = nullptr;
   std::string _path, _format;

@@ -35,7 +35,7 @@ int bind_datagrams(const std::string &name);
 // GStreamer, started at the first call, has this element: in the system or, for those of its VA-API plugin where that has
 // none (SteamOS), in gst/ beside the program. Throws when it does not start
 bool find_element(const char *name);
-std::string bus_error(GstElement *pipe); // the first error since the last look; "" none
+std::string bus_error(GstElement *pipe, double wait_s = 0); // the first error since the last look, or until all is through; "" none
 
 class H265Video {
 public:

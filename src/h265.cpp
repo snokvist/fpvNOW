@@ -84,16 +84,20 @@ bool find_element(const char *name) {
   return f != nullptr;
 }
 
-std::string bus_error(GstElement *pipe) {
+std::string bus_error(GstElement *pipe, double wait_s) {
   GstBus *bus = gst_element_get_bus(pipe);
   std::string why;
-  if (GstMessage *m = gst_bus_pop_filtered(bus, GST_MESSAGE_ERROR)) {
+  GstMessage *m = gst_bus_timed_pop_filtered(bus, static_cast<GstClockTime>(wait_s * GST_SECOND), static_cast<GstMessageType>(GST_MESSAGE_ERROR | (wait_s > 0 ? GST_MESSAGE_EOS : 0)));
+  if (m && GST_MESSAGE_TYPE(m) == GST_MESSAGE_ERROR) {
     GError *e = nullptr;
     gst_message_parse_error(m, &e, nullptr);
     why = std::string(GST_OBJECT_NAME(GST_MESSAGE_SRC(m))) + ": " + (e ? e->message : "error");
     g_clear_error(&e);
-    gst_message_unref(m);
+  } else if (!m && wait_s > 0) {
+    why = "it took too long";
   }
+  if (m)
+    gst_message_unref(m);
   gst_object_unref(bus);
   return why;
 }

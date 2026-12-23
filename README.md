@@ -77,7 +77,7 @@ along the top with **REC** and **EXIT** at its right end; EXIT quits fpvNOW.
 **Recording:** REC (or the R key) starts and ends one; a red dot with its time is on the picture meanwhile. It goes to
 `Videos/fpvNOW`, one MKV file with H.265 video and without fpvNOW's own figures. Digital video and its sound are saved as
 they came (the camera's own OSD is in its picture); analog video is encoded on the graphics chip (`vah265enc`, about
-8 Mbit/s). A file that was cut off still plays.
+8 Mbit/s). It has sound if sound was coming when it began. A file that was cut off still plays.
 
 The switch over the tabs: **Analog** or **Digital**, kept for the next start. Analog's tabs:
 
