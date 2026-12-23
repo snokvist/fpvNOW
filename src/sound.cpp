@@ -18,7 +18,8 @@ namespace {
 // numbered half a second on or back are a camera that started again
 constexpr const char *kDigital = "caps=application/x-rtp,media=audio,clock-rate=48000,encoding-name=OPUS,payload=98 ! "
                                  "rtpjitterbuffer latency=20 do-lost=true max-dropout-time=500 max-misorder-time=500 ! rtpopusdepay ! opusdec plc=true";
-constexpr const char *kAnalog = "caps=audio/x-raw,format=S16LE,layout=interleaved,channels=1,rate=";
+// Analog: its blocks come evenly; one more of them (10 ms) is what the Steam Deck's output needs to have no gaps
+constexpr const char *kAnalog = "min-latency=10000000 caps=audio/x-raw,format=S16LE,layout=interleaved,channels=1,rate=";
 // The rest of the delay is the output's reserve. Neither the sender's clock nor the sound card's is this PC's: the output
 // corrects the first in steps of 20 ms, the second of 10 (its own 40 ms are all of the reserve)
 constexpr const char *kIn = "appsrc name=src is-live=true format=time do-timestamp=true block=false max-bytes=0 max-buffers=16 leaky-type=downstream ";
