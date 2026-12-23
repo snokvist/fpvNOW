@@ -2,13 +2,11 @@
 // The pipeline and its two tricks (the layouts vapostproc offers, the video meta) are now-studio's (src/decoder.cpp there).
 #include "h265.h"
 
-#include <arpa/inet.h>
 #include <gst/allocators/gstdmabuf.h>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
 #include <gst/video/video.h>
-#include <netinet/in.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -99,29 +97,18 @@ std::string bus_error(GstElement *pipe) { // the first error since the last look
 
 } // namespace
 
-int bind_datagrams(const std::string &in) {
-  sockaddr_storage ss{};
-  socklen_t len = 0;
-  if (in.size() >= 2 && in[0] == '@' && in.size() < sizeof(sockaddr_un::sun_path)) {
-    auto *a = reinterpret_cast<sockaddr_un *>(&ss);
-    a->sun_family = AF_UNIX;
-    std::memcpy(a->sun_path + 1, in.data() + 1, in.size() - 1); // (abstract: a leading NUL)
-    len = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + in.size());
-  } else if (const int port = in.rfind("udp:", 0) == 0 ? std::atoi(in.c_str() + 4) : 0; port > 0 && port < 65536) {
-    auto *a = reinterpret_cast<sockaddr_in *>(&ss);
-    a->sin_family = AF_INET;
-    a->sin_port = htons(static_cast<uint16_t>(port));
-    a->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    len = sizeof *a;
-  } else {
-    throw std::runtime_error("socket " + in + ": want @name or udp:PORT");
-  }
-  const int fd = socket(ss.ss_family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-  if (fd < 0 || bind(fd, reinterpret_cast<sockaddr *>(&ss), len) != 0) {
+int bind_datagrams(const std::string &name) {
+  sockaddr_un a{};
+  if (name.size() < 2 || name[0] != '@' || name.size() >= sizeof a.sun_path)
+    throw std::runtime_error("socket " + name + ": want @name");
+  a.sun_family = AF_UNIX;
+  std::memcpy(a.sun_path + 1, name.data() + 1, name.size() - 1); // (abstract: a leading NUL)
+  const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  if (fd < 0 || bind(fd, reinterpret_cast<sockaddr *>(&a), static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + name.size())) != 0) {
     const std::string why = std::strerror(errno);
     if (fd >= 0)
       ::close(fd);
-    throw std::runtime_error("socket " + in + ": " + why);
+    throw std::runtime_error("socket " + name + ": " + why);
   }
   const int room = 4 << 20;
   setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &room, sizeof room);
@@ -232,7 +219,7 @@ void H265Video::receive() {
   double first = 0; // the frame under way: its first packet
   now::H265Depay depay([&](now::AccessUnit &&au) {
     const double now = now_s();
-    push(au, {first, now});
+    push(au, {first > 0 ? first : now, now}); // (0: one packet ended two frames)
     first = 0;
     std::lock_guard l(_m);
     _st.bytes += au.data.size();
@@ -255,18 +242,23 @@ void H265Video::receive() {
 // A frame to the decoder; one that has failed is opened anew (at most once a second), from the newest parameters
 void H265Video::push(const now::AccessUnit &au, Times t) {
   std::string why;
-  if (_pipe) {
-    if (push_one(au, t, why))
-      return;
-    close();
-    _retry_at = 0;
-  } else if (t.last < _retry_at) {
+  if (_pipe && push_one(au, t, why))
+    return;
+  close();
+  std::string was = why;
+  if (was.empty()) { // (closed since an earlier frame)
+    std::lock_guard l(_m);
+    was = _st.error;
+  }
+  if (t.last < _retry_at) {
+    std::lock_guard l(_m);
+    _st.error = was;
     return;
   }
-  const std::string was = why;
+  _retry_at = t.last + 1; // (an error shows only at the next frame: this bounds those that opened well too)
   const bool ok = open(why) && (!au.sps.empty() || _params.data.empty() || push_one(_params, t, why)) && push_one(au, t, why);
   if (!ok)
-    close(), _retry_at = t.last + 1;
+    close();
   std::lock_guard l(_m);
   _st.reopened += ok;
   const std::string error = ok ? was : why;

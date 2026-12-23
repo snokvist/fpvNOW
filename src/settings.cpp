@@ -3,6 +3,7 @@
 
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -76,6 +77,7 @@ Settings Settings::load() {
     get(j, "camera_channel", s.camera_channel);
     get(j, "retransmit", s.retransmit);
     get(j, "tx_qdb", s.tx_qdb);
+    s.tx_qdb = std::clamp(s.tx_qdb, -127, 0);
   } catch (const std::exception &e) { // (a file that does not read: the defaults, and it is written over at the next set)
     std::fprintf(stderr, "settings: %s\n", e.what());
   }

@@ -43,17 +43,15 @@ int run_digital(Settings &s, const std::string &video_in, bool fullscreen, int m
   try {
     const std::string in = video_in.empty() ? "@fpvnow-video-" + std::to_string(getpid()) : video_in;
     H265Video video(in);
-    int key_changes = 0;
     std::string key_said; // (what became of the key typed last)
-    const auto config = [&] { return LinkProcess::Config{s.camera_id, s.camera_channel, s.retransmit, s.tx_qdb, key_changes}; };
+    const auto config = [&] { return LinkProcess::Config{s.camera_id, s.camera_channel, s.retransmit, s.tx_qdb}; };
     std::optional<LinkProcess> link; // (none: something else feeds the socket)
     if (video_in.empty())
-      link.emplace(config(), in, stop);
+      link.emplace(config(), in);
     Timing timing(log);
     PerSecond rate;
-    MenuActions actions; // (the menu's analog settings: nothing to tell here)
+    MenuActions actions;
     actions.quit = [&] { stop = true; };
-    actions.tune = actions.scan = actions.jobs = actions.picture = actions.gain = [] {};
     actions.link = [&] {
       if (link)
         link->set(config());
@@ -62,12 +60,10 @@ int run_digital(Settings &s, const std::string &video_in, bool fullscreen, int m
       key_said.clear();
       if (typed.empty())
         forget_link_key();
-      else if (!save_link_key(typed)) {
-        key_said = link_key(typed).empty() ? "Not a key: a passphrase has 8 to 63 characters" : "The key could not be saved";
-        return;
-      }
-      key_changes++;
-      actions.link();
+      else
+        key_said = save_link_key(typed);
+      if (link && key_said.empty())
+        link->restart();
     };
     char camera[48];
     std::snprintf(camera, sizeof camera, "Camera %04x \xc2\xb7 channel %d", s.camera_id, s.camera_channel);
@@ -83,8 +79,6 @@ int run_digital(Settings &s, const std::string &video_in, bool fullscreen, int m
       std::vector<Figure> left{{link ? "Digital " + std::to_string(s.camera_channel) : "Digital"}}, right;
       const bool picture = now - st.t_picture < 0.5;
       if (picture) {
-        std::snprintf(b, sizeof b, "%dx%d", st.width, st.height);
-        left.push_back({b});
         const double ms = timing.recent_ms();
         if (ms >= 0) {
           std::snprintf(b, sizeof b, "Latency %4.1f ms", std::min(ms, 99.9));
@@ -94,8 +88,6 @@ int run_digital(Settings &s, const std::string &video_in, bool fullscreen, int m
         right.push_back({b});
         std::snprintf(b, sizeof b, "%4.1f Mbit/s", rate.mbps);
         right.push_back({b});
-        std::snprintf(b, sizeof b, "Broken %3.0f%%", rate.damaged);
-        right.push_back({b, rate.damaged > 10 ? 2 : rate.damaged > 1 ? 1 : 0});
       } else {
         timing.forget_recent();
       }
@@ -112,11 +104,13 @@ int run_digital(Settings &s, const std::string &video_in, bool fullscreen, int m
         std::snprintf(b, sizeof b, "Signal %4.0f dBm", *live.rssi);
         right.push_back({b, *live.rssi < -85 ? 2 : *live.rssi < -78 ? 1 : 0});
       }
-      if (live.known)
-        right.push_back(!s.retransmit ? Figure{"View only"} : live.up ? Figure{"Link both ways"} : Figure{"Camera not reached", 1});
+      if (live.known && !s.retransmit)
+        right.push_back({"View only"});
+      else if (live.known && !live.up)
+        right.push_back({"Camera not reached", 1});
       if (link && !link->problem().empty())
         o.status = link->problem();
-      else if (link && s.retransmit && live.other_ground && now > link->up_since() + 10) // (its own run before can be meant for some seconds)
+      else if (link && s.retransmit && live.other_ground)
         o.status = "Another viewer is linked to this camera: turn Retransmission off to only watch";
       else if (!picture)
         o.status = !link        ? "Waiting for digital video on " + in
@@ -136,7 +130,7 @@ int run_digital(Settings &s, const std::string &video_in, bool fullscreen, int m
                    : live.key == "other" ? "The camera has another key"
                    : live.key == "none"  ? "The camera has no key"
                    : m.has_key           ? "Its passphrase, or the key itself. Not checked with the camera yet"
-                                         : "Its passphrase, or the key itself; Enter saves it. Needed to change the camera's quality or channel, not for video";
+                                         : "Optional: its passphrase or the key itself. Enter saves it";
       o.card = link ? "CH " + std::to_string(s.camera_channel) : "";
       if (s.info == Info::Full) {
         o.left = std::move(left), o.right = std::move(right);
@@ -169,7 +163,6 @@ int run_digital(Settings &s, const std::string &video_in, bool fullscreen, int m
           return stop.load() || (seconds > 0 && now > t0 + seconds);
         },
         [&](const Shown &f) { timing.shown(f, presents, t0 + 2); }, overlay);
-    stop = true; // (an adapter on its way to USB 3: not waited for)
     link.reset();
     const H265Video::Stats st = video.stats();
     timing.report("pictures " + std::to_string(st.pictures), "packet in");

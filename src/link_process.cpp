@@ -48,31 +48,32 @@ std::string link_key(const std::string &typed) {
   return key;
 }
 
-bool save_link_key(const std::string &typed) {
+std::string save_link_key(const std::string &typed) {
   const std::string key = link_key(typed), tmp = key_file() + ".tmp";
   if (key.empty())
-    return false;
+    return "Not a key: a passphrase has 8 to 63 characters";
   std::error_code ec;
   std::filesystem::create_directories(config_dir(), ec);
   unlink(tmp.c_str());
   const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-  if (fd < 0)
-    return false;
-  const bool ok = write(fd, key.data(), key.size()) == static_cast<ssize_t>(key.size());
-  return (close(fd) == 0) && ok && std::rename(tmp.c_str(), key_file().c_str()) == 0;
+  const bool ok = fd >= 0 && write(fd, key.data(), key.size()) == static_cast<ssize_t>(key.size()) && fsync(fd) == 0;
+  if (fd >= 0)
+    close(fd);
+  return ok && std::rename(tmp.c_str(), key_file().c_str()) == 0 ? "" : "The key could not be saved";
 }
 
 void forget_link_key() { unlink(key_file().c_str()); }
 bool has_link_key() { return access(key_file().c_str(), R_OK) == 0; }
 
-LinkProcess::LinkProcess(Config c, std::string video_out, const std::atomic<bool> &stop)
-    : _stop(stop), _want(c), _video(std::move(video_out)), _live_name("@fpvnow-live-" + std::to_string(getpid())), _dir(config_dir() + "/link") {
+LinkProcess::LinkProcess(Config c, std::string video_out)
+    : _want(c), _video(std::move(video_out)), _live_name("@fpvnow-live-" + std::to_string(getpid())), _dir(config_dir() + "/link") {
   _live_fd = bind_datagrams(_live_name);
   std::error_code ec;
   std::filesystem::create_directories(_dir, ec); // (its state and its output; one that fails: said by now_link's start)
 }
 
 LinkProcess::~LinkProcess() {
+  _stop = true;
   if (_pid > 0) {
     kill(_pid, SIGTERM);
     const double t = now_s();
@@ -111,10 +112,8 @@ void LinkProcess::tick() {
   } else if (now >= _next) {
     // At USB 3 where the port and cable give it. The video fits in USB 2 as well, so one that stays there is used so
     _finding = std::async(std::launch::async, [this, tried = _usb2] {
-      const std::vector<Plugged> there = plugged_8812bus(true);
-      if (tried || std::none_of(there.begin(), there.end(), [](const Plugged &p) { return !p.usb3; }))
-        return there;
-      adapter_buses({}, _stop);
+      if (!tried)
+        adapter_buses({}, _stop); // (nothing to do with each at USB 3)
       return plugged_8812bus(true);
     });
   }
@@ -122,13 +121,9 @@ void LinkProcess::tick() {
 
 void LinkProcess::ended(int status) {
   _pid = -1;
-  _live = {};
   if (_asked)
     return; // (started again at once)
-  // By itself: again in a second, and each time it does not last a minute in twice as long, 30 s at most
-  const double now = now_s();
-  _wait = now - _started < 60 ? std::min(30., 2 * _wait) : 1;
-  _next = now + _wait;
+  _next = now_s() + 2; // by itself: again, in a moment
   std::ifstream err(_dir + "/now_link.err");
   std::string line, last;
   while (std::getline(err, line))
@@ -137,7 +132,7 @@ void LinkProcess::ended(int status) {
   if (WIFSIGNALED(status))
     last = "signal " + std::to_string(WTERMSIG(status)); // (its last words were about something else)
   _problem = "The link ended" + (last.empty() ? "" : ": " + last);
-  std::fprintf(stderr, "now_link ended (%d), again in %.0f s: %s\n", WIFEXITED(status) ? WEXITSTATUS(status) : -1, _wait, last.c_str());
+  std::fprintf(stderr, "now_link ended (%d): %s\n", WIFEXITED(status) ? WEXITSTATUS(status) : -1, last.c_str());
 }
 
 void LinkProcess::start(const std::vector<Plugged> &there) {
@@ -172,6 +167,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   const pid_t me = getpid();
   const pid_t pid = fork();
   if (pid == 0) { // (only what is safe after a fork of many threads)
+    signal(SIGTERM, SIG_DFL);         // (not this program's handler: one that comes before the exec must end it too)
     prctl(PR_SET_PDEATHSIG, SIGTERM); // (this program gone, however: nothing goes on transmitting)
     if (getppid() != me)
       _exit(127);
@@ -192,7 +188,6 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   }
   _pid = pid, _runs = _want, _asked = _first = false, _started = now_s();
   _problem.clear();
-  _live = {};
   std::fprintf(stderr, "now_link: %s at USB %d, camera %s on channel %d, %s\n", adapter, a->usb3 ? 3 : 2, id, _want.channel,
                _want.retransmit ? "retransmission on (transmits)" : "receives only");
 }
@@ -212,7 +207,7 @@ void LinkProcess::read_live() {
   l.known = true;
   l.up = j.contains("up") && j["up"] == true;
   l.key = text("km") == "unknown" ? "" : text("km");
-  l.other_ground = text("view_only_why") == "other_ground";
+  l.other_ground = text("view_only_why") == "other_ground" && now_s() > _started + 10; // (before: it can mean our own last run)
   if (const auto r = j.find("per_s"); r != j.end() && r->is_object()) {
     const auto figure = [&](const char *k) -> std::optional<double> {
       const auto v = r->find(k);

@@ -28,8 +28,8 @@ struct GpuFrame { // a decoded picture in the graphics chip's memory: one BGRX p
   std::shared_ptr<void> hold; // the decoder's buffer, its own again once this is gone
 };
 
-// A socket for datagrams from this PC: "@name" (an abstract Unix one) or "udp:PORT" (on 127.0.0.1). Throws when taken
-int bind_datagrams(const std::string &at);
+// A socket for datagrams from this PC: "@name" (an abstract Unix one). Throws when taken
+int bind_datagrams(const std::string &name);
 
 class H265Video {
 public:

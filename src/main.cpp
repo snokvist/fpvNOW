@@ -67,14 +67,20 @@ int main(int argc, char **argv) {
     else if (a == "--video-in") video_in = next(); // digital: H.265 over RTP, from a socket (h265.h)
     else if (a == "--camera") { // digital, live: a waybeam-now camera, its link id (hex) and Wi-Fi channel
       unsigned id = 0;
-      if (std::sscanf(next(), "%4x@%d", &id, &s.camera_channel) != 2 || id == 0) {
+      const int n = std::sscanf(next(), "%4x@%d", &id, &s.camera_channel), c = s.camera_channel;
+      if (n != 2 || id == 0 || id > 0xffff || !((c >= 36 && c <= 144 && c % 4 == 0 && (c <= 64 || c >= 100)) || (c >= 149 && c <= 165 && c % 4 == 1))) {
         std::fprintf(stderr, "--camera wants ID@CHANNEL, as 5742@36\n");
         return 2;
       }
       s.camera_id = static_cast<int>(id), digital = true;
     }
     else if (a == "--view-only") s.retransmit = false; // ... nothing is sent
-    else if (a == "--tx-qdb") s.tx_qdb = std::clamp(std::atoi(next()), -127, 0); // ... the transmit power, quarter dB under the chip's
+    else if (a == "--tx-qdb") { // ... the transmit power, in quarter dB under the adapter's own
+      if (std::sscanf(next(), "%d", &s.tx_qdb) != 1 || s.tx_qdb < -127 || s.tx_qdb > 0) {
+        std::fprintf(stderr, "--tx-qdb wants -127..0\n");
+        return 2;
+      }
+    }
     else if (a == "--vsync") s.vsync = true;
     else if (a == "--window") fullscreen = false;
     else if (a == "--scan") scan_first = true; // start with a scan
@@ -83,7 +89,7 @@ int main(int argc, char **argv) {
       menu_tab = tab == "view" ? 1 : tab == "picture" ? 2 : tab == "signal" ? 3 : tab == "elrs" ? 4 : 0;
     }
     else {
-      std::fprintf(stderr, "usage: fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu channel|view|picture|signal|elrs] [--scan] [--seconds S] [--log FILE.csv] [--replay PREFIX]... [--camera ID@CHANNEL [--view-only] [--tx-qdb -127..0]] [--video-in @NAME|udp:PORT]\n");
+      std::fprintf(stderr, "usage: fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu channel|view|picture|signal|elrs] [--scan] [--seconds S] [--log FILE.csv] [--replay PREFIX]... [--camera ID@CHANNEL [--view-only] [--tx-qdb -127..0]] [--video-in @NAME]\n");
       return 2;
     }
   }
@@ -92,6 +98,7 @@ int main(int argc, char **argv) {
   // A write to a closed connection (the X server gone mid-draw): an error, not the end, so that the cleanup runs. A
   // handler rather than SIG_IGN: the scripts it starts get the default back
   std::signal(SIGPIPE, [](int) {});
+  std::signal(SIGCHLD, SIG_DFL); // (one that starts it may have it ignored: its children would then end unseen)
   if (digital || !video_in.empty())
     return fpv::run_digital(s, video_in, fullscreen, menu_tab, seconds, log, g_stop);
   if (mhz > 0 && mhz != s.channel_mhz) { // (--mhz: on its channel, if it is one)

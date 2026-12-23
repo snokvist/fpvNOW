@@ -19,7 +19,7 @@ namespace fpv {
 // The camera's key, kept in a file only its owner can read. typed: the camera's passphrase (8 to 63 printable ASCII
 // characters, made into the key as waybeam-now's docs/DISTRIBUTION.md says) or the key itself (32 hex digits)
 std::string link_key(const std::string &typed); // "": neither
-bool save_link_key(const std::string &typed);
+std::string save_link_key(const std::string &typed); // "": saved, else why not
 void forget_link_key();
 bool has_link_key();
 
@@ -29,7 +29,6 @@ public:
     int camera = 0, channel = 0; // its link id and Wi-Fi channel
     bool retransmit = true;      // false: nothing is sent at all (now_link --mute)
     int tx_qdb = 0;              // the transmit power, in quarter dB under the chip's own (0: that)
-    int key_changes = 0;         // (counted up for a new key: started again with it)
     bool operator==(const Config &) const = default;
   };
   // What now_link last said, less than half a second ago (else all unknown)
@@ -41,7 +40,7 @@ public:
     std::optional<double> received, lost, repaired, rssi; // video packets a second; % of frames; % of packets; dBm
   };
 
-  LinkProcess(Config c, std::string video_out, const std::atomic<bool> &stop); // stop: the program is ending
+  LinkProcess(Config c, std::string video_out);
   ~LinkProcess();
   LinkProcess(const LinkProcess &) = delete;
   LinkProcess &operator=(const LinkProcess &) = delete;
@@ -49,9 +48,9 @@ public:
     if (c != _want)
       _want = c, _next = 0;
   }
+  void restart() { _runs = {}, _next = 0; } // (with a new key)
   void tick(); // often, on the thread that made it (the child ends with that thread)
   Live live() const;
-  double up_since() const { return _pid > 0 ? _started : 0; } // (system clock; 0: not running)
   const std::string &problem() const { return _problem; }     // why it does not run; "" nothing wrong
 
 private:
@@ -59,7 +58,7 @@ private:
   void start(const std::vector<Plugged> &there);
   void ended(int status);
 
-  const std::atomic<bool> &_stop;
+  std::atomic<bool> _stop{false}; // (the end: a switch to USB 3 is not waited for)
   Config _want, _runs;
   std::string _video, _live_name, _dir;
   int _live_fd = -1;
@@ -67,7 +66,7 @@ private:
   bool _usb2 = false;                         // one stayed at USB 2 after a switch: used as it is, until it is unplugged
   pid_t _pid = -1;
   bool _asked = false, _first = true; // asked to end; not started before
-  double _started = 0, _asked_at = 0, _next = 0, _wait = 1;
+  double _started = 0, _asked_at = 0, _next = 0;
   std::string _problem;
   Live _live;
   double _live_at = 0;

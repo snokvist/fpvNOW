@@ -135,7 +135,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
     _hits.push_back({t, [this, i](float, float) { _tab = i; }});
   }
   // the preview at the rail's foot, the picture's shape (a click on it closes the menu)
-  const float pw = rail.w - 2 * pad, ph = pw / (_s.wide ? 16.f / 9.f : 4.f / 3.f);
+  const float pw = rail.w - 2 * pad, ph = pw / (_s.wide || st.digital ? 16.f / 9.f : 4.f / 3.f);
   _preview = {rail.x + pad, rail.y + rail.h - pad - ph, pw, ph};
   p.rect(_preview.x, _preview.y, _preview.w, _preview.h, {0, 0, 0, 1}, preview_radius());
   _hits.push_back({_preview, [this](float, float) { open = false; }});
@@ -461,6 +461,7 @@ void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
 void Menu::press(float x, float y) {
   if (!open)
     return;
+  _key.clear(); // (typed and not entered)
   _typing = nullptr; // (a click anywhere ends the typing; one on the field starts it again)
   for (auto it = _hits.rbegin(); it != _hits.rend(); ++it)
     if (it->r.in(x, y)) {
