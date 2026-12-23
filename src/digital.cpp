@@ -138,6 +138,14 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
       rate.look(now, st);
       char b[96];
       std::vector<Figure> left{{"Digital" + (s.camera_id > 0 ? " " + std::to_string(s.camera_channel) : "")}}, right;
+      const bool picked = s.camera_id > 0;
+      // how it is linked: first, so on top, where its coming and going moves no figure
+      if (picked && live.known && !s.retransmit)
+        right.push_back({"View only"});
+      else if (picked && live.one_way)
+        right.push_back({"One-way", 1});
+      else if (picked && live.known && !live.up)
+        right.push_back({"Camera not reached", 1});
       if (picture) {
         const double ms = timing.recent_ms();
         if (ms >= 0) {
@@ -164,11 +172,6 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
         std::snprintf(b, sizeof b, "Signal %4.0f dBm", *live.rssi);
         right.push_back({b, *live.rssi < -85 ? 2 : *live.rssi < -78 ? 1 : 0});
       }
-      const bool picked = s.camera_id > 0;
-      if (picked && live.known && !s.retransmit)
-        right.push_back({"View only"});
-      else if (picked && live.known && !live.up)
-        right.push_back({"Camera not reached", 1});
       if (link && !link->problem().empty())
         o.status = link->problem();
       else if (s.retransmit && live.other_ground)
@@ -210,7 +213,7 @@ std::string run_digital(Window &win, Settings &s, const std::string &video_in, i
       } else if (s.info == Info::Minimal) {
         o.left.push_back(left.front());
         for (const Figure &f : right)
-          if (f.text.rfind("Signal", 0) == 0 || f.text.rfind("Lost", 0) == 0)
+          if (f.text == "One-way" || f.text.rfind("Signal", 0) == 0 || f.text.rfind("Lost", 0) == 0)
             o.right.push_back(f);
       }
       return o;
