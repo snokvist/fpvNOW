@@ -12,6 +12,7 @@
 #include "decode.h"
 #include "h265.h"
 #include "link_process.h"
+#include "recorder.h"
 #include "sound.h"
 #include "timing.h"
 #include "window.h"
@@ -76,12 +77,18 @@ const char *key_words(const std::string &camera_has, bool saved) {
 
 } // namespace
 
-std::string run_digital(Window &win, Settings &s, Sound &sound, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
+std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &recorder, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
   std::string why;
   try {
     const std::string in = video_in.empty() ? "@fpvnow-video-" + std::to_string(getpid()) : video_in;
     sound.set(s.sound);
-    H265Video video(in, [&](const uint8_t *opus, size_t n, uint16_t seq, uint32_t time) { sound.packet(opus, n, seq, time); });
+    H265Video video(
+        in,
+        [&](const uint8_t *opus, size_t n, uint16_t seq, uint32_t time) {
+          sound.packet(opus, n, seq, time);
+          recorder.sound(opus, n, now_s());
+        },
+        [&](const now::AccessUnit &au, double t) { recorder.frame(au, t); });
     int moving = 0;       // the channel the camera was last moved to (0: not moved)
     std::string key_said; // (what became of the key typed last)
     // (no camera picked yet: now_link's own first id and channel, only to scan from: nothing is sent)
@@ -96,6 +103,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, const std::strin
     PerSecond rate;
     MenuActions actions;
     actions.quit = [&] { stop = true; };
+    actions.record = [&] { recorder.toggle(false); };
     actions.sound = [&] { sound.set(s.sound); };
     actions.link = [&] {
       if (link)
@@ -221,6 +229,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, const std::strin
           if (f.text == "One-way" || f.text.rfind("Signal", 0) == 0 || f.text.rfind("Lost", 0) == 0)
             o.right.push_back(f);
       }
+      show_recording(o, recorder.state());
       return o;
     };
     std::fprintf(stderr, "digital video on %s; priority: %s\n", in.c_str(), raise_priority());
@@ -253,6 +262,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, const std::strin
     why = e.what();
   }
   sound.set(false);
+  recorder.end();
   return why;
 }
 

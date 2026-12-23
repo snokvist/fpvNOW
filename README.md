@@ -72,7 +72,12 @@ second, fpvDROID's NO SIGNAL card, with the channel's name.
 
 **The menu** (a click on the picture, or M, Enter, Space; Esc or a click on the small picture closes it) is
 fpvDROID's: the tabs on a rail with the live picture at its foot, the tab's settings in a card, the status line
-along the top with **EXIT** at its right end, which quits fpvNOW.
+along the top with **REC** and **EXIT** at its right end; EXIT quits fpvNOW.
+
+**Recording:** REC (or the R key) starts and ends one; a red dot with its time is on the picture meanwhile. It goes to
+`Videos/fpvNOW`, one MKV file with H.265 video and without fpvNOW's own figures. Digital video and its sound are saved as
+they came (the camera's own OSD is in its picture); analog video is encoded on the graphics chip (`vah265enc`, about
+8 Mbit/s). It has sound if sound was coming when it began. A file that was cut off still plays.
 
 The switch over the tabs: **Analog** or **Digital**, kept for the next start. Analog's tabs:
 
@@ -135,7 +140,7 @@ Digital's adapters are switched to USB 3 where the port gives it; one that stays
 
 Settings are kept in `~/.config/fpvnow/settings.json`. The options above override them for the run.
 
-- Keys: F or F11 (or a double click) full screen on and off, Esc leaves it, Q quits; in the menu Tab / Shift+Tab or
+- Keys: R starts and ends a recording, F or F11 (or a double click) full screen on and off, Esc leaves it, Q quits; in the menu Tab / Shift+Tab or
   Up / Down change the tab.
 - `--window`: start in a window (1280 x 720). `--menu channel|view|picture|signal|elrs|camera`: start with the menu open.
   `--scan`: start with a scan.

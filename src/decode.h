@@ -27,6 +27,7 @@
 namespace fpv {
 
 struct GpuFrame;
+class Recorder;
 
 double now_s(); // the system clock, s (the adapters' capture times are on it)
 
@@ -50,7 +51,8 @@ struct Field {
 class Picture {
 public:
   // strips: the fields in parts, each as it is decoded (merged in parts too: kp::FieldMerge::strip), else whole
-  Picture(int adapters, bool strips);
+  // rec: gets each whole field while it records
+  Picture(int adapters, bool strips, Recorder &rec);
   ~Picture();
   // Decoder threads: adapter i's whole field, with its rows' noise over carrier; or none of moment t (searching).
   // narrow: from a stream too slow for video (an 8812BU at USB 2: 2.5 MS/s, not 40): its lines are nonsense and out of
@@ -79,6 +81,7 @@ private:
   bool _new = false;
   std::atomic<bool> _strips;
   uint64_t _seq = 0;
+  Recorder &_rec;
   std::vector<float> _shares; // (shares(): smoothed)
   int _efd;
 };

@@ -114,6 +114,19 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
     p.outline(e.x, e.y, e.w, e.h, skin::kStroke, e.h / 2, std::max(1.f, dp(1)));
     p.text(e.x + dp(16), e.y + e.h / 2 + static_cast<float>(epx) * 0.36f, "EXIT", epx, skin::kText);
     _hits.push_back({e, [this](float, float) { _a.quit(); }});
+    if (_a.record) { // REC beside it, a red dot in it; while it records STOP and for how long, all of it red
+      const bool on = !st.recording.empty();
+      const std::string words = on ? "STOP " + st.recording : "REC";
+      const float rw = p.width("STOP 00:00", epx) + 2 * dp(16), ww = p.width(words, epx) + (on ? 0 : dp(15));
+      const Rect r{e.x - dp(10) - rw, e.y, rw, e.h};
+      p.rect(r.x, r.y, r.w, r.h, on ? skin::kRecord : skin::kFillStrong, r.h / 2);
+      p.outline(r.x, r.y, r.w, r.h, skin::kStroke, r.h / 2, std::max(1.f, dp(1)));
+      float x = r.x + (r.w - ww) / 2;
+      if (!on)
+        p.rect(x, r.y + (r.h - dp(9)) / 2, dp(9), dp(9), skin::kRecord, dp(4.5f)), x += dp(15);
+      p.text(x, r.y + r.h / 2 + static_cast<float>(epx) * 0.36f, words, epx, skin::kText);
+      _hits.push_back({r, [this](float, float) { record(); }});
+    }
     const float y = m + dp(14);
     const int small = sp(11);
     const float spc = std::round(static_cast<float>(small) * 0.32f);

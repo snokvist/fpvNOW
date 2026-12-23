@@ -12,6 +12,7 @@
 #include "mt_chip.h"
 #include "mt_mode.h"
 #include "osd.h"
+#include "recorder.h"
 #include "session.h"
 #include "timing.h"
 #include "usb_adapters.h"
@@ -24,7 +25,7 @@ constexpr const char *kMtBack = "sudo modprobe -a mt7921e btusb; sudo rfkill unb
 
 } // namespace
 
-std::string run_analog(Window &win, Settings &s, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop) {
+std::string run_analog(Window &win, Settings &s, Recorder &recorder, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop) {
   double mhz = o.mhz > 0 ? o.mhz : s.channel_mhz; // (what is watched; a recording's own may be off the channel)
   int want = o.adapters;
   const std::vector<std::string> &replay = o.replay;
@@ -46,7 +47,7 @@ std::string run_analog(Window &win, Settings &s, const AnalogOptions &o, double 
   MtMode mt_mode;
   bool mt_ours = false, mt_switching = false;
   // (the picture and the links before the adapters that feed them: those go first)
-  Picture pic(want + (mt_name.empty() ? 0 : 1), !s.vsync);
+  Picture pic(want + (mt_name.empty() ? 0 : 1), !s.vsync, recorder);
   ElrsLinks links; // ExpressLRS: the second 8812BU's job, or the card's
   int mine_was = -1;    // the link the binding phrase gave last (a new one is put on the picture)
   bool rx2_elrs = false;
@@ -107,6 +108,7 @@ std::string run_analog(Window &win, Settings &s, const AnalogOptions &o, double 
   };
   MenuActions actions;
   actions.quit = [&] { stop = true; };
+  actions.record = [&] { recorder.toggle(s.wide); };
   actions.tune = tune;
   actions.scan = [&] {
     scanning = true;
@@ -514,6 +516,7 @@ std::string run_analog(Window &win, Settings &s, const AnalogOptions &o, double 
     }
     if (!s.ground_osd)
       o.osd.clear(), o.sticks = {-1, -1, -1, -1};
+    show_recording(o, recorder.state());
     return o;
   };
   try {
@@ -580,6 +583,7 @@ std::string run_analog(Window &win, Settings &s, const AnalogOptions &o, double 
   if (!mt_name.empty() && mt_card().empty())
     std::fprintf(stderr, "%s has no driver now, so no Wi-Fi: %s\n", mt_name.c_str(), kMtBack);
   adapters.clear();
+  recorder.end();
   return why;
 }
 
