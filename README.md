@@ -121,8 +121,9 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
 - **Camera channel** (the same conditions): a move takes both ends along and goes back by itself where the link does not
   hold. On the ground, not in flight.
 
-A camera that hears nothing back sends on by itself, each packet once: **One-way** in the figures. With a strong signal it is
-this adapter that does not transmit. **Camera not reached:** it is not linked, and no such video comes.
+**One-way** in the figures: video comes, but the camera hears nothing back, so it sends each packet once. It stays 3 s longer,
+so also after a start. If it stays on with a strong signal, look first at whether this adapter transmits. **Camera not
+reached:** not linked, and no one-way video either.
 
 A picture that stops stays for 30 s, with PICTURE FROZEN and for how long over it (analog too); then the no-signal card.
 

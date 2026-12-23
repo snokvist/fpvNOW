@@ -371,11 +371,10 @@ void LinkProcess::read_live() {
     };
     l.received = figure("received"), l.lost = figure("lost_pct"), l.repaired = figure("fec_pct"), l.rssi = figure("rssi_dbm");
   }
-  _live_at = now_s();
   if (j.contains("blind") && j["blind"] == true)
-    _one_way_at = _live_at;
-  l.one_way = l.received.value_or(0) > 0 && _live_at < _one_way_at + 3; // (held: it comes and goes where the link just fails)
-  _live = l;
+    _one_way_at = now_s();
+  l.one_way = l.received.value_or(0) > 0 && now_s() < _one_way_at + 3; // (held: it comes and goes where the link just fails)
+  _live = l, _live_at = now_s();
 }
 
 LinkProcess::Live LinkProcess::live() const { return now_s() - _live_at < 0.5 ? _live : Live{}; }
