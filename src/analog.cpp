@@ -24,7 +24,7 @@ constexpr const char *kMtBack = "sudo modprobe -a mt7921e btusb; sudo rfkill unb
 
 } // namespace
 
-int run_analog(Window &win, Settings &s, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop) {
+std::string run_analog(Window &win, Settings &s, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop) {
   double mhz = o.mhz > 0 ? o.mhz : s.channel_mhz; // (what is watched; a recording's own may be off the channel)
   int want = o.adapters;
   const std::vector<std::string> &replay = o.replay;
@@ -32,8 +32,7 @@ int run_analog(Window &win, Settings &s, const AnalogOptions &o, double seconds,
     want = static_cast<int>(replay.size());
   std::vector<int> buses = replay.empty() ? adapter_buses({}, stop) : std::vector<int>(want, -1);
   if (buses.empty()) {
-    std::fprintf(stderr, "no RTL8812BU found\n");
-    return 1;
+    return "No RTL8812BU found: plug one in";
   }
   if (static_cast<int>(buses.size()) < want) // (fewer than asked for: those there are)
     want = static_cast<int>(buses.size());
@@ -90,12 +89,11 @@ int run_analog(Window &win, Settings &s, const AnalogOptions &o, double seconds,
       std::fprintf(stderr, "adapter %d: bus %d, %s\n", i, buses[i], adapters.back()->describe().c_str());
     }
   } catch (const std::exception &e) {
-    std::fprintf(stderr, "open: %s\n", e.what());
-    return 1;
+    return std::string("The RTL8812BU did not open: ") + e.what();
   }
 
   Timing timing(log);
-  int code = 0;
+  std::string why;
 
   // What the menu does: a channel watched by every adapter; a scan by the first (the others parked), then the channel
   // it chose; the decoders' switches; the gain
@@ -558,8 +556,7 @@ int run_analog(Window &win, Settings &s, const AnalogOptions &o, double seconds,
         [&](const Shown &f) { timing.shown(f, presents, t0 + 2); }, // (the first 2 s: the decoders find the picture)
         overlay);
   } catch (const std::exception &e) {
-    std::fprintf(stderr, "window: %s\n", e.what());
-    code = 1;
+    why = e.what();
   }
   ending = true;
   if (back.valid())
@@ -583,7 +580,7 @@ int run_analog(Window &win, Settings &s, const AnalogOptions &o, double seconds,
   if (!mt_name.empty() && mt_card().empty())
     std::fprintf(stderr, "%s has no driver now, so no Wi-Fi: %s\n", mt_name.c_str(), kMtBack);
   adapters.clear();
-  return code;
+  return why;
 }
 
 } // namespace fpv

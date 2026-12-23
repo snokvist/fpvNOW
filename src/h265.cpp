@@ -15,7 +15,6 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <stdexcept>
@@ -75,7 +74,7 @@ std::string find_decoder() {
   if (post)
     gst_object_unref(post);
   if (!both)
-    throw std::runtime_error("no H.265 decoder: GStreamer's VA-API plugin (libgstva.so) or a VA-API driver is missing");
+    throw std::runtime_error("No H.265 decoder: GStreamer's VA-API plugin (libgstva.so) or a VA-API driver is missing");
   if (layouts.empty())
     throw std::runtime_error("the VA-API driver gives no BGRX GPU buffers");
   return "vah265dec max-errors=-1 ! vapostproc ! video/x-raw(memory:DMABuf),format=DMA_DRM,drm-format={" + layouts + "}";
@@ -245,26 +244,17 @@ void H265Video::push(const now::AccessUnit &au, Times t) {
   if (_pipe && push_one(au, t, why))
     return;
   close();
-  std::string was = why;
-  if (was.empty()) { // (closed since an earlier frame)
-    std::lock_guard l(_m);
-    was = _st.error;
-  }
-  if (t.last < _retry_at) {
-    std::lock_guard l(_m);
-    _st.error = was;
+  if (!why.empty())
+    _error = why;
+  if (t.last < _retry_at)
     return;
-  }
   _retry_at = t.last + 1; // (an error shows only at the next frame: this bounds those that opened well too)
   const bool ok = open(why) && (!au.sps.empty() || _params.data.empty() || push_one(_params, t, why)) && push_one(au, t, why);
   if (!ok)
-    close();
+    close(), _error = why;
+  std::fprintf(stderr, "H.265 decoder: %s; %s\n", _error.c_str(), ok ? "opened again" : "not open");
   std::lock_guard l(_m);
   _st.reopened += ok;
-  const std::string error = ok ? was : why;
-  if (_st.error != error)
-    std::fprintf(stderr, "H.265 decoder: %s; %s\n", error.c_str(), ok ? "opened again" : "not open");
-  _st.error = error;
 }
 
 bool H265Video::push_one(const now::AccessUnit &au, Times t, std::string &why) {
@@ -314,7 +304,6 @@ void H265Video::picture(GstAppSink *sink) {
   {
     std::lock_guard l(_m);
     _newest_t = pts == GST_CLOCK_TIME_NONE ? Times{} : _times[(pts / GST_MSECOND) % std::size(_times)];
-    _st.width = f->width, _st.height = f->height;
     _newest = std::move(f);
     _new = true;
     _st.pictures++;

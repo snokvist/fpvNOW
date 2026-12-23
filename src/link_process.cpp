@@ -9,7 +9,6 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -108,7 +107,7 @@ LinkProcess::~LinkProcess() {
 
 std::string LinkProcess::ask(const std::string &request) const {
   std::string r;
-  if (_pid <= 0)
+  if (_pid <= 0 || _asked)
     return r;
   const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
   const timeval tv{0, 300000};
@@ -125,10 +124,14 @@ std::string LinkProcess::ask(const std::string &request) const {
   return r.size() > 9 && r[9] == '2' && body != std::string::npos ? r.substr(body + 4) : ""; // ("HTTP/1.1 200 ...")
 }
 
-void LinkProcess::power(int tx_qdb) {
-  _want.tx_qdb = tx_qdb;
-  if (!ask("POST /txpwr?qdb=" + std::to_string(tx_qdb)).empty())
-    _runs.tx_qdb = tx_qdb; // (else, not up yet: tick() starts it again with it)
+void LinkProcess::set(const Config &c) {
+  if (c == _want)
+    return;
+  _want = c, _next = 0; // (at once, not after a failed start's wait)
+  Config live = _runs;
+  live.tx_qdb = c.tx_qdb;
+  if (live == c && !ask("POST /txpwr?qdb=" + std::to_string(c.tx_qdb)).empty())
+    _runs = c;
 }
 
 void LinkProcess::scan() {

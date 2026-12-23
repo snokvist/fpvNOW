@@ -70,12 +70,12 @@ const char *key_words(const std::string &camera_has, bool saved) {
     return "The camera has another key";
   if (camera_has == "none")
     return "The camera has no key";
-  return saved ? "Not checked with the camera yet" : "Optional: its passphrase or the key itself. Enter saves it";
+  return saved ? "Not checked with the camera yet" : "Marks your camera in the scan; not needed to watch. Its passphrase or key, then Enter";
 }
 
 } // namespace
 
-int run_digital(Window &win, Settings &s, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
+std::string run_digital(Window &win, Settings &s, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
   try {
     const std::string in = video_in.empty() ? "@fpvnow-video-" + std::to_string(getpid()) : video_in;
     H265Video video(in);
@@ -95,10 +95,6 @@ int run_digital(Window &win, Settings &s, const std::string &video_in, int adapt
     actions.link = [&] {
       if (link)
         link->set(config());
-    };
-    actions.power = [&] {
-      if (link)
-        link->power(s.tx_qdb);
     };
     actions.scan = [&] {
       if (link)
@@ -134,7 +130,7 @@ int run_digital(Window &win, Settings &s, const std::string &video_in, int adapt
       const H265Video::Stats st = video.stats();
       rate.look(now, st);
       char b[96];
-      std::vector<Figure> left{{"Digital " + std::to_string(s.camera_channel)}}, right;
+      std::vector<Figure> left{{"Digital" + (s.camera_id > 0 ? " " + std::to_string(s.camera_channel) : "")}}, right;
       const bool picture = now - st.t_picture < 0.5;
       if (picture) {
         const double ms = timing.recent_ms();
@@ -173,14 +169,13 @@ int run_digital(Window &win, Settings &s, const std::string &video_in, int adapt
         o.status = "Another viewer is linked to this camera: turn Retransmission off to only watch";
       else if (scan.running)
         o.status = "Scanning: looking for cameras on every channel";
-      else if (!picked)
-        o.status = "Pick a camera: click the picture, then Scan";
-      else if (!live.known && !picture)
+      else if (link && !live.known)
         o.status = "Starting the link";
+      else if (link && !picked)
+        o.status = "Pick a camera: click the picture, then Scan";
       else if (!picture)
         o.status = live.received.value_or(0) > 0 ? "Video is coming in, no picture yet" : "No video from the camera on channel " + std::to_string(s.camera_channel);
       MenuState &m = o.menu;
-      m.digital = true;
       m.tone = picture ? MenuState::Tone::Locked : MenuState::Tone::Searching;
       m.headline = picture ? "" : "No video";
       m.detail = o.status.empty() ? "Watching " + name(s.camera_id, s.camera_channel) : o.status;
@@ -189,7 +184,7 @@ int run_digital(Window &win, Settings &s, const std::string &video_in, int adapt
         m.cameras.push_back(row(c, c.id == s.camera_id && c.channel == s.camera_channel));
       m.camera = picked ? name(s.camera_id, s.camera_channel) : "No camera picked";
       m.camera_note = picked ? heard(live) : "Scan, then click yours";
-      m.adapters_note = std::string(picked && s.retransmit ? "One receives and transmits" : "One receives") + (live.second ? ", the second helps it receive" : "");
+      m.adapters_note = std::string(!live.known ? "The link is not running" : picked && s.retransmit ? "One receives and transmits" : "One receives") + (live.second ? ", the second helps it receive" : "");
       m.has_key = has_link_key();
       m.key_note = !key_said.empty() ? key_said : key_words(live.key, m.has_key);
       o.card = picked ? "CH " + std::to_string(s.camera_channel) : "";
@@ -229,10 +224,9 @@ int run_digital(Window &win, Settings &s, const std::string &video_in, int adapt
                  static_cast<unsigned long long>(st.in.aus), static_cast<unsigned long long>(st.in.damaged_aus),
                  static_cast<unsigned long long>(st.pictures), static_cast<unsigned long long>(st.reopened));
   } catch (const std::exception &e) {
-    std::fprintf(stderr, "digital video: %s\n", e.what());
-    return 1;
+    return e.what();
   }
-  return 0;
+  return "";
 }
 
 } // namespace fpv

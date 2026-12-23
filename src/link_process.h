@@ -57,12 +57,8 @@ public:
   ~LinkProcess();
   LinkProcess(const LinkProcess &) = delete;
   LinkProcess &operator=(const LinkProcess &) = delete;
-  void set(const Config &c) { // (at once, not after a failed start's wait)
-    if (c != _want)
-      _want = c, _next = 0;
-  }
+  void set(const Config &c); // only another power: the link goes on; else started again with it
   void restart() { _runs = {}, _next = 0; } // (with a new key)
-  void power(int tx_qdb);                   // at once, the link going on
   void scan();                              // every channel for cameras: about 4 s, no picture meanwhile, nothing sent
   const Scan &scanned() const { return _scan; } // the last scan
   void tick(); // often, on the thread that made it (the child ends with that thread)

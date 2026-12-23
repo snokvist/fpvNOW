@@ -52,8 +52,7 @@ struct MenuState {
   std::string elrs_note;      // ... its words over the links
   std::string phrase_note;    // ... and under the binding phrase
   std::vector<LinkRow> elrs;  // ... the links heard
-  // Digital video: its own Channel, View and Signal in place of the analog tabs
-  bool digital = false;
+  // Digital video (Settings::digital: its own Channel, View and Signal in place of the analog tabs)
   std::string camera, camera_note; // the camera, how it is heard
   std::vector<LinkRow> cameras;    // those the last scan found
   std::string adapters_note;       // what each adapter does
@@ -62,18 +61,17 @@ struct MenuState {
   bool operator==(const MenuState &) const = default;
 };
 
-struct MenuActions {
-  std::function<void()> tune;      // Settings::channel_mhz changed
-  std::function<void()> scan;      // Scan pressed
-  std::function<void()> picture;   // comb, smooth lines, hold torn or vsync changed
-  std::function<void()> gain;      // gain_auto or gain_db changed
-  std::function<void()> fullscreen; // the full screen switch
-  std::function<void()> quit;       // EXIT pressed
-  std::function<void()> link;       // Settings::retransmit changed
-  std::function<void()> power;      // Settings::tx_qdb changed
-  std::function<void(int id)> camera; // one of the cameras picked
-  std::function<void(const std::string &)> key; // the camera's key typed ("": forget it)
-  std::function<void()> jobs;       // Settings::rx2 or mt changed (elrs_link the menu sets by itself: the figures follow)
+struct MenuActions { // (one not set: nothing to do)
+  std::function<void()> tune = [] {};      // Settings::channel_mhz changed
+  std::function<void()> scan = [] {};      // Scan pressed
+  std::function<void()> picture = [] {};   // comb, smooth lines, hold torn or vsync changed
+  std::function<void()> gain = [] {};      // gain_auto or gain_db changed
+  std::function<void()> fullscreen = [] {}; // the full screen switch
+  std::function<void()> quit = [] {};       // EXIT pressed
+  std::function<void()> link = [] {};       // Settings::retransmit or tx_qdb changed
+  std::function<void(int id)> camera = [](int) {}; // one of the cameras picked
+  std::function<void(const std::string &)> key = [](const std::string &) {}; // the camera's key typed ("": forget it)
+  std::function<void()> jobs = [] {};       // Settings::rx2 or mt changed (elrs_link the menu sets by itself: the figures follow)
 };
 
 struct Rect {
@@ -84,7 +82,7 @@ struct Rect {
 class Menu {
 public:
   explicit Menu(Settings &s) : _s(s) {}
-  void tell(MenuActions a) { _a = std::move(a), _dragging = nullptr; }
+  void tell(MenuActions a) { _a = std::move(a), _dragging = nullptr, _hits.clear(); } // (what was drawn before: another's)
   bool open = false;
   void show(int tab) { open = true, _tab = tab, _typing = nullptr; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal)
   bool fullscreen = false; // (the window's, for the switch)
@@ -109,14 +107,14 @@ private:
   void page_channel(Painter &p, Rect c, const MenuState &st);
   void page_cameras(Painter &p, Rect c, const MenuState &st);
   void page_link(Painter &p, Rect c, const MenuState &st);
-  void page_view(Painter &p, Rect c, bool digital);
+  void page_view(Painter &p, Rect c);
   void page_picture(Painter &p, Rect c);
   void page_signal(Painter &p, Rect c, const MenuState &st);
   void page_elrs(Painter &p, Rect c, const MenuState &st);
   // the controls; each notes its hit
   void segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   void toggle(Painter &p, Rect r, bool on, std::function<void(bool)> set);
-  // Scan and what it is doing (what: what it looks for, "video"), from y; returns where the words end
+  // Scan and what it is doing (what: what it looks for, "video"), from y; returns where more can go beside it
   float scan_row(Painter &p, Rect c, float y, const MenuState &st, const std::string &what);
   // The rows to pick from, a tile each as far as they fit, the one shown lit
   void link_rows(Painter &p, Rect c, float y, const std::vector<LinkRow> &rows, std::function<void(int id)> pick);

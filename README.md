@@ -104,10 +104,10 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   14 % of a core at 40 MS/s. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
   "yours" and picks it for the Ground OSD once it is found; it is kept until fpvNOW ends, never saved.
 
-Digital's tabs (`src/link_process.h`: waybeam-now's `now_link`, started, watched and ended by fpvNOW):
+Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and ends: `src/link_process.h`):
 
 - **Channel:** the camera, and **Scan** (every channel, 4 s): a click on one it found watches it. One that is linked to
-  another viewer, or has another key than yours, is opened with Retransmission off.
+  another viewer, or has another key than yours, is opened with Retransmission off, and it stays off until you turn it on.
 - **View:** the figures, full screen.
 - **Signal:** **Retransmission** (on by default): the camera sends lost video again and adapts its bitrate. For that
   **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
@@ -115,7 +115,8 @@ Digital's tabs (`src/link_process.h`: waybeam-now's `now_link`, started, watched
   passphrase or the key itself (32 hex digits), kept in `~/.config/fpvnow/camera_key`; neither video nor retransmission
   needs it.
 
-The adapters are switched to USB 3 where the port gives it; one that stays at USB 2 is used so. `now_link`'s output is in
+A source that cannot run (no adapter, no decoder) says why and is tried again every 2 s; the menu can switch to the other.
+Digital's adapters are switched to USB 3 where the port gives it; one that stays at USB 2 is used so. `now_link`'s output is in
 `~/.config/fpvnow/link`.
 
 Settings are kept in `~/.config/fpvnow/settings.json`. The options above override them for the run.

@@ -45,9 +45,7 @@ public:
     uint64_t bytes = 0;         // of the frames
     uint64_t pictures = 0;      // decoded
     uint64_t reopened = 0;      // the decoder, after an error
-    int width = 0, height = 0;  // the newest picture's
     double t_picture = 0;       // when it came (system clock)
-    std::string error;          // the decoder's last
   };
   Stats stats() const;
 
@@ -65,6 +63,7 @@ private:
   GstElement *_pipe = nullptr, *_src = nullptr;
   now::AccessUnit _params;   // the newest frame with the stream's parameters: a decoder opened anew needs one
   double _retry_at = 0;      // the decoder, failed: not before
+  std::string _error;        // ... and why
   double _waiting_since = 0; // frames that can be decoded go in since, and none has come out
   mutable std::mutex _m;     // what follows
   uint64_t _pushed = 0;

@@ -13,6 +13,7 @@
 #include <string>
 
 #include "analog.h"
+#include "decode.h"
 #include "digital.h"
 #include "settings.h"
 #include "window.h"
@@ -20,6 +21,17 @@
 namespace {
 
 std::atomic<bool> g_stop{false};
+
+// A source that could not run: why, with the menu there to switch to the other or quit; for 2 s, then it is tried again
+void hold(fpv::Window &win, const fpv::Settings &s, const std::string &why) {
+  fpv::MenuActions actions;
+  actions.quit = [] { g_stop = true; };
+  fpv::Overlay o;
+  o.status = o.menu.detail = why, o.menu.headline = "No video";
+  const bool digital = s.digital;
+  const double end = fpv::now_s() + 2;
+  win.run(actions, -1, [](fpv::Field &) { return false; }, [&] { return g_stop || s.digital != digital || fpv::now_s() > end; }, [](const fpv::Shown &) {}, [&] { return o; });
+}
 
 } // namespace
 
@@ -66,7 +78,7 @@ int main(int argc, char **argv) {
     }
     else if (a == "--vsync") s.vsync = true;
     else if (a == "--window") fullscreen = false;
-    else if (a == "--scan") analog.scan = true; // start with a scan
+    else if (a == "--scan") analog.scan = true, s.digital = false; // start with a scan
     else if (a == "--menu") { // start with the menu open on a tab
       const std::string tab = next();
       menu_tab = tab == "view" ? 1 : tab == "picture" ? 2 : tab == "signal" ? 3 : tab == "elrs" ? 4 : 0;
@@ -92,13 +104,19 @@ int main(int argc, char **argv) {
     if (menu_tab >= 0)
       win.show_menu(menu_tab);
     std::fprintf(stderr, "window: %s\n", win.describe().c_str());
+    std::string said;
     for (;;) { // analog or digital, and the other when the menu switches
-      const bool digital = s.digital;
-      const int code = digital ? fpv::run_digital(win, s, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, analog, seconds, log, g_stop);
-      if (code != 0 || s.digital == digital || g_stop || win.closed())
-        return code;
-      analog.mhz = 0, analog.scan = false; // (as the menu has it from here on)
-      video_in.clear();
+      const bool digital = s.digital, trial = !analog.replay.empty() || !video_in.empty() || seconds > 0;
+      const std::string why = digital ? fpv::run_digital(win, s, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, analog, seconds, log, g_stop);
+      if (!why.empty() && why != said)
+        std::fprintf(stderr, "%s: %s\n", digital ? "digital" : "analog", why.c_str());
+      said = why;
+      if (g_stop || win.closed() || (s.digital == digital && (trial || why.empty())))
+        return why.empty() ? 0 : 1;
+      if (!why.empty())
+        hold(win, s, why);
+      if (s.digital != digital)
+        analog.mhz = 0, analog.scan = false, video_in.clear(), log.clear(); // (as the menu has it from here on)
     }
   } catch (const std::exception &e) {
     std::fprintf(stderr, "window: %s\n", e.what());

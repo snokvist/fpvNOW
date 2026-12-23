@@ -18,7 +18,7 @@ struct AnalogOptions {
   std::vector<std::string> replay; // recordings in place of the adapters
 };
 
-// Until the window is closed, stop, `seconds` (0: no limit), or the menu's switch to digital; the program's exit code
-int run_analog(Window &win, Settings &s, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop);
+// Until the window is closed, stop, `seconds` (0: no limit), or the menu's switch to digital. "", or why it could not run
+std::string run_analog(Window &win, Settings &s, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop);
 
 } // namespace fpv
