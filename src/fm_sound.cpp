@@ -11,9 +11,9 @@ constexpr double kIn = 20e6, kCarrier = 6.5e6;
 constexpr double kWidth = 80e3, kAudio = 15e3; // half the carrier's channel; the sound's band
 constexpr float kFull = 50e3f;                  // the deviation that is full scale
 constexpr float kDeemphasis = 50e-6f;           // (s; PAL's)
-// How much the carrier's strength varies within a block, (deviation / mean)^2: noise alone 0.243 and more, a carrier 0.01
-// to 0.16 but for a rare block (on recordings, down to where the picture is noisy). Over the first it is shut, and open again
-// only under the second: a signal at the edge does not flicker
+// How much the carrier's strength varies within a block, (deviation / mean)^2: noise alone 0.243 and more, a good carrier 0.01
+// to 0.07, a weak one anything between. Over the first it is shut, and open (again) only under the second: a signal at the
+// edge flickers less
 constexpr double kShut = 0.23, kOpen = 0.15;
 
 std::vector<double> low_pass(int taps, double cut, double rate) { // (a windowed sinc, its sum 1)
