@@ -16,6 +16,8 @@ join the picture; the second 8812BU or the card can instead show an ExpressLRS l
   blocks a second and no colour at USB 2, 4900 and colour after the switch.
 - **An 8812BU that goes away** (unplugged, or its port off while the Deck slept) is opened again by itself once it is
   back, in a few seconds, on the channel and with the job it had; another adapter's picture goes on meanwhile.
+  One that keeps failing is tried less and less often (every 30 s at most). One that comes back at USB 2 (a cable or
+  port without USB 3) is not tried again, and left out of the picture while another adapter has one.
 - **Screen:** a plain Wayland window, EGL and OpenGL ES 3. No vsync by default: each field (or strip) is drawn and
   handed to the compositor at once. The compositor's presentation times (wp_presentation) give the latency.
   With no `WAYLAND_DISPLAY` an X11 window instead: Steam Deck's Game Mode, whose gamescope takes X11 windows only

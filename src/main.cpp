@@ -321,27 +321,36 @@ int main(int argc, char **argv) {
   };
   // An 8812BU that went away (unplugged, or its port off while the PC slept), opened again once it is back, on whatever
   // bus, with the channel, gain and job it had: looked for once a second, on a thread of its own (the switch to USB 3 and
-  // the open take seconds; another adapter's picture goes on)
+  // the open take seconds; another adapter's picture goes on). One that keeps failing or going away: each try within a
+  // minute of the last doubles the wait for the next, 30 s at most
   std::future<bool> back; // (after what it uses: waited for before that goes)
   size_t back_i = 0;
   std::string back_error; // (the last try's, said once)
+  double back_tried = 0, back_wait = 1;
   const auto reconnect = [&] {
     if (back.valid()) {
       if (back.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return;
+      const auto tried = [&] {
+        const double now = fpv::now_s();
+        back_wait = now - back_tried < 60 ? std::min(30., 2 * back_wait) : 1;
+        back_tried = now;
+      };
       try {
         if (back.get()) {
+          tried();
           std::fprintf(stderr, "adapter %zu: back, bus %d, %s\n", back_i, buses[back_i], adapters[back_i]->describe().c_str());
           back_error.clear();
         }
       } catch (const std::exception &e) {
+        tried();
         if (back_error != e.what())
           std::fprintf(stderr, "adapter %zu: not open again yet: %s\n", back_i, e.what());
         back_error = e.what();
       }
     }
     const auto gone = std::find_if(adapters.begin(), adapters.end(), [](const auto &a) { return a->lost(); });
-    if (gone == adapters.end())
+    if (gone == adapters.end() || fpv::now_s() < back_tried + back_wait)
       return;
     back_i = static_cast<size_t>(gone - adapters.begin());
     std::vector<int> in_use;
@@ -349,12 +358,13 @@ int main(int argc, char **argv) {
       if (!adapters[i]->lost())
         in_use.push_back(buses[i]);
     back = std::async(std::launch::async, [a = gone->get(), &bus = buses[back_i], in_use] {
-      const std::vector<Plugged> now = plugged_8812bus(true);
-      if (std::any_of(now.begin(), now.end(), [](const Plugged &p) { return !p.can_open; })) // (just plugged in)
+      std::vector<Plugged> now = plugged_8812bus(true);
+      std::erase_if(now, [&](const Plugged &p) { return std::count(in_use.begin(), in_use.end(), p.bus) > 0; });
+      if (now.empty() || std::any_of(now.begin(), now.end(), [](const Plugged &p) { return !p.can_open; })) // (just plugged in)
         return false;
       const std::vector<int> found = adapter_buses(in_use);
-      if (found.empty() || g_stop)
-        return false;
+      if (found.empty())
+        throw std::runtime_error("it did not come back from the switch to USB 3");
       bus = found[0];
       a->reopen(bus);
       return true;
