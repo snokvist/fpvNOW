@@ -15,6 +15,7 @@
 #include "analog.h"
 #include "decode.h"
 #include "digital.h"
+#include "link_process.h"
 #include "settings.h"
 #include "window.h"
 
@@ -63,7 +64,7 @@ int main(int argc, char **argv) {
     else if (a == "--camera") { // digital, live: a waybeam-now camera, its link id (hex) and Wi-Fi channel
       unsigned id = 0;
       const int n = std::sscanf(next(), "%4x@%d", &id, &s.camera_channel), c = s.camera_channel;
-      if (n != 2 || id == 0 || id > 0xffff || !((c >= 36 && c <= 144 && c % 4 == 0 && (c <= 64 || c >= 100)) || (c >= 149 && c <= 165 && c % 4 == 1))) {
+      if (n != 2 || id == 0 || id > 0xffff || std::count(std::begin(fpv::kCameraChannels), std::end(fpv::kCameraChannels), c) == 0) {
         std::fprintf(stderr, "--camera wants ID@CHANNEL, as 5742@36\n");
         return 2;
       }

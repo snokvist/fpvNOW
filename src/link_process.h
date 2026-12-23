@@ -16,6 +16,9 @@
 
 namespace fpv {
 
+// The Wi-Fi channels a camera can be on (now_link's: 5 GHz, 20 MHz)
+inline constexpr int kCameraChannels[] = {36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165};
+
 // The camera's key, kept in a file only its owner can read. typed: the camera's passphrase (8 to 63 printable ASCII
 // characters, made into the key as waybeam-now's docs/DISTRIBUTION.md says) or the key itself (32 hex digits)
 std::string link_key(const std::string &typed); // "": neither
@@ -39,6 +42,9 @@ public:
     std::string key;                                   // whose the camera holds: "ours", "other", "none", "" unknown
     bool other_ground = false;                         // the camera is linked to another one
     bool second = false;                               // the second adapter receives too
+    int channel = 0, moving_to = 0;                    // where the link is; a move under way (0: none)
+    bool commands = false;                             // the camera takes some: both ways, the same key
+    std::string quality;                               // the camera's, as quality() takes it; "" unknown
     std::optional<double> received, lost, repaired, rssi; // video packets a second; % of frames; % of packets; dBm
   };
 
@@ -61,6 +67,10 @@ public:
   void restart() { _runs = {}, _next = 0; } // (with a new key)
   void scan();                              // every channel for cameras: about 4 s, no picture meanwhile, nothing sent
   const Scan &scanned() const { return _scan; } // the last scan
+  // Commands to the camera, which keeps them (Live::commands: when it takes them; Live says what came of them)
+  void quality(const std::string &q) { ask("POST /mode?kbps=" + q); } // "auto", "auto60" or kbit/s: "4000", "8000", "12000"
+  void move(int channel) { ask("POST /jump?channel=" + std::to_string(channel)); } // both ends; back by themselves where it does not hold
+  int channel() const { return _want.channel; } // (follows a move that held)
   void tick(); // often, on the thread that made it (the child ends with that thread)
   Live live() const;
   const std::string &problem() const { return _problem; }     // why it does not run; "" nothing wrong

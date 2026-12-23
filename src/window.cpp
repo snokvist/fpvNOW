@@ -276,6 +276,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   double last_field = 0, next_overlay = 0, next_figures = 0, last_draw = 0;
   std::vector<uint8_t> card_px;
   std::string card_words;
+  // The last picture stays this long after it, the status line saying so and for how long; then the no-signal card
+  constexpr double kHoldS = 30, kFrozenS = 0.5;
 
   // One frame: the picture (the field, or the card), the strip and the figures; with the field's record for shown()
   const auto draw = [&](bool field) {
@@ -330,7 +332,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph), 0);
       // fpvDROID's sizes by a dp that fits its 470 dp menu to the window: the status line 12.5 sp, labels 11
       const float dp = std::clamp(static_cast<float>(p.h) / 560.f, 0.8f, 3.f);
-      lay_out(*p.paint, ov, card ? nullptr : &f.q, p.w, px, py, pw, ph, static_cast<int>(std::lround(12.5f * dp)),
+      lay_out(*p.paint, ov, card || now_s() - last_field > kFrozenS ? nullptr : &f.q, p.w, px, py, pw, ph, static_cast<int>(std::lround(12.5f * dp)),
               static_cast<int>(std::lround(11 * dp)));
       p.paint->draw(p.w, p.h);
       { // the figures as OSD characters, over the screen's 16:9 middle (the goggles' screen), last: over the strip
@@ -381,6 +383,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       const double step = ov.sticks[0] >= 0 ? 0.025 : 0.1;
       next_overlay = next_overlay + step > now ? next_overlay + step : now + step;
       Overlay o = overlay();
+      if (have_field && now - last_field > kFrozenS)
+        o.status = "PICTURE FROZEN " + std::to_string(static_cast<int>(now - last_field)) + " s" + (o.status.empty() ? "" : ": " + o.status);
       if (now < next_figures - 0.005) { // (the figures: 10 a second, as a flight controller's OSD; in between only the sticks)
         const auto sticks = o.sticks;
         o = ov, o.sticks = sticks;
@@ -392,8 +396,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       const hdz::Osd g = osd::grid(ov, now);
       if (std::memcmp(g.cell, p.osd_grid.cell, sizeof g.cell) != 0) // (blinking too)
         p.osd_grid = g, dirty = true;
-      if (card && ov.card != card_words) // (the card names the channel: again with the new one)
-        card = false;
+      if (ov.card != card_words) // (another channel: the card names it, and the last one's picture does not stay)
+        card_words = ov.card, card = false, last_field = std::min(last_field, now - kHoldS + kFrozenS);
     }
     if (p.pend_w > 0 && (p.pend_w != p.w || p.pend_h != p.h))
       dirty = true;
@@ -415,9 +419,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       draw(true);
       continue;
     }
-    if (!card && (!have_field || now - last_field > 0.5)) { // no picture: fpvDROID's card, with the channel
+    if (!card && (!have_field || now - last_field > kHoldS)) { // no picture: fpvDROID's card, with the channel
       card_px.assign(720 * 576 * 4, 0);
-      card_words = ov.card;
       kp::no_signal_card(card_px, 720, 576, card_words);
       glBindTexture(GL_TEXTURE_2D, p.tex);
       p.tex_w = 720, p.tex_h = 576;

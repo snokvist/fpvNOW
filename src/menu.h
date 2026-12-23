@@ -52,12 +52,15 @@ struct MenuState {
   std::string elrs_note;      // ... its words over the links
   std::string phrase_note;    // ... and under the binding phrase
   std::vector<LinkRow> elrs;  // ... the links heard
-  // Digital video (Settings::digital: its own Channel, View and Signal in place of the analog tabs)
+  // Digital video (Settings::digital: its own Channel, View, Signal and Camera in place of the analog tabs)
   std::string camera, camera_note; // the camera, how it is heard
   std::vector<LinkRow> cameras;    // those the last scan found
   std::string adapters_note;       // what each adapter does
   std::string key_note;            // under its key
   bool has_key = false;
+  bool commands = false;           // the camera takes commands: its Camera tab
+  std::string quality, move_note;  // ... its video quality (link_process.h); about its channel, or why it takes none
+  int camera_channel = 0;
   bool operator==(const MenuState &) const = default;
 };
 
@@ -70,6 +73,8 @@ struct MenuActions { // (one not set: nothing to do)
   std::function<void()> quit = [] {};       // EXIT pressed
   std::function<void()> link = [] {};       // Settings::retransmit or tx_qdb changed
   std::function<void(int id)> camera = [](int) {}; // one of the cameras picked
+  std::function<void(const std::string &)> quality = [](const std::string &) {}; // the camera's video quality picked
+  std::function<void(int channel)> move = [](int) {}; // the camera to another channel
   std::function<void(const std::string &)> key = [](const std::string &) {}; // the camera's key typed ("": forget it)
   std::function<void()> jobs = [] {};       // Settings::rx2 or mt changed (elrs_link the menu sets by itself: the figures follow)
 };
@@ -84,7 +89,7 @@ public:
   explicit Menu(Settings &s) : _s(s) {}
   void tell(MenuActions a) { release(), _a = std::move(a), _hits.clear(); } // (what was drawn before: another's)
   bool open = false;
-  void show(int tab) { open = true, _tab = tab, _typing = nullptr; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal)
+  void show(int tab) { open = true, _tab = tab, _typing = nullptr; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera)
   bool fullscreen = false; // (the window's, for the switch)
   // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over())
   Rect draw(Painter &p, int w, int h, const MenuState &st);
@@ -107,6 +112,7 @@ private:
   void page_channel(Painter &p, Rect c, const MenuState &st);
   void page_cameras(Painter &p, Rect c, const MenuState &st);
   void page_link(Painter &p, Rect c, const MenuState &st);
+  void page_camera(Painter &p, Rect c, const MenuState &st);
   void page_view(Painter &p, Rect c);
   void page_picture(Painter &p, Rect c);
   void page_signal(Painter &p, Rect c, const MenuState &st);
