@@ -167,7 +167,7 @@ void LinkProcess::setting(const std::string &name, const std::string &value) {
     return i == _live.settings.end() || std::atoi(value.c_str()) < std::atoi(i->second.c_str());
   };
   _ask = {n, name, value}, _ask.at = now_s();
-  _ask.lower = value != "0" && (below("txpwr_qdb") || below("txpwr_saved")); // (the first can be on trial itself; full power never is lower)
+  _ask.lower = value != "0" && (below("txpwr_qdb") || below("txpwr_saved")); // (the first can be on trial itself; full power is never lower)
 }
 
 // What the camera says of the setting asked for. It answers with the request's number, so an older answer is not taken for it

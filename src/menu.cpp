@@ -403,7 +403,7 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
       std::snprintf(now, sizeof now, ", now %.4g", std::atoi(q.c_str()) / 4.0);
     if (!says("txpwr_auto").empty()) // (else the camera is older than it)
       labels.insert(labels.begin(), "Auto"), to.insert(to.begin(), "auto");
-    choose("txpwr_qdb", automatic ? "auto" : q, "Transmit power", std::string("In dB under full power") + now + (automatic ? ". Auto: only what the link needs, full where it gets weak" : ". Set too low it cannot be raised from here once the link is lost"), labels, to, 48);
+    choose("txpwr_qdb", automatic ? "auto" : q, "Transmit power", std::string("In dB under full power") + now + (automatic ? ". Auto: only what the link needs, more where it gets weak" : ". Set too low it cannot be raised from here once the link is lost"), labels, to, 48);
     static const std::vector<std::string> fec{"auto", "on", "off"};
     choose("fec", says("fec"), "Error correction", "Repairs lost video without asking for it again. On and Off last until the camera's video restarts", {"Auto", "On", "Off"}, fec, 60);
     if (says("card") == "0") {
