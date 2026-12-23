@@ -61,7 +61,7 @@ target_include_directories(now_h265 PRIVATE ${WAYBEAM}/include)
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0 gstreamer-allocators-1.0)
 
 # ... and its link, now_link: a program of its own beside fpvnow (link_process.h), built in a tree of its own for the same reason
-# Until OpenIPC/devourer #630 is merged and in waybeam-now: from a copy with that fix in its devourer (d05afbe: an 8812BU
+# Until OpenIPC/devourer #630 is merged and in waybeam-now: from a copy with that fix in its devourer (76f5766: an 8812BU
 # that stops transmitting until the link is started again). A copy for each waybeam-now commit and each fix. Then: this
 # goes, and third_party/devourer-630, and SOURCE_DIR is ${WAYBEAM} again
 set(FIX ${CMAKE_CURRENT_SOURCE_DIR}/third_party/devourer-630/fix.patch)
