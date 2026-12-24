@@ -188,7 +188,8 @@ private:
   wsdr::RxSettings _rs;
   wsdr::RxCaps _caps;            // the receiver's, as opened (_set_m: its own may be changing, in reopen())
   std::atomic<bool> _away{false}; // let_go() to the end of reopen(): nothing to set but _rs
-  void apply() { if (!_away) _rx.set(_rs); } // (under _set_m)
+  wsdr::RxSettings for_chip() const;
+  void apply() { if (!_away) _rx.set(for_chip()); } // (under _set_m)
   kp::PictureOpts _opts;
   Scanner _scanner; // (_thread)
   // ExpressLRS (_thread): the scanner, made afresh on a new run, the next bank due, the links
