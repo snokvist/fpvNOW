@@ -433,10 +433,14 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
           if (now > next_gain) {
             next_gain = now + 1;
             reconnect();
-            if (adapters.empty() && card_job == Job::Off && seconds <= 0) // (one plugged in now, not one that did not open)
-              for (const Plugged &p : plugged_8812bus(true))
-                if (p.can_open && std::count(buses.begin(), buses.end(), p.bus) == 0)
-                  why = "An RTL8812BU was plugged in: starting it";
+            if (adapters.empty() && card_job == Job::Off && seconds <= 0) { // (one plugged in now, or again; one that did not open: every 30 s)
+              const std::vector<Plugged> there = plugged_8812bus(true);
+              std::erase_if(buses, [&](int b) { return std::none_of(there.begin(), there.end(), [b](const Plugged &p) { return p.bus == b; }); });
+              if (std::any_of(there.begin(), there.end(), [&](const Plugged &p) { return p.can_open && std::count(buses.begin(), buses.end(), p.bus) == 0; }))
+                why = "An RTL8812BU was plugged in: starting it";
+              else if (!unopened.empty() && now > t0 + 30)
+                why = unopened;
+            }
             for (Adapter *a : watching())
               if (s.gain_auto)
                 a->steer_gain();

@@ -181,8 +181,8 @@ Adapter::Adapter(int index, PciFeed &feed, double gain_db, const kp::PictureOpts
   _feed = &feed;
   _opts = opts;
   _rs.freq = feed.want_hz;
-  _rs.gain_db = _gain = gain_db;
-  _caps.gain_max = wsdr::Receiver::gain_max(true);
+  _caps.gain_max = wsdr::Receiver::gain_max(true), _caps.chip = "PCIe card";
+  _rs.gain_db = _gain = std::min(gain_db, _caps.gain_max);
   _caps.min_rate_sel = 1; // (continuous)
   _mode = Mode::Park;
   _thread = std::thread([this] { run(); });
@@ -346,7 +346,7 @@ std::string Adapter::describe() const {
     return "recording";
   std::lock_guard<std::mutex> l(_set_m);
   const wsdr::RxCaps &c = _caps;
-  if (wsdr::mt_pid(c.pid))
+  if (_feed || wsdr::mt_pid(c.pid))
     return c.chip;
   return "8812BU " + c.mac.substr(c.mac.size() > 5 ? c.mac.size() - 5 : 0) + ", " + std::to_string(c.paths) + " antennas";
 }

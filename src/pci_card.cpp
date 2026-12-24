@@ -59,7 +59,7 @@ PciCard::PciCard(std::string address) : Card("RTL8822CE", "RTL", "20 MS/s: a qua
   if (m == MAP_FAILED)
     throw std::runtime_error("no shared memory for the RTL8822CE");
   _feed = static_cast<PciFeed *>(m); // (zeros: a valid start)
-  _feed->want_hz = 5805e6, _feed->want_igi = wsdr::Receiver::igi_for(20, true);
+  _feed->want_igi = wsdr::Receiver::igi_for(20, true);
 }
 
 PciCard::~PciCard() {
@@ -88,7 +88,7 @@ void PciCard::want(bool on) {
   if (_fault || held())
     return;
   _said.clear();
-  _feed->put = 0, _feed->stop = 0;
+  _feed->put = 0, _feed->stop = 0, _feed->want_hz = 5805e6; // (each start in the 5 GHz band: the chip is calibrated there)
   _stopping = _was = false, _running = true;
   _run = std::thread([this] { run(); });
 }
