@@ -64,7 +64,7 @@ pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0 g
 # ... and its link, now_link: a program of its own beside fpvnow (link_process.h), built in a tree of its own for the same reason
 include(ExternalProject)
 ExternalProject_Add(now_link BUILD_ALWAYS ON SOURCE_DIR ${WAYBEAM} BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/waybeam-now
-                    CMAKE_ARGS -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER} "-DCMAKE_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
+                    CMAKE_ARGS -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER} "-DCMAKE_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}" -DNOW_PCIE=ON
                     BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target now_link --parallel
                     INSTALL_COMMAND ${CMAKE_COMMAND} -E copy_if_different <BINARY_DIR>/now_link ${CMAKE_CURRENT_BINARY_DIR}/now_link)
 

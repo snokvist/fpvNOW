@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "pci_card.h"
 
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -19,6 +20,13 @@ namespace {
 
 // The runner's note of a run: there while one goes on, and left where the card could not be given back
 constexpr const char *kState = "/run/devourer-direct.json";
+
+// now_link is root's there and no child of fpvNOW, which can neither end it nor have it end with itself, and it transmits:
+// so it runs for as long as fpvNOW holds a pipe open. PID FD (fpvNOW's, of that pipe) PROGRAM ARGS...
+constexpr const char *kGuard = R"(exec 3< /proc/$1/fd/$2 || exit 1; shift 2
+"$@" 3<&- & p=$!
+{ read -r _ <&3; kill $p; sleep 3; kill -9 $p; } 2>/dev/null & w=$!
+exec 3<&-; wait $p; r=$?; kill $w; exit $r)";
 
 std::string beside(const char *file) { // fpvnow
   std::error_code ec;
@@ -68,40 +76,68 @@ PciCard::~PciCard() {
     _run.join(); // (the card back to Wi-Fi)
   if (!_said.empty() || _fault || held())
     std::fprintf(stderr, "%s: %s\n", name.c_str(), words().c_str());
+  for (const int fd : _guard)
+    if (fd >= 0)
+      close(fd);
   munmap(_feed, sizeof(PciFeed));
   close(_fd);
 }
 
-bool PciCard::on() const { return _running && !_stopping && _feed->put.load(std::memory_order_acquire) > 0; }
+bool PciCard::on() const { return _running && !_stopping && (_linking || _feed->put.load(std::memory_order_acquire) > 0); }
 
 std::unique_ptr<Adapter> PciCard::open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) {
   return std::make_unique<Adapter>(slot, *_feed, gain_db, opts, pic);
 }
 
 void PciCard::want(bool on) {
-  if (!on && _running)
-    _feed->stop = 1, _stopping = true;
-  if (!on || _running)
+  if (on) {
+    start("'" + beside("pci_rx") + "' " + _address + " " + std::to_string(getpid()) + " " + std::to_string(_fd));
     return;
+  }
+  if (_guard[1] >= 0)
+    close(_guard[1]), _guard[1] = -1; // (the other end stays: a guard that only starts now finds it, and ends)
+  if (_running)
+    _feed->stop = 1, _stopping = true;
+}
+
+bool PciCard::link(const std::vector<std::string> &args) {
+  if (_running) { // (analog's receiver, or the last run: over in a moment)
+    want(false);
+    return false;
+  }
+  for (int &fd : _guard)
+    if (fd >= 0)
+      close(fd), fd = -1;
+  if (pipe2(_guard, O_CLOEXEC) != 0)
+    return false;
+  std::string program = "/bin/bash -c '" + std::string(kGuard) + "' link_guard " + std::to_string(getpid()) + " " + std::to_string(_guard[0]);
+  for (const std::string &a : args)
+    program += " '" + a + "'"; // (none has a ': find())
+  return _linking = start(program);
+}
+
+bool PciCard::start(const std::string &program) {
+  if (_running)
+    return false;
   if (_run.joinable())
     _run.join();
   if (_fault || held())
-    return;
+    return false;
   _said.clear();
   _feed->put = 0, _feed->stop = 0, _feed->want_hz = 5805e6; // (each start in the 5 GHz band: the chip is calibrated there)
-  _stopping = _was = false, _running = true;
-  _run = std::thread([this] { run(); });
+  _stopping = _was = _linking = false, _running = true;
+  _run = std::thread([this, program] { run(program); });
+  return true;
 }
 
-void PciCard::run() {
+void PciCard::run(const std::string &program) {
   const std::string out = config_dir() + "/card";
   std::error_code ec;
   std::filesystem::create_directories(out, ec);
-  for (const char *f : {"/out.ndjson", "/err.txt"}) // (root's, in our folder: pci_rx's output, this run's only)
+  for (const char *f : {"/out.ndjson", "/err.txt"}) // (root's, in our folder: the program's output, this run's only)
     std::filesystem::remove(out + f, ec);
   // (--offline: it may be the only network, as the row says; --secs: a day, else it ends by itself after 20 s)
-  const std::string cmd = "python3 -B '" + beside("pcie_direct_run.py") + "' run " + _address + " --offline --secs 86400 --out '" + out + "' -- '" + beside("pci_rx") + "' " +
-                          _address + " " + std::to_string(getpid()) + " " + std::to_string(_fd);
+  const std::string cmd = "python3 -B '" + beside("pcie_direct_run.py") + "' run " + _address + " --offline --secs 86400 --out '" + out + "' -- " + program;
   std::string said, last; // (why it ended, if it did by itself; its last words)
   bool over = false;
   const int code = run_script(cmd, name.c_str(), [&](std::string s) {
@@ -113,13 +149,13 @@ void PciCard::run() {
     if (s.rfind("NOT RESTORED", 0) != 0)
       last = s;
   });
-  std::ifstream err(out + "/err.txt"); // (pci_rx's own last line says more)
+  std::ifstream err(out + "/err.txt"); // (the program's own last line says more)
   for (std::string s; std::getline(err, s);) {
     _fault = _fault || s.find("DMA FAULT") != std::string::npos;
     if (!s.empty())
       said = s;
   }
-  _said = held() ? last : code == 0 ? "" : said.empty() ? "the runner ended with " + std::to_string(code) : said;
+  _said = held() ? last : code == 0 || _feed->stop ? "" : said.empty() ? "the runner ended with " + std::to_string(code) : said;
   _feed->stop = 1; // (should the runner have been killed, and pci_rx run on)
   _running = false;
 }

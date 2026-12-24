@@ -555,10 +555,11 @@ void Menu::page_signal(Painter &p, Rect c, const MenuState &st) {
 }
 
 float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
-  // (at most one on ELRS: given to one, the other's goes back to the picture; digital video has none for the card)
+  // (at most one on ELRS: given to one, the other's goes back to the picture; digital video has none for a card that cannot carry its link)
   for (const AdapterRow &r : st.adapters) {
     p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
-    const float cw = r.kind == AdapterRow::Kind::First ? p.width("Picture", sp(13.5f)) : dp(80) * (r.kind == AdapterRow::Kind::Card && !_s.digital ? 3 : 2);
+    const bool three = r.kind == AdapterRow::Kind::Card && (!_s.digital || r.video);
+    const float cw = r.kind == AdapterRow::Kind::First ? p.width("Picture", sp(13.5f)) : dp(80) * (three ? 3 : 2);
     const float rh = setting_row(p, c, y, r.title, r.detail, cw);
     const Rect at{c.x + c.w - cw, y + (rh - dp(kRowDp)) / 2, cw, dp(kRowDp)};
     switch (r.kind) {
@@ -575,9 +576,9 @@ float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
       });
       break;
     case AdapterRow::Kind::Card:
-      segmented(p, at, _s.digital ? std::vector<std::string>{"Off", "ELRS"} : std::vector<std::string>{"Off", "Picture", "ELRS"},
-                _s.digital ? _s.card == Job::Elrs : static_cast<int>(_s.card), [this](int i) {
-        _s.card = _s.digital && i == 1 ? Job::Elrs : static_cast<Job>(i);
+      segmented(p, at, three ? std::vector<std::string>{"Off", _s.digital ? "Video" : "Picture", "ELRS"} : std::vector<std::string>{"Off", "ELRS"},
+                three ? static_cast<int>(_s.card) : _s.card == Job::Elrs, [this, three](int i) {
+        _s.card = !three && i == 1 ? Job::Elrs : static_cast<Job>(i);
         if (_s.card == Job::Elrs && _s.rx2 == Job::Elrs)
           _s.rx2 = Job::Picture;
         _s.save();

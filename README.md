@@ -50,7 +50,7 @@ cd external/mt-wifi-sdr
 NDS32_CROSS=/path/to/nds32le-elf- MT76_PATCH=$PWD/driver/mt76-sdr-ubuntu-7.0.patch tools/build.sh /path/to/mt76
 ```
 
-The RTL8822CE needs nothing built for the kernel: `pci_rx` and `pcie_direct_run.py` from the build go beside `fpvnow`.
+The RTL8822CE needs nothing built for the kernel: `pci_rx`, `pcie_direct_run.py` and `now_link` from the build go beside `fpvnow`.
 
 The MediaTek driver: again after each kernel update. It only runs on the card its radio tables were read from (mt-wifi-sdr's
 identity gate).
@@ -129,7 +129,9 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
   **Transmit power**, in dB under the adapter's own. A second 8812BU (RX2) helps to receive (**Video**), or listens
   for **ELRS** in place of that (a change starts the link again: no picture for some 3 s, so on the ground; not two 8812BUs behind one USB
-  hub: RX2 must be on a USB bus of its own, as in analog); the computer's own card is **Off** or on **ELRS** (as analog's Signal tab, with the same settings). **The camera's key**: its
+  hub: RX2 must be on a USB bus of its own, as in analog); the computer's own card is **Off** or on **ELRS** (as analog's Signal tab, with the same settings). An RTL8822CE can
+  also be on **Video** (analog's Picture): with no 8812BU plugged in it carries the link, and transmits as one does. One plugged in later is used from the
+  link's next start. A new camera or key takes a few seconds longer on it. **The camera's key**: its
   passphrase or the key itself (32 hex digits), kept in `~/.config/fpvnow/camera_key`; neither video nor retransmission
   needs it.
 - **Camera** (linked both ways, with the camera's key): its **video quality**; a new one can stop the picture for some 10 s,
