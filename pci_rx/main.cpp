@@ -118,6 +118,7 @@ int main(int argc, char **argv) {
   const sched_param rt{40};
   if (sched_setscheduler(0, SCHED_FIFO, &rt) != 0)
     std::fprintf(stderr, "no real-time priority: samples may be lost on a busy machine\n");
+  fpv::bind_to_core(true); // (and the threads the driver starts with it)
 
   if (ends())
     return 0;
