@@ -438,7 +438,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
               std::erase_if(buses, [&](int b) { return std::none_of(there.begin(), there.end(), [b](const Plugged &p) { return p.bus == b; }); });
               if (std::any_of(there.begin(), there.end(), [&](const Plugged &p) { return p.can_open && std::count(buses.begin(), buses.end(), p.bus) == 0; }))
                 why = "An RTL8812BU was plugged in: starting it";
-              else if (!unopened.empty() && now > t0 + 30)
+              else if (!unopened.empty() && s.card == Job::Off && now > t0 + 30) // (not when the card failed: it would be started again)
                 why = unopened;
             }
             for (Adapter *a : watching())
