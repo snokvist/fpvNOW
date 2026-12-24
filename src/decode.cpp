@@ -547,13 +547,15 @@ void Adapter::run() {
       }
     }
     const Mode mode = _mode;
-    if (mode == Mode::Watch && b->meta.fs >= 20e6) {
+    // (not at USB 2, too slow for video, nor a MediaTek card's last banks of ExpressLRS, 80 MS/s: no decoder takes them)
+    if (mode == Mode::Watch && (b->meta.fs == 40e6 || b->meta.fs == 20e6)) {
       decode(*b);
     } else {
-      if (mode == Mode::Watch && _fe) { // (it came back at USB 2: too slow for video, no decoder takes it)
+      if (mode == Mode::Watch && _fe) {
         drain();
         std::lock_guard<std::mutex> l(_fe_m);
         _fe.reset();
+        _level = -999, _picture_db = NAN;
       }
       if (mode == Mode::Scan)
         scan_bank(*b);
