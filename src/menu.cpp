@@ -42,6 +42,13 @@ std::vector<std::string> Menu::wrap(Painter &p, const std::string &text, int px,
       } else {
         line = next;
       }
+      while (line.size() > 1 && p.width(line, px) > width) { // (a word too long for a line, as a file's path: broken)
+        size_t n = line.size() - 1;
+        while (n > 1 && ((line[n] & 0xC0) == 0x80 || p.width(line.substr(0, n), px) > width)) // (a UTF-8 character stays whole)
+          n--;
+        lines.push_back(line.substr(0, n));
+        line.erase(0, n);
+      }
     }
     lines.push_back(line);
   }
@@ -114,6 +121,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
     p.outline(e.x, e.y, e.w, e.h, skin::kStroke, e.h / 2, std::max(1.f, dp(1)));
     p.text(e.x + dp(16), e.y + e.h / 2 + static_cast<float>(epx) * 0.36f, "EXIT", epx, skin::kText);
     _hits.push_back({e, [this](float, float) { _a.quit(); }});
+    float right = e.x; // (the detail ends before the buttons)
     if (_a.record) { // REC beside it, a red dot in it; while it records STOP and for how long, all of it red
       const bool on = !st.recording.empty();
       const std::string words = on ? "STOP " + st.recording : "REC";
@@ -126,13 +134,17 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
         p.rect(x, r.y + (r.h - dp(9)) / 2, dp(9), dp(9), skin::kRecord, dp(4.5f)), x += dp(15);
       p.text(x, r.y + r.h / 2 + static_cast<float>(epx) * 0.36f, words, epx, skin::kText);
       _hits.push_back({r, [this](float, float) { record(); }});
+      right = r.x;
     }
     const float y = m + dp(14);
     const int small = sp(11);
     const float spc = std::round(static_cast<float>(small) * 0.32f);
     const float ww = p.text(m, y, "fpvNOW", small, skin::kText3, spc);
-    if (!st.detail.empty())
-      p.text(ww + dp(14), y, st.detail, sp(12.5f), skin::kText2);
+    std::vector<std::string> lines = wrap(p, st.detail, sp(12.5f), right - ww - dp(14 + 20));
+    if (lines.size() > 2) // (room for two; a card's words are whole in its row)
+      lines.resize(2), lines[1] += " ...";
+    for (size_t i = 0; i < lines.size(); i++)
+      p.text(ww + dp(14), y + dp(lines.size() == 1 ? 0 : i == 0 ? -8.f : 8.f), lines[i], sp(12.5f), skin::kText2);
   }
   const float top = m + dp(30), bottom = static_cast<float>(h) - m;
   const float total_w = std::min(static_cast<float>(w) - 2 * m, dp(1000));
