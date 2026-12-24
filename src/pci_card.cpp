@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "pci_card.h"
 
-#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -22,11 +22,8 @@ namespace {
 constexpr const char *kState = "/run/devourer-direct.json";
 
 // now_link is root's there and no child of fpvNOW, which can neither end it nor have it end with itself, and it transmits:
-// so it runs for as long as fpvNOW holds a pipe open. PID FD (fpvNOW's, of that pipe) PROGRAM ARGS...
-constexpr const char *kGuard = R"(exec 3< /proc/$1/fd/$2 || exit 1; shift 2
-"$@" 3<&- & p=$!
-{ read -r _ <&3; kill $p; sleep 3; kill -9 $p; } 2>/dev/null & w=$!
-exec 3<&-; wait $p; r=$?; kill $w; exit $r)";
+// so beside it something waits for a lock that fpvNOW holds, and then ends it. PID FD (the locked file, fpvNOW's) PROGRAM ARGS...
+constexpr const char *kGuard = R"({ flock /proc/$1/fd/$2 true; kill $$; sleep 3; kill -9 $$; } 2>/dev/null & shift 2; exec "$@")";
 
 std::string beside(const char *file) { // fpvnow
   std::error_code ec;
@@ -76,9 +73,6 @@ PciCard::~PciCard() {
     _run.join(); // (the card back to Wi-Fi)
   if (!_said.empty() || _fault || held())
     std::fprintf(stderr, "%s: %s\n", name.c_str(), words().c_str());
-  for (const int fd : _guard)
-    if (fd >= 0)
-      close(fd);
   munmap(_feed, sizeof(PciFeed));
   close(_fd);
 }
@@ -94,8 +88,7 @@ void PciCard::want(bool on) {
     start("'" + beside("pci_rx") + "' " + _address + " " + std::to_string(getpid()) + " " + std::to_string(_fd));
     return;
   }
-  if (_guard[1] >= 0)
-    close(_guard[1]), _guard[1] = -1; // (the other end stays: a guard that only starts now finds it, and ends)
+  flock(_fd, LOCK_UN); // (now_link's)
   if (_running)
     _feed->stop = 1, _stopping = true;
 }
@@ -105,12 +98,8 @@ bool PciCard::link(const std::vector<std::string> &args) {
     want(false);
     return false;
   }
-  for (int &fd : _guard)
-    if (fd >= 0)
-      close(fd), fd = -1;
-  if (pipe2(_guard, O_CLOEXEC) != 0)
-    return false;
-  std::string program = "/bin/bash -c '" + std::string(kGuard) + "' link_guard " + std::to_string(getpid()) + " " + std::to_string(_guard[0]);
+  flock(_fd, LOCK_EX); // (nobody else's now: the last run is over)
+  std::string program = "/bin/bash -c '" + std::string(kGuard) + "' link_guard " + std::to_string(getpid()) + " " + std::to_string(_fd);
   for (const std::string &a : args)
     program += " '" + a + "'"; // (none has a ': find())
   return _linking = start(program);
@@ -156,7 +145,7 @@ void PciCard::run(const std::string &program) {
       said = s;
   }
   _said = held() ? last : code == 0 || _feed->stop ? "" : said.empty() ? "the runner ended with " + std::to_string(code) : said;
-  _feed->stop = 1; // (should the runner have been killed, and pci_rx run on)
+  _feed->stop = 1, flock(_fd, LOCK_UN); // (should the runner have been killed, and its program run on)
   _running = false;
 }
 

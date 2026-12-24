@@ -130,8 +130,9 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   **Transmit power**, in dB under the adapter's own. A second 8812BU (RX2) helps to receive (**Video**), or listens
   for **ELRS** in place of that (a change starts the link again: no picture for some 3 s, so on the ground; not two 8812BUs behind one USB
   hub: RX2 must be on a USB bus of its own, as in analog); the computer's own card is **Off** or on **ELRS** (as analog's Signal tab, with the same settings). An RTL8822CE can
-  also be on **Video** (analog's Picture): with no 8812BU plugged in it carries the link, and transmits as one does. One plugged in later is used from the
-  link's next start. A new camera or key takes a few seconds longer on it. **The camera's key**: its
+  also be on **Video** (the same setting as analog's Picture): with no 8812BU plugged in it carries the link and, with Retransmission on, transmits. The
+  computer has no Wi-Fi meanwhile. An 8812BU plugged in later is used after the next change of camera, key or Retransmission, or when fpvNOW starts
+  again. Changing the camera or the key takes a few seconds longer on this card. **The camera's key**: its
   passphrase or the key itself (32 hex digits), kept in `~/.config/fpvnow/camera_key`; neither video nor retransmission
   needs it.
 - **Camera** (linked both ways, with the camera's key): its **video quality**; a new one can stop the picture for some 10 s,

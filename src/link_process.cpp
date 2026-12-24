@@ -131,7 +131,9 @@ std::string LinkProcess::ask(const std::string &request) const {
 void LinkProcess::set(const Config &c) {
   if (c == _want)
     return;
-  _want = c, _next = 0, _card_failed = false; // (at once, not after a failed start's wait)
+  _want = c, _next = _card_from = 0; // (at once, not after a failed start's wait)
+  if (_pid > 0)
+    _runs.card = c.card; // (whether the card may: nothing to a link on an 8812BU)
   Config live = _runs;
   live.tx_qdb = c.tx_qdb;
   if (live == c && !ask("POST /txpwr?qdb=" + std::to_string(c.tx_qdb)).empty())
@@ -246,17 +248,18 @@ void LinkProcess::tick(bool picture, bool clean) {
       if (WIFSIGNALED(status))
         last = "signal " + std::to_string(WTERMSIG(status)); // (its last words were about something else)
       ended("The link ended" + (last.empty() ? "" : ": " + last));
+      _card_from = now + 5; // (an 8812BU with a loose plug is back before that)
     } else if (_asked) {
       if (now > _asked_at + kEndS)
         kill(_pid, SIGKILL);
-    } else if (_runs.card = _want.card; _want != _runs) { // (whether the card may: nothing to this one)
+    } else if (_want != _runs) {
       kill(_pid, SIGTERM);
       _asked = true, _asked_at = now;
     }
   } else if (_on) {
     if (!_on->linking()) {
-      _on->want(false); // (should its runner have been killed, and now_link run on)
-      _card_failed = !_asked && now < _started + 30;
+      if (!_asked && now < _started + 30)
+        _card_from = 1e18; // (it would take the card from Wi-Fi again and again: not before something is changed)
       ended(std::exchange(_on, nullptr)->words());
     } else if (!_asked && _want != _runs) {
       _on->want(false);
@@ -304,7 +307,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
     _next = now_s() + 1;
     return;
   }
-  if (card && _card_failed) { // (_problem says why)
+  if (card && now_s() < _card_from) { // (_problem says why)
     _next = now_s() + 1;
     return;
   }
@@ -332,7 +335,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   };
   if (card) {
     if (card->link(args))
-      _on = card, _bus = -1, _two = false, started(adapter);
+      _on = card, _two = false, started(adapter);
     else
       _problem = card->name + ": " + card->words(), _next = now_s() + 0.5; // (it is on its way back from another job, or cannot)
     return;

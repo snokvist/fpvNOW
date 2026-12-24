@@ -570,7 +570,7 @@ float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
       segmented(p, at, {_s.digital ? "Video" : "Picture", "ELRS"}, _s.rx2 == Job::Elrs ? 1 : 0, [this](int i) {
         _s.rx2 = i == 1 ? Job::Elrs : Job::Picture;
         if (_s.rx2 == Job::Elrs && _s.card == Job::Elrs)
-          _s.card = _s.digital ? Job::Off : Job::Picture; // (digital shows no Picture for it: Off, and Wi-Fi, in analog too)
+          _s.card = _s.digital ? Job::Off : Job::Picture; // (digital: Off, and Wi-Fi, in analog too)
         _s.save();
         _a.jobs();
       });

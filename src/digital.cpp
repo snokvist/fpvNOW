@@ -234,11 +234,12 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       const double now = now_s();
       const H265Video::Stats st = video.stats();
       const bool picture = now - st.t_picture < 0.5;
+      const bool had_card = link && link->on_card();
       if (link)
         link->tick(picture, rate.fps > 15 && rate.damaged < 20);
-      if (card && card->settle())
-        card_job(); // (chosen anew meanwhile)
       const bool on_card = link && link->on_card();
+      if (card && !on_card && (had_card || card->settle()))
+        card_job(); // (the link has let go of it; or chosen anew meanwhile)
       if (card_elrs() && card->on() && !on_card)
         listener.run(card, -1, s.gain_db);
       else if (rx2_elrs() && link->alone_on() >= 0)
@@ -314,10 +315,11 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       }
       if (card) {
         const std::string why = card->words();
-        m.adapters.push_back({AdapterRow::Kind::Card, card->title(), !why.empty()  ? card_video() && !on_card ? "Carries the link while no RTL8812BU is plugged in" : why
-                              : on_card     ? "Carries the link"
-                              : card_elrs() ? listener.words(elrs)
-                                            : card->idle_words(),
+        m.adapters.push_back({AdapterRow::Kind::Card, card->title(), card_video() && !on_card ? "Carries the link while no RTL8812BU is plugged in"
+                              : !why.empty()         ? why
+                              : on_card              ? "Carries the link"
+                              : card_elrs()          ? listener.words(elrs)
+                                                     : card->idle_words(),
                               !card->link_adapter().empty()});
       }
       m.elrs_tab = !m.adapters.empty();

@@ -32,12 +32,11 @@ private:
   bool start(const std::string &program); // the runner with it (a shell's words); false: not now
   void run(const std::string &program);   // (_run) the runner, from its start to its end: the card is back then
   const std::string _address;
-  int _fd;
+  int _fd; // the feed's; locked while now_link is to run (kGuard)
   PciFeed *_feed;
   std::atomic<bool> _running{false};   // the runner is
   bool _stopping = false, _was = false; // asked to end; settle()'s: samples came
   bool _linking = false;                // the program is now_link
-  int _guard[2] = {-1, -1};             // the pipe now_link runs as long as (kGuard)
   bool _fault = false; // the card reached for memory that is not its: never again in this fpvNOW (_run's while _running, as _said)
   std::string _said; // the runner's last words, when it did not end well (_run's while _running, else the window's thread's)
   std::thread _run;

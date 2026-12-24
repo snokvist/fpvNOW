@@ -72,7 +72,7 @@ public:
   LinkProcess(const LinkProcess &) = delete;
   LinkProcess &operator=(const LinkProcess &) = delete;
   void set(const Config &c); // only another power: the link goes on; else started again with it
-  void restart() { _runs.adapters = 0, _next = 0, _card_failed = false; } // (with a new key)
+  void restart() { _runs.adapters = 0, _next = _card_from = 0; } // (with a new key)
   void scan();                              // every channel for cameras: about 4 s, no picture meanwhile, nothing sent
   const Scan &scanned() const { return _scan; } // the last scan
   // Commands to the camera, which keeps them (Live::commands: when it takes them; Live says what came of them)
@@ -111,7 +111,7 @@ private:
   bool _usb2 = false;                         // one stayed at USB 2 after a switch: used as it is, until it is unplugged
   pid_t _pid = -1;
   Card *_on = nullptr;       // in place of the child: the card has it
-  bool _card_failed = false; // it ended there soon after its start: not again before something is changed
+  double _card_from = 0;     // not on the card before this
   int _bus = -1;
   bool _two = false;
   bool _asked = false, _first = true; // asked to end; not started before
