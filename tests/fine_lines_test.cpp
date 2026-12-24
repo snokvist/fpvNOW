@@ -60,13 +60,28 @@ double off(const Px &a, const Px &b, int h, int parity) { // rms over the lines 
   return std::sqrt(s / n);
 }
 
+// As the window: the new lines into the texture, then Fine lines on it
+struct Screen {
+  fpv::FineLines fine;
+  GLuint tex = 0;
+  int h = 0;
+  void put(const uint8_t *px, const float *q, int w, int hh, int y0, int y1, int done, uint64_t field, bool upper) {
+    if (!tex) glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    if (h != hh) h = hh, glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, w, y1 - y0, GL_RGBA, GL_UNSIGNED_BYTE, px + static_cast<size_t>(y0) * w * 4);
+    fine.put(tex, px, q, w, h, y0, y1, done, field, upper);
+  }
+  GLuint texture() const { return tex; }
+};
+
 } // namespace
 
 int main() {
   if (!fpv::headless_gl()) return std::puts("skipped: no OpenGL ES 3 without a window"), 77;
   for (const int h : {576, 484}) {
     const std::vector<float> q(h, 1e-4f);
-    fpv::FineLines whole, strips;
+    Screen whole, strips;
     double was = 0, is = 0, own = 0, apart = 0;
     for (int n = 0; n < 8; n++) { // moving: 6 pixels a field
       const bool upper = n % 2;
@@ -84,7 +99,7 @@ int main() {
     check(is < 0.6 * was, "a slanted edge nearer to the picture than the lines' mean");
     // Two fields in one take: the end of the one before with the start of this one (the screen was late)
     {
-      fpv::FineLines late, on_time;
+      Screen late, on_time;
       Px frame = field(scene(h, 0), h, false);
       late.put(frame.data(), q.data(), kW, h, 0, 256, 256, 1, false), on_time.put(frame.data(), q.data(), kW, h, 0, h, h, 1, false);
       const Px next = field(scene(h, 6), h, true);

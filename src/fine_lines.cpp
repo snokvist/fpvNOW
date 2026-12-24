@@ -3,31 +3,17 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <fpvdroid/analog.h>
 
+#include "painter.h"
 #include "../third_party/nnedi3/nnedi3_8x4_16.h"
 
 namespace fpv {
 
 namespace {
-
-GLuint shader(GLenum kind, const std::string &text) {
-  const GLuint s = glCreateShader(kind);
-  const char *t = text.c_str();
-  glShaderSource(s, 1, &t, nullptr);
-  glCompileShader(s);
-  GLint ok = 0;
-  glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-  if (!ok) {
-    char log[512];
-    glGetShaderInfoLog(s, sizeof log, nullptr, log);
-    throw std::runtime_error(std::string("fine lines: ") + log);
-  }
-  return s;
-}
 
 // The network's sums over the neighbourhood (w[0..7]: its pixels, four to a vector), four neurons to a line:
 //   vec4 name_g = bias + M0 * w[0] + ... + M7 * w[7];
@@ -50,12 +36,11 @@ void sums(std::string &to, const char *name, const float (&k)[nnedi3::kNeurons][
 
 std::string fragment() {
   std::string s = R"(#version 300 es
-precision highp float; precision highp int;
+precision highp float; precision highp int; precision highp sampler2D;
 // now: the field in hand's frame; before: the last field of its kind; other, other2: the last two of the other kind
 uniform sampler2D now, before, other, other2;
 uniform int own;     // the parity of the field's own lines
 uniform ivec3 rows;  // the picture's lines [x, y) (the rest of the frame is black); those of the field that are in: [x, z)
-uniform bvec3 known; // before, other, other2 are there
 uniform sampler2D noise; // each line's noise over carrier
 out vec4 o;
 float bright(sampler2D t, int x, int y) { return dot(texelFetch(t, ivec2(x, y), 0).rgb, vec3(0.299, 0.587, 0.114)); }
@@ -72,15 +57,14 @@ void main() {
   vec3 smoothed = texelFetch(now, at, 0).rgb;
   o = vec4(smoothed, 1.0);
   right = textureSize(now, 0).x - 1;
-  if (known.y) { // a line held (Hide static rows) is the picture before's, to the bit: so it is taken as it is, and stands still
-    bool held = true;
-    for (int j = max(y - 1, 0); j <= min(y + 1, rows.z - 1); j++)
-      for (int i = -1; i <= 1; i++) { ivec2 p = ivec2(clamp(x + i, 0, right), j); held = held && texelFetch(now, p, 0).rgb == texelFetch(other, p, 0).rgb; }
-    if (held) return;
-  }
   if ((y & 1) == own || y < rows.x || y >= rows.y || (y + 3 >= rows.z && rows.z < rows.y)) return;
+  // a line held (Hide static rows) is the picture before's, to the bit: so it is taken as it is, and stands still
+  bool held = true;
+  for (int j = max(y - 1, 0); j <= min(y + 1, rows.z - 1); j++)
+    for (int i = -1; i <= 1; i++) { ivec2 p = ivec2(clamp(x + i, 0, right), j); held = held && texelFetch(now, p, 0).rgb == texelFetch(other, p, 0).rgb; }
+  if (held) return;
   // the picture's first and last lines of the field's own
-  int top = rows.x + ((rows.x & 1) == own ? 0 : 1), foot = rows.y - 1 - (((rows.y - 1) & 1) == own ? 0 : 1);
+  int top = rows.x + own, foot = rows.y - 2 + own;
   // the neighbourhood: four of the field's lines, two either side, and of each the pixels from 3 before to 4 after
   vec4 w[8];
   for (int r = 0; r < 4; r++) {
@@ -106,16 +90,13 @@ void main() {
     v += 5.0 * sd * says / dot(p0 + p1 + p2 + p3, vec4(1.0));
   }
   v = clamp(v, 0.0, 1.0);
-  if (known.y) { // the bound: Smooth lines' own (deinterlace.cpp there)
-    float c = bright(other, x, y), u = bright(other, x, y - 2 < rows.x ? y : y - 2), d = bright(other, x, y + 2 < rows.y ? y + 2 : y);
-    float over = min(min(max(c - a, 0.0), max(c - b, 0.0)), max(max(u - a, 0.0), max(d - b, 0.0)));
-    float under = min(min(max(a - c, 0.0), max(b - c, 0.0)), max(max(a - u, 0.0), max(b - d, 0.0)));
-    float reach = 1.0;
-    if (known.x && known.z)
-      reach = max(max(moved(now, before, x, max(y - 1, top)), moved(now, before, x, min(y + 1, foot))), moved(other, other2, x, y));
-    reach = max(reach, 2.0 * max(over, under));
-    v = clamp(v, c - reach, c + reach);
-  }
+  // the bound: Smooth lines' own (deinterlace.cpp there)
+  float c = bright(other, x, y), u = bright(other, x, y - 2 < rows.x ? y : y - 2), d = bright(other, x, y + 2 < rows.y ? y + 2 : y);
+  float over = min(min(max(c - a, 0.0), max(c - b, 0.0)), max(max(u - a, 0.0), max(d - b, 0.0)));
+  float under = min(min(max(a - c, 0.0), max(b - c, 0.0)), max(max(a - u, 0.0), max(b - d, 0.0)));
+  float reach = max(max(moved(now, before, x, max(y - 1, top)), moved(now, before, x, min(y + 1, foot))), moved(other, other2, x, y));
+  reach = max(reach, 2.0 * max(over, under));
+  v = clamp(v, c - reach, c + reach);
   // On a noisy line half of it, half of Smooth lines': the network takes noise for detail. MEASURED against the pictures
   // sent, all of it: 1.6 to 1.9 dB nearer than Smooth lines on a clean signal, and from 0.4 nearer to 0.7 further off
   // at 3 dB; half of it there: 0.0 to 0.5 nearer
@@ -126,139 +107,99 @@ void main() {
   return s;
 }
 
-GLuint new_texture(GLint filter) {
+GLuint new_texture() {
   GLuint t = 0;
   glGenTextures(1, &t);
   glBindTexture(GL_TEXTURE_2D, t);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   return t;
 }
 
 } // namespace
 
 FineLines::FineLines() {
-  const GLuint v = shader(GL_VERTEX_SHADER, "#version 300 es\n"
-                                            "void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0, 0.0, 1.0); }\n");
-  const GLuint f = shader(GL_FRAGMENT_SHADER, fragment());
-  _prog = glCreateProgram();
-  glAttachShader(_prog, v), glAttachShader(_prog, f);
-  glLinkProgram(_prog);
-  glDeleteShader(v), glDeleteShader(f);
-  GLint ok = 0;
-  glGetProgramiv(_prog, GL_LINK_STATUS, &ok);
-  if (!ok)
-    throw std::runtime_error("fine lines: the shader does not link");
+  _prog = link_program("#version 300 es\n"
+                       "void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0, 0.0, 1.0); }\n",
+                       fragment().c_str());
   glUseProgram(_prog);
   const char *names[] = {"now", "before", "other", "other2", "noise"};
   for (int i = 0; i < 5; i++)
     glUniform1i(glGetUniformLocation(_prog, names[i]), i);
   _u_own = glGetUniformLocation(_prog, "own");
   _u_rows = glGetUniformLocation(_prog, "rows");
-  _u_known = glGetUniformLocation(_prog, "known");
-  glGenVertexArrays(1, &_vao);
   glGenFramebuffers(1, &_fbo);
-  for (Slot &s : _slot)
-    s.tex = new_texture(GL_NEAREST);
-  _noise = new_texture(GL_NEAREST);
-  _out = new_texture(GL_LINEAR);
+  for (GLuint &t : _tex)
+    t = new_texture();
 }
 
 FineLines::~FineLines() {
-  for (Slot &s : _slot)
-    glDeleteTextures(1, &s.tex);
-  glDeleteTextures(1, &_noise);
-  glDeleteTextures(1, &_out);
+  glDeleteTextures(5, _tex);
   glDeleteFramebuffers(1, &_fbo);
-  glDeleteVertexArrays(1, &_vao);
   glDeleteProgram(_prog);
 }
 
 void FineLines::size(int w, int h) {
-  _w = w, _h = h, _now = 0;
-  const auto make = [&](GLuint t) {
-    glBindTexture(GL_TEXTURE_2D, t);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-  };
-  for (Slot &s : _slot)
-    make(s.tex), s.used = false;
-  make(_out);
-  glBindTexture(GL_TEXTURE_2D, _noise);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, 1, h, 0, GL_RED, GL_FLOAT, nullptr);
-  glBindFramebuffer(GL_FRAMEBUFFER, _fbo);
-  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _out, 0);
-  glClearColor(0, 0, 0, 1);
-  glClear(GL_COLOR_BUFFER_BIT);
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  _w = w, _h = h, _done = 0;
+  const std::vector<uint8_t> black(static_cast<size_t>(w) * h * 4);
+  for (int i = 0; i < 5; i++) {
+    glBindTexture(GL_TEXTURE_2D, _tex[i]);
+    if (i < 4)
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, black.data());
+    else
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, 1, h, 0, GL_RED, GL_FLOAT, black.data());
+  }
 }
 
-FineLines::Slot &FineLines::begin(uint64_t field, bool upper) {
-  _now = (_now + 1) % kSlots;
-  Slot &s = _slot[_now];
-  s.field = field, s.upper = upper, s.used = true, s.done = 0;
-  return s;
-}
-
-void FineLines::put(const uint8_t *px, const float *q, int width, int height, int y0, int y1, int done, uint64_t field, bool upper) {
+void FineLines::put(GLuint to, const uint8_t *px, const float *q, int width, int height, int y0, int y1, int done,
+                    uint64_t field, bool upper) {
   if (width != _w || height != _h)
     size(width, height);
-  Slot *s = &_slot[_now];
-  if (done < _h && !(s->used && s->field + 1 >= field && s->field <= field)) // (the first after a gap, in strips: the rest is the field before's)
-    s = &begin(field - 1, !upper), lines(*s, px, q, 0, _h), s->used = false; // (to be seen, and not held against: its top is this one's)
-  if (s->used && s->field != field && s->field + 1 == field && s->done < _h && y1 > done) // (its last lines, come together with this one's first)
-    lines(*s, px, q, std::max(s->done, done), y1);
-  if (!s->used || s->field != field)
-    s = &begin(field, upper), y0 = 0;
-  s->upper = upper;
-  lines(*s, px, q, std::min(y0, s->done), std::min(y1, done));
+  if (field != _field) {
+    if (_done < _h) { // its last lines: come together with this one's first, or lost (then as the picture has them there)
+      if (field == _field + 1 && y1 > done)
+        lines(to, px, q, _done, _h);
+      else
+        upload(px, _done, _h);
+    }
+    _field = field, _upper = upper, _done = 0, _newest[upper] ^= 1;
+  }
+  lines(to, px, q, std::min(y0, _done), std::min(y1, done));
 }
 
-// Lines [y0, y1) of s's field: into its texture, and the picture's lines that can now be made
-void FineLines::lines(Slot &s, const uint8_t *px, const float *q, int y0, int y1) {
+// Lines [y0, y1) into the texture of the field in hand
+void FineLines::upload(const uint8_t *px, int y0, int y1) {
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, _tex[2 * _upper + _newest[_upper]]);
+  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, _w, y1 - y0, GL_RGBA, GL_UNSIGNED_BYTE, px + static_cast<size_t>(y0) * _w * 4);
+  _done = y1;
+}
+
+// Lines [y0, y1) of the field in hand: into its texture, and the picture's lines that can now be made
+void FineLines::lines(GLuint to, const uint8_t *px, const float *q, int y0, int y1) {
   if (y1 <= y0)
     return;
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, s.tex);
-  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, _w, y1 - y0, GL_RGBA, GL_UNSIGNED_BYTE, px + static_cast<size_t>(y0) * _w * 4);
-  s.done = y1;
-  glActiveTexture(GL_TEXTURE4);
-  glBindTexture(GL_TEXTURE_2D, _noise);
-  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, 1, y1 - y0, GL_RED, GL_FLOAT, q + y0);
-
-  // the fields before it, by their kind
-  const Slot *before = nullptr, *other[2] = {};
-  for (int i = 1; i < kSlots; i++) {
-    const Slot &p = _slot[(&s - _slot.data() + kSlots - i) % kSlots];
-    if (!p.used || p.field >= s.field || p.field + kSlots < s.field)
-      continue;
-    if (p.upper == s.upper)
-      before = before ? before : &p;
-    else if (!other[0])
-      other[0] = &p;
-    else if (!other[1])
-      other[1] = &p;
-  }
-  const Slot *in[4] = {&s, before, other[0], other[1]};
-  for (int i = 0; i < 4; i++) {
+  const int mine = 2 * _upper, others = 2 - mine; // (each kind's two, in _tex)
+  const GLuint in[5] = {_tex[mine + _newest[_upper]], _tex[mine + !_newest[_upper]], _tex[others + _newest[!_upper]], _tex[others + !_newest[!_upper]], _tex[4]};
+  for (int i = 0; i < 5; i++) {
     glActiveTexture(GL_TEXTURE0 + static_cast<GLenum>(i));
-    glBindTexture(GL_TEXTURE_2D, in[i] ? in[i]->tex : 0);
+    glBindTexture(GL_TEXTURE_2D, in[i]);
   }
-  glActiveTexture(GL_TEXTURE0);
-  const kp::VideoStd &std = _h == kp::kPal.window.frame_lines() ? kp::kPal : kp::kNtsc;
+  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, 1, y1 - y0, GL_RED, GL_FLOAT, q + y0);
+  upload(px, y0, y1);
+  const kp::PictureWindow &win = (_h == kp::kPal.window.frame_lines() ? kp::kPal : kp::kNtsc).window;
   glUseProgram(_prog);
-  glUniform1i(_u_own, s.upper ? 0 : 1);
-  glUniform3i(_u_rows, 2 * std.window.lit_from, std::min(2 * std.window.lit_to, _h), y1);
-  glUniform3i(_u_known, before != nullptr, other[0] != nullptr, other[1] != nullptr);
+  glUniform1i(_u_own, _upper ? 0 : 1);
+  glUniform3i(_u_rows, 2 * win.lit_from, 2 * win.lit_to, y1);
   glBindFramebuffer(GL_FRAMEBUFFER, _fbo);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, to, 0);
+  const int from = std::max(y0 - 3, 0); // (the lines that waited for these)
   glViewport(0, 0, _w, _h);
   glEnable(GL_SCISSOR_TEST);
-  const int from = std::max(y0 - 3, 0); // (the lines that waited for these)
   glScissor(0, from, _w, y1 - from);
   glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   glDisable(GL_BLEND);
-  glBindVertexArray(_vao);
+  glBindVertexArray(0);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   glDisable(GL_SCISSOR_TEST);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);

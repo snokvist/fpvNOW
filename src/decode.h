@@ -49,9 +49,10 @@ struct Field {
   std::vector<float> q;           // each row's noise over carrier (kp::LineQuality; kNone: unknown), height of them
   uint64_t seq = 0;
   // For Fine lines (fine_lines.h): the newest field, counted up, whose rows are [0, done) (below them the one before's, in
-  // strips); which lines are its own (1: the even ones, the upper field; 0: the odd ones; -1: not known)
+  // strips); upper: its own lines are the even ones
   uint64_t field = 0;
-  int done = 0, upper = -1;
+  int done = 0;
+  bool upper = false;
   std::shared_ptr<GpuFrame> gpu;  // digital video: the picture, in place of px (h265.h)
 };
 
@@ -92,16 +93,19 @@ private:
   bool _new = false;
   std::atomic<bool> _strips;
   std::atomic<bool> _trap{false};
-  uint64_t _seq = 0;
-  // Which field the adapters' newest parts were of, by their newest rows' capture times (the merge does not say)
+  uint64_t _seq = 0, _field = 0;
+  // Which side the adapters' last fields were of, by the capture time of their first row (the merge does not say)
   struct Side {
     double t = 0;
     bool upper = false;
   };
-  std::array<Side, 64> _sides; // (a field is 9 strips, of each adapter)
+  std::array<Side, 32> _sides; // (the merge keeps at most 8 fields waiting, of each adapter)
   size_t _side = 0;
-  void note_side(const kp::Frame &f, bool upper) { _sides[_side++ % _sides.size()] = {f.times.t_last > 0 ? f.times.t_last : f.times.t_first, upper}; }
-  int side_at(double t) const;
+  bool _upper = false; // of the field coming out of the merge
+  void note_side(const kp::Frame &f, bool upper) {
+    if (f.y0 == 0)
+      _sides[_side++ % _sides.size()] = {f.times.t_first, upper};
+  }
   Recorder &_rec;
   Sound &_sound;
   std::atomic<int> _best{0};
@@ -189,7 +193,6 @@ private:
   void note_picture(); // (_decoder) picture_db from _q
   FmSound _fm; // (_decoder)
   SoundTrap _trap; // (_decoder)
-  std::vector<float> _heard; // (_decoder) the discriminator's output with the sound still in it
   std::vector<float> _sorted;
   std::mutex _jm;
   std::condition_variable _jcv, _jdone;

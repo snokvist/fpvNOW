@@ -19,8 +19,8 @@ int main(int argc, char **argv) {
   if (!in || !out) return std::perror("enhance_lines"), 1;
   if (!fpv::headless_gl()) return std::fprintf(stderr, "no OpenGL ES 3 without a window here\n"), 1;
   fpv::FineLines fine;
-  GLuint fbo;
-  glGenFramebuffers(1, &fbo);
+  GLuint fbo, tex;
+  glGenFramebuffers(1, &fbo), glGenTextures(1, &tex);
   std::vector<double> ms;
   int32_t head[4];
   std::vector<float> q;
@@ -31,15 +31,19 @@ int main(int argc, char **argv) {
     if (std::fread(q.data(), 4, h, in) != q.size() || std::fread(px.data(), 1, px.size(), in) != px.size()) break;
     glFinish();
     const auto t = std::chrono::steady_clock::now();
-    const int cut = head[2] ? 63 : 64; // (an upper field's strips end at its own last line: deinterlace.h)
-    if (strips)
-      for (int y = 0; y < h; y = y ? std::min(y + 64, h) : cut) fine.put(px.data(), q.data(), w, h, y, std::min(y ? y + 64 : cut, h), std::min(y ? y + 64 : cut, h), head[3], head[2]);
-    else
-      fine.put(px.data(), q.data(), w, h, 0, h, h, head[3], head[2]);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    if (ms.empty()) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    for (int y = 0, end; y < h; y = end) { // (an upper field's strips end at its own last line: deinterlace.h)
+      end = strips ? std::min((y + 65) / 64 * 64 - (head[2] ? 1 : 0), h) : h;
+      if (h - end < 2) end = h;
+      glBindTexture(GL_TEXTURE_2D, tex);
+      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y, w, end - y, GL_RGBA, GL_UNSIGNED_BYTE, px.data() + static_cast<size_t>(y) * w * 4);
+      fine.put(tex, px.data(), q.data(), w, h, y, end, end, head[3], head[2]);
+    }
     glFinish();
     ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fine.texture(), 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     std::fwrite(head, sizeof head, 1, out), std::fwrite(q.data(), 4, q.size(), out), std::fwrite(px.data(), 1, px.size(), out);

@@ -19,7 +19,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include "field_side.h"
 #include "logger.h"
 #include "pci_feed.h"
 #include "recorder.h"
@@ -70,9 +69,11 @@ kp::FieldMerge Picture::merge() {
     _newest.t_last = f.times.t_last;
     _newest.t_decoded = now_s();
     _newest.seq = ++_seq;
-    if (f.y0 == 0)
-      _newest.field++;
-    _newest.done = f.y1, _newest.upper = side_at(f.times.t_last);
+    if (f.y0 == 0) { // (a moment's time is that of the first adapter's field of it: one of _sides, to the bit)
+      _field++;
+      _upper = std::find_if(_sides.begin(), _sides.end() - 1, [&](const Side &s) { return s.t == f.times.t_first; })->upper;
+    }
+    _newest.field = _field, _newest.done = f.y1, _newest.upper = _upper;
     _new = true;
     if (f.finished()) { // each adapter's share: a moving mean, about the last half second's fields (a 0.25 s time constant)
       const auto s = _merge.shares();
@@ -88,12 +89,6 @@ kp::FieldMerge Picture::merge() {
     if (f.finished() && _rec.on()) // (after the last lines are out: the copy is made in the field's blanking)
       _rec.picture(_newest.px, _newest.width, _newest.height, f.times.t_last);
   });
-}
-
-// Of the part nearest to t: the adapters' of one moment are within a third of a field (kp::FieldMerge::kMatch)
-int Picture::side_at(double t) const {
-  const Side &s = *std::min_element(_sides.begin(), _sides.end(), [t](const Side &a, const Side &b) { return std::abs(a.t - t) < std::abs(b.t - t); });
-  return std::abs(s.t - t) < kp::FieldMerge::kMatch ? s.upper : -1;
 }
 
 Picture::~Picture() { close(_efd); }
@@ -155,7 +150,6 @@ bool Picture::take(Field &into) {
     into.field = _newest.field, into.done = _newest.done, into.upper = _newest.upper;
   } else {
     std::swap(into, _newest);
-    _newest.field = into.field;
   }
   _new = false;
   return true;
@@ -223,9 +217,6 @@ std::vector<RecBank> read_banks(const std::string &path) {
   }
   return v;
 }
-} // namespace
-
-namespace {
 // The recording's centre (PREFIX.json; without one 5805 MHz, where the first were taken)
 double centre_of(const std::string &path) {
   std::ifstream f(path + ".json");
@@ -682,7 +673,7 @@ void Adapter::decode(const Bank &b) {
           _lq->rows(f, _q);
           if (f.finished())
             note_picture();
-          const bool upper = field_is_upper(_fe->stats(), f);
+          const bool upper = _fe->stats().field == 1; // (a field's last lines go out before the next begins)
           strips ? _pic.strip(_i, f, _q, upper) : _pic.field(_i, f, _q, upper);
         },
         kp::DecoderOpts{}, opts);
@@ -751,17 +742,17 @@ void Adapter::decoder() {
       _jobs.pop_front();
       _jbusy = true;
     }
+    if (_pic.sound_from(_i)) { // (the discriminator's output: 20 MS/s, of 40 or 20; before the Sound filter takes it out)
+      _fm.skip(j->d.cut.lost);
+      _fm.feed(j->d.d.data(), j->d.d.size(), [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, j->d.t_end); });
+    }
     {
       std::lock_guard<std::mutex> l(_fe_m);
       if (j->d.cut.lost)
         _lq->lost();
       _lq->feed(j->a.data(), j->a.size(), j->d.t_end);
-      if (_pic.sound_trap()) { // (the sound is taken from what was there before)
-        _heard = j->d.d;
+      if (_pic.sound_trap())
         _trap.run(j->d.d.data(), j->d.d.size());
-      } else {
-        _heard.clear();
-      }
       _fe->decode(j->d);
       const kp::DecoderStats st = _fe->stats();
       if (st.acquiring) // (searching gives no fields: the other adapter is not to wait for it)
@@ -772,11 +763,6 @@ void Adapter::decoder() {
       _locked += st.acquiring || !_follow ? 1 - _locked : (st.lock_recent - _locked) * static_cast<float>(j->a.size() / _fs / 0.7);
       if (_locked < 0.5f)
         _locked = 1, _redo = true;
-    }
-    if (_pic.sound_from(_i)) { // (the discriminator's output: 20 MS/s, of 40 or 20)
-      _fm.skip(j->d.cut.lost);
-      const std::vector<float> &d = _heard.empty() ? j->d.d : _heard;
-      _fm.feed(d.data(), d.size(), [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, j->d.t_end); });
     }
     std::lock_guard<std::mutex> l(_jm);
     _jspare.push_back(std::move(j));

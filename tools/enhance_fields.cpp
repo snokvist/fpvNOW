@@ -6,10 +6,9 @@
 //     a synthetic PAL transmitter showing REF.rgb (720 x 576 RGB24, one whole picture a field, 50 a second): the
 //     field's own lines of each, through FM and noise. The transmitter is fpvDROID's kp_gen's (native/tools/kp_gen.cpp,
 //     from Play RX, GPL-2.0), with pictures in place of its test card, its colour held to 1.3 MHz and its brightness to 5.
-//   enhance_fields OUT.fld --rec PREFIX [--shift HZ] [--n FIELDS] [--skip S] [--add-noise COUNTS]
+//   enhance_fields OUT.fld --rec PREFIX [--shift HZ] [--n FIELDS] [--skip S]
 //     wsdr-studio's two-antenna recording (PREFIX.u64), its antennas combined, as src/decode.cpp has it
-//     [--only a|b]: one antenna by itself
-//   [--doubled] each line twice in place of Smooth lines; [--no-noise-filter]; [--trap] the sound carrier taken out (src/sound_trap.h)
+//   [--trap] the sound carrier taken out (src/sound_trap.h)
 //
 // OUT.fld: for every field an int32 width, height, upper (its lines are the even ones), n (--frames: which picture it
 // is of, else a count), the rows' noise over carrier (height floats) and the picture (RGBX).
@@ -25,7 +24,6 @@
 #include <vector>
 
 #include "../external/wsdr-studio/src/kp/line_quality.h"
-#include "../src/field_side.h"
 #include "../src/sound_trap.h"
 
 namespace {
@@ -133,12 +131,12 @@ private:
 
 int main(int argc, char **argv) {
   if (argc < 4) return std::fprintf(stderr, "usage: see the top of tools/enhance_fields.cpp\n"), 2;
-  std::string frames, rec, only;
+  std::string frames, rec;
   bool trap_on = false;
   int n = 40;
-  double cnr = 30, shift = 0, skip = 0, add = 0;
+  double cnr = 30, shift = 0, skip = 0;
   unsigned seed = 1;
-  kp::PictureOpts opts{.comb = true, .smooth_lines = true, .hold_torn = true, .noise_filter = true, .follow_carrier = true}; // (fpvNOW's defaults)
+  const kp::PictureOpts opts{.comb = true, .smooth_lines = true, .hold_torn = true, .noise_filter = true, .follow_carrier = true}; // (fpvNOW's defaults)
   for (int i = 2; i < argc; i++) {
     const std::string a = argv[i];
     const auto next = [&] { return i + 1 < argc ? argv[++i] : (std::fprintf(stderr, "%s: a value\n", a.c_str()), std::exit(2), ""); };
@@ -149,11 +147,7 @@ int main(int argc, char **argv) {
     else if (a == "--seed") seed = static_cast<unsigned>(std::atoi(next()));
     else if (a == "--shift") shift = std::atof(next());
     else if (a == "--skip") skip = std::atof(next());
-    else if (a == "--add-noise") add = std::atof(next());
-    else if (a == "--only") only = next();
     else if (a == "--trap") trap_on = true;
-    else if (a == "--doubled") opts.smooth_lines = false;
-    else if (a == "--no-noise-filter") opts.noise_filter = false;
     else return std::fprintf(stderr, "%s?\n", a.c_str()), 2;
   }
   FILE *out = std::fopen(argv[1], "wb");
@@ -168,7 +162,7 @@ int main(int argc, char **argv) {
   fe = std::make_unique<kp::FrontEnd>(fs, shift, [&](const kp::Frame &f) {
     const kp::DecoderStats st = fe->stats();
     if (!f.finished() || st.acquiring || f.times.t_first <= 0 || put >= n) return;
-    const int upper = fpv::field_is_upper(st, f);
+    const int upper = st.field == 1;
     // (the picture's time, in fields: its first row is line 23 of its field)
     const int of = frames.empty() ? seen : static_cast<int>(std::floor((f.times.t_first - 1) / 0.02));
     if (seen++ < 12) return; // (the levels and the colour settle)
@@ -209,19 +203,10 @@ int main(int argc, char **argv) {
     std::fseek(f, static_cast<long>(skip * fs / 8192) * 8192 * 8, SEEK_SET);
     kp::Combiner comb(kp::Combiner::Stream{fs, shift});
     std::vector<uint64_t> w(8192);
-    std::mt19937 g(seed);
-    std::normal_distribution<float> nd(0, static_cast<float>(add / std::sqrt(2.0)));
-    std::vector<cf> noise(add > 0 ? 1 << 22 : 0);
-    for (cf &v : noise) v = {nd(g), nd(g)};
     const auto s12 = [](uint64_t v, int at) { return static_cast<float>((static_cast<int>((v >> at) & 0xfff) ^ 0x800) - 0x800); };
     while (put < n && std::fread(w.data(), 8, w.size(), f) == w.size()) {
       for (size_t i = 0; i < w.size(); i++) a[i] = {s12(w[i], 0), s12(w[i], 12)}, b[i] = {s12(w[i], 24), s12(w[i], 36)};
-      if (add > 0) {
-        const size_t pa = g(), pb = g();
-        for (size_t i = 0; i < w.size(); i++) a[i] += noise[(pa + i) & (noise.size() - 1)], b[i] += noise[(pb + i) & (noise.size() - 1)];
-      }
-      if (only == "b") a = b;
-      if (only.empty()) comb.process(a.data(), b.data(), a.size());
+      comb.process(a.data(), b.data(), a.size());
       feed();
     }
     std::fclose(f);

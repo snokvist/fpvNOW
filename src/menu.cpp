@@ -510,7 +510,7 @@ void Menu::page_picture(Painter &p, Rect c) {
   const Row rows[] = {
       {"Comb filter", "A sharper picture with no rainbow fringes on text and fine detail. Off saves processing", &_s.comb},
       {"Smooth lines", "A steady picture with clean diagonals instead of stair steps", &_s.smooth_lines},
-      {"Fine lines", "Cleaner edges in motion, by a small neural network on the graphics chip. Needs Smooth lines", &_s.fine_lines},
+      {"Fine lines", "Cleaner edges in motion, by the graphics chip. Needs Smooth lines", &_s.fine_lines},
       {"Hide static rows", "Image rows destroyed by interference show the previous frame. Off saves processing", &_s.hold_torn},
       {"Weak signal recovery", "Brings lines and shapes out of the static. Off saves processing", &_s.weak_recovery},
       {"Noise filter", "Less colour speckle and grain in plain areas. Needs the comb filter", &_s.noise_filter},
@@ -518,11 +518,16 @@ void Menu::page_picture(Painter &p, Rect c) {
       {"Auto levels", "Fits black and white to your camera, for more contrast. Best with one adapter", &_s.auto_levels},
       {"Vsync", "On: only complete frames. Off: each is drawn as it is decoded, for the least latency", &_s.vsync},
   };
+  // The rows as far apart as the page has room for (setting_row's heights: a title, and the detail's lines)
+  float words = 0;
+  for (const Row &r : rows)
+    words += dp(24) + dp(17) * static_cast<float>(wrap(p, r.detail, sp(12.5f), c.w - dp(70)).size());
+  const float pad = std::clamp((c.h - words) / dp(2) / static_cast<float>(std::size(rows)), 0.f, 9.f);
   float y = c.y;
   for (size_t i = 0; i < std::size(rows); i++) {
     if (i > 0)
       p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
-    const float h = setting_row(p, c, y, rows[i].title, rows[i].detail, dp(50), 5.5f); // (nine rows: they fit the page)
+    const float h = setting_row(p, c, y, rows[i].title, rows[i].detail, dp(50), pad);
     toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, *rows[i].value, [this, v = rows[i].value](bool on) {
       *v = on;
       _s.save();

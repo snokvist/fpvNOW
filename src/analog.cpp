@@ -2,6 +2,7 @@
 #include "analog.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -223,9 +224,14 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       throw std::runtime_error(why);
     });
   };
+  const auto of_decoders = [&] { return std::array{s.comb, s.smooth_lines, s.hold_torn, s.auto_levels, s.noise_filter, s.weak_recovery, s.vsync}; };
+  auto decoders_have = of_decoders();
   actions.picture = [&] {
-    pic.set_strips(strips_now());
     pic.set_sound_trap(s.sound_trap);
+    if (of_decoders() == decoders_have) // (Sound filter, Fine lines: the decoders go on, and keep their lock)
+      return;
+    decoders_have = of_decoders();
+    pic.set_strips(strips_now());
     for (Adapter *a : watching())
       a->set_picture(picture_opts());
   };
