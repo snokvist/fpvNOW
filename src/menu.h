@@ -142,7 +142,7 @@ private:
   // forget, Forget beside it; returns the row's height
   float text_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, std::string &text, const char *hint,
                  std::function<void()> forget);
-  float setting_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float control_w);
+  float setting_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float control_w, float pad = 9);
   void bars(Painter &p, float right, float bottom, float unit, int n, Rgba lit, Rgba dim);
   std::vector<std::string> wrap(Painter &p, const std::string &text, int px, float width);
   float dp(float v) const { return v * _dp; }

@@ -93,8 +93,8 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   full screen.
   **Sound** (on by default): the video transmitter's, from its carrier at 6.5 MHz (no other); silent where it has none or the signal is
   too weak for it. With two adapters, from the one that gives most of the picture.
-- **Picture:** comb filter, smooth lines, hide static rows, weak signal recovery (each line's carrier followed by the
-  lines before: twice the demodulator's work while the signal is weak), noise filter, sound filter (off by
+- **Picture:** comb filter, smooth lines, fine lines (off by default: cleaner edges in motion, by the graphics chip, below), hide static rows, weak signal recovery (each line's carrier followed by the
+  lines before: twice the demodulator's work while the signal is weak), noise filter, sound filter (on by
   default: the transmitter's 6.5 MHz sound carrier taken out of the picture, below), auto levels (off by
   default), Vsync (off: drawn as decoded, in strips of about 32 lines, merged across adapters as they come).
 - **Signal:** gain (Auto by default, on the OSD with each picture adapter's gain: set from each adapter's level once a second,
@@ -205,6 +205,20 @@ VTX on R6, 40 fields each, the stripes' amplitude in plain areas (of 255 levels)
 8.8 and 0.4, MT7922 8.9 and 0.3. Synthetic video without sound, against the pictures it was made of: the same within
 0.03 dB of PSNR. 29 ms of one core for a second of video (PC); no delay to be measured. The measuring:
 `tools/enhance_fields.cpp` (`cmake --build build --target enhance_fields`).
+
+**Fine lines, 2026-12-24** (`src/fine_lines.h`): a field has every second line of the picture. Smooth lines makes the others up
+along one of five directions; with Fine lines NNEDI3's smallest network does, on the graphics chip, held against the picture
+before as Smooth lines holds its own, so that a still OSD does not flicker. On noisy lines (from 17 dB S/N down to 6) it
+goes to half of each. Three moving synthetic scenes over FM and noise, against the pictures sent, the made-up lines' PSNR against
+Smooth lines': carrier to noise 40 dB +1.6 to +1.9 dB, 10 dB -0.05 to +1.0, 3 dB 0.0 to +0.5; a still OSD's text over them
++0.3 to +0.8. Nothing to be seen where the picture stands still. 1.8 ms of a Radeon 760M a field, upload included; no
+delay to be measured. Not in recordings (they have Smooth lines'). By `tools/enhance_lines.cpp`, on the fields of
+`enhance_fields`. The network is tritical's nnedi3 (GPL-2.0-or-later, `third_party/nnedi3`).
+
+The app with both, replaying one 8812BU's recording on a PC (Ryzen 5 7640HS; two runs of 6 s each): 53 % of a core with neither,
+55 % with either, 57 % with both; the graphics chip busy 23 % with neither, 24 % with Sound filter, 28 % with Fine lines, 26 % with
+both (runs differ by up to 4); handed to the compositor 0.4 ms after capture (median), no bank dropped, in all of them. Not
+measured on the Steam Deck.
 
 **Replay, 2026-12-21**, screen off (up to the compositor only):
 

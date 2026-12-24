@@ -22,7 +22,8 @@ struct Settings {
   // picture
   bool comb = true, smooth_lines = true, hold_torn = true;
   bool weak_recovery = true, noise_filter = true, auto_levels = false;
-  bool sound_trap = false; // the transmitter's sound carrier taken out of the picture (sound_trap.h)
+  bool fine_lines = false; // the lines between made up by a small network on the graphics chip (fine_lines.h); with smooth_lines
+  bool sound_trap = true; // the transmitter's sound carrier taken out of the picture (sound_trap.h)
   bool vsync = false; // each picture shown whole, paced by the compositor; off: drawn as it is decoded
   // signal
   bool gain_auto = true; // automatic gain (fpvNOW's for the 8812BUs: Adapter::steer_gain); else gain_db

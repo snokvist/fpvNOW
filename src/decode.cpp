@@ -19,6 +19,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "field_side.h"
 #include "logger.h"
 #include "pci_feed.h"
 #include "recorder.h"
@@ -69,6 +70,9 @@ kp::FieldMerge Picture::merge() {
     _newest.t_last = f.times.t_last;
     _newest.t_decoded = now_s();
     _newest.seq = ++_seq;
+    if (f.y0 == 0)
+      _newest.field++;
+    _newest.done = f.y1, _newest.upper = side_at(f.times.t_last);
     _new = true;
     if (f.finished()) { // each adapter's share: a moving mean, about the last half second's fields (a 0.25 s time constant)
       const auto s = _merge.shares();
@@ -86,6 +90,12 @@ kp::FieldMerge Picture::merge() {
   });
 }
 
+// Of the part nearest to t: the adapters' of one moment are within a third of a field (kp::FieldMerge::kMatch)
+int Picture::side_at(double t) const {
+  const Side &s = *std::min_element(_sides.begin(), _sides.end(), [t](const Side &a, const Side &b) { return std::abs(a.t - t) < std::abs(b.t - t); });
+  return std::abs(s.t - t) < kp::FieldMerge::kMatch ? s.upper : -1;
+}
+
 Picture::~Picture() { close(_efd); }
 
 void Picture::sound(const int16_t *s, size_t n, bool silent, double t) {
@@ -95,10 +105,10 @@ void Picture::sound(const int16_t *s, size_t n, bool silent, double t) {
   _rec.samples(s, n, t);
 }
 
-void Picture::field(int i, const kp::Frame &f, std::span<const float> q) {
+void Picture::field(int i, const kp::Frame &f, std::span<const float> q, bool upper) {
   std::lock_guard<std::mutex> l(_m);
   if (!_strips) // (a whole field that crossed a switch to strips: left out)
-    _merge.field(i, f, q);
+    note_side(f, upper), _merge.field(i, f, q);
 }
 
 void Picture::none(int i, double t) {
@@ -123,10 +133,10 @@ std::vector<float> Picture::shares() {
   return _shares;
 }
 
-void Picture::strip(int i, const kp::Frame &f, std::span<const float> q) {
+void Picture::strip(int i, const kp::Frame &f, std::span<const float> q, bool upper) {
   std::lock_guard<std::mutex> l(_m);
   if (_strips)
-    _merge.strip(i, f, q);
+    note_side(f, upper), _merge.strip(i, f, q);
 }
 
 bool Picture::take(Field &into) {
@@ -142,8 +152,10 @@ bool Picture::take(Field &into) {
     into.width = _newest.width, into.height = _newest.height, into.y0 = _newest.y0, into.y1 = _newest.y1;
     into.t_first = _newest.t_first, into.t_last = _newest.t_last, into.t_decoded = _newest.t_decoded, into.seq = _newest.seq;
     into.q = _newest.q;
+    into.field = _newest.field, into.done = _newest.done, into.upper = _newest.upper;
   } else {
     std::swap(into, _newest);
+    _newest.field = into.field;
   }
   _new = false;
   return true;
@@ -670,7 +682,8 @@ void Adapter::decode(const Bank &b) {
           _lq->rows(f, _q);
           if (f.finished())
             note_picture();
-          strips ? _pic.strip(_i, f, _q) : _pic.field(_i, f, _q);
+          const bool upper = field_is_upper(_fe->stats(), f);
+          strips ? _pic.strip(_i, f, _q, upper) : _pic.field(_i, f, _q, upper);
         },
         kp::DecoderOpts{}, opts);
     _next_seq = m.seq;

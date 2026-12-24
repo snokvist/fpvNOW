@@ -25,7 +25,7 @@
 #include <vector>
 
 #include "../external/wsdr-studio/src/kp/line_quality.h"
-#include "field_side.h"
+#include "../src/field_side.h"
 #include "../src/sound_trap.h"
 
 namespace {

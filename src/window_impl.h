@@ -10,6 +10,7 @@
 #include <memory>
 #include <string>
 
+#include "fine_lines.h"
 #include "menu.h"
 #include "osd.h"
 #include "painter.h"
@@ -52,6 +53,9 @@ struct Window::Impl {
   GLuint prog = 0, tex = 0, vao = 0;
   GLint box = -1; // (the picture's size and corner radius: rounded in the menu's preview)
   int tex_w = 0, tex_h = 0;
+  // Fine lines (fine_lines.h; made when first asked for): the picture is its texture, not tex, while the switch is on
+  std::unique_ptr<FineLines> fine;
+  bool fine_on = false, fine_failed = false;
   // Digital video's picture (h265.h), drawn from the decoder's own buffer: its texture, and the buffers of the last two
   // draws, kept from the decoder while the graphics chip may still read them
   GLuint gpu_tex = 0;

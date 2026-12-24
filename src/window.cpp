@@ -194,6 +194,7 @@ Window::Window(Settings &s, bool fullscreen) : _p(new Impl) {
 Window::~Window() {
   Impl &p = *_p;
   p.paint.reset();
+  p.fine.reset();
   eglMakeCurrent(p.ed, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   eglDestroySurface(p.ed, p.es);
   eglDestroyContext(p.ed, p.ctx);
@@ -276,6 +277,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   Impl &p = *_p;
   actions.fullscreen = [&p] { p.set_fullscreen(!p.is_fs); };
   p.menu->tell(std::move(actions));
+  p.fine_on = false;
   p.shown = &shown;
   p.gpu.reset(), p.gpu_before.reset(); // (the last run's picture)
   Field f;
@@ -320,7 +322,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     const auto picture = [&](float x, float y, float w, float h, float radius) { // (rounded: the corners show the menu)
       glUseProgram(p.prog);
       glUniform3f(p.box, w, h, radius);
-      quad(p.prog, p.gpu ? p.gpu_tex : p.tex, x, y, w, h, radius > 0);
+      quad(p.prog, p.gpu ? p.gpu_tex : p.fine_on ? p.fine->texture() : p.tex, x, y, w, h, radius > 0);
     };
     glViewport(0, 0, p.w, p.h);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -410,10 +412,22 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     if (p.pend_w > 0 && (p.pend_w != p.w || p.pend_h != p.h))
       dirty = true;
     if (can_draw && field_in && take(f)) {
+      const bool fine = p.s->fine_lines && p.s->smooth_lines && !f.gpu && f.upper >= 0 && !p.fine_failed;
+      if (fine && !p.fine) {
+        try {
+          p.fine = std::make_unique<FineLines>();
+        } catch (const std::exception &e) { // (the picture goes on without)
+          std::fprintf(stderr, "%s\n", e.what());
+          p.fine_failed = true;
+        }
+      }
+      p.fine_on = fine && p.fine;
       glBindTexture(GL_TEXTURE_2D, p.tex);
       if (f.gpu) {
         if (!p.import(std::move(f.gpu)))
           throw std::runtime_error("the graphics driver does not take the decoder's pictures");
+      } else if (p.fine_on) {
+        p.fine->put(f.px.data(), f.q.data(), f.width, f.height, f.y0, f.y1, f.done, f.field, f.upper == 1);
       } else if (f.width != p.tex_w || f.height != p.tex_h) {
         p.tex_w = f.width, p.tex_h = f.height;
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, f.width, f.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, f.px.data());
@@ -423,7 +437,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, f.y0, f.width, f.y1 - f.y0, GL_RGBA, GL_UNSIGNED_BYTE,
                         f.px.data() + static_cast<size_t>(f.y0) * f.width * 4);
       }
-      have_field = true, card = false, full_upload = false, last_field = now;
+      have_field = true, card = false, full_upload = p.fine_on, last_field = now; // (tex has not had what Fine lines got)
       draw(true);
       continue;
     }
@@ -435,6 +449,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       p.tex_w = 720, p.tex_h = 576;
       glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 720, 576, 0, GL_RGBA, GL_UNSIGNED_BYTE, card_px.data());
       p.gpu.reset(), p.gpu_before.reset();
+      p.fine_on = false;
       card = true, have_field = false, full_upload = true, dirty = true;
     }
     // (the figures and a new size go up with the next field; without fields, by themselves)

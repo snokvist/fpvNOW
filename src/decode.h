@@ -4,6 +4,7 @@
 // The chain is wsdr-studio's video tap (src/video.cpp there), without the server.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <complex>
@@ -47,6 +48,10 @@ struct Field {
   double t_decoded = 0;           // when it was ready (system clock)
   std::vector<float> q;           // each row's noise over carrier (kp::LineQuality; kNone: unknown), height of them
   uint64_t seq = 0;
+  // For Fine lines (fine_lines.h): the newest field, counted up, whose rows are [0, done) (below them the one before's, in
+  // strips); which lines are its own (1: the even ones, the upper field; 0: the odd ones; -1: not known)
+  uint64_t field = 0;
+  int done = 0, upper = -1;
   std::shared_ptr<GpuFrame> gpu;  // digital video: the picture, in place of px (h265.h)
 };
 
@@ -57,10 +62,11 @@ public:
   Picture(int adapters, bool strips, Recorder &rec, Sound &sound);
   ~Picture();
   // Decoder threads: adapter i's whole field, with its rows' noise over carrier; or none of moment t (searching).
-  void field(int i, const kp::Frame &f, std::span<const float> q);
+  // upper: its own lines are the even ones
+  void field(int i, const kp::Frame &f, std::span<const float> q, bool upper);
   void none(int i, double t);
   void leave(int i); // adapter i gives no more fields (closed): not waited for
-  void strip(int i, const kp::Frame &f, std::span<const float> q); // (strips; q: the frame's rows, as for field())
+  void strip(int i, const kp::Frame &f, std::span<const float> q, bool upper); // (strips; q: the frame's rows, as for field())
   std::vector<float> shares(); // how much of the merged picture each adapter gave, [0, 1]: over the last half second
   // The transmitter's sound: from the adapter that gives most of the picture. Its decoder's thread; t: when its end came
   bool sound_from(int i) const { return _best == i; }
@@ -87,6 +93,15 @@ private:
   std::atomic<bool> _strips;
   std::atomic<bool> _trap{false};
   uint64_t _seq = 0;
+  // Which field the adapters' newest parts were of, by their newest rows' capture times (the merge does not say)
+  struct Side {
+    double t = 0;
+    bool upper = false;
+  };
+  std::array<Side, 64> _sides; // (a field is 9 strips, of each adapter)
+  size_t _side = 0;
+  void note_side(const kp::Frame &f, bool upper) { _sides[_side++ % _sides.size()] = {f.times.t_last > 0 ? f.times.t_last : f.times.t_first, upper}; }
+  int side_at(double t) const;
   Recorder &_rec;
   Sound &_sound;
   std::atomic<int> _best{0};
