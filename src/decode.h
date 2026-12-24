@@ -4,6 +4,7 @@
 // The chain is wsdr-studio's video tap (src/video.cpp there), without the server.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <complex>
@@ -22,6 +23,7 @@
 #include "elrs_links.h"
 #include "fm_sound.h"
 #include "scan.h"
+#include "sound_trap.h"
 
 namespace fpv {
 
@@ -46,6 +48,11 @@ struct Field {
   double t_decoded = 0;           // when it was ready (system clock)
   std::vector<float> q;           // each row's noise over carrier (kp::LineQuality; kNone: unknown), height of them
   uint64_t seq = 0;
+  // For Fine lines (fine_lines.h): the newest field, counted up, whose rows are [0, done) (below them the one before's, in
+  // strips); upper: its own lines are the even ones
+  uint64_t field = 0;
+  int done = 0;
+  bool upper = false;
   std::shared_ptr<GpuFrame> gpu;  // digital video: the picture, in place of px (h265.h)
 };
 
@@ -56,17 +63,21 @@ public:
   Picture(int adapters, bool strips, Recorder &rec, Sound &sound);
   ~Picture();
   // Decoder threads: adapter i's whole field, with its rows' noise over carrier; or none of moment t (searching).
-  void field(int i, const kp::Frame &f, std::span<const float> q);
+  // upper: its own lines are the even ones
+  void field(int i, const kp::Frame &f, std::span<const float> q, bool upper);
   void none(int i, double t);
   void leave(int i); // adapter i gives no more fields (closed): not waited for
-  void strip(int i, const kp::Frame &f, std::span<const float> q); // (strips; q: the frame's rows, as for field())
+  void strip(int i, const kp::Frame &f, std::span<const float> q, bool upper); // (strips; q: the frame's rows, as for field())
   std::vector<float> shares(); // how much of the merged picture each adapter gave, [0, 1]: over the last half second
-  // The transmitter's sound: from the adapter that gives most of the picture. Its decoder's thread; t: when its end came
+  // The transmitter's sound: from the adapter that gives most of the picture. On that one's own thread; t: when its end came
   bool sound_from(int i) const { return _best == i; }
   void sound(const int16_t *s, size_t n, bool silent, double t);
   bool has_sound() const { return now_s() - _heard < 1; } // (there is one now)
   bool strips() const { return _strips; }
   void set_strips(bool on); // (then the decoders anew: Adapter::set_picture)
+  // The transmitter's sound carrier taken out of the picture (sound_trap.h); at once
+  bool sound_trap() const { return _trap; }
+  void set_sound_trap(bool on) { _trap = on; }
   // The screen's thread: an fd that is readable once a new field is in (eventfd), and the newest one (swapped with
   // `into`'s storage); false: none new since the last take
   int fd() const { return _efd; }
@@ -81,7 +92,20 @@ private:
   Field _newest;
   bool _new = false;
   std::atomic<bool> _strips;
-  uint64_t _seq = 0;
+  std::atomic<bool> _trap{false};
+  uint64_t _seq = 0, _field = 0;
+  // Which side the adapters' last fields were of, by the capture time of their first row (the merge does not say)
+  struct Side {
+    double t = 0;
+    bool upper = false;
+  };
+  std::array<Side, 32> _sides; // (the merge keeps at most 8 fields waiting, of each adapter)
+  size_t _side = 0;
+  bool _upper = false; // of the field coming out of the merge
+  void note_side(const kp::Frame &f, bool upper) {
+    if (f.y0 == 0)
+      _sides[_side++ % _sides.size()] = {f.times.t_first, upper};
+  }
   Recorder &_rec;
   Sound &_sound;
   std::atomic<int> _best{0};
@@ -100,8 +124,8 @@ public:
   // gain_db; opts: the decoder's
   Adapter(int index, uint16_t pid, int bus, double freq_hz, bool agc, double gain_db, const kp::PictureOpts &opts, Picture &pic);
   // Or a recording instead of an adapter (wsdr-studio's two-antenna recordings: PREFIX.u64, the LA words, 40 MS/s,
-  // centre 5805 MHz, PREFIX.banks: each bank's capture time), played at its own pace from `start` on: a bank's
-  // capture time there plus (the time now at the start - base), so recordings made together stay together
+  // centre from PREFIX.json, else 5805 MHz, PREFIX.banks: each bank's capture time), played at its own pace from `start`
+  // on: a bank's capture time there plus (the time now at the start - base), so recordings made together stay together
   // (round and round over [base, base + span))
   Adapter(int index, const std::string &replay, double freq_hz, const kp::PictureOpts &opts, Picture &pic, double start,
           double base, double span);
@@ -158,8 +182,8 @@ private:
   void unpack_a(const Bank &b);  // (_thread) path A to _a
   void retune(double hz, int rate_sel = 1);
   // Each adapter's work on two threads (a busy machine slows one; it must keep up at 40 MS/s): _thread unpacks, joins
-  // the antennas and runs the demodulator (FrontEnd::demod), _decoder the line quality and the picture decoder
-  // (FrontEnd::decode), as fpvDROID's FrontEnd allows
+  // the antennas, runs the demodulator (FrontEnd::demod) and has the sound and the Sound filter,
+  // _decoder the line quality and the picture decoder (FrontEnd::decode), as fpvDROID's FrontEnd allows
   struct Job {
     std::vector<std::complex<float>> a; // the joined samples (for the line quality)
     kp::Demodulated d;                  // the discriminator's output, and the samples lost just before it (its cut)
@@ -167,7 +191,8 @@ private:
   void decoder();
   void drain(); // (_thread) wait until _decoder has done every job
   void note_picture(); // (_decoder) picture_db from _q
-  FmSound _fm; // (_decoder)
+  FmSound _fm; // (_thread)
+  SoundTrap _trap; // (_thread)
   std::vector<float> _sorted;
   std::mutex _jm;
   std::condition_variable _jcv, _jdone;

@@ -2,6 +2,7 @@
 #include "analog.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -38,6 +39,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   const int card_slot = want;
   // (the picture and the links before the adapters that feed them: those go first)
   Picture pic(want + (card ? 1 : 0), !s.vsync, recorder, sound);
+  pic.set_sound_trap(s.sound_trap);
   const auto sound_on = [&] { sound.set(s.sound ? Sound::Of::Analog : Sound::Of::Off); };
   sound_on();
   ElrsView elrs; // ExpressLRS: the second 8812BU's job, or the card's
@@ -222,7 +224,13 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       throw std::runtime_error(why);
     });
   };
+  const auto of_decoders = [&] { return std::array{s.comb, s.smooth_lines, s.hold_torn, s.auto_levels, s.noise_filter, s.weak_recovery, s.vsync}; };
+  auto decoders_have = of_decoders();
   actions.picture = [&] {
+    pic.set_sound_trap(s.sound_trap);
+    if (of_decoders() == decoders_have) // (Sound filter, Fine lines: the decoders go on, and keep their lock)
+      return;
+    decoders_have = of_decoders();
     pic.set_strips(strips_now());
     for (Adapter *a : watching())
       a->set_picture(picture_opts());

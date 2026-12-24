@@ -194,6 +194,7 @@ Window::Window(Settings &s, bool fullscreen) : _p(new Impl) {
 Window::~Window() {
   Impl &p = *_p;
   p.paint.reset();
+  p.fine.reset();
   eglMakeCurrent(p.ed, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   eglDestroySurface(p.ed, p.es);
   eglDestroyContext(p.ed, p.ctx);
@@ -277,7 +278,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   actions.fullscreen = [&p] { p.set_fullscreen(!p.is_fs); };
   p.menu->tell(std::move(actions));
   p.shown = &shown;
-  p.gpu.reset(), p.gpu_before.reset(); // (the last run's picture)
+  p.gpu.reset(), p.gpu_before.reset(), p.fine.reset(); // (the last run's picture)
   Field f;
   Overlay ov;
   bool have_field = false, card = false, full_upload = true, dirty = true;
@@ -422,6 +423,16 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       } else if (f.y1 > f.y0) { // (the rows that are new: a whole field, or the strips since the last draw)
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, f.y0, f.width, f.y1 - f.y0, GL_RGBA, GL_UNSIGNED_BYTE,
                         f.px.data() + static_cast<size_t>(f.y0) * f.width * 4);
+      }
+      if (p.s->fine_lines && p.s->smooth_lines && !f.gpu) {
+        try {
+          if (!p.fine)
+            p.fine = std::make_unique<FineLines>();
+          p.fine->put(p.tex, f.px.data(), f.q.data(), f.width, f.height, f.y0, f.y1, f.done, f.field, f.upper);
+        } catch (const std::exception &e) { // (the picture goes on without)
+          std::fprintf(stderr, "Fine lines: %s\n", e.what());
+          p.s->fine_lines = false;
+        }
       }
       have_field = true, card = false, full_upload = false, last_field = now;
       draw(true);

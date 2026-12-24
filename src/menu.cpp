@@ -85,11 +85,11 @@ void Menu::toggle(Painter &p, Rect r, bool on, std::function<void(bool)> set) {
 
 // A setting: its title (15 sp) and what it does (12.5 sp, wrapped) on the left, room for its control on the right;
 // returns the row's height. A hairline under it but for the last.
-float Menu::setting_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float control_w) {
+float Menu::setting_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float control_w, float pad) {
   const float words_w = c.w - control_w - dp(20);
   const std::vector<std::string> lines = wrap(p, detail, sp(12.5f), words_w);
   const float title_h = dp(20), line_h = dp(17);
-  const float h = std::max(dp(58), dp(9) * 2 + title_h + dp(4) + line_h * static_cast<float>(lines.size()));
+  const float h = std::max(dp(40 + 2 * pad), dp(pad) * 2 + title_h + dp(4) + line_h * static_cast<float>(lines.size()));
   float ty = y + (h - (title_h + dp(4) + line_h * static_cast<float>(lines.size()))) / 2;
   p.text(c.x, ty + dp(15), title, sp(15), skin::kText);
   ty += title_h + dp(4);
@@ -510,17 +510,24 @@ void Menu::page_picture(Painter &p, Rect c) {
   const Row rows[] = {
       {"Comb filter", "A sharper picture with no rainbow fringes on text and fine detail. Off saves processing", &_s.comb},
       {"Smooth lines", "A steady picture with clean diagonals instead of stair steps", &_s.smooth_lines},
+      {"Fine lines", "Cleaner edges in motion, by the graphics chip. Needs Smooth lines", &_s.fine_lines},
       {"Hide static rows", "Image rows destroyed by interference show the previous frame. Off saves processing", &_s.hold_torn},
       {"Weak signal recovery", "Brings lines and shapes out of the static. Off saves processing", &_s.weak_recovery},
       {"Noise filter", "Less colour speckle and grain in plain areas. Needs the comb filter", &_s.noise_filter},
+      {"Sound filter", "Removes the fine vertical stripes that the video transmitter's sound adds", &_s.sound_trap},
       {"Auto levels", "Fits black and white to your camera, for more contrast. Best with one adapter", &_s.auto_levels},
-      {"Vsync", "On: Show only complete video frames\nOff: Draw each frame as soon as it is decoded, minimises latency", &_s.vsync},
+      {"Vsync", "On: only complete frames. Off: each is drawn as it is decoded, for the least latency", &_s.vsync},
   };
+  // The rows as far apart as the page has room for (setting_row's heights: a title, and the detail's lines)
+  float words = 0;
+  for (const Row &r : rows)
+    words += dp(24) + dp(17) * static_cast<float>(wrap(p, r.detail, sp(12.5f), c.w - dp(70)).size());
+  const float pad = std::clamp((c.h - words) / dp(2) / static_cast<float>(std::size(rows)), 0.f, 9.f);
   float y = c.y;
   for (size_t i = 0; i < std::size(rows); i++) {
     if (i > 0)
       p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
-    const float h = setting_row(p, c, y, rows[i].title, rows[i].detail, dp(50));
+    const float h = setting_row(p, c, y, rows[i].title, rows[i].detail, dp(50), pad);
     toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, *rows[i].value, [this, v = rows[i].value](bool on) {
       *v = on;
       _s.save();

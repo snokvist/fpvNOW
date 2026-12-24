@@ -60,7 +60,7 @@ identity gate).
 
 ```
 build/fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu TAB] [--scan] [--seconds S] [--log FILE.csv]
-build/fpvnow --mhz 5806.2 --replay REC/bus2 --replay REC/bus8   # wsdr-studio two-antenna recordings, in real time
+build/fpvnow --mhz 5806.2 --replay REC/bus2 --replay REC/bus8   # wsdr-studio two-antenna recordings, in real time (centre: PREFIX.json's)
 build/fpvnow --camera 5742@36 [--view-only] [--tx-qdb -127..0]   # digital video from a waybeam-now camera: its link id and channel
 build/fpvnow --video-in @NAME                                    # digital video from a socket (RTP H.265), no radio
 ```
@@ -94,9 +94,10 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   full screen.
   **Sound** (on by default): the video transmitter's, from its carrier at 6.5 MHz (no other); silent where it has none or the signal is
   too weak for it. With two adapters, from the one that gives most of the picture.
-- **Picture:** comb filter, smooth lines, hide static rows, weak signal recovery (each line's carrier followed by the
-  lines before: twice the demodulator's work while the signal is weak), noise filter, auto levels (off by
-  default), Vsync (off: drawn as decoded, in strips of about 32 lines, merged across adapters as they come).
+- **Picture:** comb filter, smooth lines, fine lines (off by default: cleaner edges in motion, by the graphics chip,
+  below), hide static rows, weak signal recovery (each line's carrier followed by the lines before: twice the
+  demodulator's work while the signal is weak), noise filter, sound filter (on by default: the transmitter's 6.5 MHz sound
+  carrier taken out of the picture, below), auto levels (off by default), Vsync (off: drawn as decoded, in strips of about 32 lines, merged across adapters as they come).
 - **Signal:** gain (Auto by default, on the OSD with each picture adapter's gain: set from each adapter's level once a second,
   to about -12 dBFS when above -7 dBFS (where the 8812BU starts to saturate: S/N 104 at 0 dB gain, 64 at 18 dB with
   a VTX on the desk) or below -22 dBFS; scans and ExpressLRS at the slider's gain; not the chip's own control, which
@@ -202,6 +203,22 @@ and the monitor's own delay).
   below wifi-sdr's USB thread at 10) the decoders keep up as on a quiet machine, and what is left is the
   compositor's share. As root: `sudo env WAYLAND_DISPLAY=$WAYLAND_DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR build/fpvnow`;
   or once, `sudo setcap cap_sys_nice+ep build/fpvnow`, and it runs as the user (each build clears it).
+
+**Sound filter, 2026-12-24** (`src/sound_trap.h`): the VTX's sound carrier is in the video signal at 6.5 MHz, and the decoder
+keeps a clean signal's detail up to 6.7, so plain areas had fine vertical stripes that sway with the sound. Their amplitude
+off and on, of 255 levels, a VTX on R6: 8812BU 8.8 and 0.4, MT7922 8.9 and 0.3. Synthetic video without sound stays
+the same within 0.03 dB of PSNR.
+
+**Fine lines, 2026-12-24** (`src/fine_lines.h`): a field has every second line of the picture. Smooth lines makes the others up
+along one of five directions; Fine lines has a small neural network do it (NNEDI3's smallest, GPL-2.0-or-later,
+`third_party/nnedi3`), held against the picture before as Smooth lines is, so that a still OSD does not flicker, and at
+half strength on noisy lines. Three moving synthetic scenes with an OSD, the made-up lines nearer to the pictures sent
+than Smooth lines': carrier to noise 40 dB 0.7 to 1.6 dB of PSNR, 10 dB 0.2 to 0.9, 3 dB 0.2 to 0.4. Nothing to be seen where the
+picture stands still. Recordings have Smooth lines'.
+
+Both cost little: replaying one 8812BU's recording on a PC (Ryzen 5 7640HS, Radeon 760M), 58 % of a core with both on, 55 %
+with neither, the graphics chip busy 27 % and 20 %, and no delay to be measured. Measured with `tools/enhance_fields.cpp`,
+`enhance_lines.cpp` (`cmake --build build --target enhance_fields enhance_lines`) and `enhance_compare.py`.
 
 **Replay, 2026-12-21**, screen off (up to the compositor only):
 

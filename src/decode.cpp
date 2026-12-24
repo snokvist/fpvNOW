@@ -15,6 +15,9 @@
 #include <cstdio>
 #include <chrono>
 #include <cstring>
+#include <fstream>
+
+#include <nlohmann/json.hpp>
 
 #include "logger.h"
 #include "pci_feed.h"
@@ -66,6 +69,11 @@ kp::FieldMerge Picture::merge() {
     _newest.t_last = f.times.t_last;
     _newest.t_decoded = now_s();
     _newest.seq = ++_seq;
+    if (f.y0 == 0) { // (a moment's time is that of the first adapter's field of it: one of _sides, to the bit)
+      _field++;
+      _upper = std::find_if(_sides.begin(), _sides.end() - 1, [&](const Side &s) { return s.t == f.times.t_first; })->upper;
+    }
+    _newest.field = _field, _newest.done = f.y1, _newest.upper = _upper;
     _new = true;
     if (f.finished()) { // each adapter's share: a moving mean, about the last half second's fields (a 0.25 s time constant)
       const auto s = _merge.shares();
@@ -92,10 +100,10 @@ void Picture::sound(const int16_t *s, size_t n, bool silent, double t) {
   _rec.samples(s, n, t);
 }
 
-void Picture::field(int i, const kp::Frame &f, std::span<const float> q) {
+void Picture::field(int i, const kp::Frame &f, std::span<const float> q, bool upper) {
   std::lock_guard<std::mutex> l(_m);
   if (!_strips) // (a whole field that crossed a switch to strips: left out)
-    _merge.field(i, f, q);
+    note_side(f, upper), _merge.field(i, f, q);
 }
 
 void Picture::none(int i, double t) {
@@ -120,10 +128,10 @@ std::vector<float> Picture::shares() {
   return _shares;
 }
 
-void Picture::strip(int i, const kp::Frame &f, std::span<const float> q) {
+void Picture::strip(int i, const kp::Frame &f, std::span<const float> q, bool upper) {
   std::lock_guard<std::mutex> l(_m);
   if (_strips)
-    _merge.strip(i, f, q);
+    note_side(f, upper), _merge.strip(i, f, q);
 }
 
 bool Picture::take(Field &into) {
@@ -139,6 +147,7 @@ bool Picture::take(Field &into) {
     into.width = _newest.width, into.height = _newest.height, into.y0 = _newest.y0, into.y1 = _newest.y1;
     into.t_first = _newest.t_first, into.t_last = _newest.t_last, into.t_decoded = _newest.t_decoded, into.seq = _newest.seq;
     into.q = _newest.q;
+    into.field = _newest.field, into.done = _newest.done, into.upper = _newest.upper;
   } else {
     std::swap(into, _newest);
   }
@@ -208,6 +217,15 @@ std::vector<RecBank> read_banks(const std::string &path) {
   }
   return v;
 }
+// The recording's centre (PREFIX.json; without one 5805 MHz, where the first were taken)
+double centre_of(const std::string &path) {
+  std::ifstream f(path + ".json");
+  const auto j = nlohmann::json::parse(f, nullptr, false);
+  for (const char *key : {"hw_centre_hz", "centre_hz"})
+    if (j.is_object() && j.contains(key) && j[key].is_number())
+      return j[key];
+  return 5805e6;
+}
 } // namespace
 
 double Adapter::first_time(const std::string &path) {
@@ -240,7 +258,7 @@ void Adapter::replay(std::string path, double start, double base, double span) {
   madvise(const_cast<uint8_t *>(w), static_cast<size_t>(st.st_size), MADV_SEQUENTIAL);
   wsdr::BankMeta m;
   m.fs = 40e6;
-  m.centre_hz = 5805e6;
+  m.centre_hz = centre_of(path);
   m.paths = 2;
   // Round and round over [base, base + span) (what all the recordings played together have), each time a new stream
   // run (gen), as after an adapter's restart
@@ -658,7 +676,8 @@ void Adapter::decode(const Bank &b) {
           _lq->rows(f, _q);
           if (f.finished())
             note_picture();
-          strips ? _pic.strip(_i, f, _q) : _pic.field(_i, f, _q);
+          const bool upper = _fe->stats().field == 1; // (a field's last lines go out before the next begins)
+          strips ? _pic.strip(_i, f, _q, upper) : _pic.field(_i, f, _q, upper);
         },
         kp::DecoderOpts{}, opts);
     _next_seq = m.seq;
@@ -701,6 +720,15 @@ void Adapter::decode(const Bank &b) {
   j->a.assign(_a.begin(), _a.begin() + n);
   _fe->demod(_a.data(), n, j->d, cut);
   j->d.t_end = m.t_utc + static_cast<double>(n) / _fs; // the capture time of the bank's last sample
+  // The sound, and the Sound filter after it, on this thread. MEASURED on a Steam Deck: with the filter on _decoder its own
+  // card's strips came late (6 to 8 % over 5 ms, under 1 % so); on a weak signal, where this thread has the most to do,
+  // an 8812BU's runs differed as much among themselves as between the two
+  if (_pic.sound_from(_i)) { // (the discriminator's output: 20 MS/s, of 40 or 20; before the Sound filter takes it out)
+    _fm.skip(j->d.cut.lost);
+    _fm.feed(j->d.d.data(), j->d.d.size(), [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, j->d.t_end); });
+  }
+  if (_pic.sound_trap())
+    _trap.run(j->d.d.data(), j->d.d.size());
   {
     std::lock_guard<std::mutex> l(_jm);
     _jobs.push_back(std::move(j));
@@ -741,10 +769,6 @@ void Adapter::decoder() {
       _locked += st.acquiring || !_follow ? 1 - _locked : (st.lock_recent - _locked) * static_cast<float>(j->a.size() / _fs / 0.7);
       if (_locked < 0.5f)
         _locked = 1, _redo = true;
-    }
-    if (_pic.sound_from(_i)) { // (the discriminator's output: 20 MS/s, of 40 or 20)
-      _fm.skip(j->d.cut.lost);
-      _fm.feed(j->d.d.data(), j->d.d.size(), [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, j->d.t_end); });
     }
     std::lock_guard<std::mutex> l(_jm);
     _jspare.push_back(std::move(j));
