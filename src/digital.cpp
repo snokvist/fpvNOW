@@ -104,7 +104,7 @@ public:
         _error = e.what();
       }
     }
-    if (_rx ? !_rx->lost() : now < _next)
+    if ((_rx && !_rx->lost()) || now < _next) // (one that fails at once: not again at once)
       return;
     if (_rx)
       _error = "It is gone: check its cable";
@@ -311,10 +311,11 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         m.adapters.push_back({AdapterRow::Kind::Mt, card.title(), !why.empty() ? why : card_elrs() ? listener.words(elrs) : card.idle_words()});
       }
       m.elrs_tab = !m.adapters.empty();
-      std::string listens;
-      if (rx2_elrs() || card_elrs())
-        listens = !listener.on() ? (card_elrs() ? card.name() : "RX2") + " does not listen yet (Signal says why)." : card_elrs() ? ElrsView::card(card.name()) : ElrsView::rx2();
-      elrs.show(o, s, listens);
+      // (one that was lost: its links' figures say so; one that never listened: none)
+      const bool job = rx2_elrs() || card_elrs();
+      elrs.show(o, s, !job || (!listener.on() && elrs.links.channels() == 0) ? "" : card_elrs() ? ElrsView::card(card.name()) : ElrsView::rx2());
+      if (job && !listener.on())
+        m.elrs_note = (card_elrs() ? card.name() : "RX2") + " does not listen now: Signal says why";
       m.commands = live.commands && live.moving_to == 0, m.quality = live.quality, m.camera_channel = s.camera_channel;
       if (live.moving_to > 0)
         moving = live.moving_to;
