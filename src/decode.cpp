@@ -17,6 +17,7 @@
 #include <cstring>
 
 #include "logger.h"
+#include "pci_feed.h"
 #include "recorder.h"
 #include "sound.h"
 #include "stream88xx.h"
@@ -175,6 +176,19 @@ Adapter::Adapter(int index, const std::string &path, double freq_hz, const kp::P
   _player = std::thread([this, path, start, base, span] { replay(path, start, base, span); });
 }
 
+Adapter::Adapter(int index, PciFeed &feed, double gain_db, const kp::PictureOpts &opts, Picture &pic)
+    : _i(index), _freq(0), _pic(pic), _rx(std::make_shared<Logger>()) {
+  _feed = &feed;
+  _opts = opts;
+  _rs.freq = feed.want_hz;
+  _rs.gain_db = _gain = gain_db;
+  _caps.gain_max = PciFeed::kGainMax;
+  _mode = Mode::Park;
+  _thread = std::thread([this] { run(); });
+  _decoder_thread = std::thread([this] { decoder(); });
+  _player = std::thread([this] { read_feed(); });
+}
+
 namespace {
 struct RecBank { // wsdr-studio's .banks record
   uint64_t seq;
@@ -251,6 +265,37 @@ void Adapter::replay(std::string path, double start, double base, double span) {
   }
 }
 
+// The feed's banks as they come, each looked at again after it was copied: not written over meanwhile
+void Adapter::read_feed() {
+  raise_priority();
+  std::vector<uint8_t> bank(PciFeed::kBytes);
+  uint64_t at = _feed->put.load(std::memory_order_acquire);
+  for (;;) {
+    {
+      std::lock_guard<std::mutex> l(_m);
+      if (_stop)
+        return;
+    }
+    const uint64_t put = _feed->put.load(std::memory_order_acquire);
+    if (put == at) {
+      std::this_thread::sleep_for(std::chrono::microseconds(100));
+      continue;
+    }
+    if (put - at > PciFeed::kBanks - 16) // (too far behind: to the newest; the decoder sees the hole in seq)
+      _lost += put - at - 1, at = put - 1;
+    const PciFeed::Meta x = _feed->meta[at % PciFeed::kBanks];
+    std::memcpy(bank.data(), _feed->data[at % PciFeed::kBanks], bank.size());
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (_feed->put.load(std::memory_order_relaxed) - at++ > PciFeed::kBanks - 2) {
+      _lost++;
+      continue;
+    }
+    wsdr::BankMeta m;
+    m.fs = PciFeed::kFs, m.centre_hz = x.centre_hz, m.paths = 2, m.seq = x.seq, m.gen = static_cast<uint32_t>(x.gen), m.t_utc = x.t_utc;
+    push(bank.data(), bank.size(), m);
+  }
+}
+
 void Adapter::push(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) {
     std::unique_ptr<Bank> b;
     {
@@ -279,7 +324,8 @@ void Adapter::push(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) {
 }
 
 Adapter::~Adapter() {
-  if (!_replaying)
+  const bool own = !_replaying && !_feed;
+  if (own)
     _rx.stop();
   {
     std::lock_guard<std::mutex> l(_m);
@@ -295,13 +341,15 @@ Adapter::~Adapter() {
   }
   _jcv.notify_one();
   _decoder_thread.join();
-  if (!_replaying)
+  if (own)
     _rx.close();
 }
 
 std::string Adapter::describe() const {
   if (_replaying)
     return "recording";
+  if (_feed)
+    return "PCIe card, 2 antennas";
   std::lock_guard<std::mutex> l(_set_m);
   const wsdr::RxCaps &c = _caps;
   if (wsdr::mt_pid(c.pid))
@@ -328,7 +376,7 @@ void Adapter::note_picture() {
 }
 
 bool Adapter::lost() const {
-  if (_replaying)
+  if (_replaying || _feed) // (a feed that ends: its Card's to say)
     return false;
   const wsdr::RxStatus s = _rx.status(); // (Error without gave_up: a retune it tries again by itself)
   return _away || s.state == wsdr::RxState::Lost || s.gave_up != wsdr::RxGaveUp::None;
@@ -369,18 +417,29 @@ std::string Adapter::status() const {
   const int g = gain_now();
   const std::string gain = g < 0 ? "chip AGC" : std::to_string(g) + " dB";
   std::snprintf(b, sizeof b, "state %d, %llu banks, %llu restarts, level %.1f dBFS, gain %s, centre %.1f MHz", static_cast<int>(s.state),
-                static_cast<unsigned long long>(s.banks), static_cast<unsigned long long>(s.restarts), _level.load(), gain.c_str(),
+                static_cast<unsigned long long>(_feed ? _feed->put.load() : s.banks), static_cast<unsigned long long>(s.restarts), _level.load(), gain.c_str(),
                 _centre.load() / 1e6);
   return b;
 }
 
 // (under _set_m) the settings as the chip gets them: to watch a channel, a Realtek chip is tuned 4 to 8 MHz above it (its grid
-// is 5 MHz), as it disturbs what is near its own centre. Not at USB 2: too narrow a stream
+// is 5 MHz), as it disturbs what is near its own centre. Not at USB 2: too narrow a stream. A PCIe card 3 to 7 MHz: its
+// stream is 20 MHz wide
 wsdr::RxSettings Adapter::for_chip() const {
   wsdr::RxSettings s = _rs;
-  if (_mode == Mode::Watch && !_mt && _caps.min_rate_sel <= 1)
+  if (_feed)
+    s.freq = std::round(s.freq / 5e6) * 5e6 + (_mode == Mode::Watch ? 5e6 : 0);
+  else if (_mode == Mode::Watch && !_mt && _caps.min_rate_sel <= 1)
     s.freq = std::ceil((s.freq + 4e6) / 5e6) * 5e6;
   return s;
+}
+
+void Adapter::apply() {
+  const wsdr::RxSettings s = for_chip();
+  if (_feed)
+    _feed->want_hz = s.freq, _feed->want_gain = static_cast<int>(std::lround(s.gain_db));
+  else if (!_away)
+    _rx.set(s);
 }
 
 void Adapter::retune(double hz, int rate_sel) {
@@ -633,7 +692,8 @@ void Adapter::decode(const Bank &b) {
       pa += std::norm(_a[k]), pb += m.paths > 1 ? std::norm(_b[k]) : 0;
     const double p = std::max(pa, pb) / static_cast<double>((n + 15) / 16);
     const float lv = static_cast<float>(10 * std::log10(std::max(p, 1e-9) / (2048.0 * 2048.0)));
-    _level = _level < -900 ? lv : _level * 0.9996f + lv * 0.0004f; // (~2500 banks)
+    const float w = static_cast<float>(static_cast<double>(n) / _fs / 0.512); // (half a second)
+    _level = _level < -900 ? lv : _level * (1 - w) + lv * w;
     _centre = m.centre_hz;
   }
   if (m.paths > 1)
@@ -692,7 +752,7 @@ void Adapter::decoder() {
       if (_locked < 0.5f)
         _locked = 1, _redo = true;
     }
-    if (_fs == 40e6 && _pic.sound_from(_i)) { // (the discriminator's output: at half of that)
+    if (_pic.sound_from(_i)) { // (the discriminator's output: 20 MS/s, of 40 or 20)
       _fm.skip(j->d.cut.lost);
       _fm.feed(j->d.d.data(), j->d.d.size(), [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, j->d.t_end); });
     }

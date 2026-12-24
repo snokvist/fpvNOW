@@ -195,12 +195,13 @@ float Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, const std
   const int bpx = sp(14);
   const std::string label = "Scan";
   const Rect b{c.x, y, p.width(label, bpx) + 2 * dp(18), dp(kScanRowDp)};
-  p.rect(b.x, b.y, b.w, b.h, st.scanning ? skin::kFill : skin::kFillStrong, b.h / 2);
+  p.rect(b.x, b.y, b.w, b.h, st.scanning || !st.can_scan ? skin::kFill : skin::kFillStrong, b.h / 2);
   p.outline(b.x, b.y, b.w, b.h, skin::kStroke, b.h / 2, std::max(1.f, dp(1)));
-  p.text(b.x + dp(18), b.y + b.h / 2 + static_cast<float>(bpx) * 0.36f, label, bpx, st.scanning ? skin::kText3 : skin::kText);
-  if (!st.scanning)
+  p.text(b.x + dp(18), b.y + b.h / 2 + static_cast<float>(bpx) * 0.36f, label, bpx, st.scanning || !st.can_scan ? skin::kText3 : skin::kText);
+  if (!st.scanning && st.can_scan)
     _hits.push_back({b, [this](float, float) { _a.scan(); }});
-  const std::string words = st.scanning                        ? "Scanning " + std::to_string(st.scan_step) + " of " + std::to_string(st.scan_steps)
+  const std::string words = !st.can_scan                       ? "Needs an RTL8812BU: pick the channel"
+                            : st.scanning                        ? "Scanning " + std::to_string(st.scan_step) + " of " + std::to_string(st.scan_steps)
                             : !st.scanned                          ? "Looks for " + what + " on every channel"
                             : st.found.empty() && st.cameras.empty() ? "No " + what + " found on any channel"
                                                                      : "";
@@ -557,7 +558,7 @@ float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
   // (at most one on ELRS: given to one, the other's goes back to the picture; digital video has none for the card)
   for (const AdapterRow &r : st.adapters) {
     p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
-    const float cw = r.kind == AdapterRow::Kind::First ? p.width("Picture", sp(13.5f)) : dp(80) * (r.kind == AdapterRow::Kind::Card && !_s.digital ? 3 : 2);
+    const float cw = r.kind == AdapterRow::Kind::First ? p.width("Picture", sp(13.5f)) : dp(80) * (r.kind == AdapterRow::Kind::Card && !_s.digital && r.elrs ? 3 : 2);
     const float rh = setting_row(p, c, y, r.title, r.detail, cw);
     const Rect at{c.x + c.w - cw, y + (rh - dp(kRowDp)) / 2, cw, dp(kRowDp)};
     switch (r.kind) {
@@ -574,7 +575,7 @@ float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
       });
       break;
     case AdapterRow::Kind::Card:
-      segmented(p, at, _s.digital ? std::vector<std::string>{"Off", "ELRS"} : std::vector<std::string>{"Off", "Picture", "ELRS"},
+      segmented(p, at, _s.digital ? std::vector<std::string>{"Off", "ELRS"} : r.elrs ? std::vector<std::string>{"Off", "Picture", "ELRS"} : std::vector<std::string>{"Off", "Picture"},
                 _s.digital ? _s.card == Job::Elrs : static_cast<int>(_s.card), [this](int i) {
         _s.card = _s.digital && i == 1 ? Job::Elrs : static_cast<Job>(i);
         if (_s.card == Job::Elrs && _s.rx2 == Job::Elrs)

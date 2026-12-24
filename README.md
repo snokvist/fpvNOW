@@ -1,8 +1,9 @@
 # fpvNOW
 
 A low-latency FPV viewer for the desktop: one or two RTL8812BUs on an analog video transmitter or on a waybeam-now
-camera (digital, H.265), the picture full screen, drawn as soon as it is decoded, with fpvDROID's look and menu. A MediaTek card (MT7922 or MT7921) can
-join the picture; the second 8812BU or the card can instead show an ExpressLRS link's figures and sticks on it.
+camera (digital, H.265), the picture full screen, drawn as soon as it is decoded, with fpvDROID's look and menu. The computer's own
+Wi-Fi card can join an analog picture, or be its only receiver, if it is an MT7922, an MT7921 or the Steam Deck's RTL8822CE;
+the second 8812BU or a MediaTek card can instead show an ExpressLRS link's figures and sticks on it.
 
 - **Decoder:** fpvDROID's, both antennas of each adapter joined by its combiner; two adapters merged line by line
   (wsdr-studio's `kp::FieldMerge`). Taken from wsdr-studio as a pinned submodule (`external/wsdr-studio`), not
@@ -49,7 +50,11 @@ cd external/mt-wifi-sdr
 NDS32_CROSS=/path/to/nds32le-elf- MT76_PATCH=$PWD/driver/mt76-sdr-ubuntu-7.0.patch tools/build.sh /path/to/mt76
 ```
 
-Again after each kernel update. The driver only runs on the card its radio tables were read from (mt-wifi-sdr's
+The RTL8822CE needs nothing built for the kernel: the build makes `pci_rx` and puts devourer's `pcie_direct_run.py` with it,
+and both go beside `fpvnow` (without them the card is not offered). Needs Python 3, systemd and `patch` (to build). `pci_rx/devourer-pcie.patch` is
+devourer's PCIe work that is not in waybeam-now's copy yet; it goes once it is.
+
+The MediaTek driver: again after each kernel update. It only runs on the card its radio tables were read from (mt-wifi-sdr's
 identity gate).
 
 ## Run
@@ -104,6 +109,13 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   submodule, run directly as root or by `sudo -n` (passwordless sudo; it never prompts). In SDR mode the PC has no
   Wi-Fi or Bluetooth. (Passwordless sudo for just these two scripts protects nothing: whoever can change them, in your
   checkout, has root.)
+  An **RTL8822CE** is **Off** or on **Picture**, at 20 MS/s with both antennas, its gain as the 8812BUs'. Given the job it is taken
+  from Wi-Fi in a few seconds: no Wi-Fi then, and the computer does not sleep. It is given back when its job is Off again or fpvNOW
+  ends, also if that crashes. **Nothing confines which memory this card writes to** (the Deck has no IOMMU), so it only runs under
+  devourer's `pcie_direct_run.py`, as root or by `sudo -n`; if the card could not be given back, its row says so: restart the computer.
+  It cannot scan or listen for ExpressLRS.
+- **With no 8812BU** the card alone gives the picture: give it the job, and pick the channel. An 8812BU plugged in later is
+  used once the card is Off, or at the next start.
 - **ELRS** (with a second adapter or the MediaTek card): the ExpressLRS 2.4 GHz links the ELRS adapter hears (wsdr-studio's ELRS decoder):
   the card at 80 MS/s hears the whole band, RX2 at 40 MS/s the middle half (about half of each link's packets). A
   click puts a link on the picture (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,

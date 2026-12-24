@@ -129,10 +129,4 @@ std::string MtCard::words() const {
   return on() ? "" : "The PC's Wi-Fi. A job switches it to SDR mode (no Wi-Fi or Bluetooth until Off again, or fpvNOW ends); needs root or passwordless sudo";
 }
 
-std::unique_ptr<Card> find_card() {
-  if (const std::string mt = mt_card(); !mt.empty())
-    return std::make_unique<MtCard>(mt);
-  return nullptr;
-}
-
 } // namespace fpv

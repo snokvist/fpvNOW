@@ -168,7 +168,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     // ExpressLRS beside it, by the second 8812BU, which then does not help the link, or by the MediaTek card
     const bool radio = video_in.empty();
     const auto rx2_elrs = [&] { return radio && adapters > 1 && s.rx2 == Job::Elrs; };
-    const auto card_elrs = [&] { return radio && card && s.card == Job::Elrs; };
+    const auto card_elrs = [&] { return radio && card && card->elrs() && s.card == Job::Elrs; };
     ElrsView elrs;
     Listener listener(sound, recorder, elrs.links);
     // (no camera picked yet: now_link's own first id and channel, only to scan from: nothing is sent)
@@ -305,7 +305,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         m.adapters_note += ". A new job for RX2 stops the picture for some 3 s: on the ground";
         m.adapters.push_back({AdapterRow::Kind::Second, "RX2 \xc2\xb7 the second RTL8812BU", rx2_elrs() ? listener.words(elrs) : live.second ? "Helps the link receive" : "Not used now"});
       }
-      if (radio && card) {
+      if (radio && card && card->elrs()) {
         const std::string why = card->words();
         m.adapters.push_back({AdapterRow::Kind::Card, card->title(), !why.empty() ? why : card_elrs() ? listener.words(elrs) : card->idle_words()});
       }
