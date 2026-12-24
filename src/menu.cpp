@@ -15,7 +15,7 @@ namespace fpv {
 namespace {
 
 const char *kTabs[] = {"Channel", "View", "Picture", "Signal", "ELRS"}; // (ELRS: with an adapter for it)
-const char *kDigitalTabs[] = {"Channel", "View", "Signal", "Camera", "Camera channel"};
+const char *kDigitalTabs[] = {"Channel", "View", "Signal", "Camera", "Camera channel", "ELRS"};
 
 // fpvDROID's sizes (dp; MenuView.kt and Widgets.kt)
 constexpr float kRailDp = 204, kTabDp = 42, kTabGapDp = 2, kCardGapDp = 12, kRadiusDp = 22, kPagePadDp = 20;
@@ -142,7 +142,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
   p.rect(rail.x, rail.y, rail.w, rail.h, skin::kPanel, dp(kRadiusDp));
   p.outline(rail.x, rail.y, rail.w, rail.h, skin::kStroke, dp(kRadiusDp), std::max(1.f, dp(1)));
   const float pad = dp(8);
-  _tabs = _s.digital || st.elrs_tab ? 5 : 4;
+  _tabs = elrs_tab() + (st.elrs_tab ? 1 : 0);
   _tab = std::min(_tab, _tabs - 1);
   segmented(p, {rail.x + pad, rail.y + pad, rail.w - 2 * pad, dp(kRowDp)}, {"Analog", "Digital"}, _s.digital ? 1 : 0, [this](int i) {
     _s.digital = i == 1; // (what runs sees it and ends; the other starts)
@@ -167,12 +167,14 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
   p.rect(card.x, card.y, card.w, card.h, skin::kPanel, dp(kRadiusDp));
   p.outline(card.x, card.y, card.w, card.h, skin::kStroke, dp(kRadiusDp), std::max(1.f, dp(1)));
   const Rect c{card.x + dp(kPagePadDp), card.y + dp(kPagePadDp), card.w - 2 * dp(kPagePadDp), card.h - 2 * dp(kPagePadDp)};
-  switch (_tab) {
+  if (_tab == elrs_tab())
+    page_elrs(p, c, st);
+  else switch (_tab) {
   case 0: _s.digital ? page_cameras(p, c, st) : page_channel(p, c, st); break;
   case 1: page_view(p, c, st); break;
   case 2: _s.digital ? page_link(p, c, st) : page_picture(p, c); break;
   case 3: _s.digital ? page_camera(p, c, st) : page_signal(p, c, st); break;
-  default: _s.digital ? page_camera_channel(p, c, st) : page_elrs(p, c, st); break;
+  default: page_camera_channel(p, c, st); break;
   }
   return _preview;
 }
@@ -367,6 +369,7 @@ void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
   }
   divider();
   y += setting_row(p, c, y, "Adapters", st.adapters_note, 0);
+  y = adapter_rows(p, c, y, st);
   divider();
   text_row(p, c, y, "The camera's key", st.key_note, _key, st.has_key ? "saved" : "optional",
            st.has_key ? [this] { _a.key(""); } : std::function<void()>());
@@ -473,7 +476,7 @@ void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
     y += h;
   }
   divider();
-  if (!_s.digital) {
+  if (!_s.digital || st.elrs_tab) {
     const float h = setting_row(p, c, y, "Ground OSD", "Your ELRS link's figures and sticks, drawn by fpvNOW (the quad's own OSD is in the picture)", dp(50));
     toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.ground_osd, [this](bool on) {
       _s.ground_osd = on;
@@ -547,10 +550,14 @@ void Menu::page_signal(Painter &p, Rect c, const MenuState &st) {
       }
     });
   }
-  // the adapters: each its figures, and its job (at most one on ELRS: given to one, the other's goes back to the picture)
+  adapter_rows(p, c, y, st);
+}
+
+float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
+  // (at most one on ELRS: given to one, the other's goes back to the picture; digital video has none for the card)
   for (const AdapterRow &r : st.adapters) {
     p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
-    const float cw = r.kind == AdapterRow::Kind::First ? p.width("Picture", sp(13.5f)) : dp(80) * (r.kind == AdapterRow::Kind::Mt ? 3 : 2);
+    const float cw = r.kind == AdapterRow::Kind::First ? p.width("Picture", sp(13.5f)) : dp(80) * (r.kind == AdapterRow::Kind::Mt && !_s.digital ? 3 : 2);
     const float rh = setting_row(p, c, y, r.title, r.detail, cw);
     const Rect at{c.x + c.w - cw, y + (rh - dp(kRowDp)) / 2, cw, dp(kRowDp)};
     switch (r.kind) {
@@ -558,17 +565,18 @@ void Menu::page_signal(Painter &p, Rect c, const MenuState &st) {
       p.text(at.x, at.y + at.h / 2 + dp(4.5f), "Picture", sp(13.5f), skin::kText2);
       break;
     case AdapterRow::Kind::Second:
-      segmented(p, at, {"Picture", "ELRS"}, _s.rx2 == Job::Elrs ? 1 : 0, [this](int i) {
+      segmented(p, at, {_s.digital ? "Video" : "Picture", "ELRS"}, _s.rx2 == Job::Elrs ? 1 : 0, [this](int i) {
         _s.rx2 = i == 1 ? Job::Elrs : Job::Picture;
         if (_s.rx2 == Job::Elrs && _s.mt == Job::Elrs)
-          _s.mt = Job::Picture;
+          _s.mt = _s.digital ? Job::Off : Job::Picture; // (digital shows no Picture for it: Off, and Wi-Fi, in analog too)
         _s.save();
         _a.jobs();
       });
       break;
     case AdapterRow::Kind::Mt:
-      segmented(p, at, {"Off", "Picture", "ELRS"}, static_cast<int>(_s.mt), [this](int i) {
-        _s.mt = static_cast<Job>(i);
+      segmented(p, at, _s.digital ? std::vector<std::string>{"Off", "ELRS"} : std::vector<std::string>{"Off", "Picture", "ELRS"},
+                _s.digital ? _s.mt == Job::Elrs : static_cast<int>(_s.mt), [this](int i) {
+        _s.mt = _s.digital && i == 1 ? Job::Elrs : static_cast<Job>(i);
         if (_s.mt == Job::Elrs && _s.rx2 == Job::Elrs)
           _s.rx2 = Job::Picture;
         _s.save();
@@ -578,6 +586,7 @@ void Menu::page_signal(Painter &p, Rect c, const MenuState &st) {
     }
     y += rh;
   }
+  return y;
 }
 
 void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
@@ -624,7 +633,7 @@ void Menu::release() {
 bool Menu::key(unsigned code, bool shift, const char *typed) {
   if (!open)
     return _typing = nullptr, false;
-  if (_typing && (_tab == 4 || _typing == &_key)) { // a text field: every key
+  if (_typing && (_tab == elrs_tab() || _typing == &_key)) { // a text field: every key
     std::string &t = *_typing;
     const bool key = _typing == &_key;
     if (code == KEY_ENTER || code == KEY_KPENTER || code == KEY_ESC) {

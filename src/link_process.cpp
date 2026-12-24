@@ -334,6 +334,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
     _problem = "The link could not be started", _next = now_s() + 1;
     return;
   }
+  _bus = a->bus, _two = there.size() > 1;
   _pid = pid, _runs = _want, _asked = _first = false, _started = now_s();
   _problem.clear();
   std::fprintf(stderr, "now_link: %s at USB %d%s%s, camera %s on channel %d, %s\n", adapter.c_str(), a->usb3 ? 3 : 2, ear.empty() ? "" : ", helped by ", ear.c_str(), id, _want.channel,

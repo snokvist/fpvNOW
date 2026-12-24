@@ -119,7 +119,9 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   up for by the decoder), full screen.
 - **Signal:** **Retransmission** (on by default): the camera sends lost video again and adapts its bitrate. For that
   **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
-  **Transmit power**, in dB under the adapter's own. A second 8812BU helps to receive. **The camera's key**: its
+  **Transmit power**, in dB under the adapter's own. A second 8812BU (RX2) helps to receive (**Video**), or listens
+  for **ELRS** in place of that (a change starts the link again: no picture for some 3 s, so on the ground; not two 8812BUs behind one USB
+  hub: RX2 must be on a USB bus of its own, as in analog); a MediaTek card is **Off** or on **ELRS** (as analog's Signal tab, with the same settings). **The camera's key**: its
   passphrase or the key itself (32 hex digits), kept in `~/.config/fpvnow/camera_key`; neither video nor retransmission
   needs it.
 - **Camera** (linked both ways, with the camera's key): its **video quality**; a new one can stop the picture for some 10 s,
@@ -129,6 +131,7 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   **Auto**, where the camera has it, turns the power down while the signal is strong and up when it gets weak, with no trial.
 - **Camera channel** (the same conditions): a move takes both ends along and goes back by itself where the link does not
   hold. On the ground, not in flight.
+- **ELRS** (with a second 8812BU or a MediaTek card): as analog's. The Ground OSD's switch is in View.
 
 **One-way** in the figures: video comes, but the camera hears nothing back, so it sends each packet once. It stays 3 s longer,
 so also after a start. If it stays on with a strong signal, look first at whether this adapter transmits. **Camera not

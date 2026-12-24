@@ -6,6 +6,7 @@
 // own (a Ctrl+C for fpvNOW does not stop a script half way: fpvNOW waits for it, then switches back).
 #pragma once
 #include <atomic>
+#include <cstdint>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -33,6 +34,27 @@ private:
   mutable std::mutex _m;
   std::string _message;
   std::thread _t;
+};
+
+// The card as the viewers share it: in SDR mode while one has a job for it, else back in Wi-Fi mode, at the latest at
+// its end; but one that something else put in SDR mode is left so
+class MtCard {
+public:
+  ~MtCard();
+  const std::string &name() const { return _name; }        // "" none
+  uint16_t pid() const; // 0: not in SDR mode
+  void want(bool sdr); // (no longer open here, for Wi-Fi). One that failed: tried again at the next call
+  bool settle();       // often: true once when a switch is over and went well
+  // The Signal tab's
+  std::string title() const;
+  std::string words() const; // why it has no job done now; "": it is in SDR mode
+  std::string idle_words() const { return _ours ? "In SDR mode, not used here" : "In SDR mode, by another program; not used here"; }
+
+private:
+  bool over(); // a switch under way has ended, just now
+  std::string _name = mt_card();
+  MtMode _mode;
+  bool _ours = false, _switching = false; // (ours: its SDR module is in, whole or half way, by a switch here)
 };
 
 } // namespace fpv

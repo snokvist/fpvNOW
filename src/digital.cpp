@@ -5,16 +5,22 @@
 
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <exception>
+#include <future>
 #include <optional>
 
 #include "decode.h"
+#include "elrs_view.h"
 #include "h265.h"
 #include "link_process.h"
+#include "mt_chip.h"
+#include "mt_mode.h"
 #include "recorder.h"
 #include "sound.h"
 #include "timing.h"
+#include "usb_adapters.h"
 #include "window.h"
 
 namespace fpv {
@@ -75,9 +81,77 @@ const char *key_words(const std::string &camera_has, bool saved) {
   return saved ? "Not checked with the camera yet" : "Marks your camera in the scan; not needed to watch. Its passphrase or key, then Enter";
 }
 
+// An adapter on ExpressLRS beside the link: the MediaTek card, or the 8812BU the link leaves free. Opened on a thread of
+// its own (it takes seconds: a switch to USB 3 too), and again when that failed or it went away
+class Listener {
+public:
+  Listener(Sound &sound, Recorder &rec, ElrsLinks &links) : _none(1, false, rec, sound), _links(links) {}
+  ~Listener() { close(); }
+  // Often, while one is to listen. pid: the card's, or wsdr::kPid8812bu: then one that is not on bus `not_on`
+  void run(uint16_t pid, int not_on, double gain_db) {
+    const double now = now_s();
+    if (_opening.valid()) {
+      if (_opening.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
+      _next = now + 2;
+      try {
+        _rx = _opening.get();
+        _error.clear();
+        std::fprintf(stderr, "ExpressLRS: %s listens\n", _rx->describe().c_str());
+      } catch (const std::exception &e) {
+        if (_error != e.what())
+          std::fprintf(stderr, "ExpressLRS: %s\n", e.what());
+        _error = e.what();
+      }
+    }
+    if ((_rx && !_rx->lost()) || now < _next) // (one that fails at once: not again at once)
+      return;
+    if (_rx)
+      _error = "It is gone: check its cable";
+    _stop = false;
+    _opening = std::async(std::launch::async, [this, pid, not_on, gain_db, gone = std::move(_rx)]() mutable {
+      gone.reset();
+      const auto open = [&](int bus) {
+        auto a = std::make_unique<Adapter>(0, pid, bus, 0, true, gain_db, kp::PictureOpts{}, _none);
+        a->listen_elrs(&_links);
+        return a;
+      };
+      if (pid != wsdr::kPid8812bu)
+        return open(-1);
+      std::string why = "No second RTL8812BU found";
+      for (const int bus : adapter_buses({not_on}, _stop))
+        try {
+          if (!_stop)
+            return open(bus);
+        } catch (const std::exception &e) {
+          why = e.what();
+        }
+      throw std::runtime_error(why);
+    });
+  }
+  void close() {
+    _stop = true; // (its wait for USB 3)
+    if (_opening.valid())
+      _opening.wait(), _opening = {};
+    _rx.reset();
+    _error.clear(), _next = 0;
+  }
+  bool on() const { return _rx != nullptr; }
+  std::string words(const ElrsView &v) const { return _rx ? v.adapter_words(_rx->lost_banks()) : _error.empty() ? "Starting" : _error; }
+
+private:
+  Picture _none; // (an adapter's fields go to one: it gives none here)
+  ElrsLinks &_links;
+  std::atomic<bool> _stop{false};
+  std::unique_ptr<Adapter> _rx;
+  std::string _error;
+  double _next = 0;
+  std::future<std::unique_ptr<Adapter>> _opening; // (last: waited for before what it uses goes)
+};
+
 } // namespace
 
-std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &recorder, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
+std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &recorder, MtCard &card, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
   std::string why;
   try {
     const std::string in = video_in.empty() ? "@fpvnow-video-" + std::to_string(getpid()) : video_in;
@@ -92,13 +166,19 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         [&](const now::AccessUnit &au, double t) { recorder.frame(au, t); });
     int moving = 0;       // the channel the camera was last moved to (0: not moved)
     std::string key_said; // (what became of the key typed last)
+    // ExpressLRS beside it, by the second 8812BU, which then does not help the link, or by the MediaTek card
+    const bool radio = video_in.empty();
+    const auto rx2_elrs = [&] { return radio && adapters > 1 && s.rx2 == Job::Elrs; };
+    const auto card_elrs = [&] { return radio && !card.name().empty() && s.mt == Job::Elrs; };
+    ElrsView elrs;
+    Listener listener(sound, recorder, elrs.links);
     // (no camera picked yet: now_link's own first id and channel, only to scan from: nothing is sent)
     const auto config = [&] {
-      return s.camera_id > 0 ? LinkProcess::Config{s.camera_id, s.camera_channel, s.retransmit, s.tx_qdb, adapters}
-                             : LinkProcess::Config{0x5742, 36, false, s.tx_qdb, adapters};
+      return s.camera_id > 0 ? LinkProcess::Config{s.camera_id, s.camera_channel, s.retransmit, s.tx_qdb, rx2_elrs() ? 1 : adapters}
+                             : LinkProcess::Config{0x5742, 36, false, s.tx_qdb, rx2_elrs() ? 1 : adapters};
     };
     std::optional<LinkProcess> link; // (none: something else feeds the socket)
-    if (video_in.empty())
+    if (radio)
       link.emplace(config(), in);
     Timing timing(log);
     PerSecond rate;
@@ -109,6 +189,13 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     actions.link = [&] {
       if (link)
         link->set(config());
+    };
+    actions.jobs = [&] { // (what one job had is free before the other's takes it)
+      listener.close();
+      elrs.links.clear();
+      actions.link();
+      if (radio)
+        card.want(card_elrs());
     };
     actions.scan = [&] {
       if (link)
@@ -144,6 +231,14 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       const bool picture = now - st.t_picture < 0.5;
       if (link)
         link->tick(picture, rate.fps > 15 && rate.damaged < 20);
+      if (card.settle() && radio)
+        card.want(card_elrs()); // (chosen anew meanwhile)
+      if (card_elrs() && card.pid())
+        listener.run(card.pid(), -1, s.gain_db);
+      else if (rx2_elrs() && link->alone_on() >= 0)
+        listener.run(wsdr::kPid8812bu, link->alone_on(), s.gain_db);
+      else
+        listener.close(); // (the link starts again, perhaps on the only adapter left: it goes first)
       const LinkProcess::Live live = link ? link->live() : LinkProcess::Live{};
       if (link && s.camera_id > 0 && link->channel() != s.camera_channel) // (moved)
         s.camera_channel = link->channel(), s.save();
@@ -206,7 +301,21 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         m.cameras.push_back(row(c, c.id == s.camera_id && c.channel == s.camera_channel));
       m.camera = picked ? name(s.camera_id, s.camera_channel) : "No camera picked";
       m.camera_note = picked ? heard(live) : "Scan, then click yours";
-      m.adapters_note = std::string(!live.known ? "The link is not running" : picked && s.retransmit ? "One receives and transmits" : "One receives") + (live.second ? ", the second helps it receive" : "");
+      m.adapters_note = std::string(!live.known ? "The link is not running" : picked && s.retransmit ? "One receives and transmits" : "One receives");
+      if (radio && adapters > 1 && (link->two() || rx2_elrs())) {
+        m.adapters_note += ". A new job for RX2 stops the picture for some 3 s: on the ground";
+        m.adapters.push_back({AdapterRow::Kind::Second, "RX2 \xc2\xb7 the second RTL8812BU", rx2_elrs() ? listener.words(elrs) : live.second ? "Helps the link receive" : "Not used now"});
+      }
+      if (radio && !card.name().empty()) {
+        const std::string why = card.words();
+        m.adapters.push_back({AdapterRow::Kind::Mt, card.title(), !why.empty() ? why : card_elrs() ? listener.words(elrs) : card.idle_words()});
+      }
+      m.elrs_tab = !m.adapters.empty();
+      // (one that was lost: its links' figures say so; one that never listened: none)
+      const bool job = rx2_elrs() || card_elrs();
+      elrs.show(o, s, !job || (!listener.on() && elrs.links.channels() == 0) ? "" : card_elrs() ? ElrsView::card(card.name()) : ElrsView::rx2());
+      if (job && !listener.on())
+        m.elrs_note = (card_elrs() ? card.name() : "RX2") + " does not listen now: Signal says why";
       m.commands = live.commands && live.moving_to == 0, m.quality = live.quality, m.camera_channel = s.camera_channel;
       if (live.moving_to > 0)
         moving = live.moving_to;
@@ -233,6 +342,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       show_recording(o, recorder.state());
       return o;
     };
+    actions.jobs(); // (as they were left)
     std::fprintf(stderr, "digital video on %s; priority: %s\n", in.c_str(), raise_priority());
     const double t0 = now_s();
     double next_status = t0 + 5;
@@ -247,6 +357,8 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
             std::fprintf(stderr, "%5.1f s link: %s, %.0f packets/s, lost %.2f %%, repaired %.2f %%, %.0f dBm; %.0f fps, %.1f Mbit/s, broken %.0f %%\n", now - t0,
                          !l.known ? "not running" : l.up ? "both ways" : l.received.value_or(0) > 0 ? "one way" : "nothing heard", l.received.value_or(0), l.lost.value_or(NAN), l.repaired.value_or(NAN),
                          l.rssi.value_or(NAN), rate.fps, rate.mbps, rate.damaged);
+            if (listener.on())
+              elrs.log(now - t0);
           }
           return stop.load() || !s.digital || (seconds > 0 && now > t0 + seconds);
         },
