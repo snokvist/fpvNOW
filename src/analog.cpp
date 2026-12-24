@@ -28,8 +28,6 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   // job, and given back when its job is Off again (card.h)
   if (!replay.empty())
     card = nullptr;
-  if (card && !card->elrs && s.card == Job::Elrs)
-    s.card = Job::Off;
   std::vector<int> buses = replay.empty() ? adapter_buses({}, stop) : std::vector<int>(want, -1);
   if (buses.empty() && !card) {
     return "No RTL8812BU found: plug one in";
@@ -344,15 +342,15 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       if (words.empty())
         words = !card_error.empty() ? "It did not open: " + card_error
                 : !card_rx               ? card->idle_words()
-                : card_job == Job::Elrs ? elrs.adapter_words(card_rx->lost_banks()) + " (80 MS/s: the whole band)"
+                : card_job == Job::Elrs ? elrs.adapter_words(card_rx->lost_banks()) + " (" + card->band + ")"
                                       : video(*card_rx, card->tag, static_cast<size_t>(card_slot));
-      m.adapters.push_back({Kind::Card, card->title(), words, card->elrs});
+      m.adapters.push_back({Kind::Card, card->title(), words});
     }
     if (!adapters.empty() || card_rx)
       m.gain_max = std::max(1, (adapters.empty() ? card_rx : adapters[0])->gain_max());
     m.can_scan = !adapters.empty();
-    m.elrs_tab = replay.empty() && (adapters.size() >= 2 || (card && card->elrs));
-    elrs.show(o, s, rx2_elrs ? ElrsView::rx2() : card_job == Job::Elrs ? ElrsView::card(card->name) : "");
+    m.elrs_tab = replay.empty() && (adapters.size() >= 2 || card);
+    elrs.show(o, s, rx2_elrs ? ElrsView::rx2() : card_job == Job::Elrs ? ElrsView::card(*card) : "");
     std::string latency;
     if (lock >= 0) {
       left.push_back({pal ? "PAL" : "NTSC"});

@@ -495,7 +495,7 @@ void Adapter::listen_elrs(ElrsLinks *to) {
   _elrs = to;
   _es_fresh = true;
   set_mode(Mode::Elrs);
-  retune(kElrsHz, _mt ? 0 : 1); // (a MediaTek card: 80 MS/s, one chain, the whole band)
+  retune(kElrsHz, _mt ? 0 : 1); // (a MediaTek card: 80 MS/s, one chain, the whole band; a PCIe card: its 20)
 }
 
 void Adapter::unpack_a(const Bank &b) {

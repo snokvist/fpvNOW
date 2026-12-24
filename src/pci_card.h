@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// An RTL8822CE as a receiver for analog video (the Steam Deck's own Wi-Fi card). Nothing confines the memory it writes to
+// An RTL8822CE as a receiver for analog video or ExpressLRS (the Steam Deck's own Wi-Fi card). Nothing confines the memory it writes to
 // (no IOMMU), so it is only ever used through devourer's pcie_direct_run.py, which takes it from the kernel driver, runs
 // pci_rx on it (both beside fpvnow) and gives it back however that ends: a crash or a kill of fpvNOW too. Needs root or
 // passwordless sudo.

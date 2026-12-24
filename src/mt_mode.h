@@ -41,7 +41,7 @@ private:
 // something else put in SDR mode is left so
 class MtCard : public Card {
 public:
-  explicit MtCard(const std::string &name) : Card(name, "MT", true) {} // (mt_card())
+  explicit MtCard(const std::string &name) : Card(name, "MT", "80 MS/s: the whole band") {} // (mt_card())
   ~MtCard() override;
   bool on() const override;
   std::unique_ptr<Adapter> open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) override;

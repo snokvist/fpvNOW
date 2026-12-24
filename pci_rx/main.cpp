@@ -69,7 +69,12 @@ PciFeed *open_feed(const std::string &pid, const std::string &fd) {
   return m == MAP_FAILED ? nullptr : static_cast<PciFeed *>(m);
 }
 
-int channel(double hz) { return static_cast<int>(std::lround((hz / 1e6 - 5000) / 5)); }
+// Wi-Fi channel numbers, both bands: 1 to 13 at 2.4 GHz (ExpressLRS), 16 to 233 at 5 GHz (video)
+int channel(double hz) {
+  const auto step = [hz](double from, int lo, int hi) { return std::clamp(static_cast<int>(std::lround((hz / 1e6 - from) / 5)), lo, hi); };
+  return hz < 3e9 ? step(2407, 1, 13) : step(5000, 16, 233);
+}
+double centre(int ch) { return ((ch < 16 ? 2407 : 5000) + 5 * ch) * 1e6; }
 
 // Bluetooth shares the 2.4 GHz side of the chip: the driver's own setting for Wi-Fi on 5 GHz (its coex_run_5g), without
 // which a controller loses its link about 2 s into the stream
@@ -130,7 +135,7 @@ int main(int argc, char **argv) {
     return 1;
   }
   const auto select = [](int ch) { return SelectedChannel{.Channel = static_cast<uint8_t>(ch), .ChannelOffset = 0, .ChannelWidth = CHANNEL_WIDTH_20}; };
-  const auto wanted = [&] { return std::clamp(channel(f->want_hz), 16, 233); };
+  const auto wanted = [&] { return channel(f->want_hz); };
   int ch = wanted();
   dev->InitWrite(select(ch));
   share_with_bluetooth(*t);
@@ -153,7 +158,7 @@ int main(int argc, char **argv) {
           start = std::min(start + kBank * 50e-6, now_s() - bi.end_us * 1e-6 - (static_cast<double>(bi.seq) + 1) * kBank);
           if (!bi.stale) { // (else: partly the ring's old contents. The reader sees the hole)
             const uint64_t p = f->put.load(std::memory_order_relaxed);
-            f->meta[p % PciFeed::kBanks] = {bi.seq, start + static_cast<double>(bi.seq) * kBank, (5000 + 5 * ch) * 1e6, gen};
+            f->meta[p % PciFeed::kBanks] = {bi.seq, start + static_cast<double>(bi.seq) * kBank, centre(ch), gen};
             std::memcpy(f->data[p % PciFeed::kBanks], b, PciFeed::kBytes);
             f->put.store(p + 1, std::memory_order_release);
           }

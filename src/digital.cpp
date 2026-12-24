@@ -167,8 +167,6 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     std::string key_said; // (what became of the key typed last)
     // ExpressLRS beside it, by the second 8812BU, which then does not help the link, or by the MediaTek card
     const bool radio = video_in.empty();
-    if (card && !card->elrs) // (no job for it here)
-      card->want(false), card = nullptr;
     if (!radio)
       card = nullptr;
     const auto rx2_elrs = [&] { return radio && adapters > 1 && s.rx2 == Job::Elrs; };
@@ -316,7 +314,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       m.elrs_tab = !m.adapters.empty();
       // (one that was lost: its links' figures say so; one that never listened: none)
       const bool job = rx2_elrs() || card_elrs();
-      elrs.show(o, s, !job || (!listener.on() && elrs.links.channels() == 0) ? "" : card_elrs() ? ElrsView::card(card->name) : ElrsView::rx2());
+      elrs.show(o, s, !job || (!listener.on() && elrs.links.channels() == 0) ? "" : card_elrs() ? ElrsView::card(*card) : ElrsView::rx2());
       if (job && !listener.on())
         m.elrs_note = (card_elrs() ? card->name : "RX2") + " does not listen now: Signal says why";
       m.commands = live.commands && live.moving_to == 0, m.quality = live.quality, m.camera_channel = s.camera_channel;

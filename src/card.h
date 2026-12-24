@@ -16,10 +16,10 @@ class Picture;
 
 class Card {
 public:
-  Card(std::string n, std::string t, bool e) : name(std::move(n)), tag(std::move(t)), elrs(e) {}
+  Card(std::string n, std::string t, std::string b) : name(std::move(n)), tag(std::move(t)), band(std::move(b)) {}
   virtual ~Card() = default; // (back to Wi-Fi first)
   const std::string name, tag; // tag: its figures' name over the picture
-  const bool elrs;             // it can listen for ExpressLRS
+  const std::string band;      // how much of ExpressLRS's band it hears, in the menu's words
   virtual bool on() const = 0; // it receives for fpvNOW now, not Wi-Fi
   virtual std::unique_ptr<Adapter> open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) = 0; // (on; parked until its job; throws)
   virtual void want(bool on) = 0;      // (its Adapter closed first, for Wi-Fi). One that failed: tried again at the next call
