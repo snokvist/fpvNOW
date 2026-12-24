@@ -8,9 +8,9 @@
 #include <future>
 #include <memory>
 
+#include "card.h"
 #include "decode.h"
 #include "elrs_view.h"
-#include "mt_mode.h"
 #include "recorder.h"
 #include "session.h"
 #include "sound.h"
@@ -18,7 +18,7 @@
 #include "usb_adapters.h"
 
 namespace fpv {
-std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorder, MtCard &card, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop) {
+std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorder, Card *card, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop) {
   double mhz = o.mhz > 0 ? o.mhz : s.channel_mhz; // (what is watched; a recording's own may be off the channel)
   int want = o.adapters;
   const std::vector<std::string> &replay = o.replay;
@@ -31,19 +31,19 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   if (static_cast<int>(buses.size()) < want) // (fewer than asked for: those there are)
     want = static_cast<int>(buses.size());
   buses.resize(want);
-  // The MediaTek card (MT7922 or MT7921): a slot of its own in the picture, used while its job is the picture. Its jobs
-  // need SDR mode: switched to it for one, and back to Wi-Fi when its job is Off again (mt_mode.h)
-  const bool has_card = replay.empty() && !card.name().empty();
-  const int mt_slot = want;
+  // The computer's own card: a slot of its own in the picture, used while its job is the picture. Taken from Wi-Fi for a
+  // job, and given back when its job is Off again (card.h)
+  const bool has_card = replay.empty() && card;
+  const int card_slot = want;
   // (the picture and the links before the adapters that feed them: those go first)
   Picture pic(want + (has_card ? 1 : 0), !s.vsync, recorder, sound);
   const auto sound_on = [&] { sound.set(s.sound ? Sound::Of::Analog : Sound::Of::Off); };
   sound_on();
   ElrsView elrs; // ExpressLRS: the second 8812BU's job, or the card's
   bool rx2_elrs = false;
-  std::unique_ptr<Adapter> mt_rx; // (open while it has a job)
-  Job mt_job = Job::Off;
-  std::string mt_error;
+  std::unique_ptr<Adapter> card_rx; // (open while it has a job)
+  Job card_job = Job::Off;
+  std::string card_error;
   std::vector<std::unique_ptr<Adapter>> adapters; // the 8812BUs
   const auto takes = [&](size_t i) { return rx2_elrs && i == 1; }; // (8812BU i: on ExpressLRS)
   const auto watching = [&] { // the adapters on the picture
@@ -51,8 +51,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     for (size_t i = 0; i < adapters.size(); i++)
       if (!takes(i))
         v.push_back(adapters[i].get());
-    if (mt_rx && mt_job == Job::Picture)
-      v.push_back(mt_rx.get());
+    if (card_rx && card_job == Job::Picture)
+      v.push_back(card_rx.get());
     return v;
   };
   // Without Vsync the picture goes up in strips, as it is decoded (and merged: kp::FieldMerge::strip)
@@ -107,8 +107,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         a->park();
     adapters[0]->scan();
   };
-  // The adapters' jobs as the settings say (the menu's Signal tab): the second 8812BU to ExpressLRS and back; the
-  // MediaTek card the same once opened (in SDR mode), closed when Off
+  // The adapters' jobs as the settings say (the menu's Signal tab): the second 8812BU to ExpressLRS and back; the card
+  // the same once it is on, closed when Off
   const auto to_job = [&](Adapter &a, Job job) {
     if (job == Job::Elrs) {
       a.listen_elrs(&elrs.links);
@@ -122,32 +122,32 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   };
   actions.jobs = [&] {
     const bool rx2 = replay.empty() && adapters.size() >= 2 && s.rx2 == Job::Elrs;
-    const Job mt = has_card && card.pid() ? s.mt : Job::Off; // (opened once in SDR mode)
-    if (rx2 != rx2_elrs || mt != mt_job)
+    const Job own = has_card && card->on() ? s.card : Job::Off;
+    if (rx2 != rx2_elrs || own != card_job)
       elrs.links.clear();
     if (rx2 != rx2_elrs) {
       rx2_elrs = rx2;
       to_job(*adapters[1], rx2 ? Job::Elrs : Job::Picture);
     }
-    if (mt != mt_job) {
-      mt_error.clear();
-      if (mt == Job::Off) {
-        mt_rx.reset();
-        pic.leave(mt_slot); // (not waited for)
-      } else if (!mt_rx) {
-        try { // (its own gain control; parked until its job)
-          mt_rx = std::make_unique<Adapter>(mt_slot, card.pid(), -1, 0, true, 0, picture_opts(), pic);
+    if (own != card_job) {
+      card_error.clear();
+      if (own == Job::Off) {
+        card_rx.reset();
+        pic.leave(card_slot); // (not waited for)
+      } else if (!card_rx) {
+        try {
+          card_rx = card->open(card_slot, 0, picture_opts(), pic);
         } catch (const std::exception &e) {
-          mt_error = e.what();
-          std::fprintf(stderr, "%s: %s\n", card.name().c_str(), e.what());
+          card_error = e.what();
+          std::fprintf(stderr, "%s: %s\n", card->name().c_str(), e.what());
         }
       }
-      if (mt_rx && mt != Job::Off)
-        to_job(*mt_rx, mt);
-      mt_job = mt_rx ? mt : Job::Off;
+      if (card_rx && own != Job::Off)
+        to_job(*card_rx, own);
+      card_job = card_rx ? own : Job::Off;
     }
     if (has_card)
-      card.want(s.mt != Job::Off);
+      card->want(s.card != Job::Off);
   };
   // An 8812BU that went away (unplugged, or its port off while the PC slept), opened again once it is back, on whatever
   // bus, with the channel, gain and job it had: looked for once a second, on a thread of its own (the switch to USB 3 and
@@ -320,21 +320,21 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       m.adapters.push_back({i == 1 ? Kind::Second : Kind::First, name + " \xc2\xb7 " + adapters[i]->describe(),
                             takes(i) ? elrs.adapter_words(adapters[i]->lost_banks()) : video(*adapters[i], name, i)});
     }
-    if (has_card) { // the MediaTek card: its job, and its mode
-      if (card.settle()) // (failed: tried again when the job is set again)
+    if (has_card) { // the card: its job, or its mode
+      if (card->settle()) // (failed: tried again when the job is set again)
         actions.jobs();
-      std::string words = card.words();
+      std::string words = card->words();
       if (words.empty())
-        words = !mt_error.empty() ? "It did not open: " + mt_error
-                : !mt_rx               ? card.idle_words()
-                : mt_job == Job::Elrs ? elrs.adapter_words(mt_rx->lost_banks()) + " (80 MS/s: the whole band)"
-                                      : video(*mt_rx, "MT", static_cast<size_t>(mt_slot));
-      m.adapters.push_back({Kind::Mt, card.title(), words});
+        words = !card_error.empty() ? "It did not open: " + card_error
+                : !card_rx               ? card->idle_words()
+                : card_job == Job::Elrs ? elrs.adapter_words(card_rx->lost_banks()) + " (80 MS/s: the whole band)"
+                                      : video(*card_rx, card->tag(), static_cast<size_t>(card_slot));
+      m.adapters.push_back({Kind::Card, card->title(), words});
     }
     if (!adapters.empty())
       m.gain_max = std::max(1, adapters[0]->gain_max());
     m.elrs_tab = replay.empty() && (adapters.size() >= 2 || has_card);
-    elrs.show(o, s, rx2_elrs ? ElrsView::rx2() : mt_job == Job::Elrs ? ElrsView::card(card.name()) : "");
+    elrs.show(o, s, rx2_elrs ? ElrsView::rx2() : card_job == Job::Elrs ? ElrsView::card(card->name()) : "");
     std::string latency;
     if (lock >= 0) {
       left.push_back({pal ? "PAL" : "NTSC"});
@@ -389,7 +389,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       if (!left.empty())
         o.left.push_back(left.front());
       for (const Figure &f : right)
-        if (f.text.rfind("RX", 0) == 0 || f.text.rfind("MT", 0) == 0)
+        if (f.text.rfind("RX", 0) == 0 || (card && f.text.rfind(card->tag(), 0) == 0))
           o.right.push_back(f);
     }
     m.sound = pic.has_sound();
@@ -423,7 +423,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
               std::fprintf(stderr, "%5.1f s adapter %zu: %s; %s, sync S/N %.1f\n", now - t0, i, adapters[i]->status().c_str(),
                            adapters[i]->lost() ? "gone" : st.acquiring ? "searching" : "locked", st.sync_snr);
             }
-            if (rx2_elrs || mt_job == Job::Elrs)
+            if (rx2_elrs || card_job == Job::Elrs)
               elrs.log(now - t0);
           }
           return stop.load() || s.digital || (seconds > 0 && now > t0 + seconds);
@@ -443,7 +443,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
                  adapters[i]->lost() ? "gone" : st.acquiring ? "searching" : "locked", st.colour ? "colour" : "no colour", 100 * st.lock_recent,
                  static_cast<unsigned long long>(adapters[i]->lost_banks()));
   }
-  mt_rx.reset();
+  card_rx.reset();
   adapters.clear();
   sound.set(Sound::Of::Off);
   recorder.end();

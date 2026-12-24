@@ -6,7 +6,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 
+#include "decode.h"
 #include "mt_chip.h"
 
 namespace fpv {
@@ -81,7 +83,14 @@ namespace {
 constexpr const char *kBack = "sudo modprobe -a mt7921e btusb; sudo rfkill unblock bluetooth brings Wi-Fi and Bluetooth back";
 } // namespace
 
-uint16_t MtCard::pid() const { return _switching ? 0 : wsdr::mt_card_pid(); }
+bool MtCard::on() const { return !_switching && wsdr::mt_card_pid() != 0; }
+
+std::unique_ptr<Adapter> MtCard::open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) { // (its chip's own gain control)
+  const uint16_t pid = wsdr::mt_card_pid();
+  if (!pid)
+    throw std::runtime_error("it is not in SDR mode");
+  return std::make_unique<Adapter>(slot, pid, -1, 0, true, gain_db, opts, pic);
+}
 
 MtCard::~MtCard() {
   _mode.wait(); // (a switch under way: its end)
@@ -92,12 +101,12 @@ MtCard::~MtCard() {
     if (_mode.state() == MtMode::State::Failed)
       std::fprintf(stderr, "%s did not switch back to Wi-Fi: %s\n", _name.c_str(), _mode.message().c_str());
   }
-  if (!_name.empty() && mt_card().empty())
+  if (mt_card().empty())
     std::fprintf(stderr, "%s has no driver now, so no Wi-Fi: %s\n", _name.c_str(), kBack);
 }
 
 void MtCard::want(bool sdr) {
-  if (!_name.empty() && !_switching && (sdr ? !pid() : _ours))
+  if (!_switching && (sdr ? !on() : _ours))
     _mode.start(sdr), _switching = true;
 }
 
@@ -111,15 +120,19 @@ bool MtCard::over() {
 
 bool MtCard::settle() { return over() && _mode.state() == MtMode::State::Done; }
 
-std::string MtCard::title() const { return _name + (pid() ? "" : " \xc2\xb7 Wi-Fi mode"); }
-
 std::string MtCard::words() const {
   if (_mode.state() == MtMode::State::Running)
     return _mode.to_sdr() ? "Switching it to SDR mode ..." : "Switching it back to Wi-Fi ...";
   if (_mode.state() == MtMode::State::Failed)
     return mt_card().empty() ? "It has no driver now, so no Wi-Fi: " + std::string(kBack) + ". (" + _mode.message() + ")"
                              : std::string(_mode.to_sdr() ? "It did not switch to SDR mode: " : "It did not switch back to Wi-Fi: ") + _mode.message();
-  return pid() ? "" : "The PC's Wi-Fi. A job switches it to SDR mode (no Wi-Fi or Bluetooth until Off again, or fpvNOW ends); needs root or passwordless sudo";
+  return on() ? "" : "The PC's Wi-Fi. A job switches it to SDR mode (no Wi-Fi or Bluetooth until Off again, or fpvNOW ends); needs root or passwordless sudo";
+}
+
+std::unique_ptr<Card> find_card() {
+  if (const std::string mt = mt_card(); !mt.empty())
+    return std::make_unique<MtCard>(mt);
+  return nullptr;
 }
 
 } // namespace fpv

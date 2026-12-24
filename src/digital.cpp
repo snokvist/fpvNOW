@@ -11,12 +11,12 @@
 #include <future>
 #include <optional>
 
+#include "card.h"
 #include "decode.h"
 #include "elrs_view.h"
 #include "h265.h"
 #include "link_process.h"
 #include "mt_chip.h"
-#include "mt_mode.h"
 #include "recorder.h"
 #include "sound.h"
 #include "timing.h"
@@ -87,8 +87,8 @@ class Listener {
 public:
   Listener(Sound &sound, Recorder &rec, ElrsLinks &links) : _none(1, false, rec, sound), _links(links) {}
   ~Listener() { close(); }
-  // Often, while one is to listen. pid: the card's, or wsdr::kPid8812bu: then one that is not on bus `not_on`
-  void run(uint16_t pid, int not_on, double gain_db) {
+  // Often, while one is to listen: the card (on), or null: the 8812BU that is not on bus `not_on`
+  void run(Card *card, int not_on, double gain_db) {
     const double now = now_s();
     if (_opening.valid()) {
       if (_opening.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
@@ -109,20 +109,19 @@ public:
     if (_rx)
       _error = "It is gone: check its cable";
     _stop = false;
-    _opening = std::async(std::launch::async, [this, pid, not_on, gain_db, gone = std::move(_rx)]() mutable {
+    _opening = std::async(std::launch::async, [this, card, not_on, gain_db, gone = std::move(_rx)]() mutable {
       gone.reset();
-      const auto open = [&](int bus) {
-        auto a = std::make_unique<Adapter>(0, pid, bus, 0, true, gain_db, kp::PictureOpts{}, _none);
+      const auto listens = [&](std::unique_ptr<Adapter> a) {
         a->listen_elrs(&_links);
         return a;
       };
-      if (pid != wsdr::kPid8812bu)
-        return open(-1);
+      if (card)
+        return listens(card->open(0, gain_db, {}, _none));
       std::string why = "No second RTL8812BU found";
       for (const int bus : adapter_buses({not_on}, _stop))
         try {
           if (!_stop)
-            return open(bus);
+            return listens(std::make_unique<Adapter>(0, wsdr::kPid8812bu, bus, 0, true, gain_db, kp::PictureOpts{}, _none));
         } catch (const std::exception &e) {
           why = e.what();
         }
@@ -151,7 +150,7 @@ private:
 
 } // namespace
 
-std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &recorder, MtCard &card, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
+std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &recorder, Card *card, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
   std::string why;
   try {
     const std::string in = video_in.empty() ? "@fpvnow-video-" + std::to_string(getpid()) : video_in;
@@ -169,7 +168,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     // ExpressLRS beside it, by the second 8812BU, which then does not help the link, or by the MediaTek card
     const bool radio = video_in.empty();
     const auto rx2_elrs = [&] { return radio && adapters > 1 && s.rx2 == Job::Elrs; };
-    const auto card_elrs = [&] { return radio && !card.name().empty() && s.mt == Job::Elrs; };
+    const auto card_elrs = [&] { return radio && card && s.card == Job::Elrs; };
     ElrsView elrs;
     Listener listener(sound, recorder, elrs.links);
     // (no camera picked yet: now_link's own first id and channel, only to scan from: nothing is sent)
@@ -194,8 +193,8 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       listener.close();
       elrs.links.clear();
       actions.link();
-      if (radio)
-        card.want(card_elrs());
+      if (radio && card)
+        card->want(card_elrs());
     };
     actions.scan = [&] {
       if (link)
@@ -231,12 +230,12 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       const bool picture = now - st.t_picture < 0.5;
       if (link)
         link->tick(picture, rate.fps > 15 && rate.damaged < 20);
-      if (card.settle() && radio)
-        card.want(card_elrs()); // (chosen anew meanwhile)
-      if (card_elrs() && card.pid())
-        listener.run(card.pid(), -1, s.gain_db);
+      if (card && card->settle() && radio)
+        card->want(card_elrs()); // (chosen anew meanwhile)
+      if (card_elrs() && card->on())
+        listener.run(card, -1, s.gain_db);
       else if (rx2_elrs() && link->alone_on() >= 0)
-        listener.run(wsdr::kPid8812bu, link->alone_on(), s.gain_db);
+        listener.run(nullptr, link->alone_on(), s.gain_db);
       else
         listener.close(); // (the link starts again, perhaps on the only adapter left: it goes first)
       const LinkProcess::Live live = link ? link->live() : LinkProcess::Live{};
@@ -306,16 +305,16 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         m.adapters_note += ". A new job for RX2 stops the picture for some 3 s: on the ground";
         m.adapters.push_back({AdapterRow::Kind::Second, "RX2 \xc2\xb7 the second RTL8812BU", rx2_elrs() ? listener.words(elrs) : live.second ? "Helps the link receive" : "Not used now"});
       }
-      if (radio && !card.name().empty()) {
-        const std::string why = card.words();
-        m.adapters.push_back({AdapterRow::Kind::Mt, card.title(), !why.empty() ? why : card_elrs() ? listener.words(elrs) : card.idle_words()});
+      if (radio && card) {
+        const std::string why = card->words();
+        m.adapters.push_back({AdapterRow::Kind::Card, card->title(), !why.empty() ? why : card_elrs() ? listener.words(elrs) : card->idle_words()});
       }
       m.elrs_tab = !m.adapters.empty();
       // (one that was lost: its links' figures say so; one that never listened: none)
       const bool job = rx2_elrs() || card_elrs();
-      elrs.show(o, s, !job || (!listener.on() && elrs.links.channels() == 0) ? "" : card_elrs() ? ElrsView::card(card.name()) : ElrsView::rx2());
+      elrs.show(o, s, !job || (!listener.on() && elrs.links.channels() == 0) ? "" : card_elrs() ? ElrsView::card(card->name()) : ElrsView::rx2());
       if (job && !listener.on())
-        m.elrs_note = (card_elrs() ? card.name() : "RX2") + " does not listen now: Signal says why";
+        m.elrs_note = (card_elrs() ? card->name() : "RX2") + " does not listen now: Signal says why";
       m.commands = live.commands && live.moving_to == 0, m.quality = live.quality, m.camera_channel = s.camera_channel;
       if (live.moving_to > 0)
         moving = live.moving_to;

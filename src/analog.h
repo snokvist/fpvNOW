@@ -11,7 +11,7 @@
 
 namespace fpv {
 
-class MtCard;
+class Card;
 class Recorder;
 class Sound;
 
@@ -23,6 +23,6 @@ struct AnalogOptions {
 };
 
 // Until the window is closed, stop, `seconds` (0: no limit), or the menu's switch to digital. "", or why it could not run
-std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorder, MtCard &card, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop);
+std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorder, Card *card, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop);
 
 } // namespace fpv
