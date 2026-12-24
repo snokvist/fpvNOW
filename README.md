@@ -207,7 +207,8 @@ and the monitor's own delay).
 **Sound filter, 2026-12-24** (`src/sound_trap.h`): the VTX's sound carrier is in the video signal at 6.5 MHz, and the decoder
 keeps a clean signal's detail up to 6.7, so plain areas had fine vertical stripes that sway with the sound. Their amplitude
 off and on, of 255 levels, a VTX on R6: 8812BU 8.8 and 0.4, MT7922 8.9 and 0.3. Synthetic video without sound stays
-the same within 0.03 dB of PSNR.
+the same within 0.03 dB of PSNR. While weak signal recovery is at work it pauses, to save its time: with noise
+added to the two recordings, the picture was the same with the filter and without well before that.
 
 **Fine lines, 2026-12-24** (`src/fine_lines.h`): a field has every second line of the picture. Smooth lines makes the others up
 along one of five directions; Fine lines has a small neural network do it (NNEDI3's smallest, GPL-2.0-or-later,
