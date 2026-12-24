@@ -210,6 +210,11 @@ off and on, of 255 levels, a VTX on R6: 8812BU 8.8 and 0.4, MT7922 8.9 and 0.3. 
 the same within 0.03 dB of PSNR. While weak signal recovery is at work it pauses, to save its time: with noise
 added to the two recordings, the picture was the same with the filter and without well before that.
 
+**Late strips on the Steam Deck, 2026-12-24** (`src/pci_feed.h`): on a weak signal (sync S/N 31 to 35) its own card's decoder
+threads fell behind now and then: 8.2 and 8.4 % of strips over 5 ms from capture to decoded. With pci_rx on a core of its
+own and the two threads together on another: 0.0 %, and 2.6 % in a run with one stall of 0.5 s at about the time of a
+screenshot. No system setting is changed for it.
+
 **Fine lines, 2026-12-24** (`src/fine_lines.h`): a field has every second line of the picture. Smooth lines makes the others up
 along one of five directions; Fine lines has a small neural network do it (NNEDI3's smallest, GPL-2.0-or-later,
 `third_party/nnedi3`), held against the picture before as Smooth lines is, so that a still OSD does not flicker, and at

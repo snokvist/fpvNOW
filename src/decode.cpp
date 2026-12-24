@@ -594,6 +594,8 @@ void Adapter::scan_bank(const Bank &b) {
 
 void Adapter::run() {
   raise_priority();
+  if (_feed)
+    bind_to_core(false);
   for (;;) {
     std::unique_ptr<Bank> b;
     {
@@ -745,6 +747,8 @@ void Adapter::drain() {
 
 void Adapter::decoder() {
   raise_priority();
+  if (_feed)
+    bind_to_core(false);
   for (;;) {
     std::unique_ptr<Job> j;
     {

@@ -3,8 +3,13 @@
 // fpvNOW stays an ordinary user's program. Shared memory fpvNOW makes (a memfd: no file, gone with the two): one
 // writer of the banks (pci_rx), one of the wishes (fpvNOW).
 #pragma once
+#include <sched.h>
+#include <unistd.h>
+
 #include <atomic>
 #include <cstdint>
+#include <fstream>
+#include <string>
 
 namespace fpv {
 
@@ -27,5 +32,40 @@ struct PciFeed {
   alignas(4096) uint8_t data[kBanks][kBytes]; // both antennas in a word, as the 8812BU's (LA dma_type 4)
 };
 static_assert(std::atomic<double>::is_always_lock_free && std::atomic<uint64_t>::is_always_lock_free);
+
+// The processor's last core, both its threads, is pci_rx's while it runs; the card's two decoder threads have the one before
+// it together. pci_rx has real-time priority and wakes every 20 us or so, and put anywhere, the decoder threads fell behind
+// real time for 10 to 30 ms at a time. MEASURED on a Steam Deck, a weak signal: 8.2 and 8.4 % of strips over 5 ms late,
+// 0.0 % so. Together rather than on a core each: that core's clock goes up (a replay, the busier thread: 50 to 53 % of real
+// time at 3 GHz, 62 % at 2.4). (Cores of one thread each: anywhere but on pci_rx's. Too few cores: nobody is bound)
+inline void bind_to_core(bool pci_rx) {
+  const int n = static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN));
+  const auto core = [](int cpu) {
+    std::string s;
+    std::getline(std::ifstream("/sys/devices/system/cpu/cpu" + std::to_string(cpu) + "/topology/thread_siblings_list"), s);
+    return s;
+  };
+  cpu_set_t last, before, others;
+  CPU_ZERO(&last);
+  CPU_ZERO(&before);
+  CPU_ZERO(&others);
+  std::string b; // (the core before the last)
+  for (int c = n - 1; c >= 0; c--) {
+    const std::string s = core(c);
+    if (s.empty())
+      return;
+    if (s == core(n - 1)) {
+      CPU_SET(c, &last);
+      continue;
+    }
+    CPU_SET(c, &others);
+    if (b.empty())
+      b = s;
+    if (s == b)
+      CPU_SET(c, &before);
+  }
+  if (CPU_COUNT(&others) >= 4)
+    sched_setaffinity(0, sizeof last, pci_rx ? &last : CPU_COUNT(&before) > 1 ? &before : &others);
+}
 
 } // namespace fpv
