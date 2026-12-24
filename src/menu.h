@@ -26,8 +26,9 @@ struct Found { // a signal a scan found (fpvDROID's Found)
 
 struct AdapterRow { // an adapter in the Signal tab: its name, its figures, and the jobs it can be given
   enum class Kind { First, Second, Card } kind; // the first 8812BU: the picture; the second: Picture or ELRS; the
-                                              // computer's own card: Off (Wi-Fi), Picture (analog's) or ELRS
+                                              // computer's own card: Off (Wi-Fi), Picture (digital's Video, where it can) or ELRS
   std::string title, detail;
+  bool video = false; // the card can carry the digital link
   bool operator==(const AdapterRow &) const = default;
 };
 

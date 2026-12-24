@@ -81,7 +81,7 @@ const char *key_words(const std::string &camera_has, bool saved) {
   return saved ? "Not checked with the camera yet" : "Marks your camera in the scan; not needed to watch. Its passphrase or key, then Enter";
 }
 
-// An adapter on ExpressLRS beside the link: the MediaTek card, or the 8812BU the link leaves free. Opened on a thread of
+// An adapter on ExpressLRS beside the link: the computer's own card, or the 8812BU the link leaves free. Opened on a thread of
 // its own (it takes seconds: a switch to USB 3 too), and again when that failed or it went away
 class Listener {
 public:
@@ -165,22 +165,27 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         [&](const now::AccessUnit &au, double t) { recorder.frame(au, t); });
     int moving = 0;       // the channel the camera was last moved to (0: not moved)
     std::string key_said; // (what became of the key typed last)
-    // ExpressLRS beside it, by the second 8812BU, which then does not help the link, or by the MediaTek card
+    // ExpressLRS beside it, by the second 8812BU, which then does not help the link, or by the computer's own card
     const bool radio = video_in.empty();
     if (!radio)
       card = nullptr;
     const auto rx2_elrs = [&] { return radio && adapters > 1 && s.rx2 == Job::Elrs; };
     const auto card_elrs = [&] { return card && s.card == Job::Elrs; };
+    const auto card_video = [&] { return card && s.card == Job::Picture && !card->link_adapter().empty() ? card : nullptr; }; // (it may carry the link)
     ElrsView elrs;
     Listener listener(sound, recorder, elrs.links);
     // (no camera picked yet: now_link's own first id and channel, only to scan from: nothing is sent)
     const auto config = [&] {
-      return s.camera_id > 0 ? LinkProcess::Config{s.camera_id, s.camera_channel, s.retransmit, s.tx_qdb, rx2_elrs() ? 1 : adapters}
-                             : LinkProcess::Config{0x5742, 36, false, s.tx_qdb, rx2_elrs() ? 1 : adapters};
+      return s.camera_id > 0 ? LinkProcess::Config{s.camera_id, s.camera_channel, s.retransmit, s.tx_qdb, rx2_elrs() ? 1 : adapters, card_video()}
+                             : LinkProcess::Config{0x5742, 36, false, s.tx_qdb, rx2_elrs() ? 1 : adapters, card_video()};
     };
     std::optional<LinkProcess> link; // (none: something else feeds the socket)
     if (radio)
       link.emplace(config(), in);
+    const auto card_job = [&] { // (while the link has it, the link gives it back)
+      if (card && !(link && link->on_card()))
+        card->want(card_elrs());
+    };
     Timing timing(log);
     PerSecond rate;
     MenuActions actions;
@@ -195,8 +200,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       listener.close();
       elrs.links.clear();
       actions.link();
-      if (card)
-        card->want(card_elrs());
+      card_job();
     };
     actions.scan = [&] {
       if (link)
@@ -230,11 +234,13 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       const double now = now_s();
       const H265Video::Stats st = video.stats();
       const bool picture = now - st.t_picture < 0.5;
+      const bool had_card = link && link->on_card();
       if (link)
         link->tick(picture, rate.fps > 15 && rate.damaged < 20);
-      if (card && card->settle())
-        card->want(card_elrs()); // (chosen anew meanwhile)
-      if (card_elrs() && card->on())
+      const bool on_card = link && link->on_card();
+      if (card && !on_card && (had_card || card->settle()))
+        card_job(); // (the link has let go of it; or chosen anew meanwhile)
+      if (card_elrs() && card->on() && !on_card)
         listener.run(card, -1, s.gain_db);
       else if (rx2_elrs() && link->alone_on() >= 0)
         listener.run(nullptr, link->alone_on(), s.gain_db);
@@ -309,7 +315,12 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       }
       if (card) {
         const std::string why = card->words();
-        m.adapters.push_back({AdapterRow::Kind::Card, card->title(), !why.empty() ? why : card_elrs() ? listener.words(elrs) : card->idle_words()});
+        m.adapters.push_back({AdapterRow::Kind::Card, card->title(), card_video() && !on_card ? "Carries the link while no RTL8812BU is plugged in"
+                              : !why.empty()         ? why
+                              : on_card              ? "Carries the link"
+                              : card_elrs()          ? listener.words(elrs)
+                                                     : card->idle_words(),
+                              !card->link_adapter().empty()});
       }
       m.elrs_tab = !m.adapters.empty();
       // (one that was lost: its links' figures say so; one that never listened: none)

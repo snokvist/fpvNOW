@@ -3,7 +3,8 @@
 A low-latency FPV viewer for the desktop: one or two RTL8812BUs on an analog video transmitter or on a waybeam-now
 camera (digital, H.265), the picture full screen, drawn as soon as it is decoded, with fpvDROID's look and menu. The computer's own
 Wi-Fi card can join an analog picture, or be its only receiver, if it is an MT7922, an MT7921 or the Steam Deck's RTL8822CE;
-the second 8812BU or that card can instead show an ExpressLRS link's figures and sticks on it.
+the second 8812BU or that card can instead show an ExpressLRS link's figures and sticks on it. The Deck's card can also carry
+the digital link, with no 8812BU plugged in.
 
 - **Decoder:** fpvDROID's, both antennas of each adapter joined by its combiner; two adapters merged line by line
   (wsdr-studio's `kp::FieldMerge`). Taken from wsdr-studio as a pinned submodule (`external/wsdr-studio`), not
@@ -50,7 +51,7 @@ cd external/mt-wifi-sdr
 NDS32_CROSS=/path/to/nds32le-elf- MT76_PATCH=$PWD/driver/mt76-sdr-ubuntu-7.0.patch tools/build.sh /path/to/mt76
 ```
 
-The RTL8822CE needs nothing built for the kernel: `pci_rx` and `pcie_direct_run.py` from the build go beside `fpvnow`.
+The RTL8822CE needs nothing built for the kernel: `pci_rx`, `pcie_direct_run.py` and `now_link` from the build go beside `fpvnow`.
 
 The MediaTek driver: again after each kernel update. It only runs on the card its radio tables were read from (mt-wifi-sdr's
 identity gate).
@@ -129,7 +130,11 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
   **Transmit power**, in dB under the adapter's own. A second 8812BU (RX2) helps to receive (**Video**), or listens
   for **ELRS** in place of that (a change starts the link again: no picture for some 3 s, so on the ground; not two 8812BUs behind one USB
-  hub: RX2 must be on a USB bus of its own, as in analog); the computer's own card is **Off** or on **ELRS** (as analog's Signal tab, with the same settings). **The camera's key**: its
+  hub: RX2 must be on a USB bus of its own, as in analog); the computer's own card is **Off** or on **ELRS** (as analog's Signal tab, with the same settings). An RTL8822CE can
+  also be on **Video** (the same setting as analog's Picture): with no 8812BU plugged in it carries the link and, with Retransmission on, transmits. The
+  computer has no Wi-Fi meanwhile. An 8812BU plugged in later is used after the next change of camera, key or Retransmission, or when fpvNOW starts
+  again. Changing the camera or the key takes a few seconds longer on this card. A link that ends there
+  within 30 s of its start is not tried again before a setting is changed. **The camera's key**: its
   passphrase or the key itself (32 hex digits), kept in `~/.config/fpvnow/camera_key`; neither video nor retransmission
   needs it.
 - **Camera** (linked both ways, with the camera's key): its **video quality**; a new one can stop the picture for some 10 s,
@@ -149,7 +154,7 @@ A picture that stops stays for 30 s, with PICTURE FROZEN and for how long over i
 
 A source that cannot run (no adapter, no decoder) says why and is tried again every 2 s; the menu can switch to the other.
 Digital's adapters are switched to USB 3 where the port gives it; one that stays at USB 2 is used so. `now_link`'s output is in
-`~/.config/fpvnow/link`.
+`~/.config/fpvnow/link`, on the computer's own card in `~/.config/fpvnow/card`.
 
 Settings are kept in `~/.config/fpvnow/settings.json`. The options above override them for the run.
 

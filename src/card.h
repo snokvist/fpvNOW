@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "../external/wsdr-studio/src/kp/line_quality.h"
 
@@ -20,10 +21,14 @@ public:
   virtual ~Card() = default; // (back to Wi-Fi first)
   const std::string name, tag; // tag: its figures' name over the picture
   const std::string band;      // how much of ExpressLRS's band it hears, in the menu's words
-  virtual bool on() const = 0; // it receives for fpvNOW now, not Wi-Fi
+  virtual bool on() const = 0; // fpvNOW has it now (receiving, or the link on it), not Wi-Fi
   virtual std::unique_ptr<Adapter> open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) = 0; // (on; parked until its job; throws)
   virtual void want(bool on) = 0;      // (its Adapter closed first, for Wi-Fi). One that failed: tried again at the next call
   virtual bool settle() = 0;           // often: true once when a switch is over and went well
+  // The digital link on it, in place of receiving. Its name as an adapter of now_link; "": it cannot carry one
+  virtual std::string link_adapter() const { return ""; }
+  virtual bool link(const std::vector<std::string> &) { return false; } // now_link's command line, run until want(false); false: not now, words() says why
+  virtual bool linking() const { return false; }                        // it runs, or the card is not back from it yet
   // The Signal tab's
   std::string title() const { return name + (on() ? "" : " \xc2\xb7 Wi-Fi mode"); }
   virtual std::string words() const = 0; // why it has no job done now; "": it is on

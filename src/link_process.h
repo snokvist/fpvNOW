@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The digital link: waybeam-now's now_link (the one beside this program), run as a child on the first 8812BU, a second one helping it receive. It receives
+// The digital link: waybeam-now's now_link (the one beside this program), run as a child on the first 8812BU, a second one
+// helping it receive; with none plugged in, on the computer's own card where that can (card.h). It receives
 // the camera's video and sends it on to a socket (h265.h), and says how the link is twenty times a second. With
 // retransmission it also TRANSMITS: the acknowledgements and receipts the camera resends by, and none of it needs the
 // camera's key. Started again when it ends or its settings change; ended with this program, however that ends.
@@ -16,6 +17,8 @@
 #include "usb_adapters.h"
 
 namespace fpv {
+
+class Card;
 
 // The Wi-Fi channels a camera can be on (now_link's: 5 GHz, 20 MHz)
 inline constexpr int kCameraChannels[] = {36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165};
@@ -34,6 +37,7 @@ public:
     bool retransmit = true;      // false: nothing is sent at all (now_link --mute)
     int tx_qdb = 0;              // the transmit power, in quarter dB under the chip's own (0: that)
     int adapters = 2;            // 8812BUs at most: the first the link's, the second only receives (now_link --ear)
+    Card *card = nullptr;        // carries it while no 8812BU is plugged in; null: none does
     bool operator==(const Config &) const = default;
   };
   // What now_link last said, less than half a second ago (else all unknown)
@@ -68,7 +72,7 @@ public:
   LinkProcess(const LinkProcess &) = delete;
   LinkProcess &operator=(const LinkProcess &) = delete;
   void set(const Config &c); // only another power: the link goes on; else started again with it
-  void restart() { _runs.adapters = 0, _next = 0; } // (with a new key)
+  void restart() { _runs.adapters = 0, _next = _card_from = 0; } // (with a new key)
   void scan();                              // every channel for cameras: about 4 s, no picture meanwhile, nothing sent
   const Scan &scanned() const { return _scan; } // the last scan
   // Commands to the camera, which keeps them (Live::commands: when it takes them; Live says what came of them)
@@ -87,6 +91,7 @@ public:
   Live live() const;
   // The USB bus of the adapter it runs on, while that is all it was to use (Config::adapters 1: a second is free); else -1
   int alone_on() const { return _pid > 0 && !_asked && _runs.adapters == 1 ? _bus : -1; }
+  bool on_card() const { return _on; } // it runs on the computer's own card, which is its until this is false again
   bool two() const { return _two; } // there were two 8812BUs when it last started
   const std::string &problem() const { return _problem; }     // why it does not run; "" nothing wrong
 
@@ -96,7 +101,7 @@ private:
   void follow_setting(bool picture, bool clean);
   std::string ask(const std::string &request) const; // now_link's web page on this PC: "GET /scan"; "" no answer
   void start(const std::vector<Plugged> &there);
-  void ended(int status);
+  void ended(const std::string &why); // (why: where it was not asked to)
 
   std::atomic<bool> _stop{false}; // (the end: a switch to USB 3 is not waited for)
   Config _want, _runs;
@@ -105,6 +110,8 @@ private:
   std::future<std::vector<Plugged>> _finding; // the adapters, on a thread of its own: a switch to USB 3 takes a moment
   bool _usb2 = false;                         // one stayed at USB 2 after a switch: used as it is, until it is unplugged
   pid_t _pid = -1;
+  Card *_on = nullptr;       // in place of the child: the card has it
+  double _card_from = 0;     // not on the card before this
   int _bus = -1;
   bool _two = false;
   bool _asked = false, _first = true; // asked to end; not started before

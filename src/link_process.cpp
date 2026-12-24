@@ -20,6 +20,7 @@
 #include <nlohmann/json.hpp>
 #include <vector>
 
+#include "card.h"
 #include "decode.h"
 #include "h265.h"
 #include "settings.h"
@@ -93,6 +94,8 @@ LinkProcess::LinkProcess(Config c, std::string video_out)
 
 LinkProcess::~LinkProcess() {
   _stop = true;
+  if (_on)
+    _on->want(false); // (not waited for: it goes back to Wi-Fi by itself)
   if (_pid > 0) {
     kill(_pid, SIGTERM);
     const double t = now_s();
@@ -107,7 +110,7 @@ LinkProcess::~LinkProcess() {
 
 std::string LinkProcess::ask(const std::string &request) const {
   std::string r;
-  if (_pid <= 0 || _asked)
+  if ((_pid <= 0 && !_on) || _asked)
     return r;
   const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
   const timeval tv{0, 300000};
@@ -127,7 +130,9 @@ std::string LinkProcess::ask(const std::string &request) const {
 void LinkProcess::set(const Config &c) {
   if (c == _want)
     return;
-  _want = c, _next = 0; // (at once, not after a failed start's wait)
+  _want = c, _next = _card_from = 0; // (at once, not after a failed start's wait)
+  if (_pid > 0)
+    _runs.card = c.card; // (whether the card may: nothing to a link on an 8812BU)
   Config live = _runs;
   live.tx_qdb = c.tx_qdb;
   if (live == c && !ask("POST /txpwr?qdb=" + std::to_string(c.tx_qdb)).empty())
@@ -233,7 +238,16 @@ void LinkProcess::tick(bool picture, bool clean) {
   if (_pid > 0) {
     int status = 0;
     if (waitpid(_pid, &status, WNOHANG) == _pid) {
-      ended(status);
+      _pid = -1;
+      std::ifstream err(_dir + "/now_link.err");
+      std::string last;
+      for (std::string line; std::getline(err, line);)
+        if (!line.empty())
+          last = line;
+      if (WIFSIGNALED(status))
+        last = "signal " + std::to_string(WTERMSIG(status)); // (its last words were about something else)
+      ended("The link ended" + (last.empty() ? "" : ": " + last));
+      _card_from = now + 5; // (an 8812BU with a loose plug is back before that)
     } else if (_asked) {
       if (now > _asked_at + kEndS)
         kill(_pid, SIGKILL);
@@ -241,8 +255,17 @@ void LinkProcess::tick(bool picture, bool clean) {
       kill(_pid, SIGTERM);
       _asked = true, _asked_at = now;
     }
+  } else if (_on) {
+    if (!_on->linking()) {
+      if (!_asked && now < _started + 30)
+        _card_from = 1e18; // (it would take the card from Wi-Fi again and again: not before something is changed)
+      ended(_on->name + ": " + _on->words()), _on = nullptr;
+    } else if (!_asked && _want != _runs) {
+      _on->want(false);
+      _asked = true;
+    }
   }
-  if (_pid > 0)
+  if (_pid > 0 || _on)
     return;
   if (_finding.valid()) {
     if (_finding.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
@@ -260,43 +283,41 @@ void LinkProcess::tick(bool picture, bool clean) {
   }
 }
 
-void LinkProcess::ended(int status) {
-  _pid = -1;
+void LinkProcess::ended(const std::string &why) {
   _scan.running = false, _scan_seq = 0;
   _said = busy() && _want.camera == _runs.camera ? "The link was started again: look here whether the camera took it" : ""; // (and not of the camera before)
   _ask = {};
   if (_asked)
     return; // (started again at once)
   _next = now_s() + 2; // by itself: again, in a moment
-  std::ifstream err(_dir + "/now_link.err");
-  std::string line, last;
-  while (std::getline(err, line))
-    if (!line.empty())
-      last = line;
-  if (WIFSIGNALED(status))
-    last = "signal " + std::to_string(WTERMSIG(status)); // (its last words were about something else)
-  _problem = "The link ended" + (last.empty() ? "" : ": " + last);
-  std::fprintf(stderr, "now_link ended (%d): %s\n", WIFEXITED(status) ? WEXITSTATUS(status) : -1, last.c_str());
+  _problem = why;
+  std::fprintf(stderr, "now_link: %s\n", why.c_str());
 }
 
 void LinkProcess::start(const std::vector<Plugged> &there) {
   std::error_code ec;
   const std::string program = (std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / "now_link").string();
+  Card *card = there.empty() ? _want.card : nullptr;
   auto a = std::find_if(there.begin(), there.end(), [](const Plugged &p) { return p.can_open && p.usb3; });
   if (a == there.end())
     a = std::find_if(there.begin(), there.end(), [](const Plugged &p) { return p.can_open; });
-  if (a == there.end() || access(program.c_str(), X_OK) != 0) {
-    _problem = a != there.end() ? program + " is missing" : there.empty() ? "No RTL8812BU found: plug one in" : "The RTL8812BU cannot be opened";
+  if ((a == there.end() && !card) || access(program.c_str(), X_OK) != 0) {
+    _problem = a != there.end() || card ? program + " is missing" : there.empty() ? "No RTL8812BU found: plug one in" : "The RTL8812BU cannot be opened";
+    _next = now_s() + 1;
+    return;
+  }
+  if (card && now_s() < _card_from) { // (_problem says why)
     _next = now_s() + 1;
     return;
   }
   const auto second = std::find_if(there.begin(), there.end(), [&](const Plugged &p) { return p.can_open && &p != &*a; });
-  const std::string adapter = usb_spec(*a), ear = _want.adapters > 1 && second != there.end() ? usb_spec(*second) : "";
-  std::filesystem::remove(_dir + "/channel", ec); // (what a move left: it would go before --channel)
+  const std::string adapter = card ? card->link_adapter() : usb_spec(*a), ear = _want.adapters > 1 && second != there.end() ? usb_spec(*second) : "";
+  const std::string state = card ? config_dir() + "/card" : _dir; // (root's files, there)
+  std::filesystem::remove(state + "/channel", ec); // (what a move left: it would go before --channel)
   char id[8];
   std::snprintf(id, sizeof id, "%04x", _want.camera);
   std::vector<std::string> args{program, "--adapter", adapter, "--role", "1", "--link-id", id, "--channel", std::to_string(_want.channel),
-                                "--state", _dir, "--video-out", _video, "--live-out", _live_name, "--http-local", "--http-port", std::to_string(_port = free_port()), "--range-km", kRangeKm};
+                                "--state", state, "--video-out", _video, "--live-out", _live_name, "--http-local", "--http-port", std::to_string(_port = free_port()), "--range-km", kRangeKm};
   if (!ear.empty())
     args.insert(args.end(), {"--ear", ear});
   if (_want.tx_qdb != 0)
@@ -305,6 +326,19 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
     args.insert(args.end(), {"--psk", key_file()});
   if (!_want.retransmit)
     args.push_back("--mute");
+  const auto started = [&](const std::string &on) {
+    _runs = _want, _asked = false, _started = now_s();
+    _problem.clear();
+    std::fprintf(stderr, "now_link: %s%s%s, camera %s on channel %d, %s\n", on.c_str(), ear.empty() ? "" : ", helped by ", ear.c_str(), id, _want.channel,
+                 _want.retransmit ? "retransmission on (transmits)" : "receives only");
+  };
+  if (card) {
+    if (card->link(args))
+      _on = card, _two = false, started(adapter);
+    else
+      _problem = card->name + ": " + card->words(), _next = now_s() + 0.5; // (it is on its way back from another job, or cannot)
+    return;
+  }
   std::vector<char *> argv;
   for (std::string &s : args)
     argv.push_back(s.data());
@@ -335,10 +369,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
     return;
   }
   _bus = a->bus, _two = there.size() > 1;
-  _pid = pid, _runs = _want, _asked = _first = false, _started = now_s();
-  _problem.clear();
-  std::fprintf(stderr, "now_link: %s at USB %d%s%s, camera %s on channel %d, %s\n", adapter.c_str(), a->usb3 ? 3 : 2, ear.empty() ? "" : ", helped by ", ear.c_str(), id, _want.channel,
-               _want.retransmit ? "retransmission on (transmits)" : "receives only");
+  _pid = pid, _first = false, started(adapter + " at USB " + (a->usb3 ? "3" : "2"));
 }
 
 void LinkProcess::read_live() {
