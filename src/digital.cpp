@@ -167,8 +167,12 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     std::string key_said; // (what became of the key typed last)
     // ExpressLRS beside it, by the second 8812BU, which then does not help the link, or by the MediaTek card
     const bool radio = video_in.empty();
+    if (card && !card->elrs) // (no job for it here)
+      card->want(false), card = nullptr;
+    if (!radio)
+      card = nullptr;
     const auto rx2_elrs = [&] { return radio && adapters > 1 && s.rx2 == Job::Elrs; };
-    const auto card_elrs = [&] { return radio && card && card->elrs() && s.card == Job::Elrs; };
+    const auto card_elrs = [&] { return card && s.card == Job::Elrs; };
     ElrsView elrs;
     Listener listener(sound, recorder, elrs.links);
     // (no camera picked yet: now_link's own first id and channel, only to scan from: nothing is sent)
@@ -193,7 +197,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       listener.close();
       elrs.links.clear();
       actions.link();
-      if (radio && card)
+      if (card)
         card->want(card_elrs());
     };
     actions.scan = [&] {
@@ -230,7 +234,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       const bool picture = now - st.t_picture < 0.5;
       if (link)
         link->tick(picture, rate.fps > 15 && rate.damaged < 20);
-      if (card && card->settle() && radio)
+      if (card && card->settle())
         card->want(card_elrs()); // (chosen anew meanwhile)
       if (card_elrs() && card->on())
         listener.run(card, -1, s.gain_db);
@@ -305,16 +309,16 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         m.adapters_note += ". A new job for RX2 stops the picture for some 3 s: on the ground";
         m.adapters.push_back({AdapterRow::Kind::Second, "RX2 \xc2\xb7 the second RTL8812BU", rx2_elrs() ? listener.words(elrs) : live.second ? "Helps the link receive" : "Not used now"});
       }
-      if (radio && card && card->elrs()) {
+      if (card) {
         const std::string why = card->words();
         m.adapters.push_back({AdapterRow::Kind::Card, card->title(), !why.empty() ? why : card_elrs() ? listener.words(elrs) : card->idle_words()});
       }
       m.elrs_tab = !m.adapters.empty();
       // (one that was lost: its links' figures say so; one that never listened: none)
       const bool job = rx2_elrs() || card_elrs();
-      elrs.show(o, s, !job || (!listener.on() && elrs.links.channels() == 0) ? "" : card_elrs() ? ElrsView::card(card->name()) : ElrsView::rx2());
+      elrs.show(o, s, !job || (!listener.on() && elrs.links.channels() == 0) ? "" : card_elrs() ? ElrsView::card(card->name) : ElrsView::rx2());
       if (job && !listener.on())
-        m.elrs_note = (card_elrs() ? card->name() : "RX2") + " does not listen now: Signal says why";
+        m.elrs_note = (card_elrs() ? card->name : "RX2") + " does not listen now: Signal says why";
       m.commands = live.commands && live.moving_to == 0, m.quality = live.quality, m.camera_channel = s.camera_channel;
       if (live.moving_to > 0)
         moving = live.moving_to;

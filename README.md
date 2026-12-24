@@ -50,9 +50,7 @@ cd external/mt-wifi-sdr
 NDS32_CROSS=/path/to/nds32le-elf- MT76_PATCH=$PWD/driver/mt76-sdr-ubuntu-7.0.patch tools/build.sh /path/to/mt76
 ```
 
-The RTL8822CE needs nothing built for the kernel: the build makes `pci_rx` and puts devourer's `pcie_direct_run.py` with it,
-and both go beside `fpvnow` (without them the card is not offered). Needs Python 3, systemd and `patch` (to build). `pci_rx/devourer-pcie.patch` is
-devourer's PCIe work that is not in waybeam-now's copy yet; it goes once it is.
+The RTL8822CE needs nothing built for the kernel: `pci_rx` and `pcie_direct_run.py` from the build go beside `fpvnow`.
 
 The MediaTek driver: again after each kernel update. It only runs on the card its radio tables were read from (mt-wifi-sdr's
 identity gate).
@@ -109,11 +107,9 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   submodule, run directly as root or by `sudo -n` (passwordless sudo; it never prompts). In SDR mode the PC has no
   Wi-Fi or Bluetooth. (Passwordless sudo for just these two scripts protects nothing: whoever can change them, in your
   checkout, has root.)
-  An **RTL8822CE** is **Off** or on **Picture**, at 20 MS/s with both antennas, its gain as the 8812BUs'. Given the job it is taken
-  from Wi-Fi in a few seconds: no Wi-Fi then, and the computer does not sleep. It is given back when its job is Off again or fpvNOW
-  ends, also if that crashes. **Nothing confines which memory this card writes to** (the Deck has no IOMMU), so it only runs under
-  devourer's `pcie_direct_run.py`, as root or by `sudo -n`; if the card could not be given back, its row says so: restart the computer.
-  It cannot scan or listen for ExpressLRS.
+  An **RTL8822CE** (Steam Deck) is **Off** or on **Picture**; no scan, no ExpressLRS. While it has the job there is no Wi-Fi and
+  the computer does not sleep; it goes back to Wi-Fi at Off or when fpvNOW ends, also after a crash. Needs root or passwordless
+  sudo. **Nothing limits which memory the card writes to.** If its row says that it could not be given back, restart the computer.
 - **With no 8812BU** the card alone gives the picture: give it the job, and pick the channel. An 8812BU plugged in later is
   used once the card is Off, or at the next start.
 - **ELRS** (with a second adapter or the MediaTek card): the ExpressLRS 2.4 GHz links the ELRS adapter hears (wsdr-studio's ELRS decoder):

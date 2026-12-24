@@ -119,12 +119,11 @@ public:
   void reopen(int bus);       // a lost 8812BU, back (or another): opened again as it was set; throws (then still lost)
   float picture_db() const { return _picture_db; } // its last picture's lines' median S/N (dB; NaN: none yet)
   int gain_max() const;
-  bool steered() const { return !_mt; } // set_gain() and steer_gain() are for it (a MediaTek card's chip has its own control)
   int gain_now() const; // the receiver's gain as set now (dB; Auto: as steered), or -1: its chip's own (a MediaTek card)
 
   // Live changes, from any thread
   void tune(double hz);                       // watch hz: a retune, and the decoder anew
-  void set_gain(bool agc, double db);         // (a recording: nothing)
+  void set_gain(double db);                   // (a recording, and a MediaTek card, whose chip has its own control: nothing)
   // Automatic gain, called once a second: an 8812BU on the picture to about -12 dBFS when its level is above -7 dBFS
   // (where its receiver starts to saturate, at about -3.4: measured) or below -22 (one short glitch a step); scans and
   // ExpressLRS at set_gain's

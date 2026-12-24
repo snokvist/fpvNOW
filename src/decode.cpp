@@ -182,7 +182,8 @@ Adapter::Adapter(int index, PciFeed &feed, double gain_db, const kp::PictureOpts
   _opts = opts;
   _rs.freq = feed.want_hz;
   _rs.gain_db = _gain = gain_db;
-  _caps.gain_max = PciFeed::kGainMax;
+  _caps.gain_max = wsdr::Receiver::gain_max(true);
+  _caps.min_rate_sel = 1; // (continuous)
   _mode = Mode::Park;
   _thread = std::thread([this] { run(); });
   _decoder_thread = std::thread([this] { decoder(); });
@@ -281,12 +282,10 @@ void Adapter::read_feed() {
       std::this_thread::sleep_for(std::chrono::microseconds(100));
       continue;
     }
-    if (put - at > PciFeed::kBanks - 16) // (too far behind: to the newest; the decoder sees the hole in seq)
-      _lost += put - at - 1, at = put - 1;
     const PciFeed::Meta x = _feed->meta[at % PciFeed::kBanks];
     std::memcpy(bank.data(), _feed->data[at % PciFeed::kBanks], bank.size());
     std::atomic_thread_fence(std::memory_order_acquire);
-    if (_feed->put.load(std::memory_order_relaxed) - at++ > PciFeed::kBanks - 2) {
+    if (_feed->put.load(std::memory_order_relaxed) - at++ > PciFeed::kBanks - 2) { // (the decoder sees the hole in seq)
       _lost++;
       continue;
     }
@@ -324,9 +323,7 @@ void Adapter::push(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) {
 }
 
 Adapter::~Adapter() {
-  const bool own = !_replaying && !_feed;
-  if (own)
-    _rx.stop();
+  _rx.stop(); // (one never opened: nothing)
   {
     std::lock_guard<std::mutex> l(_m);
     _stop = true;
@@ -341,15 +338,12 @@ Adapter::~Adapter() {
   }
   _jcv.notify_one();
   _decoder_thread.join();
-  if (own)
-    _rx.close();
+  _rx.close();
 }
 
 std::string Adapter::describe() const {
   if (_replaying)
     return "recording";
-  if (_feed)
-    return "PCIe card, 2 antennas";
   std::lock_guard<std::mutex> l(_set_m);
   const wsdr::RxCaps &c = _caps;
   if (wsdr::mt_pid(c.pid))
@@ -376,9 +370,7 @@ void Adapter::note_picture() {
 }
 
 bool Adapter::lost() const {
-  if (_replaying || _feed) // (a feed that ends: its Card's to say)
-    return false;
-  const wsdr::RxStatus s = _rx.status(); // (Error without gave_up: a retune it tries again by itself)
+  const wsdr::RxStatus s = _rx.status(); // (never opened, for a recording or a feed: fine. Error without gave_up: a retune it tries again by itself)
   return _away || s.state == wsdr::RxState::Lost || s.gave_up != wsdr::RxGaveUp::None;
 }
 
@@ -427,18 +419,16 @@ std::string Adapter::status() const {
 // stream is 20 MHz wide
 wsdr::RxSettings Adapter::for_chip() const {
   wsdr::RxSettings s = _rs;
-  if (_feed)
-    s.freq = std::round(s.freq / 5e6) * 5e6 + (_mode == Mode::Watch ? 5e6 : 0);
-  else if (_mode == Mode::Watch && !_mt && _caps.min_rate_sel <= 1)
-    s.freq = std::ceil((s.freq + 4e6) / 5e6) * 5e6;
+  if (_mode == Mode::Watch && !_mt && _caps.min_rate_sel <= 1)
+    s.freq = std::ceil((s.freq + (_feed ? 3e6 : 4e6)) / 5e6) * 5e6;
   return s;
 }
 
 void Adapter::apply() {
   const wsdr::RxSettings s = for_chip();
   if (_feed)
-    _feed->want_hz = s.freq, _feed->want_gain = static_cast<int>(std::lround(s.gain_db));
-  else if (!_away)
+    _feed->want_hz = s.freq, _feed->want_igi = wsdr::Receiver::igi_for(s.gain_db, true);
+  else if (!_replaying && !_away)
     _rx.set(s);
 }
 
@@ -461,16 +451,15 @@ void Adapter::set_mode(Mode m) {
 void Adapter::tune(double hz) {
   _freq = hz;
   set_mode(Mode::Watch);
-  if (!_replaying)
-    retune(hz);
+  retune(hz);
   _redo = true;
 }
 
-void Adapter::set_gain(bool agc, double db) {
-  if (_replaying)
+void Adapter::set_gain(double db) {
+  if (_mt)
     return;
   std::lock_guard<std::mutex> l(_set_m);
-  _rs.agc = agc && _mt, _rs.gain_db = _gain = db;
+  _rs.gain_db = _gain = std::min(db, _caps.gain_max);
   apply();
 }
 
@@ -506,8 +495,7 @@ void Adapter::listen_elrs(ElrsLinks *to) {
   _elrs = to;
   _es_fresh = true;
   set_mode(Mode::Elrs);
-  if (!_replaying) // (a MediaTek card: 80 MS/s, one chain, the whole band)
-    retune(kElrsHz, _mt ? 0 : 1);
+  retune(kElrsHz, _mt ? 0 : 1); // (a MediaTek card: 80 MS/s, one chain, the whole band)
 }
 
 void Adapter::unpack_a(const Bank &b) {

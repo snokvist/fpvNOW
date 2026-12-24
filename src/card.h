@@ -2,8 +2,10 @@
 // The computer's own Wi-Fi card as a receiver, where it is one fpvNOW knows: in the menu's Signal tab with the jobs it can
 // do, taken from Wi-Fi for as long as it has one, then given back. The viewers share it.
 #pragma once
+#include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "../external/wsdr-studio/src/kp/line_quality.h"
 
@@ -14,20 +16,24 @@ class Picture;
 
 class Card {
 public:
+  Card(std::string n, std::string t, bool e) : name(std::move(n)), tag(std::move(t)), elrs(e) {}
   virtual ~Card() = default; // (back to Wi-Fi first)
-  virtual std::string name() const = 0;
-  virtual std::string tag() const = 0; // its figures' name over the picture
-  virtual bool elrs() const = 0;       // it can listen for ExpressLRS
-  virtual bool on() const = 0;         // it receives for fpvNOW now, not Wi-Fi
+  const std::string name, tag; // tag: its figures' name over the picture
+  const bool elrs;             // it can listen for ExpressLRS
+  virtual bool on() const = 0; // it receives for fpvNOW now, not Wi-Fi
   virtual std::unique_ptr<Adapter> open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) = 0; // (on; parked until its job; throws)
   virtual void want(bool on) = 0;      // (its Adapter closed first, for Wi-Fi). One that failed: tried again at the next call
   virtual bool settle() = 0;           // often: true once when a switch is over and went well
   // The Signal tab's
-  std::string title() const { return name() + (on() ? "" : " \xc2\xb7 Wi-Fi mode"); }
+  std::string title() const { return name + (on() ? "" : " \xc2\xb7 Wi-Fi mode"); }
   virtual std::string words() const = 0; // why it has no job done now; "": it is on
-  virtual std::string idle_words() const = 0;
+  virtual std::string idle_words() const { return "Taken from Wi-Fi, not used here"; }
 };
 
 std::unique_ptr<Card> find_card(); // null: none
+
+// A script as root (sudo -n where fpvNOW is not: never a prompt), in a session of its own (a Ctrl+C for fpvNOW does not stop
+// it half way): its output to stderr, each line to `line` too; its exit status when it is over
+int run_script(const std::string &cmd, const char *tag, const std::function<void(const std::string &)> &line);
 
 } // namespace fpv

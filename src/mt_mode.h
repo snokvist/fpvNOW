@@ -2,8 +2,8 @@
 // The MediaTek card (MT7922 or MT7921) between Wi-Fi and SDR mode, switched from here: mt-wifi-sdr's own
 // tools/sdr-up.sh (Bluetooth off, the stock driver out, its SDR driver in) and tools/sdr-down.sh (back), from the
 // submodule external/mt-wifi-sdr, whose driver is built there for the running kernel (its tools/build.sh). Run
-// directly as root, else by sudo -n (passwordless sudo; never a prompt), on a thread of its own, in a session of its
-// own (a Ctrl+C for fpvNOW does not stop a script half way: fpvNOW waits for it, then switches back).
+// directly as root, else by sudo -n, on a thread of its own (card.h, run_script; a Ctrl+C: fpvNOW waits
+// for the script, then switches back).
 #pragma once
 #include <atomic>
 #include <mutex>
@@ -41,11 +41,8 @@ private:
 // something else put in SDR mode is left so
 class MtCard : public Card {
 public:
-  explicit MtCard(std::string name) : _name(std::move(name)) {} // (mt_card())
+  explicit MtCard(const std::string &name) : Card(name, "MT", true) {} // (mt_card())
   ~MtCard() override;
-  std::string name() const override { return _name; }
-  std::string tag() const override { return "MT"; }
-  bool elrs() const override { return true; }
   bool on() const override;
   std::unique_ptr<Adapter> open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) override;
   void want(bool sdr) override;
@@ -55,7 +52,6 @@ public:
 
 private:
   bool over(); // a switch under way has ended, just now
-  const std::string _name;
   MtMode _mode;
   bool _ours = false, _switching = false; // (ours: its SDR module is in, whole or half way, by a switch here)
 };

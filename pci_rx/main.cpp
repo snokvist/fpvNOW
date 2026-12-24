@@ -3,7 +3,7 @@
 // FD, until that asks for the end or is gone. As root, and never by itself: the card has no IOMMU to confine it, so only
 // under pcie_direct_run.py, which takes it from the kernel driver and gives it back however this ends.
 // Frequency and gain as the feed asks, live: a gain change without a gap, a frequency by a new run of the stream.
-// Exit: 0 asked to end, 1 it did not start or keeps failing, 2 usage, 3 the card reached for memory it should not.
+// Exit: 0 asked to end, 1 it did not start, keeps failing, or the card reached for memory it should not, 2 usage.
 #include <fcntl.h>
 #include <libusb.h>
 #include <poll.h>
@@ -58,11 +58,11 @@ std::atomic<bool> g_stop{false};
 
 double now_s() { return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
-// The feed: fpvNOW's own memory, sealed at its size (it could else be made shorter under this program)
+// The feed: fpvNOW's own memory
 PciFeed *open_feed(const std::string &pid, const std::string &fd) {
   const int f = open(("/proc/" + pid + "/fd/" + fd).c_str(), O_RDWR | O_CLOEXEC);
   struct stat st{};
-  if (f < 0 || fstat(f, &st) != 0 || st.st_size != static_cast<off_t>(sizeof(PciFeed)) || !(fcntl(f, F_GET_SEALS) & F_SEAL_SHRINK))
+  if (f < 0 || fstat(f, &st) != 0 || st.st_size != static_cast<off_t>(sizeof(PciFeed)))
     return nullptr;
   void *m = mmap(nullptr, sizeof(PciFeed), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, f, 0);
   close(f);
@@ -70,7 +70,6 @@ PciFeed *open_feed(const std::string &pid, const std::string &fd) {
 }
 
 int channel(double hz) { return static_cast<int>(std::lround((hz / 1e6 - 5000) / 5)); }
-int igi(int gain) { return 0x50 - std::clamp(gain, 0, PciFeed::kGainMax); }
 
 // Bluetooth shares the 2.4 GHz side of the chip: the driver's own setting for Wi-Fi on 5 GHz (its coex_run_5g), without
 // which a controller loses its link about 2 s into the stream
@@ -115,6 +114,8 @@ int main(int argc, char **argv) {
   if (sched_setscheduler(0, SCHED_FIFO, &rt) != 0)
     std::fprintf(stderr, "no real-time priority: samples may be lost on a busy machine\n");
 
+  if (ends())
+    return 0;
   auto log = std::make_shared<Logger>();
   log->set_level(Logger::Level::Warn);
   devourer::PcieTransport::Config pc;
@@ -135,7 +136,6 @@ int main(int argc, char **argv) {
   share_with_bluetooth(*t);
 
   constexpr double kBank = wsdr::Stream8822c::kBankSamples / PciFeed::kFs; // s
-  std::atomic<int> gain_igi{igi(f->want_gain)};
   wsdr::Session session(*t);
   int fails = 0;
   for (uint64_t gen = 1; fails < 20 && !ends() && !t->dma_fault(); gen++) {
@@ -143,8 +143,7 @@ int main(int argc, char **argv) {
       dev->SetMonitorChannel(select(ch = to));
     wsdr::StreamCfg c;
     c.la.rate_sel = 2, c.la.dma_type = 4, c.la.no_cca = true; // 20 MS/s, both antennas
-    c.la.igi = gain_igi = igi(f->want_gain);
-    c.live_igi = &gain_igi;
+    c.la.igi = f->want_igi & 0x7F, c.live_igi = &f->want_igi;
     c.guard_us = 5;
     wsdr::Stream8822c stream(session, c);
     double start = 1e300; // when the run's first sample came: the earliest any bank says (with 50 ppm for the clocks)
@@ -158,7 +157,6 @@ int main(int argc, char **argv) {
             std::memcpy(f->data[p % PciFeed::kBanks], b, PciFeed::kBytes);
             f->put.store(p + 1, std::memory_order_release);
           }
-          gain_igi.store(igi(f->want_gain), std::memory_order_relaxed);
           return ++banks % 64 != 0 || (!ends() && wanted() == ch); // (every 26 ms)
         },
         &g_stop);
@@ -168,7 +166,5 @@ int main(int argc, char **argv) {
                  r.error.empty() ? "" : ", ", r.error.c_str());
   }
   dev->Stop();
-  if (t->dma_fault())
-    return 3;
-  return fails < 20 ? 0 : 1;
+  return fails < 20 && !t->dma_fault() ? 0 : 1;
 }
