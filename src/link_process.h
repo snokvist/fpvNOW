@@ -85,6 +85,9 @@ public:
   // Often, on the thread that made it (the child ends with that thread). There is a picture now; most of it is undamaged
   void tick(bool picture, bool clean);
   Live live() const;
+  // The USB bus of the adapter it runs on, while that is all it was to use (Config::adapters 1: a second is free); else -1
+  int alone_on() const { return _pid > 0 && !_asked && _runs.adapters == 1 ? _bus : -1; }
+  bool two() const { return _two; } // there were two 8812BUs when it last started
   const std::string &problem() const { return _problem; }     // why it does not run; "" nothing wrong
 
 private:
@@ -102,6 +105,8 @@ private:
   std::future<std::vector<Plugged>> _finding; // the adapters, on a thread of its own: a switch to USB 3 takes a moment
   bool _usb2 = false;                         // one stayed at USB 2 after a switch: used as it is, until it is unplugged
   pid_t _pid = -1;
+  int _bus = -1;
+  bool _two = false;
   bool _asked = false, _first = true; // asked to end; not started before
   double _started = 0, _asked_at = 0, _next = 0;
   std::string _problem;

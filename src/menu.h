@@ -26,7 +26,7 @@ struct Found { // a signal a scan found (fpvDROID's Found)
 
 struct AdapterRow { // an adapter in the Signal tab: its name, its figures, and the jobs it can be given
   enum class Kind { First, Second, Mt } kind; // the first 8812BU: the picture; the second: Picture or ELRS; the
-                                              // MediaTek card: Off (Wi-Fi), Picture or ELRS
+                                              // MediaTek card: Off (Wi-Fi), Picture (analog's) or ELRS
   std::string title, detail;
   bool operator==(const AdapterRow &) const = default;
 };
@@ -97,7 +97,7 @@ public:
   explicit Menu(Settings &s) : _s(s) {}
   void tell(MenuActions a) { release(), _a = std::move(a), _hits.clear(); } // (what was drawn before: another's)
   bool open = false;
-  void show(int tab) { open = true, _tab = tab, _typing = nullptr; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel)
+  void show(int tab) { open = true, _tab = tab, _typing = nullptr; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel, 5 ELRS)
   bool fullscreen = false; // (the window's, for the switch)
   // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over())
   Rect draw(Painter &p, int w, int h, const MenuState &st);
@@ -126,6 +126,7 @@ private:
   void page_view(Painter &p, Rect c, const MenuState &st);
   void page_picture(Painter &p, Rect c);
   void page_signal(Painter &p, Rect c, const MenuState &st);
+  float adapter_rows(Painter &p, Rect c, float y, const MenuState &st); // a line, then each with its figures and its job; returns where they end
   void page_elrs(Painter &p, Rect c, const MenuState &st);
   // the controls; each notes its hit
   void segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
@@ -148,6 +149,7 @@ private:
 
   Settings &_s;
   MenuActions _a;
+  int elrs_tab() const { return _s.digital ? 5 : 4; }
   int _tab = 0, _tabs = 4; // (_tabs: as last drawn)
   std::string *_typing = nullptr; // the text field that takes the keys: the binding phrase's or the key's
   std::string _key;               // the camera's key as it is typed (told of at Enter)
