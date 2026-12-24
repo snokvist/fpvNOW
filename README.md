@@ -33,7 +33,7 @@ cmake -S . -B build && cmake --build build -j
 ```
 
 Needs libusb-1.0, FFTW 3 (float), wayland-client, wayland-egl, wayland-protocols, libX11, EGL, GLES 3, FreeType,
-fontconfig, GStreamer (base, good and bad) and `patch`.
+fontconfig and GStreamer (base, good and bad).
 
 Digital video (H.265, `src/h265.h`) is decoded by the graphics chip through GStreamer's VA-API plugin. SteamOS has the
 rest of GStreamer but not that plugin: there its package's `libgstva.so` (`gst-plugin-va`, of the same version as the
