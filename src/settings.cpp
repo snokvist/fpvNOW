@@ -62,6 +62,7 @@ Settings Settings::load() {
     get(j, "hold_torn", s.hold_torn);
     get(j, "weak_recovery", s.weak_recovery);
     get(j, "noise_filter", s.noise_filter);
+    get(j, "sound_trap", s.sound_trap);
     get(j, "auto_levels", s.auto_levels);
     get(j, "vsync", s.vsync);
     get(j, "gain_auto", s.gain_auto);
@@ -92,7 +93,7 @@ void Settings::save() const {
   mkdir(d.c_str(), 0700);
   const nlohmann::json j = {{"digital", digital}, {"channel_mhz", channel_mhz}, {"band", std::string(1, band)}, {"wide", wide}, {"info", info_name(info)}, {"ground_osd", ground_osd},
                             {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_torn", hold_torn},
-                            {"weak_recovery", weak_recovery}, {"noise_filter", noise_filter}, {"auto_levels", auto_levels}, {"vsync", vsync},
+                            {"weak_recovery", weak_recovery}, {"noise_filter", noise_filter}, {"sound_trap", sound_trap}, {"auto_levels", auto_levels}, {"vsync", vsync},
                             {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(rx2)}, {"mt", job_name(card)},
                             {"elrs_link", elrs_link}, {"camera_id", camera_id}, {"camera_channel", camera_channel},
                             {"retransmit", retransmit}, {"tx_qdb", tx_qdb}, {"sound", sound}};

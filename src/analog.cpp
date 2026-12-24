@@ -38,6 +38,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   const int card_slot = want;
   // (the picture and the links before the adapters that feed them: those go first)
   Picture pic(want + (card ? 1 : 0), !s.vsync, recorder, sound);
+  pic.set_sound_trap(s.sound_trap);
   const auto sound_on = [&] { sound.set(s.sound ? Sound::Of::Analog : Sound::Of::Off); };
   sound_on();
   ElrsView elrs; // ExpressLRS: the second 8812BU's job, or the card's
@@ -224,6 +225,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   };
   actions.picture = [&] {
     pic.set_strips(strips_now());
+    pic.set_sound_trap(s.sound_trap);
     for (Adapter *a : watching())
       a->set_picture(picture_opts());
   };

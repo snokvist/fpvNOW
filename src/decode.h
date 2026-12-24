@@ -22,6 +22,7 @@
 #include "elrs_links.h"
 #include "fm_sound.h"
 #include "scan.h"
+#include "sound_trap.h"
 
 namespace fpv {
 
@@ -67,6 +68,9 @@ public:
   bool has_sound() const { return now_s() - _heard < 1; } // (there is one now)
   bool strips() const { return _strips; }
   void set_strips(bool on); // (then the decoders anew: Adapter::set_picture)
+  // The transmitter's sound carrier taken out of the picture (sound_trap.h); at once
+  bool sound_trap() const { return _trap; }
+  void set_sound_trap(bool on) { _trap = on; }
   // The screen's thread: an fd that is readable once a new field is in (eventfd), and the newest one (swapped with
   // `into`'s storage); false: none new since the last take
   int fd() const { return _efd; }
@@ -81,6 +85,7 @@ private:
   Field _newest;
   bool _new = false;
   std::atomic<bool> _strips;
+  std::atomic<bool> _trap{false};
   uint64_t _seq = 0;
   Recorder &_rec;
   Sound &_sound;
@@ -168,6 +173,8 @@ private:
   void drain(); // (_thread) wait until _decoder has done every job
   void note_picture(); // (_decoder) picture_db from _q
   FmSound _fm; // (_decoder)
+  SoundTrap _trap; // (_decoder)
+  std::vector<float> _heard; // (_decoder) the discriminator's output with the sound still in it
   std::vector<float> _sorted;
   std::mutex _jm;
   std::condition_variable _jcv, _jdone;

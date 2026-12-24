@@ -92,3 +92,12 @@ set_source_files_properties(src/fm_sound.cpp PROPERTIES COMPILE_OPTIONS "-O3;-fa
 # The OSD's font (the HDZero goggles' Betaflight font, third_party/fpvdroid-osd), built into fpvnow by src/osd.cpp
 set(OSD_FONT ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fpvdroid-osd/BTFL_000.bmp)
 set_source_files_properties(src/osd.cpp PROPERTIES COMPILE_DEFINITIONS "FPVNOW_OSD_FONT=\"${OSD_FONT}\"" OBJECT_DEPENDS ${OSD_FONT})
+
+# Tests (ctest), and tools/enhance_fields: fields out of the decoder, to measure what is done to the picture (not built by default)
+enable_testing()
+add_executable(sound_trap_test EXCLUDE_FROM_ALL tests/sound_trap_test.cpp)
+target_compile_options(sound_trap_test PRIVATE -O2 -Wall -Wextra)
+add_test(NAME sound_trap COMMAND sound_trap_test)
+add_executable(enhance_fields EXCLUDE_FROM_ALL tools/enhance_fields.cpp)
+target_link_libraries(enhance_fields PRIVATE kp Threads::Threads)
+target_compile_options(enhance_fields PRIVATE -O3 -ffast-math -fno-finite-math-only -Wall -Wextra)

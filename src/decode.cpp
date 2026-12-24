@@ -15,6 +15,9 @@
 #include <cstdio>
 #include <chrono>
 #include <cstring>
+#include <fstream>
+
+#include <nlohmann/json.hpp>
 
 #include "logger.h"
 #include "pci_feed.h"
@@ -210,6 +213,15 @@ std::vector<RecBank> read_banks(const std::string &path) {
 }
 } // namespace
 
+namespace {
+// The recording's centre (PREFIX.json; without one 5805 MHz, where the first were taken)
+double centre_of(const std::string &path) {
+  std::ifstream f(path + ".json");
+  const auto j = nlohmann::json::parse(f, nullptr, false);
+  return j.is_object() ? j.value("hw_centre_hz", j.value("centre_hz", 5805e6)) : 5805e6;
+}
+} // namespace
+
 double Adapter::first_time(const std::string &path) {
   const std::vector<RecBank> b = read_banks(path);
   return b.empty() ? 0 : b.front().t;
@@ -240,7 +252,7 @@ void Adapter::replay(std::string path, double start, double base, double span) {
   madvise(const_cast<uint8_t *>(w), static_cast<size_t>(st.st_size), MADV_SEQUENTIAL);
   wsdr::BankMeta m;
   m.fs = 40e6;
-  m.centre_hz = 5805e6;
+  m.centre_hz = centre_of(path);
   m.paths = 2;
   // Round and round over [base, base + span) (what all the recordings played together have), each time a new stream
   // run (gen), as after an adapter's restart
@@ -731,6 +743,12 @@ void Adapter::decoder() {
       if (j->d.cut.lost)
         _lq->lost();
       _lq->feed(j->a.data(), j->a.size(), j->d.t_end);
+      if (_pic.sound_trap()) { // (the sound is taken from what was there before)
+        _heard = j->d.d;
+        _trap.run(j->d.d.data(), j->d.d.size());
+      } else {
+        _heard.clear();
+      }
       _fe->decode(j->d);
       const kp::DecoderStats st = _fe->stats();
       if (st.acquiring) // (searching gives no fields: the other adapter is not to wait for it)
@@ -744,7 +762,8 @@ void Adapter::decoder() {
     }
     if (_pic.sound_from(_i)) { // (the discriminator's output: 20 MS/s, of 40 or 20)
       _fm.skip(j->d.cut.lost);
-      _fm.feed(j->d.d.data(), j->d.d.size(), [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, j->d.t_end); });
+      const std::vector<float> &d = _heard.empty() ? j->d.d : _heard;
+      _fm.feed(d.data(), d.size(), [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, j->d.t_end); });
     }
     std::lock_guard<std::mutex> l(_jm);
     _jspare.push_back(std::move(j));
