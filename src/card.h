@@ -21,7 +21,7 @@ public:
   virtual ~Card() = default; // (back to Wi-Fi first)
   const std::string name, tag; // tag: its figures' name over the picture
   const std::string band;      // how much of ExpressLRS's band it hears, in the menu's words
-  virtual bool on() const = 0; // it receives for fpvNOW now, not Wi-Fi
+  virtual bool on() const = 0; // fpvNOW has it now (receiving, or the link on it), not Wi-Fi
   virtual std::unique_ptr<Adapter> open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) = 0; // (on; parked until its job; throws)
   virtual void want(bool on) = 0;      // (its Adapter closed first, for Wi-Fi). One that failed: tried again at the next call
   virtual bool settle() = 0;           // often: true once when a switch is over and went well

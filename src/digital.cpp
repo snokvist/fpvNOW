@@ -81,7 +81,7 @@ const char *key_words(const std::string &camera_has, bool saved) {
   return saved ? "Not checked with the camera yet" : "Marks your camera in the scan; not needed to watch. Its passphrase or key, then Enter";
 }
 
-// An adapter on ExpressLRS beside the link: the MediaTek card, or the 8812BU the link leaves free. Opened on a thread of
+// An adapter on ExpressLRS beside the link: the computer's own card, or the 8812BU the link leaves free. Opened on a thread of
 // its own (it takes seconds: a switch to USB 3 too), and again when that failed or it went away
 class Listener {
 public:
@@ -165,7 +165,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         [&](const now::AccessUnit &au, double t) { recorder.frame(au, t); });
     int moving = 0;       // the channel the camera was last moved to (0: not moved)
     std::string key_said; // (what became of the key typed last)
-    // ExpressLRS beside it, by the second 8812BU, which then does not help the link, or by the MediaTek card
+    // ExpressLRS beside it, by the second 8812BU, which then does not help the link, or by the computer's own card
     const bool radio = video_in.empty();
     if (!radio)
       card = nullptr;

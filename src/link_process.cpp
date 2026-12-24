@@ -18,7 +18,6 @@
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
-#include <utility>
 #include <vector>
 
 #include "card.h"
@@ -260,7 +259,7 @@ void LinkProcess::tick(bool picture, bool clean) {
     if (!_on->linking()) {
       if (!_asked && now < _started + 30)
         _card_from = 1e18; // (it would take the card from Wi-Fi again and again: not before something is changed)
-      ended(std::exchange(_on, nullptr)->words());
+      ended(_on->name + ": " + _on->words()), _on = nullptr;
     } else if (!_asked && _want != _runs) {
       _on->want(false);
       _asked = true;
