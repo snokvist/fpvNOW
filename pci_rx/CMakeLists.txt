@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# pci_rx (main.cpp), in a tree of its own: its devourer is waybeam-now's vendored one (WAYBEAM) with the PCIe parts that
-# are not in it yet (devourer-pcie.patch: OpenIPC/devourer #633, #635, and the ring read here; it goes once they are in
-# waybeam-now), its stream wifi-sdr's (WSDR, sources as they are; WSDR_FW: its on-chip programs, built there).
+# pci_rx (main.cpp), in a tree of its own: its devourer is waybeam-now's vendored one (WAYBEAM) with the one part that is
+# not in it yet (devourer-pcie.patch: reading the RX ring in place, rx_peek and rx_release; it goes once that is upstream
+# and in waybeam-now), its stream wifi-sdr's (WSDR, sources as they are; WSDR_FW: its on-chip programs, built there).
 cmake_minimum_required(VERSION 3.21)
 project(pci_rx C CXX)
 set(CMAKE_CXX_STANDARD 20)
