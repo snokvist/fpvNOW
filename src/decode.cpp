@@ -414,12 +414,14 @@ std::string Adapter::status() const {
   return b;
 }
 
-// (under _set_m) the settings as the chip gets them: to watch a channel, a Realtek chip is tuned 4 to 8 MHz above it (its grid
-// is 5 MHz), as it disturbs what is near its own centre. Not at USB 2: too narrow a stream. A PCIe card 3 to 7 MHz: its
-// stream is 20 MHz wide
+// (under _set_m) the settings as the chip gets them: to watch a channel, a chip is tuned 4 to 8 MHz beside it (its grid is
+// 5 MHz), as it disturbs what is near its own centre. Above it; a MediaTek card below: above, the top channels are in its 6 GHz
+// band, or past an MT7921's end. Not at USB 2: too narrow a stream. A PCIe card 3 to 7 MHz: its stream is 20 MHz wide
 wsdr::RxSettings Adapter::for_chip() const {
   wsdr::RxSettings s = _rs;
-  if (_mode == Mode::Watch && !_mt && _caps.min_rate_sel <= 1)
+  if (_mode == Mode::Watch && _mt)
+    s.freq = std::floor((s.freq - 4e6) / 5e6) * 5e6;
+  else if (_mode == Mode::Watch && _caps.min_rate_sel <= 1)
     s.freq = std::ceil((s.freq + (_feed ? 3e6 : 4e6)) / 5e6) * 5e6;
   return s;
 }
