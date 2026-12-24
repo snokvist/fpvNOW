@@ -717,6 +717,14 @@ void Adapter::decode(const Bank &b) {
   j->a.assign(_a.begin(), _a.begin() + n);
   _fe->demod(_a.data(), n, j->d, cut);
   j->d.t_end = m.t_utc + static_cast<double>(n) / _fs; // the capture time of the bank's last sample
+  // The sound, and what it leaves in the picture, on this thread: at 20 MS/s _decoder has far more to do, and on the
+  // Steam Deck's own card it fell behind with the filter
+  if (_pic.sound_from(_i)) { // (the discriminator's output: 20 MS/s, of 40 or 20; before the Sound filter takes it out)
+    _fm.skip(j->d.cut.lost);
+    _fm.feed(j->d.d.data(), j->d.d.size(), [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, j->d.t_end); });
+  }
+  if (_pic.sound_trap())
+    _trap.run(j->d.d.data(), j->d.d.size());
   {
     std::lock_guard<std::mutex> l(_jm);
     _jobs.push_back(std::move(j));
@@ -742,17 +750,11 @@ void Adapter::decoder() {
       _jobs.pop_front();
       _jbusy = true;
     }
-    if (_pic.sound_from(_i)) { // (the discriminator's output: 20 MS/s, of 40 or 20; before the Sound filter takes it out)
-      _fm.skip(j->d.cut.lost);
-      _fm.feed(j->d.d.data(), j->d.d.size(), [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, j->d.t_end); });
-    }
     {
       std::lock_guard<std::mutex> l(_fe_m);
       if (j->d.cut.lost)
         _lq->lost();
       _lq->feed(j->a.data(), j->a.size(), j->d.t_end);
-      if (_pic.sound_trap())
-        _trap.run(j->d.d.data(), j->d.d.size());
       _fe->decode(j->d);
       const kp::DecoderStats st = _fe->stats();
       if (st.acquiring) // (searching gives no fields: the other adapter is not to wait for it)

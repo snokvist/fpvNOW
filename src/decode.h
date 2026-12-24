@@ -69,7 +69,7 @@ public:
   void leave(int i); // adapter i gives no more fields (closed): not waited for
   void strip(int i, const kp::Frame &f, std::span<const float> q, bool upper); // (strips; q: the frame's rows, as for field())
   std::vector<float> shares(); // how much of the merged picture each adapter gave, [0, 1]: over the last half second
-  // The transmitter's sound: from the adapter that gives most of the picture. Its decoder's thread; t: when its end came
+  // The transmitter's sound: from the adapter that gives most of the picture. On that one's own thread; t: when its end came
   bool sound_from(int i) const { return _best == i; }
   void sound(const int16_t *s, size_t n, bool silent, double t);
   bool has_sound() const { return now_s() - _heard < 1; } // (there is one now)
@@ -182,7 +182,7 @@ private:
   void unpack_a(const Bank &b);  // (_thread) path A to _a
   void retune(double hz, int rate_sel = 1);
   // Each adapter's work on two threads (a busy machine slows one; it must keep up at 40 MS/s): _thread unpacks, joins
-  // the antennas and runs the demodulator (FrontEnd::demod), _decoder the line quality and the picture decoder
+  // the antennas, runs the demodulator (FrontEnd::demod) and has the sound, _decoder the line quality and the picture decoder
   // (FrontEnd::decode), as fpvDROID's FrontEnd allows
   struct Job {
     std::vector<std::complex<float>> a; // the joined samples (for the line quality)
@@ -191,8 +191,8 @@ private:
   void decoder();
   void drain(); // (_thread) wait until _decoder has done every job
   void note_picture(); // (_decoder) picture_db from _q
-  FmSound _fm; // (_decoder)
-  SoundTrap _trap; // (_decoder)
+  FmSound _fm; // (_thread)
+  SoundTrap _trap; // (_thread)
   std::vector<float> _sorted;
   std::mutex _jm;
   std::condition_variable _jcv, _jdone;
