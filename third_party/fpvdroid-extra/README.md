@@ -1,6 +1,6 @@
 # Parts of fpvDROID outside its decoder
 
-From fpvDROID (github.com/Auburn/fpvDROID, commit 0327da5), unchanged. GPL-2.0 (fpvDROID's README: "License:
+From fpvDROID (github.com/Auburn/fpvDROID, commit 5d61760, the decoder's), unchanged. GPL-2.0 (fpvDROID's README: "License:
 GPL-2.0"), as is this project (LICENSE at the top). The decoder itself (`native/dsp/`) comes from wsdr-studio's
 vendored copy, through the submodule.
 

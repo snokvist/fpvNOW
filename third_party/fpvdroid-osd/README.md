@@ -1,16 +1,9 @@
-# fpvDROID's OSD painter, and the HDZero goggles' font
+# The HDZero goggles' OSD font
 
-From fpvDROID (github.com/Auburn/fpvDROID, commit ff8e664), unchanged. GPL-2.0 (fpvDROID's README: "License:
-GPL-2.0"), as is this project. fpvNOW draws its figures over the picture with these (src/osd.h); an HDZero decoder
-would fill the same grid (`hdz::Osd`) from the VTX's data link.
-
-- `osd_draw.cpp`, `osd_draw.h` (`native/radio/`): the OSD's characters drawn into a layer, laid out as the HDZero
-  goggles lay them out.
-- That layer, `picture_layer.h` (`native/dsp/`), comes with the decoder (wsdr-studio's copy, through the submodule).
-- `datalink.h` (`native/dsp/hdz/`): for its `hdz::Osd`, the grid of characters (the data link itself is not built).
-- `BTFL_000.bmp` (fpvDROID's `android/app/src/main/assets/osd/`): the Betaflight OSD font of the HDZero goggles, from
-  [hdzero-goggle](https://github.com/hd-zero/hdzero-goggle) (`mkapp/app/resource/OSD/FC/BTFL_000.bmp`), unmodified.
-  Built into fpvnow. Its licence:
+`BTFL_000.bmp`: the Betaflight OSD font of the HDZero goggles, from
+[hdzero-goggle](https://github.com/hd-zero/hdzero-goggle) (`mkapp/app/resource/OSD/FC/BTFL_000.bmp`), unmodified; fpvDROID
+has it too (`android/app/src/main/assets/osd/`). Built into fpvnow, which draws its figures with it (src/osd.h) and
+fpvDROID's OSD painter (`osd_draw.*`, with the decoder: wsdr-studio's copy, through the submodule). Its licence:
 
 ```
 MIT License

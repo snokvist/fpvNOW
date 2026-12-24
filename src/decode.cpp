@@ -91,19 +91,9 @@ void Picture::sound(const int16_t *s, size_t n, bool silent, double t) {
   _rec.samples(s, n, t);
 }
 
-bool Picture::left_out(int i, const kp::Frame &f, bool narrow) {
-  if (!narrow)
-    _whole_at = f.times.t_last;
-  else if (std::abs(f.times.t_last - _whole_at) < 0.5) {
-    _merge.none(i, f.times.t_last);
-    return true;
-  }
-  return false;
-}
-
-void Picture::field(int i, const kp::Frame &f, std::span<const float> q, bool narrow) {
+void Picture::field(int i, const kp::Frame &f, std::span<const float> q) {
   std::lock_guard<std::mutex> l(_m);
-  if (!_strips && !left_out(i, f, narrow)) // (a whole field that crossed a switch to strips: left out)
+  if (!_strips) // (a whole field that crossed a switch to strips: left out)
     _merge.field(i, f, q);
 }
 
@@ -129,9 +119,9 @@ std::vector<float> Picture::shares() {
   return _shares;
 }
 
-void Picture::strip(int i, const kp::Frame &f, std::span<const float> q, bool narrow) {
+void Picture::strip(int i, const kp::Frame &f, std::span<const float> q) {
   std::lock_guard<std::mutex> l(_m);
-  if (_strips && !left_out(i, f, narrow))
+  if (_strips)
     _merge.strip(i, f, q);
 }
 
@@ -557,9 +547,16 @@ void Adapter::run() {
       }
     }
     const Mode mode = _mode;
-    if (mode == Mode::Watch) {
+    // (not at USB 2, too slow for video, nor a MediaTek card's last banks of ExpressLRS, 80 MS/s: no decoder takes them)
+    if (mode == Mode::Watch && (b->meta.fs == 40e6 || b->meta.fs == 20e6)) {
       decode(*b);
     } else {
+      if (mode == Mode::Watch && _fe) {
+        drain();
+        std::lock_guard<std::mutex> l(_fe_m);
+        _fe.reset();
+        _level = -999, _picture_db = NAN;
+      }
       if (mode == Mode::Scan)
         scan_bank(*b);
       else if (mode == Mode::Elrs)
@@ -604,7 +601,7 @@ void Adapter::decode(const Bank &b) {
     _lq = std::make_unique<kp::LineQuality>(_fs, kp::LineQuality::kLag + (opts.comb ? 2 * kp::LineQuality::kLine : 0));
     _fe = std::make_unique<kp::FrontEnd>(
         _fs, _freq - m.centre_hz,
-        [this, narrow = m.fs < 20e6](const kp::Frame &f) { // (to the merge: in strips, also with one adapter, or whole fields)
+        [this](const kp::Frame &f) { // (to the merge: in strips, also with one adapter, or whole fields)
           const bool strips = _pic.strips();
           if (f.times.t_first <= 0 || f.y1 <= f.y0 || _fe->stats().acquiring || (!strips && !f.finished()))
             return;
@@ -612,12 +609,12 @@ void Adapter::decode(const Bank &b) {
           _lq->rows(f, _q);
           if (f.finished())
             note_picture();
-          strips ? _pic.strip(_i, f, _q, narrow) : _pic.field(_i, f, _q, narrow);
+          strips ? _pic.strip(_i, f, _q) : _pic.field(_i, f, _q);
         },
         kp::DecoderOpts{}, opts);
     _next_seq = m.seq;
   } else if (m.seq != _next_seq) { // banks lost in between
-    cut.lost = _fe->outputs((m.seq - _next_seq) * n); // (over a long hole it joins the stream: FrontEnd::torn_by)
+    cut.lost = _fe->outputs((m.seq - _next_seq) * n); // (over a long hole it joins the stream: StreamCut::torn)
     _comb->cut();
   }
   _next_seq = m.seq + 1;

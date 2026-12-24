@@ -344,9 +344,9 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
               static_cast<int>(std::lround(11 * dp)));
       p.paint->draw(p.w, p.h);
       { // the figures as OSD characters, over the screen's 16:9 middle (the goggles' screen), last: over the strip
-        constexpr int kW = 1280, kH = 720; // (the layer: the goggles' screen, smoothed to this one by the shader)
+        constexpr int kW = kp::OsdPainter::kScreenW; // (the layer: the goggles' screen, smoothed to this one by the shader)
         const int sw = std::min(p.w, p.h * 16 / 9), sh = sw * 9 / 16;
-        if (auto layer = p.osd_layer.update(osd::painter(), p.osd_grid, kW, kH)) {
+        if (auto layer = p.osd_layer.update(osd::painter(), p.osd_grid)) {
           glBindTexture(GL_TEXTURE_2D, p.osd_tex);
           if (layer != p.osd_shown) // (a new layer: all of it)
             p.osd_shown = layer, p.osd_seen = 0;

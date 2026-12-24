@@ -18,8 +18,6 @@
 
 #include "../external/wsdr-studio/src/kp/field_merge.h"
 #include "../external/wsdr-studio/src/kp/line_quality.h"
-#include "../external/wsdr-studio/third_party/fpvdroid/combine.h"
-#include "../external/wsdr-studio/third_party/fpvdroid/video.h"
 #include "receiver.h"
 #include "elrs_links.h"
 #include "fm_sound.h"
@@ -57,12 +55,10 @@ public:
   Picture(int adapters, bool strips, Recorder &rec, Sound &sound);
   ~Picture();
   // Decoder threads: adapter i's whole field, with its rows' noise over carrier; or none of moment t (searching).
-  // narrow: from a stream too slow for video (an 8812BU at USB 2: 2.5 MS/s, not 40): its lines are nonsense and out of
-  // place, but with little noise in them for the merge to see, so it is left out while another adapter has a picture
-  void field(int i, const kp::Frame &f, std::span<const float> q, bool narrow);
+  void field(int i, const kp::Frame &f, std::span<const float> q);
   void none(int i, double t);
   void leave(int i); // adapter i gives no more fields (closed): not waited for
-  void strip(int i, const kp::Frame &f, std::span<const float> q, bool narrow); // (strips; q: the frame's rows, as for field())
+  void strip(int i, const kp::Frame &f, std::span<const float> q); // (strips; q: the frame's rows, as for field())
   std::vector<float> shares(); // how much of the merged picture each adapter gave, [0, 1]: over the last half second
   // The transmitter's sound: from the adapter that gives most of the picture. Its decoder's thread; t: when its end came
   bool sound_from(int i) const { return _best == i; }
@@ -77,8 +73,6 @@ public:
   uint64_t fields() const { return _seq; }
 
 private:
-  bool left_out(int i, const kp::Frame &f, bool narrow); // (under _m; then the merge is not to wait for it)
-  double _whole_at = 0; // the capture time of the newest rows from a full stream
   kp::FieldMerge merge(); // (with its sink: into _newest)
   std::mutex _m;
   int _adapters;
