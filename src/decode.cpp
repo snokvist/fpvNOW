@@ -169,6 +169,7 @@ Adapter::Adapter(int index, uint16_t pid, int bus, double freq_hz, bool agc, dou
     _mode = Mode::Park;
   _rx.open(pid, _rs, bus);
   _caps = _rx.caps();
+  apply();
   _thread = std::thread([this] { run(); });
   _decoder_thread = std::thread([this] { decoder(); });
   _rx.start([this](const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) { push(bank, bytes, m); });
@@ -362,7 +363,7 @@ void Adapter::reopen(int bus) {
   _rx.open(wsdr::kPid8812bu, rs, bus);
   std::lock_guard<std::mutex> l(_set_m);
   _caps = _rx.caps();
-  _rx.set(_rs); // (as set meanwhile)
+  _rx.set(for_chip()); // (as set meanwhile)
   _rx.start([this](const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) { push(bank, bytes, m); });
   _away = false;
 }
@@ -381,6 +382,15 @@ std::string Adapter::status() const {
                 static_cast<unsigned long long>(s.banks), static_cast<unsigned long long>(s.restarts), _level.load(), gain.c_str(),
                 _centre.load() / 1e6);
   return b;
+}
+
+// (under _set_m) the settings as the chip gets them: to watch a channel, a Realtek chip is tuned 4 to 8 MHz above it (its grid
+// is 5 MHz), as it disturbs what is near its own centre. Not at USB 2: too narrow a stream
+wsdr::RxSettings Adapter::for_chip() const {
+  wsdr::RxSettings s = _rs;
+  if (_mode == Mode::Watch && !_mt && _caps.min_rate_sel <= 1)
+    s.freq = std::ceil((s.freq + 4e6) / 5e6) * 5e6;
+  return s;
 }
 
 void Adapter::retune(double hz, int rate_sel) {
