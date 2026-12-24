@@ -727,7 +727,9 @@ void Adapter::decode(const Bank &b) {
     _fm.skip(j->d.cut.lost);
     _fm.feed(j->d.d.data(), j->d.d.size(), [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, j->d.t_end); });
   }
-  if (_pic.sound_trap())
+  // (not while the demodulator follows a weak signal's carrier, which gives d.noisy: this thread has the most to do then,
+  // and the stripes are gone from the picture long before)
+  if (_pic.sound_trap() && j->d.noisy.empty())
     _trap.run(j->d.d.data(), j->d.d.size());
   {
     std::lock_guard<std::mutex> l(_jm);
