@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace fpv {
 namespace {
@@ -53,13 +54,22 @@ void FmSound::feed(const float *d, size_t n, const std::function<void(const std:
   size_t at = 0;
   for (; at + kMixTaps <= _in.size(); at += kMix) {
     const float *x = _in.data() + at;
-    float i = 0, q = 0;
-    for (int k = 0; k < kMixTaps; k++)
-      i += x[k] * _mix_i[k], q += x[k] * _mix_q[k];
+    // (four sums at a time of each: one would wait for itself at every step)
+    static_assert(kMixTaps % 16 == 0);
+    typedef float V __attribute__((vector_size(16)));
+    V si[4] = {}, sq[4] = {};
+    for (int k = 0; k < kMixTaps; k += 16)
+      for (int j = 0; j < 4; j++) {
+        V v, a, b;
+        std::memcpy(&v, x + k + 4 * j, sizeof v), std::memcpy(&a, &_mix_i[k + 4 * j], sizeof a), std::memcpy(&b, &_mix_q[k + 4 * j], sizeof b);
+        si[j] += v * a, sq[j] += v * b;
+      }
+    const V vi = si[0] + si[1] + (si[2] + si[3]), vq = sq[0] + sq[1] + (sq[2] + sq[3]);
+    const float i = vi[0] + vi[1] + vi[2] + vi[3], q = vq[0] + vq[1] + vq[2] + vq[3];
     const bool first = _i == 0 && _q == 0; // (no angle to the one before)
     _fm.push_back(first ? 0.f : std::atan2(q * _i - i * _q, i * _i + q * _q) * static_cast<float>(kIn / kMix / (2 * M_PI)) / kFull);
     _i = i, _q = q;
-    const double p = std::hypot(i, q);
+    const double p = std::sqrt(i * i + q * q);
     _sum += p, _sum2 += p * p, _count++;
   }
   _in.erase(_in.begin(), _in.begin() + static_cast<std::ptrdiff_t>(at));

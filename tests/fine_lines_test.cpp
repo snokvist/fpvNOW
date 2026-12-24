@@ -122,6 +122,38 @@ int main() {
       if (i / (kW * 4) >= 10 && i / (kW * 4) < static_cast<size_t>(h) - 10) most = std::max(most, std::abs(a[i] - still[i]));
     std::printf("a still picture: %d levels off at most\n", most);
     check(most <= 2, "a still picture is whole");
+    // On noisy lines half of the way from Smooth lines' (here the lines' mean) to what a clean line gets
+    {
+      const std::vector<float> noisy(h, 1.f);
+      Screen clean, half;
+      Px f;
+      for (int n = 0; n < 4; n++) {
+        f = field(scene(h, 6 * n), h, n % 2);
+        clean.put(f.data(), q.data(), kW, h, 0, h, h, n + 1, n % 2), half.put(f.data(), noisy.data(), kW, h, 0, h, h, n + 1, n % 2);
+      }
+      const double all = off(read(clean.texture(), h), f, h, 1), some = off(read(half.texture(), h), f, h, 1);
+      check(all > 0.5 && std::abs(some / all - 0.5) < 0.1, "half as far on noisy lines");
+    }
+    // Every picture unlike the last, up to the frame's edges: made up from the picture's first line to its last (PAL: all
+    // but 2 lines at the top; NTSC: all but 4 at either end), the black ones beside it as they come
+    {
+      Screen edge;
+      Px f;
+      for (int n = 0; n < 4; n++) {
+        f = Px(static_cast<size_t>(kW) * h * 4, 255);
+        for (size_t i = 0; i < f.size(); i++)
+          if (i % 4 < 3) f[i] = static_cast<uint8_t>((i / 4 % kW * 7 + i / 4 / kW * 13 + n * 90) % 256);
+        edge.put(f.data(), q.data(), kW, h, 0, h, h, n + 1, n % 2);
+      }
+      const Px e = read(edge.texture(), h);
+      const int top = h == 576 ? 2 : 4, foot = h == 576 ? 576 : 480;
+      bool right = true;
+      for (int y = 0; y < h; y++) { // (the last field is an upper one: its own lines are the even ones)
+        const bool same = std::equal(e.begin() + y * kW * 4, e.begin() + (y + 1) * kW * 4, f.begin() + y * kW * 4);
+        right = right && same == (y % 2 == 0 || y < top || y >= foot);
+      }
+      check(right, "made up from the picture's first line to its last, and not beside it");
+    }
   }
   check(glGetError() == GL_NO_ERROR, "no OpenGL error");
   return failed ? 1 : 0;

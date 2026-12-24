@@ -124,7 +124,7 @@ public:
   // gain_db; opts: the decoder's
   Adapter(int index, uint16_t pid, int bus, double freq_hz, bool agc, double gain_db, const kp::PictureOpts &opts, Picture &pic);
   // Or a recording instead of an adapter (wsdr-studio's two-antenna recordings: PREFIX.u64, the LA words, 40 MS/s,
-  // centre 5805 MHz, PREFIX.banks: each bank's capture time), played at its own pace from `start` on: a bank's
+  // centre from PREFIX.json, else 5805 MHz, PREFIX.banks: each bank's capture time), played at its own pace from `start` on: a bank's
   // capture time there plus (the time now at the start - base), so recordings made together stay together
   // (round and round over [base, base + span))
   Adapter(int index, const std::string &replay, double freq_hz, const kp::PictureOpts &opts, Picture &pic, double start,
@@ -182,7 +182,7 @@ private:
   void unpack_a(const Bank &b);  // (_thread) path A to _a
   void retune(double hz, int rate_sel = 1);
   // Each adapter's work on two threads (a busy machine slows one; it must keep up at 40 MS/s): _thread unpacks, joins
-  // the antennas, runs the demodulator (FrontEnd::demod) and has the sound, _decoder the line quality and the picture decoder
+  // the antennas, runs the demodulator (FrontEnd::demod) and has the sound, _decoder the Sound filter, the line quality and the picture decoder
   // (FrontEnd::decode), as fpvDROID's FrontEnd allows
   struct Job {
     std::vector<std::complex<float>> a; // the joined samples (for the line quality)
@@ -192,7 +192,7 @@ private:
   void drain(); // (_thread) wait until _decoder has done every job
   void note_picture(); // (_decoder) picture_db from _q
   FmSound _fm; // (_thread)
-  SoundTrap _trap; // (_thread)
+  SoundTrap _trap; // (_decoder)
   std::vector<float> _sorted;
   std::mutex _jm;
   std::condition_variable _jcv, _jdone;
