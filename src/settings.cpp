@@ -66,13 +66,13 @@ Settings Settings::load() {
     get(j, "vsync", s.vsync);
     get(j, "gain_auto", s.gain_auto);
     get(j, "gain_db", s.gain_db);
-    std::string rx2 = job_name(s.rx2), mt = job_name(s.mt);
+    std::string rx2 = job_name(s.rx2), card = job_name(s.card);
     get(j, "rx2", rx2);
-    get(j, "mt", mt);
+    get(j, "mt", card); // (its name from when there was one kind)
     s.rx2 = job_of(rx2) == Job::Elrs ? Job::Elrs : Job::Picture;
-    s.mt = job_of(mt);
-    if (s.rx2 == Job::Elrs && s.mt == Job::Elrs)
-      s.mt = Job::Picture;
+    s.card = job_of(card);
+    if (s.rx2 == Job::Elrs && s.card == Job::Elrs)
+      s.card = Job::Picture;
     get(j, "elrs_link", s.elrs_link);
     get(j, "camera_id", s.camera_id);
     get(j, "camera_channel", s.camera_channel);
@@ -93,7 +93,7 @@ void Settings::save() const {
   const nlohmann::json j = {{"digital", digital}, {"channel_mhz", channel_mhz}, {"band", std::string(1, band)}, {"wide", wide}, {"info", info_name(info)}, {"ground_osd", ground_osd},
                             {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_torn", hold_torn},
                             {"weak_recovery", weak_recovery}, {"noise_filter", noise_filter}, {"auto_levels", auto_levels}, {"vsync", vsync},
-                            {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(rx2)}, {"mt", job_name(mt)},
+                            {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(rx2)}, {"mt", job_name(card)},
                             {"elrs_link", elrs_link}, {"camera_id", camera_id}, {"camera_channel", camera_channel},
                             {"retransmit", retransmit}, {"tx_qdb", tx_qdb}, {"sound", sound}};
   const std::string tmp = d + "/settings.json.tmp";

@@ -28,6 +28,7 @@ namespace fpv {
 struct GpuFrame;
 class Recorder;
 class Sound;
+struct PciFeed;
 
 double now_s(); // the system clock, s (the adapters' capture times are on it)
 
@@ -104,6 +105,8 @@ public:
   // (round and round over [base, base + span))
   Adapter(int index, const std::string &replay, double freq_hz, const kp::PictureOpts &opts, Picture &pic, double start,
           double base, double span);
+  // Or a PCIe card, whose samples another program puts in `feed` (pci_card.h): 20 MS/s, both antennas; parked until tune()
+  Adapter(int index, PciFeed &feed, double gain_db, const kp::PictureOpts &opts, Picture &pic);
   static double first_time(const std::string &replay); // the recording's first bank's capture time (0: none)
   static double last_time(const std::string &replay);  // ... and its last sample's
   ~Adapter();
@@ -120,7 +123,7 @@ public:
 
   // Live changes, from any thread
   void tune(double hz);                       // watch hz: a retune, and the decoder anew
-  void set_gain(bool agc, double db);         // (a recording: nothing)
+  void set_gain(double db);                   // (a recording, and a MediaTek card, whose chip has its own control: nothing)
   // Automatic gain, called once a second: an 8812BU on the picture to about -12 dBFS when its level is above -7 dBFS
   // (where its receiver starts to saturate, at about -3.4: measured) or below -22 (one short glitch a step); scans and
   // ExpressLRS at set_gain's
@@ -145,7 +148,9 @@ private:
   void run();
   void push(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m); // (the receiver's sink: copies only)
   void replay(std::string path, double start, double base, double span);
+  void read_feed(); // (_player)
   bool _replaying = false;
+  PciFeed *_feed = nullptr;
   std::thread _player;
   void decode(const Bank &b);
   void scan_bank(const Bank &b); // (_thread)
@@ -183,7 +188,7 @@ private:
   wsdr::RxCaps _caps;            // the receiver's, as opened (_set_m: its own may be changing, in reopen())
   std::atomic<bool> _away{false}; // let_go() to the end of reopen(): nothing to set but _rs
   wsdr::RxSettings for_chip() const;
-  void apply() { if (!_away) _rx.set(for_chip()); } // (under _set_m)
+  void apply(); // (under _set_m)
   kp::PictureOpts _opts;
   Scanner _scanner; // (_thread)
   // ExpressLRS (_thread): the scanner, made afresh on a new run, the next bank due, the links

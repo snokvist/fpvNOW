@@ -1,8 +1,9 @@
 # fpvNOW
 
 A low-latency FPV viewer for the desktop: one or two RTL8812BUs on an analog video transmitter or on a waybeam-now
-camera (digital, H.265), the picture full screen, drawn as soon as it is decoded, with fpvDROID's look and menu. A MediaTek card (MT7922 or MT7921) can
-join the picture; the second 8812BU or the card can instead show an ExpressLRS link's figures and sticks on it.
+camera (digital, H.265), the picture full screen, drawn as soon as it is decoded, with fpvDROID's look and menu. The computer's own
+Wi-Fi card can join an analog picture, or be its only receiver, if it is an MT7922, an MT7921 or the Steam Deck's RTL8822CE;
+the second 8812BU or that card can instead show an ExpressLRS link's figures and sticks on it.
 
 - **Decoder:** fpvDROID's, both antennas of each adapter joined by its combiner; two adapters merged line by line
   (wsdr-studio's `kp::FieldMerge`). Taken from wsdr-studio as a pinned submodule (`external/wsdr-studio`), not
@@ -49,7 +50,9 @@ cd external/mt-wifi-sdr
 NDS32_CROSS=/path/to/nds32le-elf- MT76_PATCH=$PWD/driver/mt76-sdr-ubuntu-7.0.patch tools/build.sh /path/to/mt76
 ```
 
-Again after each kernel update. The driver only runs on the card its radio tables were read from (mt-wifi-sdr's
+The RTL8822CE needs nothing built for the kernel: `pci_rx` and `pcie_direct_run.py` from the build go beside `fpvnow`.
+
+The MediaTek driver: again after each kernel update. It only runs on the card its radio tables were read from (mt-wifi-sdr's
 identity gate).
 
 ## Run
@@ -104,8 +107,13 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   submodule, run directly as root or by `sudo -n` (passwordless sudo; it never prompts). In SDR mode the PC has no
   Wi-Fi or Bluetooth. (Passwordless sudo for just these two scripts protects nothing: whoever can change them, in your
   checkout, has root.)
-- **ELRS** (with a second adapter or the MediaTek card): the ExpressLRS 2.4 GHz links the ELRS adapter hears (wsdr-studio's ELRS decoder):
-  the card at 80 MS/s hears the whole band, RX2 at 40 MS/s the middle half (about half of each link's packets). A
+  An **RTL8822CE** (Steam Deck) has the same jobs, but cannot scan, and on ELRS it hears a quarter of the band. While it has the job there is no Wi-Fi and
+  the computer does not sleep; it goes back to Wi-Fi at Off or when fpvNOW ends, also after a crash. Needs root or passwordless
+  sudo. **Nothing limits which memory the card writes to.** If its row says that it could not be given back, restart the computer.
+- **With no 8812BU** the card alone gives the picture: give it the job, and pick the channel. An 8812BU plugged in later is
+  used once the card is Off, or at the next start.
+- **ELRS** (with a second adapter or the computer's own card): the ExpressLRS 2.4 GHz links the ELRS adapter hears (wsdr-studio's ELRS decoder):
+  a MediaTek card at 80 MS/s hears the whole band, an RTL8822CE a quarter, RX2 at 40 MS/s the middle half (about half of each link's packets). A
   click puts a link on the picture (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
   14 % of a core at 40 MS/s. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
@@ -121,7 +129,7 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
   **Transmit power**, in dB under the adapter's own. A second 8812BU (RX2) helps to receive (**Video**), or listens
   for **ELRS** in place of that (a change starts the link again: no picture for some 3 s, so on the ground; not two 8812BUs behind one USB
-  hub: RX2 must be on a USB bus of its own, as in analog); a MediaTek card is **Off** or on **ELRS** (as analog's Signal tab, with the same settings). **The camera's key**: its
+  hub: RX2 must be on a USB bus of its own, as in analog); the computer's own card is **Off** or on **ELRS** (as analog's Signal tab, with the same settings). **The camera's key**: its
   passphrase or the key itself (32 hex digits), kept in `~/.config/fpvnow/camera_key`; neither video nor retransmission
   needs it.
 - **Camera** (linked both ways, with the camera's key): its **video quality**; a new one can stop the picture for some 10 s,
@@ -131,7 +139,7 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   **Auto**, where the camera has it, turns the power down while the signal is strong and up when it gets weak, with no trial.
 - **Camera channel** (the same conditions): a move takes both ends along and goes back by itself where the link does not
   hold. On the ground, not in flight.
-- **ELRS** (with a second 8812BU or a MediaTek card): as analog's. The Ground OSD's switch is in View.
+- **ELRS** (with a second 8812BU or the computer's own card): as analog's. The Ground OSD's switch is in View.
 
 **One-way** in the figures: video comes, but the camera hears nothing back, so it sends each packet once. It stays 3 s longer,
 so also after a start. If it stays on with a strong signal, look first at whether this adapter transmits. **Camera not

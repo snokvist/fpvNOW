@@ -68,10 +68,19 @@ ExternalProject_Add(now_link BUILD_ALWAYS ON SOURCE_DIR ${WAYBEAM} BINARY_DIR ${
                     BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target now_link --parallel
                     INSTALL_COMMAND ${CMAKE_COMMAND} -E copy_if_different <BINARY_DIR>/now_link ${CMAKE_CURRENT_BINARY_DIR}/now_link)
 
+# The RTL8822CE's receiver (pci_card.h), a program of its own that runs as root: its devourer is another one again. With it the
+# script it only runs under, devourer's. (After now_link: each builds with every core, both at once take over 9 GB)
+set(WSDR ${STUDIO}/external/wifi-sdr)
+ExternalProject_Add(pci_rx BUILD_ALWAYS ON DEPENDS wsdr_fw now_link SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/pci_rx BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/pci_rx-build
+                    CMAKE_ARGS -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER} "-DCMAKE_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
+                               -DWAYBEAM=${WAYBEAM} -DWSDR=${WSDR} -DWSDR_FW=${CMAKE_CURRENT_BINARY_DIR}/wifi-sdr/fw
+                    BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target pci_rx --parallel
+                    INSTALL_COMMAND ${CMAKE_COMMAND} -E copy_if_different <BINARY_DIR>/pci_rx <BINARY_DIR>/devourer-src/tests/pcie_direct_run.py ${CMAKE_CURRENT_BINARY_DIR})
+
 find_package(nlohmann_json 3 REQUIRED)
 pkg_check_modules(WLCURSOR REQUIRED IMPORTED_TARGET wayland-cursor xkbcommon)
 pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11) # (the window where there is no Wayland: the Deck's Game Mode)
-add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/fm_sound.cpp src/decode.cpp src/scan.cpp src/window.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/settings.cpp src/elrs_links.cpp src/elrs_view.cpp src/mt_mode.cpp src/osd.cpp
+add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/fm_sound.cpp src/decode.cpp src/scan.cpp src/window.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/settings.cpp src/elrs_links.cpp src/elrs_view.cpp src/card.cpp src/mt_mode.cpp src/pci_card.cpp src/osd.cpp
                ${PROTO_SOURCES})
 target_include_directories(fpvnow PRIVATE ${PROTO_OUT})
 target_link_libraries(fpvnow PRIVATE wsdrcore kp fpvdroid_extra elrs now_h265 PkgConfig::GST nlohmann_json::nlohmann_json PkgConfig::WLCURSOR PkgConfig::WAYLAND PkgConfig::X11 PkgConfig::LIBUSB PkgConfig::FONTS Threads::Threads)

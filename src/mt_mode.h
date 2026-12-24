@@ -2,14 +2,15 @@
 // The MediaTek card (MT7922 or MT7921) between Wi-Fi and SDR mode, switched from here: mt-wifi-sdr's own
 // tools/sdr-up.sh (Bluetooth off, the stock driver out, its SDR driver in) and tools/sdr-down.sh (back), from the
 // submodule external/mt-wifi-sdr, whose driver is built there for the running kernel (its tools/build.sh). Run
-// directly as root, else by sudo -n (passwordless sudo; never a prompt), on a thread of its own, in a session of its
-// own (a Ctrl+C for fpvNOW does not stop a script half way: fpvNOW waits for it, then switches back).
+// directly as root, else by sudo -n, on a thread of its own (card.h, run_script; a Ctrl+C: fpvNOW waits
+// for the script, then switches back).
 #pragma once
 #include <atomic>
-#include <cstdint>
 #include <mutex>
 #include <string>
 #include <thread>
+
+#include "card.h"
 
 namespace fpv {
 
@@ -36,23 +37,21 @@ private:
   std::thread _t;
 };
 
-// The card as the viewers share it: in SDR mode while one has a job for it, else back in Wi-Fi mode, at the latest at
-// its end; but one that something else put in SDR mode is left so
-class MtCard {
+// The card in SDR mode while a viewer has a job for it, else back in Wi-Fi mode, at the latest at its end; but one that
+// something else put in SDR mode is left so
+class MtCard : public Card {
 public:
-  ~MtCard();
-  const std::string &name() const { return _name; }        // "" none
-  uint16_t pid() const; // 0: not in SDR mode
-  void want(bool sdr); // (no longer open here, for Wi-Fi). One that failed: tried again at the next call
-  bool settle();       // often: true once when a switch is over and went well
-  // The Signal tab's
-  std::string title() const;
-  std::string words() const; // why it has no job done now; "": it is in SDR mode
-  std::string idle_words() const { return _ours ? "In SDR mode, not used here" : "In SDR mode, by another program; not used here"; }
+  explicit MtCard(const std::string &name) : Card(name, "MT", "80 MS/s: the whole band") {} // (mt_card())
+  ~MtCard() override;
+  bool on() const override;
+  std::unique_ptr<Adapter> open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) override;
+  void want(bool sdr) override;
+  bool settle() override;
+  std::string words() const override;
+  std::string idle_words() const override { return _ours ? "In SDR mode, not used here" : "In SDR mode, by another program; not used here"; }
 
 private:
   bool over(); // a switch under way has ended, just now
-  std::string _name = mt_card();
   MtMode _mode;
   bool _ours = false, _switching = false; // (ours: its SDR module is in, whole or half way, by a switch here)
 };

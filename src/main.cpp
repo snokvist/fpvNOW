@@ -13,10 +13,10 @@
 #include <string>
 
 #include "analog.h"
+#include "card.h"
 #include "decode.h"
 #include "digital.h"
 #include "link_process.h"
-#include "mt_mode.h"
 #include "recorder.h"
 #include "settings.h"
 #include "sound.h"
@@ -92,7 +92,7 @@ int main(int argc, char **argv) {
       return 2;
     }
   }
-  for (int sig : {SIGINT, SIGTERM, SIGHUP, SIGQUIT}) // (an end as any: the MediaTek card back to Wi-Fi first)
+  for (int sig : {SIGINT, SIGTERM, SIGHUP, SIGQUIT}) // (an end as any: the card back to Wi-Fi first)
     std::signal(sig, [](int) { g_stop = true; });
   // A write to a closed connection (the X server gone mid-draw): an error, not the end, so that the cleanup runs. A
   // handler rather than SIG_IGN: the scripts it starts get the default back
@@ -112,11 +112,11 @@ int main(int argc, char **argv) {
     // this thread has its priority: theirs is an ordinary one)
     fpv::Sound sound;
     fpv::Recorder recorder;
-    fpv::MtCard card; // (kept over a switch between the two; at the end back to Wi-Fi)
+    const std::unique_ptr<fpv::Card> card = fpv::find_card(); // (kept over a switch between the two; at the end back to Wi-Fi)
     std::string said;
     for (;;) { // analog or digital, and the other when the menu switches
       const bool digital = s.digital, trial = !analog.replay.empty() || !video_in.empty() || seconds > 0;
-      const std::string why = digital ? fpv::run_digital(win, s, sound, recorder, card, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, card, analog, seconds, log, g_stop);
+      const std::string why = digital ? fpv::run_digital(win, s, sound, recorder, card.get(), video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, card.get(), analog, seconds, log, g_stop);
       if (!why.empty() && why != said)
         std::fprintf(stderr, "%s: %s\n", digital ? "digital" : "analog", why.c_str());
       said = why;

@@ -25,8 +25,8 @@ struct Found { // a signal a scan found (fpvDROID's Found)
 };
 
 struct AdapterRow { // an adapter in the Signal tab: its name, its figures, and the jobs it can be given
-  enum class Kind { First, Second, Mt } kind; // the first 8812BU: the picture; the second: Picture or ELRS; the
-                                              // MediaTek card: Off (Wi-Fi), Picture (analog's) or ELRS
+  enum class Kind { First, Second, Card } kind; // the first 8812BU: the picture; the second: Picture or ELRS; the
+                                              // computer's own card: Off (Wi-Fi), Picture (analog's) or ELRS
   std::string title, detail;
   bool operator==(const AdapterRow &) const = default;
 };
@@ -48,6 +48,7 @@ struct MenuState {
   int scan_step = 0, scan_steps = 0;
   bool scanned = false;     // a scan has run since the start
   std::vector<Found> found; // the last scan's
+  bool can_scan = true;             // (analog: the first 8812BU does it)
   std::vector<AdapterRow> adapters; // the Signal tab's
   int gain_max = 63;
   bool elrs_tab = false;      // an adapter can listen for ExpressLRS: the ELRS tab
