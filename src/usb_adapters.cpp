@@ -71,7 +71,7 @@ std::vector<int> adapter_buses(const std::vector<int> &in_use, const std::atomic
     }
     for (const Plugged &b : now)
       std::fprintf(stderr, "8812BU on bus %d port %s: %s\n", b.bus, b.port.c_str(),
-                   b.usb3 ? "USB 3" : "USB 2 (a USB 2 port or cable? too slow for analog: gaps, no colour)");
+                   b.usb3 ? "USB 3" : "USB 2 (a USB 2 port or cable? too slow for analog: no picture)");
   }
   std::vector<int> buses;
   for (const Plugged &b : now)

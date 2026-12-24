@@ -24,10 +24,11 @@ pkg_check_modules(FONTS REQUIRED IMPORTED_TARGET freetype2 fontconfig)
 pkg_get_variable(WL_PROTOCOLS wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 
-# fpvDROID's decoder and the merge modules, built as wsdr-studio builds them (-ffast-math, -O3)
-file(GLOB FPVDROID_DSP ${STUDIO}/third_party/fpvdroid/*.cpp)
-add_library(fpvdroid STATIC ${FPVDROID_DSP} ${STUDIO}/src/kp/line_quality.cpp ${STUDIO}/src/kp/field_merge.cpp)
-target_compile_options(fpvdroid PRIVATE -ffast-math -O3)
+# fpvDROID's decoder (and its HDZero one, for the OSD painter in it alone) and wsdr-studio's merge modules for it
+add_subdirectory(${STUDIO}/third_party/fpvdroid/dsp fpvdroid)
+add_library(kp STATIC ${STUDIO}/src/kp/line_quality.cpp ${STUDIO}/src/kp/field_merge.cpp)
+target_link_libraries(kp PUBLIC fpvdroid::dsp fpvdroid::hdz)
+target_compile_options(kp PRIVATE -ffast-math -O3)
 
 # The Wayland protocols the window uses
 set(PROTO_OUT ${CMAKE_CURRENT_BINARY_DIR}/proto)
@@ -44,7 +45,7 @@ endforeach()
 
 # fpvDROID's NO SIGNAL card and scan plan (third_party/fpvdroid-extra), against its decoder's spectrum.h
 add_library(fpvdroid_extra STATIC third_party/fpvdroid-extra/no_signal.cpp third_party/fpvdroid-extra/scan.cpp)
-target_include_directories(fpvdroid_extra PRIVATE ${STUDIO}/third_party/fpvdroid)
+target_include_directories(fpvdroid_extra PUBLIC ${STUDIO}/third_party/fpvdroid/dsp)
 target_compile_options(fpvdroid_extra PRIVATE -O3)
 
 # wsdr-studio's ExpressLRS decoder (src/elrs.cpp there), built as it builds it
@@ -82,9 +83,9 @@ find_package(nlohmann_json 3 REQUIRED)
 pkg_check_modules(WLCURSOR REQUIRED IMPORTED_TARGET wayland-cursor xkbcommon)
 pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11) # (the window where there is no Wayland: the Deck's Game Mode)
 add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/fm_sound.cpp src/decode.cpp src/scan.cpp src/window.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/settings.cpp src/elrs_links.cpp src/mt_mode.cpp src/osd.cpp
-               third_party/fpvdroid-osd/osd_draw.cpp ${PROTO_SOURCES})
-target_include_directories(fpvnow PRIVATE ${PROTO_OUT} ${STUDIO}/third_party/fpvdroid)
-target_link_libraries(fpvnow PRIVATE wsdrcore fpvdroid fpvdroid_extra elrs now_h265 PkgConfig::GST nlohmann_json::nlohmann_json PkgConfig::WLCURSOR PkgConfig::WAYLAND PkgConfig::X11 PkgConfig::LIBUSB PkgConfig::FONTS Threads::Threads)
+               ${PROTO_SOURCES})
+target_include_directories(fpvnow PRIVATE ${PROTO_OUT})
+target_link_libraries(fpvnow PRIVATE wsdrcore kp fpvdroid_extra elrs now_h265 PkgConfig::GST nlohmann_json::nlohmann_json PkgConfig::WLCURSOR PkgConfig::WAYLAND PkgConfig::X11 PkgConfig::LIBUSB PkgConfig::FONTS Threads::Threads)
 target_compile_options(fpvnow PRIVATE -Wall -Wextra)
 # mt-wifi-sdr (the MediaTek card's SDR driver and its up / down scripts; its driver built there: tools/build.sh)
 set(FPVNOW_MT_SDR "${CMAKE_CURRENT_SOURCE_DIR}/external/mt-wifi-sdr" CACHE PATH "mt-wifi-sdr checkout whose tools/ switch the card")

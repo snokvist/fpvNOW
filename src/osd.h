@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The figures over the picture as OSD characters, as the HDZero goggles draw a flight controller's: fpvDROID's OSD
-// painter (third_party/fpvdroid-osd) with the goggles' Betaflight font, on their 50 x 18 grid over the screen's 16:9
+// painter with the goggles' Betaflight font (third_party/fpvdroid-osd), on their 50 x 18 grid over the screen's 16:9
 // middle (the goggles' screen, whatever the picture's shape). The receiver's figures up the bottom corners (the channel's
 // left, the link's right), the Ground OSD (the ExpressLRS link's) down the top right. The font has capitals only; a
 // figure at level 2 (red elsewhere) blinks, as Betaflight's warnings do. An HDZero decoder would hand its VTX's grid
@@ -8,7 +8,7 @@
 #pragma once
 #include <string>
 
-#include "../third_party/fpvdroid-osd/osd_draw.h"
+#include <fpvdroid/hdzero.h>
 #include "window.h"
 
 namespace fpv::osd {

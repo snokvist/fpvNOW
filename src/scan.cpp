@@ -5,7 +5,7 @@
 #include <cmath>
 #include <cstdio>
 
-#include "../external/wsdr-studio/third_party/fpvdroid/spectrum.h"
+#include <fpvdroid/analog.h>
 
 namespace fpv {
 
