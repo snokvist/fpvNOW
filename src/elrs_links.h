@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "../external/wsdr-studio/src/elrs.h"
+#include "../third_party/wsdr-studio/elrs.h"
 
 namespace fpv {
 

@@ -7,9 +7,9 @@ the second 8812BU or that card can instead show an ExpressLRS link's figures and
 the digital link, with no USB adapter plugged in.
 
 - **Decoder:** fpvDROID's, both antennas of each adapter joined by its combiner; two adapters merged line by line
-  (wsdr-studio's `kp::FieldMerge`). Taken from wsdr-studio as a pinned submodule (`external/wsdr-studio`), not
-  copied: its `third_party/fpvdroid`, `src/kp` and, through it, wifi-sdr. fpvDROID's OSD painter comes with
-  the decoder; its NO SIGNAL card and scan plan are vendored unchanged in `third_party/fpvdroid-extra`, the HDZero
+  (wsdr-studio's `kp::FieldMerge`). Both are copies, unchanged: `third_party/fpvdroid` and `third_party/wsdr-studio` (its ELRS
+  decoder too); their READMEs have the commits and how to update. The radio code, wifi-sdr, is a pinned submodule. fpvDROID's
+  OSD painter comes with the decoder; its NO SIGNAL card and scan plan are vendored unchanged in `third_party/fpvdroid-extra`, the HDZero
   goggles' Betaflight font (MIT) in `third_party/fpvdroid-osd`.
 - **Adapters:** analog needs an RTL8812BU at USB 3, or the computer's own card. Digital also takes an RTL8812AU, 8812CU, 8812EU,
   8733BU or MT7612U, and USB 2 is enough (`now_link`'s own list; tried here: 8812BU and 8812CU).
@@ -32,9 +32,13 @@ the digital link, with no USB adapter plugged in.
 ## Build
 
 ```
-git submodule update --init --recursive
+git submodule update --init
+git -C external/wifi-sdr submodule update --init external/devourer
 cmake -S . -B build && cmake --build build -j
 ```
+
+Both `git` commands again after each pull: the first alone leaves devourer, the adapters' driver, at its old commit. (Not
+`--recursive`: that also fetches the vendor drivers devourer was written from, some 470 MB that are not built.)
 
 Needs libusb-1.0, FFTW 3 (float), wayland-client, wayland-egl, wayland-protocols, libX11, EGL, GLES 3, FreeType,
 fontconfig and GStreamer (base, good and bad).

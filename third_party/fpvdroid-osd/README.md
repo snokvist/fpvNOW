@@ -3,7 +3,7 @@
 `BTFL_000.bmp`: the Betaflight OSD font of the HDZero goggles, from
 [hdzero-goggle](https://github.com/hd-zero/hdzero-goggle) (`mkapp/app/resource/OSD/FC/BTFL_000.bmp`), unmodified; fpvDROID
 has it too (`android/app/src/main/assets/osd/`). Built into fpvnow, which draws its figures with it (src/osd.h) and
-fpvDROID's OSD painter (`osd_draw.*`, with the decoder: wsdr-studio's copy, through the submodule). Its licence:
+fpvDROID's OSD painter (`osd_draw.*`, with the decoder: `third_party/fpvdroid`). Its licence:
 
 ```
 MIT License

@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-#include "../external/wsdr-studio/src/kp/line_quality.h"
+#include "../third_party/wsdr-studio/kp/line_quality.h"
 
 namespace fpv {
 

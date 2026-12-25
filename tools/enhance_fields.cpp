@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 
-#include "../external/wsdr-studio/src/kp/line_quality.h"
+#include "../third_party/wsdr-studio/kp/line_quality.h"
 #include "../src/sound_trap.h"
 
 namespace {

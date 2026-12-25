@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# fpvNOW: low-latency analog FPV viewer. The decoder is wsdr-studio's (fpvDROID's, vendored there, and the merge
-# modules beside it), the radio wifi-sdr: both from the pinned submodule external/wsdr-studio, not copied.
+# fpvNOW: low-latency FPV viewer. Copies in third_party: fpvDROID's decoder, wsdr-studio's merge modules and ExpressLRS decoder.
+# Pinned submodules in external: the radio's wifi-sdr, waybeam-now, mt-wifi-sdr.
 cmake_minimum_required(VERSION 3.21)
 project(fpvnow C CXX)
 
@@ -10,11 +10,17 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-set(STUDIO ${CMAKE_CURRENT_SOURCE_DIR}/external/wsdr-studio)
-if(NOT EXISTS ${STUDIO}/external/wifi-sdr/CMakeLists.txt)
-  message(FATAL_ERROR "submodules missing: git submodule update --init --recursive")
-endif()
-add_subdirectory(${STUDIO}/external/wifi-sdr wifi-sdr EXCLUDE_FROM_ALL)
+set(FPVDROID ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fpvdroid)
+set(STUDIO ${CMAKE_CURRENT_SOURCE_DIR}/third_party/wsdr-studio)
+set(WSDR ${CMAKE_CURRENT_SOURCE_DIR}/external/wifi-sdr)
+set(WAYBEAM ${CMAKE_CURRENT_SOURCE_DIR}/external/waybeam-now)
+foreach(f ${WSDR}/external/devourer/CMakeLists.txt ${WAYBEAM}/CMakeLists.txt)
+  if(NOT EXISTS ${f})
+    message(FATAL_ERROR "submodules missing: git submodule update --init && git -C external/wifi-sdr submodule update --init external/devourer")
+  endif()
+endforeach()
+set(DEVOURER_DIR ${WSDR}/external/devourer) # (over the one an older build folder has in its cache, which stays for older commits)
+add_subdirectory(${WSDR} wifi-sdr EXCLUDE_FROM_ALL)
 
 find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
@@ -25,8 +31,8 @@ pkg_get_variable(WL_PROTOCOLS wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 
 # fpvDROID's decoder (and its HDZero one, for the OSD painter in it alone) and wsdr-studio's merge modules for it
-add_subdirectory(${STUDIO}/third_party/fpvdroid/dsp fpvdroid)
-add_library(kp STATIC ${STUDIO}/src/kp/line_quality.cpp ${STUDIO}/src/kp/field_merge.cpp)
+add_subdirectory(${FPVDROID}/dsp fpvdroid)
+add_library(kp STATIC ${STUDIO}/kp/line_quality.cpp ${STUDIO}/kp/field_merge.cpp)
 target_link_libraries(kp PUBLIC fpvdroid::dsp fpvdroid::hdz)
 target_compile_options(kp PRIVATE -ffast-math -O3)
 
@@ -45,18 +51,17 @@ endforeach()
 
 # fpvDROID's NO SIGNAL card and scan plan (third_party/fpvdroid-extra), against its decoder's spectrum.h
 add_library(fpvdroid_extra STATIC third_party/fpvdroid-extra/no_signal.cpp third_party/fpvdroid-extra/scan.cpp)
-target_include_directories(fpvdroid_extra PUBLIC ${STUDIO}/third_party/fpvdroid/dsp)
+target_include_directories(fpvdroid_extra PUBLIC ${FPVDROID}/dsp)
 target_compile_options(fpvdroid_extra PRIVATE -O3)
 
-# wsdr-studio's ExpressLRS decoder (src/elrs.cpp there), built as it builds it
+# wsdr-studio's ExpressLRS decoder, built as it builds it
 pkg_check_modules(FFTW3F REQUIRED IMPORTED_TARGET fftw3f)
-add_library(elrs STATIC ${STUDIO}/src/elrs.cpp)
+add_library(elrs STATIC ${STUDIO}/elrs.cpp)
 target_link_libraries(elrs PUBLIC wsdrcore iqdsp PkgConfig::FFTW3F)
 target_compile_options(elrs PRIVATE -O3 -fcx-limited-range)
 
 # Digital video (src/h265.cpp): waybeam-now's RTP H.265 receiver, by itself (its tree has a devourer of its own, another
 # one than wifi-sdr's), and GStreamer around the graphics chip's decoder
-set(WAYBEAM ${CMAKE_CURRENT_SOURCE_DIR}/external/waybeam-now)
 add_library(now_h265 STATIC ${WAYBEAM}/src/h265_depay.cpp)
 target_include_directories(now_h265 PRIVATE ${WAYBEAM}/include)
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0 gstreamer-allocators-1.0)
@@ -70,7 +75,6 @@ ExternalProject_Add(now_link BUILD_ALWAYS ON SOURCE_DIR ${WAYBEAM} BINARY_DIR ${
 
 # The RTL8822CE's receiver (pci_card.h), a program of its own that runs as root: its devourer is another one again. With it the
 # script it only runs under, devourer's. (After now_link: each builds with every core, both at once take over 9 GB)
-set(WSDR ${STUDIO}/external/wifi-sdr)
 ExternalProject_Add(pci_rx BUILD_ALWAYS ON DEPENDS wsdr_fw now_link SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/pci_rx BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/pci_rx-build
                     CMAKE_ARGS -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER} "-DCMAKE_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
                                -DWAYBEAM=${WAYBEAM} -DWSDR=${WSDR} -DWSDR_FW=${CMAKE_CURRENT_BINARY_DIR}/wifi-sdr/fw
@@ -108,6 +112,14 @@ add_executable(fine_lines_test tests/fine_lines_test.cpp src/fine_lines.cpp src/
 target_link_libraries(fine_lines_test PRIVATE kp PkgConfig::WAYLAND PkgConfig::FONTS)
 target_compile_options(fine_lines_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME fine_lines COMMAND fine_lines_test)
+add_executable(merge_test tests/merge_test.cpp)
+target_link_libraries(merge_test PRIVATE kp)
+target_compile_options(merge_test PRIVATE -O2 -Wall -Wextra)
+add_test(NAME merge COMMAND merge_test)
+add_executable(elrs_test tests/elrs_test.cpp)
+target_link_libraries(elrs_test PRIVATE elrs)
+target_compile_options(elrs_test PRIVATE -O2 -Wall -Wextra)
+add_test(NAME elrs COMMAND elrs_test)
 set_tests_properties(fine_lines PROPERTIES SKIP_RETURN_CODE 77) # (no graphics without a window)
 
 # Measuring what is done to the picture (not built by default): fields out of the decoder, and Fine lines on them
