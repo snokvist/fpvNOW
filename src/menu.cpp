@@ -381,7 +381,21 @@ void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
     });
   }
   divider();
-  y += setting_row(p, c, y, "Adapters", st.adapters_note, 0);
+  if (st.tx_ports.empty()) {
+    y += setting_row(p, c, y, "Adapters", st.adapters_note, 0);
+  } else { // which one transmits, by its USB port: nothing else tells two of a kind apart
+    std::vector<std::string> labels;
+    for (const std::string &port : st.tx_ports)
+      labels.push_back("USB " + port);
+    const float w = dp(84) * static_cast<float>(labels.size()), h = setting_row(p, c, y, "Transmits", st.adapters_note, w);
+    segmented(p, {c.x + c.w - w, y + (h - dp(kRowDp)) / 2, w, dp(kRowDp)}, labels,
+              static_cast<int>(std::find(st.tx_ports.begin(), st.tx_ports.end(), st.tx_port) - st.tx_ports.begin()), [this, ports = st.tx_ports](int i) {
+      _s.tx_port = ports[static_cast<size_t>(i)];
+      _s.save();
+      _a.transmitter();
+    });
+    y += h;
+  }
   y = adapter_rows(p, c, y, st);
   divider();
   text_row(p, c, y, "The camera's key", st.key_note, _key, st.has_key ? "saved" : "optional",

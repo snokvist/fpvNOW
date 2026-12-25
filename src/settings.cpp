@@ -80,6 +80,7 @@ Settings Settings::load() {
     get(j, "camera_channel", s.camera_channel);
     get(j, "retransmit", s.retransmit);
     get(j, "tx_qdb", s.tx_qdb);
+    get(j, "tx_port", s.tx_port);
     get(j, "sound", s.sound);
     s.tx_qdb = std::clamp(s.tx_qdb, -127, 0);
   } catch (const std::exception &e) { // (a file that does not read: the defaults, and it is written over at the next set)
@@ -97,7 +98,7 @@ void Settings::save() const {
                             {"weak_recovery", weak_recovery}, {"noise_filter", noise_filter}, {"fine_lines", fine_lines}, {"sound_trap", sound_trap}, {"auto_levels", auto_levels}, {"vsync", vsync},
                             {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(rx2)}, {"mt", job_name(card)},
                             {"elrs_link", elrs_link}, {"camera_id", camera_id}, {"camera_channel", camera_channel},
-                            {"retransmit", retransmit}, {"tx_qdb", tx_qdb}, {"sound", sound}};
+                            {"retransmit", retransmit}, {"tx_qdb", tx_qdb}, {"tx_port", tx_port}, {"sound", sound}};
   const std::string tmp = d + "/settings.json.tmp";
   {
     std::ofstream out(tmp);

@@ -60,6 +60,8 @@ struct MenuState {
   std::string camera, camera_note; // the camera, how it is heard
   std::vector<LinkRow> cameras;    // those the last scan found
   std::string adapters_note;       // what each adapter does
+  std::vector<std::string> tx_ports; // the USB ports of the 8812BUs to choose the transmitting one from; empty: no choice
+  std::string tx_port;               // ... the one that does
   bool sound = false;              // sound comes with the video
   std::string key_note;            // under its key
   bool has_key = false;
@@ -80,6 +82,7 @@ struct MenuActions { // (one not set: nothing to do)
   std::function<void()> quit = [] {};       // EXIT pressed
   std::function<void()> record;             // REC (or STOP) pressed; none: no such button
   std::function<void()> link = [] {};       // Settings::retransmit or tx_qdb changed
+  std::function<void()> transmitter = [] {}; // Settings::tx_port picked (perhaps the same again: it was not there before)
   std::function<void()> sound = [] {};      // Settings::sound changed
   std::function<void(int id)> camera = [](int) {}; // one of the cameras picked
   std::function<void(const std::string &)> quality = [](const std::string &) {}; // the camera's video quality picked

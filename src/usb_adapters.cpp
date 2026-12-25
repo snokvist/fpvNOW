@@ -41,6 +41,19 @@ std::vector<Plugged> plugged_8812bus(bool check_open) {
   return v;
 }
 
+const Plugged *link_adapter(const std::vector<Plugged> &there, const std::string &chosen) {
+  const Plugged *best = nullptr;
+  for (const Plugged &p : there) {
+    if (!p.can_open)
+      continue;
+    if (p.place() == chosen)
+      return &p;
+    if (!best || (p.usb3 && !best->usb3))
+      best = &p;
+  }
+  return best;
+}
+
 std::vector<int> adapter_buses(const std::vector<int> &in_use, const std::atomic<bool> &stop) {
   const auto plugged = [&](bool check_open) {
     std::vector<Plugged> v = plugged_8812bus(check_open);

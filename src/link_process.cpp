@@ -49,9 +49,9 @@ int free_port() {
   return ok ? ntohs(a.sin_port) : 0;
 }
 std::string usb_spec(const Plugged &p) { // as now_link takes it
-  char b[48];
-  std::snprintf(b, sizeof b, "%04x:%04x@%d-%s", p.vid, p.pid, p.bus, p.port.c_str());
-  return b;
+  char b[16];
+  std::snprintf(b, sizeof b, "%04x:%04x@", p.vid, p.pid);
+  return b + p.place();
 }
 
 } // namespace
@@ -298,11 +298,9 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   std::error_code ec;
   const std::string program = (std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / "now_link").string();
   Card *card = there.empty() ? _want.card : nullptr;
-  auto a = std::find_if(there.begin(), there.end(), [](const Plugged &p) { return p.can_open && p.usb3; });
-  if (a == there.end())
-    a = std::find_if(there.begin(), there.end(), [](const Plugged &p) { return p.can_open; });
-  if ((a == there.end() && !card) || access(program.c_str(), X_OK) != 0) {
-    _problem = a != there.end() || card ? program + " is missing" : there.empty() ? "No RTL8812BU found: plug one in" : "The RTL8812BU cannot be opened";
+  const Plugged *a = link_adapter(there, _want.tx_port);
+  if ((!a && !card) || access(program.c_str(), X_OK) != 0) {
+    _problem = a || card ? program + " is missing" : there.empty() ? "No RTL8812BU found: plug one in" : "The RTL8812BU cannot be opened";
     _next = now_s() + 1;
     return;
   }
@@ -310,7 +308,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
     _next = now_s() + 1;
     return;
   }
-  const auto second = std::find_if(there.begin(), there.end(), [&](const Plugged &p) { return p.can_open && &p != &*a; });
+  const auto second = std::find_if(there.begin(), there.end(), [&](const Plugged &p) { return p.can_open && &p != a; });
   const std::string adapter = card ? card->link_adapter() : usb_spec(*a), ear = _want.adapters > 1 && second != there.end() ? usb_spec(*second) : "";
   const std::string state = card ? config_dir() + "/card" : _dir; // (root's files, there)
   std::filesystem::remove(state + "/channel", ec); // (what a move left: it would go before --channel)
@@ -334,7 +332,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   };
   if (card) {
     if (card->link(args))
-      _on = card, _two = false, started(adapter);
+      _on = card, _ports.clear(), started(adapter);
     else
       _problem = card->name + ": " + card->words(), _next = now_s() + 0.5; // (it is on its way back from another job, or cannot)
     return;
@@ -368,7 +366,11 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
     _problem = "The link could not be started", _next = now_s() + 1;
     return;
   }
-  _bus = a->bus, _two = there.size() > 1;
+  _bus = a->bus, _on_port = a->place();
+  _ports.clear();
+  for (const Plugged &p : there)
+    _ports.push_back(p.place());
+  std::sort(_ports.begin(), _ports.end()); // (in the menu each stays where it was)
   _pid = pid, _first = false, started(adapter + " at USB " + (a->usb3 ? "3" : "2"));
 }
 

@@ -129,7 +129,8 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   up for by the decoder), full screen.
 - **Signal:** **Retransmission** (on by default): the camera sends lost video again and adapts its bitrate. For that
   **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
-  **Transmit power**, in dB under the adapter's own. A second 8812BU (RX2) helps to receive (**Video**), or listens
+  **Transmit power**, in dB under the adapter's own. **Transmits** (two 8812BUs): which one, by USB port (change it on
+  the ground). If it cannot be used, the other one does. A second 8812BU (RX2) helps to receive (**Video**), or listens
   for **ELRS** in place of that (a change starts the link again: no picture for some 3 s, so on the ground; not two 8812BUs behind one USB
   hub: RX2 must be on a USB bus of its own, as in analog); the computer's own card is **Off** or on **ELRS** (as analog's Signal tab, with the same settings). An RTL8822CE can
   also be on **Video** (the same setting as analog's Picture): with no 8812BU plugged in it carries the link and, with Retransmission on, transmits. The

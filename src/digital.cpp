@@ -176,8 +176,8 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     Listener listener(sound, recorder, elrs.links);
     // (no camera picked yet: now_link's own first id and channel, only to scan from: nothing is sent)
     const auto config = [&] {
-      return s.camera_id > 0 ? LinkProcess::Config{s.camera_id, s.camera_channel, s.retransmit, s.tx_qdb, rx2_elrs() ? 1 : adapters, card_video()}
-                             : LinkProcess::Config{0x5742, 36, false, s.tx_qdb, rx2_elrs() ? 1 : adapters, card_video()};
+      return s.camera_id > 0 ? LinkProcess::Config{s.camera_id, s.camera_channel, s.retransmit, s.tx_qdb, rx2_elrs() ? 1 : adapters, s.tx_port, card_video()}
+                             : LinkProcess::Config{0x5742, 36, false, s.tx_qdb, rx2_elrs() ? 1 : adapters, s.tx_port, card_video()};
     };
     std::optional<LinkProcess> link; // (none: something else feeds the socket)
     if (radio)
@@ -201,6 +201,11 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       elrs.links.clear();
       actions.link();
       card_job();
+    };
+    actions.transmitter = [&] {
+      actions.jobs(); // (RX2 is the other one now)
+      if (link)
+        link->restart(); // (also where the one picked was chosen before, but was not there)
     };
     actions.scan = [&] {
       if (link)
@@ -309,10 +314,16 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       m.camera = picked ? name(s.camera_id, s.camera_channel) : "No camera picked";
       m.camera_note = picked ? heard(live) : "Scan, then click yours";
       m.adapters_note = std::string(!live.known ? "The link is not running" : picked && s.retransmit ? "One receives and transmits" : "One receives");
-      if (radio && adapters > 1 && (link->two() || rx2_elrs())) {
-        m.adapters_note += ". A new job for RX2 stops the picture for some 3 s: on the ground";
-        m.adapters.push_back({AdapterRow::Kind::Second, "RX2 \xc2\xb7 the second RTL8812BU", rx2_elrs() ? listener.words(elrs) : live.second ? "Helps the link receive" : "Not used now"});
+      const bool two = radio && link->ports().size() > 1, rx2 = radio && adapters > 1 && (two || rx2_elrs());
+      if (two && s.retransmit) {
+        const std::string on = link->port();
+        m.tx_ports = link->ports(), m.tx_port = on.empty() ? s.tx_port : on;
+        m.adapters_note = s.tx_port.empty() || s.tx_port == m.tx_port ? "By USB port" : "USB " + s.tx_port + " could not be used";
       }
+      if (!m.tx_ports.empty() || rx2)
+        m.adapters_note += std::string(". Changing ") + (m.tx_ports.empty() ? "RX2" : rx2 ? "this or RX2" : "this") + " stops the picture for 3 s";
+      if (rx2)
+        m.adapters.push_back({AdapterRow::Kind::Second, "RX2 \xc2\xb7 the other RTL8812BU", rx2_elrs() ? listener.words(elrs) : live.second ? "Helps the link receive" : "Not used now"});
       if (card) {
         const std::string why = card->words();
         m.adapters.push_back({AdapterRow::Kind::Card, card->title(), card_video() && !on_card ? "Carries the link while no RTL8812BU is plugged in"
