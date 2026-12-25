@@ -114,8 +114,7 @@ void Menu::drop_list(Painter &p, float w, float h) {
     if (on)
       p.rect(at.x, at.y, at.w, at.h, skin::kWhite, dp(11));
     p.text(at.x + dp(12), at.y + at.h / 2 + static_cast<float>(px) * 0.36f, d.labels[i], px, on ? skin::kOnLight : skin::kText);
-    if (!on)
-      _hits.push_back({at, [pick = d.pick, i](float, float) { pick(static_cast<int>(i)); }});
+    _hits.push_back({at, [pick = d.pick, i](float, float) { pick(static_cast<int>(i)); }});
   }
 }
 
@@ -405,7 +404,7 @@ void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
   const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
   {
-    const float h = setting_row(p, c, y, "Retransmission", "On: lost video is sent again; this adapter transmits. One such viewer per camera\nOn the ground: changes here, except power, can stop the picture for about 10 s", dp(50));
+    const float h = setting_row(p, c, y, "Retransmission", "On: transmits, and lost video is sent again. One such viewer per camera\nOn the ground: changes here, except power, can stop the picture for about 10 s", dp(50));
     toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.retransmit, [this](bool on) {
       _s.retransmit = on;
       _s.save();
@@ -427,13 +426,19 @@ void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
   }
   if (!st.tx_ports.empty()) { // which one transmits
     divider();
-    const float w = dp(200), h = setting_row(p, c, y, "TX adapter", st.tx_note, w);
-    dropdown(p, {c.x + c.w - w, y + (h - dp(kRowDp)) / 2, w, dp(kRowDp)}, st.tx_names,
-              static_cast<int>(std::find(st.tx_ports.begin(), st.tx_ports.end(), st.tx_port) - st.tx_ports.begin()), [this, ports = st.tx_ports](int i) {
-      _s.tx_port = ports[static_cast<size_t>(i)];
-      _s.save();
-      _a.transmitter();
-    });
+    const bool one = st.tx_ports.size() == 1;
+    const float w = one ? p.width(st.tx_names[0], sp(13.5f)) : dp(200), h = setting_row(p, c, y, "TX adapter", st.tx_note, w);
+    if (one)
+      p.text(c.x + c.w - w, y + h / 2 + dp(4.5f), st.tx_names[0], sp(13.5f), skin::kText2);
+    else
+      dropdown(p, {c.x + c.w - w, y + (h - dp(kRowDp)) / 2, w, dp(kRowDp)}, st.tx_names,
+                static_cast<int>(std::find(st.tx_ports.begin(), st.tx_ports.end(), st.tx_port) - st.tx_ports.begin()), [this, ports = st.tx_ports, on = st.tx_port](int i) {
+        if (ports[static_cast<size_t>(i)] == on && (_s.tx_port == on || _s.tx_port.empty())) // (else: it took over from the one chosen)
+          return;
+        _s.tx_port = ports[static_cast<size_t>(i)];
+        _s.save();
+        _a.transmitter();
+      });
     y += h;
   }
   y = adapter_rows(p, c, y, st);
@@ -652,16 +657,20 @@ float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
         _a.jobs();
       });
       break;
-    case AdapterRow::Kind::Card:
-      segmented(p, at, three ? std::vector<std::string>{"Off", "Video", "ELRS"} : std::vector<std::string>{"Off", "ELRS"},
-                three ? static_cast<int>(_s.card) : _s.card == Job::Elrs, [this, three](int i) {
+    case AdapterRow::Kind::Card: {
+      const bool tx = r.video && _s.tx_port == kCardPlace;
+      segmented(p, at, three ? std::vector<std::string>{"Off", st.tx_ports.empty() ? "Video" : "Spare", "ELRS"} : std::vector<std::string>{"Off", "ELRS"}, // (Spare: beside one on USB)
+                three ? static_cast<int>(tx ? Job::Picture : _s.card) : _s.card == Job::Elrs, [this, three, tx](int i) {
         _s.card = !three && i == 1 ? Job::Elrs : static_cast<Job>(i);
+        if (tx && _s.card != Job::Picture)
+          _s.tx_port.clear(); // (it has another job now)
         if (_s.card == Job::Elrs && _s.rx2 == Job::Elrs)
           _s.rx2 = Job::Picture;
         _s.save();
         _a.jobs();
       });
       break;
+    }
     }
     y += rh;
   }

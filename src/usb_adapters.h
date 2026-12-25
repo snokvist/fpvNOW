@@ -20,6 +20,8 @@ struct Plugged {
 };
 std::vector<Plugged> plugged_8812bus(bool check_open = false);
 
+inline constexpr const char *kCardPlace = "card"; // the computer's own card, where a place() is chosen
+
 // Those the digital link can use, at USB 2 as well: the ones waybeam-now knows (its capabilities.h), and every 8812BU
 std::vector<Plugged> plugged_digital(bool check_open = false);
 const char *digital_model(uint16_t vid, uint16_t pid); // "RTL8812CU"; "": not one of them

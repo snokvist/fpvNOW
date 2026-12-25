@@ -105,6 +105,8 @@ bool PciCard::link(const std::vector<std::string> &args) {
   return _linking = start(program);
 }
 
+bool PciCard::can_link() const { return _running || (!_fault && !held()); }
+
 bool PciCard::start(const std::string &program) {
   if (_running)
     return false;
@@ -171,7 +173,7 @@ std::string PciCard::words() const {
     return "Another program has it, or it could not be given back to Wi-Fi: then restart the computer." + (_said.empty() ? "" : " (" + _said + ")");
   if (!_said.empty())
     return "It stopped, and is back with Wi-Fi: " + _said;
-  return "No Wi-Fi or sleep while used. Needs root or passwordless sudo";
+  return "No Wi-Fi or sleep while used";
 }
 
 } // namespace fpv
