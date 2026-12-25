@@ -176,7 +176,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
     }
     const float y = m + dp(14);
     const float words_x = x0 + dp(80);
-    std::vector<std::string> lines = wrap(p, st.detail, sp(12.5f), right - words_x - dp(20));
+    std::vector<std::string> lines = wrap(p, starting() ? _s.digital ? "Starting digital" : "Starting analog" : st.detail, sp(12.5f), right - words_x - dp(20));
     if (lines.size() > 2) // (room for two; a card's words are whole in its row)
       lines.resize(2), lines[1] += " ...";
     for (size_t i = 0; i < lines.size(); i++)
@@ -221,6 +221,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   p.rect(card.x, card.y, card.w, card.h, skin::kPanel, dp(kRadiusDp));
   p.outline(card.x, card.y, card.w, card.h, skin::kStroke, dp(kRadiusDp), std::max(1.f, dp(1)));
   const Rect c{card.x + dp(kPagePadDp), card.y + dp(kPagePadDp), card.w - 2 * dp(kPagePadDp), card.h - 2 * dp(kPagePadDp)};
+  const size_t rail_hits = _hits.size();
   if (_tab == elrs_tab())
     page_elrs(p, c, st);
   else switch (_tab) {
@@ -231,14 +232,17 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   default: page_camera_channel(p, c, st); break;
   }
   drop_list(p, static_cast<float>(w), static_cast<float>(h));
+  if (starting()) // (its page: nobody there yet to do it)
+    _hits.resize(rail_hits);
   return _preview;
 }
 
 void Menu::over(Painter &p, const MenuState &st) {
   // the dot (its tone) and the headline over the preview's top left, on a shade so they read over any picture
-  const Rgba dot = st.tone == MenuState::Tone::Locked ? skin::kAccent : st.tone == MenuState::Tone::Searching ? skin::kWarn : skin::kText3;
+  const MenuState::Tone tone = starting() ? MenuState::Tone::Searching : st.tone;
+  const Rgba dot = tone == MenuState::Tone::Locked ? skin::kAccent : tone == MenuState::Tone::Searching ? skin::kWarn : skin::kText3;
   const float x = _preview.x + dp(11), y = _preview.y + dp(10);
-  const std::string words = st.tone == MenuState::Tone::Locked ? std::string() : st.headline;
+  const std::string words = starting() ? "Starting" : tone == MenuState::Tone::Locked ? std::string() : st.headline;
   const float tw = words.empty() ? 0 : p.width(words, sp(12.5f)) + dp(7);
   p.rect(x - dp(5), y - dp(4), dp(8) + tw + dp(10), dp(16), {0, 0, 0, 0.45f}, dp(8));
   p.rect(x, y, dp(8), dp(8), dot, dp(4));

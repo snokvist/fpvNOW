@@ -372,7 +372,18 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       shown(Shown{f.seq, f.t_first, f.t_last, f.t_decoded, t_swapped, -1, false, false});
   };
 
-  while (!p.closed && !stop()) {
+  // Analog/Digital switched in the menu: this one goes on until the menu shows it, moved and at rest. The window stands
+  // still from the end of the one until the other has its adapter open, a second or two
+  const bool digital = p.s->digital;
+  double shown_by = 0;
+  const auto shows_switch = [&] {
+    if (p.s->digital == digital || !p.menu->open)
+      return shown_by = 0, false;
+    if (shown_by == 0)
+      shown_by = now_s() + 0.5;
+    return (dirty || p.menu->moving()) && now_s() < shown_by;
+  };
+  while (!p.closed && (!stop() || shows_switch())) {
     // the server's events, or the decoders' fd (vsync: only once the server has taken the last present; their newest
     // field waits)
     const bool can_draw = !(p.vsync && p.waiting);
