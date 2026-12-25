@@ -13,7 +13,6 @@ namespace fpv {
 namespace {
 
 constexpr Rgba kWhite{1, 1, 1, 1}, kInk{11 / 255.f, 11 / 255.f, 12 / 255.f, 1}, kOrange{1, 90 / 255.f, 31 / 255.f, 1};
-constexpr Rgba kBurnt{184 / 255.f, 70 / 255.f, 26 / 255.f, 1}; // (white words on it: 5 to 1; on kOrange not 3)
 
 constexpr double kRiseS = 0.3, kSpinS = 1.4, kSpinDeg = 960; // the menu opens
 constexpr double kFlickS = 0.42, kFlickDeg = 120;            // another tab
@@ -80,9 +79,9 @@ void PropWash::stroke(Painter &p, float x, float y, float w, float h, float text
   if (tail <= 0)
     return;
   // it grows: its start in place, its torn end pushed on by the middle
-  p.mask(whole, x, y, head, kBurnt, 0, head / all);
-  p.mask(whole, x + head, y, now_long - head - tail, kBurnt, head / all, end_at);
-  p.mask(whole, x + now_long - tail, y, tail, kBurnt, end_at, 1);
+  p.mask(whole, x, y, head, skin::kBurnt, 0, head / all);
+  p.mask(whole, x + head, y, now_long - head - tail, skin::kBurnt, head / all, end_at);
+  p.mask(whole, x + now_long - tail, y, tail, skin::kBurnt, end_at, 1);
   Rgba wet = kOrange;
   wet.a = static_cast<float>(part(t - kWetAfterS, kWetS));
   p.mask(end, x + now_long - tail, y, tail, wet, end_at, 1);

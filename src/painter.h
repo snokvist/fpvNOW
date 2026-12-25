@@ -31,7 +31,8 @@ constexpr Rgba kStroke{1, 1, 1, 30 / 255.f};
 constexpr Rgba kPanel{20 / 255.f, 22 / 255.f, 26 / 255.f, 1};
 constexpr Rgba kOnLight{16 / 255.f, 18 / 255.f, 22 / 255.f, 1}; // text on a white control
 constexpr Rgba kWhite{1, 1, 1, 238 / 255.f};                    // a white control
-constexpr Rgba kAccent{61 / 255.f, 220 / 255.f, 180 / 255.f, 1};
+constexpr Rgba kAccent{61 / 255.f, 220 / 255.f, 180 / 255.f, 1}; // a good signal, and nothing else
+constexpr Rgba kBurnt{184 / 255.f, 70 / 255.f, 26 / 255.f, 1};   // what is on or chosen: the logo's orange, darker (white on it: 5 to 1)
 constexpr Rgba kWarn{1, 182 / 255.f, 72 / 255.f, 1};
 constexpr Rgba kRecord{214 / 255.f, 48 / 255.f, 49 / 255.f, 1};
 constexpr Rgba kError{1, 112 / 255.f, 112 / 255.f, 1};

@@ -119,7 +119,7 @@ void Menu::drop_list(Painter &p, float w, float h) {
 }
 
 void Menu::toggle(Painter &p, Rect r, bool on, std::function<void(bool)> set) {
-  p.rect(r.x, r.y, r.w, r.h, on ? skin::kAccent : skin::kFillStrong, r.h / 2);
+  p.rect(r.x, r.y, r.w, r.h, on ? skin::kBurnt : skin::kFillStrong, r.h / 2);
   const float k = r.h / 2 - dp(3);
   const float cx = r.x + (on ? r.w - r.h / 2 : r.h / 2);
   p.rect(cx - k, r.y + r.h / 2 - k, 2 * k, 2 * k, {1, 1, 1, 1}, k);
@@ -287,7 +287,7 @@ float Menu::slider(Painter &p, Rect c, float y, const std::string &value, float 
   p.text(c.x, y + rh / 2 + dp(5), value, sp(15), skin::kText);
   const Rect track{c.x + dp(90), y + rh / 2 - dp(2), c.w - dp(100), dp(4)};
   p.rect(track.x, track.y, track.w, track.h, skin::kFillStrong, dp(2));
-  p.rect(track.x, track.y, track.w * t, track.h, skin::kAccent, dp(2));
+  p.rect(track.x, track.y, track.w * t, track.h, skin::kBurnt, dp(2));
   p.rect(track.x + track.w * t - dp(10), track.y + dp(2) - dp(10), dp(20), dp(20), {1, 1, 1, 1}, dp(10));
   const auto at = [track, set](float x) { set(std::clamp((x - track.x) / track.w, 0.f, 1.f)); };
   _hits.push_back({{track.x - dp(12), y, track.w + dp(24), rh}, [this, at](float x, float) {
@@ -383,7 +383,7 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
       break;
     const bool on = std::abs(f.mhz - _s.channel_mhz) < 4;
     p.rect(chip.x, chip.y, chip.w, chip.h, skin::kFill, chip.h / 2);
-    p.outline(chip.x, chip.y, chip.w, chip.h, on ? skin::kAccent : skin::kStroke, chip.h / 2, std::max(1.f, dp(1)));
+    p.outline(chip.x, chip.y, chip.w, chip.h, on ? skin::kBurnt : skin::kStroke, chip.h / 2, std::max(1.f, dp(1)));
     p.text(chip.x + dp(14), chip.y + chip.h / 2 + static_cast<float>(tpx) * 0.36f, title, tpx, skin::kText);
     bars(p, chip.x + chip.w - dp(13), chip.y + chip.h / 2 + dp(6), dp(2.6f), std::max(1, bars_for(f.snr_db)), skin::kAccent, skin::kFillStrong);
     _hits.push_back({chip, [this, mhz = f.mhz](float, float) {
