@@ -7,6 +7,7 @@
 #include <cmath>
 #include <iterator>
 #include <sstream>
+#include <utility>
 
 #include "link_process.h"
 
@@ -82,6 +83,42 @@ void Menu::segmented(Painter &p, Rect r, const std::vector<std::string> &labels,
                    }});
 }
 
+void Menu::dropdown(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick) {
+  p.rect(r.x, r.y, r.w, r.h, skin::kFillStrong, r.h / 2);
+  const int px = sp(13.5f);
+  if (selected < static_cast<int>(labels.size())) // (else: none of them)
+    p.text(r.x + dp(16), r.y + r.h / 2 + static_cast<float>(px) * 0.36f, labels[static_cast<size_t>(selected)], px, skin::kText);
+  const float n = std::round(dp(5)), cx = std::round(r.x + r.w - dp(20)), top = std::round(r.y + (r.h - n) / 2);
+  for (float i = 0; i < n; i++) // (an arrow down)
+    p.rect(cx - (n - i), top + i, 2 * (n - i), 1, skin::kText2);
+  _hits.push_back({r, [this](float, float) { _dropped = true; }});
+  if (_dropped)
+    _drop = Drop{r, labels, selected, std::move(pick)};
+}
+
+void Menu::drop_list(Painter &p, float w, float h) {
+  _dropped = _drop.has_value();
+  if (!_drop)
+    return;
+  const Drop &d = *_drop;
+  const float pad = dp(4), row = dp(kRowDp), all = row * static_cast<float>(d.labels.size()) + 2 * pad;
+  const float under = d.r.y + d.r.h + dp(4), y = under + all < h ? under : d.r.y - dp(4) - all;
+  _hits.push_back({{0, 0, w, h}, [](float, float) {}}); // (a click elsewhere only closes it)
+  p.rect(d.r.x, y, d.r.w, all, skin::kPanel, dp(14));
+  p.rect(d.r.x, y, d.r.w, all, skin::kFillStrong, dp(14));
+  p.outline(d.r.x, y, d.r.w, all, skin::kStroke, dp(14), std::max(1.f, dp(1)));
+  const int px = sp(13.5f);
+  for (size_t i = 0; i < d.labels.size(); i++) {
+    const Rect at{d.r.x + pad, y + pad + static_cast<float>(i) * row, d.r.w - 2 * pad, row};
+    const bool on = static_cast<int>(i) == d.selected;
+    if (on)
+      p.rect(at.x, at.y, at.w, at.h, skin::kWhite, dp(11));
+    p.text(at.x + dp(12), at.y + at.h / 2 + static_cast<float>(px) * 0.36f, d.labels[i], px, on ? skin::kOnLight : skin::kText);
+    if (!on)
+      _hits.push_back({at, [pick = d.pick, i](float, float) { pick(static_cast<int>(i)); }});
+  }
+}
+
 void Menu::toggle(Painter &p, Rect r, bool on, std::function<void(bool)> set) {
   p.rect(r.x, r.y, r.w, r.h, on ? skin::kAccent : skin::kFillStrong, r.h / 2);
   const float k = r.h / 2 - dp(3);
@@ -108,7 +145,7 @@ float Menu::setting_row(Painter &p, Rect c, float y, const std::string &title, c
 }
 
 Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
-  _hits.clear();
+  _hits.clear(), _drop.reset();
   // a dp: the menu (470 dp high, 760 dp wide at least, as fpvDROID's) fits the window
   _dp = std::clamp(std::min(static_cast<float>(h) / 560.f, static_cast<float>(w) / 820.f), 0.8f, 3.f);
   const float m = dp(16);
@@ -188,6 +225,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
   case 3: _s.digital ? page_camera(p, c, st) : page_signal(p, c, st); break;
   default: page_camera_channel(p, c, st); break;
   }
+  drop_list(p, static_cast<float>(w), static_cast<float>(h));
   return _preview;
 }
 
@@ -380,12 +418,10 @@ void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
       }
     });
   }
-  divider();
-  if (st.tx_ports.empty()) {
-    y += setting_row(p, c, y, "Adapters", st.adapters_note, 0);
-  } else { // which one transmits
-    const float w = dp(84) * static_cast<float>(st.tx_ports.size()), h = setting_row(p, c, y, "Transmits", st.adapters_note, w);
-    segmented(p, {c.x + c.w - w, y + (h - dp(kRowDp)) / 2, w, dp(kRowDp)}, st.tx_names,
+  if (!st.tx_ports.empty()) { // which one transmits
+    divider();
+    const float w = dp(200), h = setting_row(p, c, y, "TX adapter", st.tx_note, w);
+    dropdown(p, {c.x + c.w - w, y + (h - dp(kRowDp)) / 2, w, dp(kRowDp)}, st.tx_names,
               static_cast<int>(std::find(st.tx_ports.begin(), st.tx_ports.end(), st.tx_port) - st.tx_ports.begin()), [this, ports = st.tx_ports](int i) {
       _s.tx_port = ports[static_cast<size_t>(i)];
       _s.save();
@@ -588,7 +624,7 @@ float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
   // (at most one on ELRS: given to one, the other's goes back to the picture; digital video has none for a card that cannot carry its link)
   for (const AdapterRow &r : st.adapters) {
     p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
-    const bool three = r.kind == AdapterRow::Kind::Card && (!_s.digital || r.video);
+    const bool three = r.kind == AdapterRow::Kind::Card ? !_s.digital || r.video : _s.digital;
     const float cw = r.kind == AdapterRow::Kind::First ? p.width("Picture", sp(13.5f)) : dp(80) * (three ? 3 : 2);
     const float rh = setting_row(p, c, y, r.title, r.detail, cw);
     const Rect at{c.x + c.w - cw, y + (rh - dp(kRowDp)) / 2, cw, dp(kRowDp)};
@@ -597,10 +633,20 @@ float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
       p.text(at.x, at.y + at.h / 2 + dp(4.5f), "Picture", sp(13.5f), skin::kText2);
       break;
     case AdapterRow::Kind::Second:
-      segmented(p, at, {_s.digital ? "Video" : "Picture", "ELRS"}, _s.rx2 == Job::Elrs ? 1 : 0, [this](int i) {
+      if (_s.digital) {
+        segmented(p, at, {"Off", "Video", "ELRS"}, static_cast<int>(_s.rx2), [this](int i) {
+          _s.rx2 = static_cast<Job>(i);
+          if (_s.rx2 == Job::Elrs && _s.card == Job::Elrs)
+            _s.card = Job::Off;
+          _s.save();
+          _a.jobs();
+        });
+        break;
+      }
+      segmented(p, at, {"Picture", "ELRS"}, _s.rx2 == Job::Elrs ? 1 : 0, [this](int i) {
         _s.rx2 = i == 1 ? Job::Elrs : Job::Picture;
         if (_s.rx2 == Job::Elrs && _s.card == Job::Elrs)
-          _s.card = _s.digital ? Job::Off : Job::Picture; // (digital: Off, and Wi-Fi, in analog too)
+          _s.card = Job::Picture;
         _s.save();
         _a.jobs();
       });
@@ -642,6 +688,7 @@ void Menu::press(float x, float y) {
   if (!open)
     return;
   _key.clear(); // (typed and not entered)
+  _dropped = false;
   _typing = nullptr; // (a click anywhere ends the typing; one on the field starts it again)
   for (auto it = _hits.rbegin(); it != _hits.rend(); ++it)
     if (it->r.in(x, y)) {
@@ -683,6 +730,8 @@ bool Menu::key(unsigned code, bool shift, const char *typed) {
     return true;
   }
   _typing = nullptr;
+  if (std::exchange(_dropped, false) && code == KEY_ESC)
+    return true; // (only its list)
   if (code == KEY_ESC)
     open = false;
   else if (code == KEY_TAB)

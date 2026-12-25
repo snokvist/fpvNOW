@@ -71,7 +71,7 @@ Settings Settings::load() {
     std::string rx2 = job_name(s.rx2), card = job_name(s.card);
     get(j, "rx2", rx2);
     get(j, "mt", card); // (its name from when there was one kind)
-    s.rx2 = job_of(rx2) == Job::Elrs ? Job::Elrs : Job::Picture;
+    s.rx2 = job_of(rx2);
     s.card = job_of(card);
     if (s.rx2 == Job::Elrs && s.card == Job::Elrs)
       s.card = Job::Picture;

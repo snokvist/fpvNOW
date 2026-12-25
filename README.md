@@ -131,10 +131,11 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   up for by the decoder), full screen.
 - **Signal:** **Retransmission** (on by default): the camera sends lost video again and adapts its bitrate. For that
   **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
-  **Transmit power**, in dB under the adapter's own. **Transmits** (two USB adapters): which one (change it on the ground);
-  two of a kind go by USB port. If it cannot be used, the other one does. The second (RX2) helps to receive (**Video**), or, an 8812BU, listens
-  for **ELRS** in place of that (a change starts the link again: no picture for some seconds, so on the ground; not two 8812BUs behind one USB
-  hub: RX2 must be on a USB bus of its own, as in analog); the computer's own card is **Off** or on **ELRS** (as analog's Signal tab, with the same settings). An RTL8822CE can
+  **Transmit power**, in dB under the adapter's own. **TX adapter** (two or more USB adapters): which one transmits
+  (two of a kind: by USB port). If it cannot be used, another one does. **RX2**, the second adapter: **Off**, **Video** (helps to
+  receive) or **ELRS** (an 8812BU, on a USB bus of its own as in analog: not two behind one hub). A change of either starts the link
+  again: no picture for some seconds, so on the ground. With fewer than two USB adapters the row is the computer's own card's:
+  **Off** or **ELRS** (as analog's Signal tab, with the same setting). An RTL8822CE can
   also be on **Video** (the same setting as analog's Picture): with no USB adapter plugged in it carries the link and, with Retransmission on, transmits. The
   computer has no Wi-Fi meanwhile. One plugged in later is used after the next change of camera, key or Retransmission, or when fpvNOW starts
   again. Changing the camera or the key takes a few seconds longer on this card. A link that ends there

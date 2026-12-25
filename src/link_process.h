@@ -93,9 +93,10 @@ public:
   // The USB bus of the adapter it runs on, while that is all it was to use (Config::adapters 1: a second is free); else -1
   int alone_on() const { return _pid > 0 && !_asked && _runs.adapters == 1 ? _bus : -1; }
   bool on_card() const { return _on; } // it runs on the computer's own card, which is its until this is false again
-  // The USB adapters there were when it last started (on the computer's card: none), and the port of the one it runs on
+  // The USB adapters there were when it last started or tried to (looked: it has), and the port of the one it runs on
   // (Plugged::place; "" while it does not, or is on its way to another)
   const std::vector<Plugged> &adapters() const { return _there; }
+  bool looked() const { return _looked; }
   std::string port() const { return _pid > 0 && !_asked ? _on_port : ""; }
   const std::string &problem() const { return _problem; }     // why it does not run; "" nothing wrong
 
@@ -118,6 +119,7 @@ private:
   double _card_from = 0;     // not on the card before this
   int _bus = -1;
   std::vector<Plugged> _there;
+  bool _looked = false;
   std::string _on_port;
   bool _asked = false, _first = true; // asked to end; not started before
   double _started = 0, _asked_at = 0, _next = 0;

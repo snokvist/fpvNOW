@@ -169,22 +169,26 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     const bool radio = video_in.empty();
     if (!radio)
       card = nullptr;
-    const auto rx2_elrs = [&] { return radio && adapters > 1 && s.rx2 == Job::Elrs; };
-    const auto card_elrs = [&] { return card && s.card == Job::Elrs; };
+    std::optional<LinkProcess> link; // (none: something else feeds the socket)
+    // (one of them is beside the link: the second USB adapter where there is one, else the card)
+    const auto two = [&] { return link && adapters > 1 && link->adapters().size() > 1; };
+    const auto rx2_elrs = [&] { return radio && adapters > 1 && s.rx2 == Job::Elrs && (two() || !card); };
+    const auto card_elrs = [&] { return card && s.card == Job::Elrs && link->looked() && !two(); };
     const auto card_video = [&] { return card && s.card == Job::Picture && !card->link_adapter().empty() ? card : nullptr; }; // (it may carry the link)
     ElrsView elrs;
     Listener listener(sound, recorder, elrs.links);
     // (no camera picked yet: now_link's own first id and channel, only to scan from: nothing is sent)
     const auto config = [&] {
-      return s.camera_id > 0 ? LinkProcess::Config{s.camera_id, s.camera_channel, s.retransmit, s.tx_qdb, rx2_elrs() ? 1 : adapters, s.tx_port, card_video()}
-                             : LinkProcess::Config{0x5742, 36, false, s.tx_qdb, rx2_elrs() ? 1 : adapters, s.tx_port, card_video()};
+      const int n = s.rx2 == Job::Picture ? adapters : 1;
+      return s.camera_id > 0 ? LinkProcess::Config{s.camera_id, s.camera_channel, s.retransmit, s.tx_qdb, n, s.tx_port, card_video()}
+                             : LinkProcess::Config{0x5742, 36, false, s.tx_qdb, n, s.tx_port, card_video()};
     };
-    std::optional<LinkProcess> link; // (none: something else feeds the socket)
     if (radio)
       link.emplace(config(), in);
-    const auto card_job = [&] { // (while the link has it, the link gives it back)
-      if (card && !(link && link->on_card()))
-        card->want(card_elrs());
+    bool card_asked = false; // (what for: ExpressLRS)
+    const auto card_job = [&] { // (while the link has it, the link gives it back; on ExpressLRS: once it is known whether there are two on USB)
+      if (card && !link->on_card() && (s.card != Job::Elrs || link->looked()))
+        card->want(card_asked = card_elrs());
     };
     Timing timing(log);
     PerSecond rate;
@@ -243,8 +247,8 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       if (link)
         link->tick(picture, rate.fps > 15 && rate.damaged < 20);
       const bool on_card = link && link->on_card();
-      if (card && !on_card && (had_card || card->settle()))
-        card_job(); // (the link has let go of it; or chosen anew meanwhile)
+      if (card && !on_card && (had_card || card->settle() || card_elrs() != card_asked))
+        card_job(); // (the link has let go of it; chosen anew meanwhile; or a second one on USB came or went)
       if (card_elrs() && card->on() && !on_card)
         listener.run(card, -1, s.gain_db);
       else if (rx2_elrs() && link->alone_on() >= 0)
@@ -313,28 +317,22 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         m.cameras.push_back(row(c, c.id == s.camera_id && c.channel == s.camera_channel));
       m.camera = picked ? name(s.camera_id, s.camera_channel) : "No camera picked";
       m.camera_note = picked ? heard(live) : "Scan, then click yours";
-      m.adapters_note = std::string(!live.known ? "The link is not running" : picked && s.retransmit ? "One receives and transmits" : "One receives");
-      const bool two = radio && link->adapters().size() > 1, rx2 = radio && adapters > 1 && (two || rx2_elrs());
-      if (two && s.retransmit) {
+      if (radio && s.retransmit && link->adapters().size() > 1) {
         const std::string on = link->port();
         m.tx_port = on.empty() ? s.tx_port : on;
         std::string chosen = "USB " + s.tx_port;
-        for (const Plugged &p : link->adapters()) { // (by its model; two of a kind: by the USB port)
+        for (const Plugged &p : link->adapters()) { // (by its model; two of a kind: and the USB port)
           const auto same = std::count_if(link->adapters().begin(), link->adapters().end(), [&](const Plugged &q) { return q.model == p.model; });
           m.tx_ports.push_back(p.place());
-          m.tx_names.push_back(same > 1 ? "USB " + p.place() : p.model.substr(p.model.rfind("RTL", 0) == 0 ? 3 : 0));
+          m.tx_names.push_back(p.model + (same > 1 ? " \xc2\xb7 USB " + p.place() : ""));
           if (p.place() == s.tx_port)
             chosen = m.tx_names.back();
         }
-        m.adapters_note = s.tx_port.empty() || s.tx_port == m.tx_port ? "" : chosen + " could not be used. ";
-      } else if (rx2) {
-        m.adapters_note += ". ";
+        m.tx_note = s.tx_port.empty() || s.tx_port == m.tx_port ? "Changing it stops the picture for some seconds" : chosen + " could not be used";
       }
-      if (!m.tx_ports.empty() || rx2)
-        m.adapters_note += std::string("Changing ") + (m.tx_ports.empty() ? "RX2" : rx2 ? "this or RX2" : "this") + " stops the picture for some seconds";
-      if (rx2)
-        m.adapters.push_back({AdapterRow::Kind::Second, "RX2 \xc2\xb7 the other adapter", rx2_elrs() ? listener.words(elrs) : live.second ? "Helps the link receive" : "Not used now"});
-      if (card) {
+      if (two() || rx2_elrs()) {
+        m.adapters.push_back({AdapterRow::Kind::Second, "RX2", rx2_elrs() ? listener.words(elrs) : s.rx2 == Job::Off ? "Not used" : live.second ? "Helps the link receive" : "Not used now"});
+      } else if (card) {
         const std::string why = card->words();
         m.adapters.push_back({AdapterRow::Kind::Card, card->title(), card_video() && !on_card ? "Carries the link with no USB adapter plugged in"
                               : !why.empty()         ? why

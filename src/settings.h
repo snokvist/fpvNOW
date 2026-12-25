@@ -28,7 +28,7 @@ struct Settings {
   // signal
   bool gain_auto = true; // automatic gain (fpvNOW's for the 8812BUs: Adapter::steer_gain); else gain_db
   int gain_db = 20;       // Manual's; also where Auto starts, scans and ExpressLRS
-  // the adapters' jobs: the second 8812BU's (Picture or Elrs), the computer's own card's; one at most on Elrs
+  // the adapters' jobs: the second USB adapter's (Off: digital's only), the computer's own card's; one at most on Elrs
   Job rx2 = Job::Picture, card = Job::Off;
   // ExpressLRS: the link whose figures are on the picture: its id (ElrsLink::id); -1: none chosen, the one heard best
   int elrs_link = -1;

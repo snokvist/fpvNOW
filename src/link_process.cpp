@@ -296,6 +296,8 @@ void LinkProcess::ended(const std::string &why) {
 }
 
 void LinkProcess::start(const std::vector<Plugged> &there) {
+  _looked = true, _there = there;
+  std::sort(_there.begin(), _there.end(), [](const Plugged &p, const Plugged &q) { return p.place() < q.place(); }); // (in the menu each stays where it was)
   std::error_code ec;
   const std::string program = (std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / "now_link").string();
   Card *card = there.empty() ? _want.card : nullptr;
@@ -336,7 +338,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   };
   if (card) {
     if (card->link(args))
-      _on = card, _there.clear(), started(adapter);
+      _on = card, started(adapter);
     else
       _problem = card->name + ": " + card->words(), _next = now_s() + 0.5; // (it is on its way back from another job, or cannot)
     return;
@@ -371,8 +373,6 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
     return;
   }
   _bus = a->bus, _on_port = a->place();
-  _there = there;
-  std::sort(_there.begin(), _there.end(), [](const Plugged &p, const Plugged &q) { return p.place() < q.place(); }); // (in the menu each stays where it was)
   _pid = pid, _first = false, started(adapter + " at USB " + (a->usb3 ? "3" : "2"));
 }
 

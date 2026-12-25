@@ -10,6 +10,7 @@
 #pragma once
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -25,7 +26,7 @@ struct Found { // a signal a scan found (fpvDROID's Found)
 };
 
 struct AdapterRow { // an adapter in the Signal tab: its name, its figures, and the jobs it can be given
-  enum class Kind { First, Second, Card } kind; // the first 8812BU: the picture; the second: Picture or ELRS; the
+  enum class Kind { First, Second, Card } kind; // the first 8812BU: the picture; the second: Picture or ELRS (digital: Off too); the
                                               // computer's own card: Off (Wi-Fi), Picture (digital's Video, where it can) or ELRS
   std::string title, detail;
   bool video = false; // the card can carry the digital link
@@ -59,9 +60,8 @@ struct MenuState {
   // Digital video (Settings::digital: its own Channel, View, Signal and Camera in place of the analog tabs)
   std::string camera, camera_note; // the camera, how it is heard
   std::vector<LinkRow> cameras;    // those the last scan found
-  std::string adapters_note;       // what each adapter does
   std::vector<std::string> tx_ports, tx_names; // the USB ports of the adapters to choose the transmitting one from, and their names; empty: no choice
-  std::string tx_port;               // ... the one that does
+  std::string tx_port, tx_note;      // ... the one that does; the words under it
   bool sound = false;              // sound comes with the video
   std::string key_note;            // under its key
   bool has_key = false;
@@ -102,7 +102,7 @@ public:
   explicit Menu(Settings &s) : _s(s) {}
   void tell(MenuActions a) { release(), _a = std::move(a), _hits.clear(); } // (what was drawn before: another's)
   bool open = false;
-  void show(int tab) { open = true, _tab = tab, _typing = nullptr; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel, 5 ELRS)
+  void show(int tab) { open = true, _tab = tab, _typing = nullptr, _dropped = false; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel, 5 ELRS)
   bool fullscreen = false; // (the window's, for the switch)
   // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over())
   Rect draw(Painter &p, int w, int h, const MenuState &st);
@@ -135,6 +135,9 @@ private:
   void page_elrs(Painter &p, Rect c, const MenuState &st);
   // the controls; each notes its hit
   void segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
+  // The one selected; a click opens the list of all under it (drawn last, over the page: drop_list)
+  void dropdown(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
+  void drop_list(Painter &p, float w, float h);
   void toggle(Painter &p, Rect r, bool on, std::function<void(bool)> set);
   // Scan and what it is doing (what: what it looks for, "video"), from y; returns where more can go beside it
   float scan_row(Painter &p, Rect c, float y, const MenuState &st, const std::string &what);
@@ -161,6 +164,14 @@ private:
   float _dp = 1;
   Rect _preview;
   std::vector<Hit> _hits;
+  bool _dropped = false; // the page's drop-down is open
+  struct Drop {
+    Rect r; // (its button)
+    std::vector<std::string> labels;
+    int selected;
+    std::function<void(int)> pick;
+  };
+  std::optional<Drop> _drop; // ... as this draw has it
   std::function<void(float x)> _dragging; // the slider under the pointer, while it is held
 };
 
