@@ -383,7 +383,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       shown_by = now_s() + 0.5;
     return (dirty || p.menu->moving()) && now_s() < shown_by;
   };
-  while (!p.closed && (!stop() || shows_switch())) {
+  while (!p.closed && (shows_switch() || !stop())) { // (asked each time: it forgets a switch taken back)
     // the server's events, or the decoders' fd (vsync: only once the server has taken the last present; their newest
     // field waits)
     const bool can_draw = !(p.vsync && p.waiting);
