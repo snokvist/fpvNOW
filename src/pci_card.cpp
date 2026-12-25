@@ -59,7 +59,7 @@ std::string PciCard::find() {
   return "";
 }
 
-PciCard::PciCard(std::string address) : Card("RTL8822CE", "RTL", "20 MS/s: a quarter of the band, so about a quarter of each link's packets"), _address(std::move(address)), _fd(memfd_create("fpvnow-pci", MFD_CLOEXEC)) {
+PciCard::PciCard(std::string address) : Card("RTL8822CE", "RTL", "a quarter of the band, so about a quarter of each link's packets"), _address(std::move(address)), _fd(memfd_create("fpvnow-pci", MFD_CLOEXEC)) {
   void *m = _fd >= 0 && ftruncate(_fd, sizeof(PciFeed)) == 0 ? mmap(nullptr, sizeof(PciFeed), PROT_READ | PROT_WRITE, MAP_SHARED, _fd, 0) : MAP_FAILED;
   if (m == MAP_FAILED)
     throw std::runtime_error("no shared memory for the RTL8822CE");
@@ -171,7 +171,7 @@ std::string PciCard::words() const {
     return "Another program has it, or it could not be given back to Wi-Fi: then restart the computer." + (_said.empty() ? "" : " (" + _said + ")");
   if (!_said.empty())
     return "It stopped, and is back with Wi-Fi: " + _said;
-  return "The computer's Wi-Fi. A job takes it from Wi-Fi (none until Off again, or fpvNOW ends; no sleep either); needs root or passwordless sudo";
+  return "No Wi-Fi or sleep while used. Needs root or passwordless sudo";
 }
 
 } // namespace fpv

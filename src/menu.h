@@ -26,8 +26,8 @@ struct Found { // a signal a scan found (fpvDROID's Found)
 };
 
 struct AdapterRow { // an adapter in the Signal tab: its name, its figures, and the jobs it can be given
-  enum class Kind { First, Second, Card } kind; // the first 8812BU: the picture; the second: Picture or ELRS (digital: Off too); the
-                                              // computer's own card: Off (Wi-Fi), Picture (digital's Video, where it can) or ELRS
+  enum class Kind { First, Second, Card } kind; // the first 8812BU: Video; the second: Video or ELRS (digital: Off too); the
+                                              // computer's own card: Off (Wi-Fi), Video (digital: where it can) or ELRS
   std::string title, detail;
   bool video = false; // the card can carry the digital link
   bool operator==(const AdapterRow &) const = default;
@@ -66,6 +66,7 @@ struct MenuState {
   std::string key_note;            // under its key
   bool has_key = false;
   bool commands = false;           // the camera takes commands: its Camera tab
+  std::string locked_note;         // ... or why it takes none
   std::string quality, move_note;  // ... its video quality (link_process.h); about its channel, or why it takes none
   int camera_channel = 0;
   std::map<std::string, std::string> settings; // ... its other settings (link_process.h); empty: it does not say them

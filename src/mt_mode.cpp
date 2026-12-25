@@ -108,11 +108,11 @@ bool MtCard::settle() { return over() && _mode.state() == MtMode::State::Done; }
 
 std::string MtCard::words() const {
   if (_mode.state() == MtMode::State::Running)
-    return _mode.to_sdr() ? "Switching it to SDR mode ..." : "Switching it back to Wi-Fi ...";
+    return _mode.to_sdr() ? "Taking it from Wi-Fi ..." : "Giving it back to Wi-Fi ...";
   if (_mode.state() == MtMode::State::Failed)
     return mt_card().empty() ? "It has no driver now, so no Wi-Fi: " + std::string(kBack) + ". (" + _mode.message() + ")"
                              : std::string(_mode.to_sdr() ? "It did not switch to SDR mode: " : "It did not switch back to Wi-Fi: ") + _mode.message();
-  return on() ? "" : "The PC's Wi-Fi. A job switches it to SDR mode (no Wi-Fi or Bluetooth until Off again, or fpvNOW ends); needs root or passwordless sudo";
+  return on() ? "" : "No Wi-Fi or Bluetooth while used. Needs root or passwordless sudo";
 }
 
 } // namespace fpv
