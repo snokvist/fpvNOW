@@ -174,8 +174,8 @@ gui() { # (in a terminal of its own, which shows what is done)
       zen --info --no-markup --text="This computer has no admin (sudo) password yet. Choose one now, in the terminal window behind this one: type it twice. Nothing shows while you type. Keep it: system changes ask for it."
       passwd || die "no password was set"
     fi
-    local helper; helper=$(mktemp) || exit 1; trap 'rm -f "$helper"' EXIT
-    printf '#!/bin/sh\nexec zenity --password --title="fpvNOW: your sudo password" 2>/dev/null\n' > "$helper"; chmod 700 "$helper"; export SUDO_ASKPASS=$helper ;;
+    HELPER=$(mktemp) || exit 1; trap 'rm -f "$HELPER"' EXIT # (asks for the password: sudo's, never kept)
+    printf '#!/bin/sh\nexec zenity --password --title="fpvNOW: your sudo password" 2>/dev/null\n' > "$HELPER"; chmod 700 "$HELPER"; export SUDO_ASKPASS=$HELPER ;;
   esac
   local log s r=0; log=$(mktemp)
   case " $pick " in *" uninstall "*) pick=uninstall ;; esac
