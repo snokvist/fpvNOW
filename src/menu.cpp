@@ -119,7 +119,7 @@ void Menu::drop_list(Painter &p, float w, float h) {
 }
 
 void Menu::toggle(Painter &p, Rect r, bool on, std::function<void(bool)> set) {
-  p.rect(r.x, r.y, r.w, r.h, on ? skin::kAccent : skin::kFillStrong, r.h / 2);
+  p.rect(r.x, r.y, r.w, r.h, on ? skin::kBurnt : skin::kFillStrong, r.h / 2);
   const float k = r.h / 2 - dp(3);
   const float cx = r.x + (on ? r.w - r.h / 2 : r.h / 2);
   p.rect(cx - k, r.y + r.h / 2 - k, 2 * k, 2 * k, {1, 1, 1, 1}, k);
@@ -143,12 +143,14 @@ float Menu::setting_row(Painter &p, Rect c, float y, const std::string &title, c
   return h;
 }
 
-Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
+Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   _hits.clear(), _drop.reset();
   // a dp: the menu (470 dp high, 760 dp wide at least, as fpvDROID's) fits the window
   _dp = std::clamp(std::min(static_cast<float>(h) / 560.f, static_cast<float>(w) / 820.f), 0.8f, 3.f);
   const float m = dp(16);
-  // the status line along the top: the wordmark, then the detail; EXIT (quits the app) at its right end
+  const float total_w = std::min(static_cast<float>(w) - 2 * m, dp(1000));
+  const float x0 = (static_cast<float>(w) - total_w) / 2;
+  // the status line along the top: the prop (its foot behind the rail), then the detail; EXIT (quits the app) at its right end
   {
     const int epx = sp(13);
     const float ew = p.width("EXIT", epx) + 2 * dp(16);
@@ -173,25 +175,25 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
       right = r.x;
     }
     const float y = m + dp(14);
-    const int small = sp(11);
-    const float spc = std::round(static_cast<float>(small) * 0.32f);
-    const float ww = p.text(m, y, "fpvNOW", small, skin::kText3, spc);
-    std::vector<std::string> lines = wrap(p, st.detail, sp(12.5f), right - ww - dp(14 + 20));
+    const float words_x = x0 + dp(80);
+    std::vector<std::string> lines = wrap(p, st.detail, sp(12.5f), right - words_x - dp(20));
     if (lines.size() > 2) // (room for two; a card's words are whole in its row)
       lines.resize(2), lines[1] += " ...";
     for (size_t i = 0; i < lines.size(); i++)
-      p.text(ww + dp(14), y + dp(lines.size() == 1 ? 0 : i == 0 ? -8.f : 8.f), lines[i], sp(12.5f), skin::kText2);
+      p.text(words_x, y + dp(lines.size() == 1 ? 0 : i == 0 ? -8.f : 8.f), lines[i], sp(12.5f), skin::kText2);
   }
+  _tabs = elrs_tab() + (st.elrs_tab ? 1 : 0);
+  _tab = std::min(_tab, _tabs - 1);
+  if (const int tab = _tab + (_s.digital ? 10 : 0); tab != _drawn_tab)
+    _drawn_tab < 0 ? _wash.opened(now) : _wash.chosen(now), _drawn_tab = tab;
+  _moving = _wash.moving(now);
   const float top = m + dp(30), bottom = static_cast<float>(h) - m;
-  const float total_w = std::min(static_cast<float>(w) - 2 * m, dp(1000));
-  const float x0 = (static_cast<float>(w) - total_w) / 2;
+  _wash.prop(p, x0 + dp(4), dp(2), _dp, now);
   // the rail
   const Rect rail{x0, top, dp(kRailDp), bottom - top};
   p.rect(rail.x, rail.y, rail.w, rail.h, skin::kPanel, dp(kRadiusDp));
   p.outline(rail.x, rail.y, rail.w, rail.h, skin::kStroke, dp(kRadiusDp), std::max(1.f, dp(1)));
   const float pad = dp(8);
-  _tabs = elrs_tab() + (st.elrs_tab ? 1 : 0);
-  _tab = std::min(_tab, _tabs - 1);
   segmented(p, {rail.x + pad, rail.y + pad, rail.w - 2 * pad, dp(kRowDp)}, {"Analog", "Digital"}, _s.digital ? 1 : 0, [this](int i) {
     _s.digital = i == 1; // (what runs sees it and ends; the other starts)
     _s.save();
@@ -200,9 +202,10 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
   const float tabs_y = rail.y + pad + dp(kRowDp) + pad;
   for (int i = 0; i < _tabs; i++) {
     const Rect t{rail.x + pad, tabs_y + static_cast<float>(i) * (dp(kTabDp) + dp(kTabGapDp)), rail.w - 2 * pad, dp(kTabDp)};
+    const char *name = (_s.digital ? kDigitalTabs : kTabs)[i];
     if (i == _tab)
-      p.rect(t.x, t.y, t.w, t.h, skin::kFillStrong, dp(13));
-    p.text(t.x + dp(14), t.y + t.h / 2 + dp(5.5f), (_s.digital ? kDigitalTabs : kTabs)[i], sp(15), i == _tab ? skin::kText : skin::kText2);
+      _wash.stroke(p, t.x, t.y, t.w, t.h, t.x + dp(14) + p.width(name, sp(15)), i, now);
+    p.text(t.x + dp(14), t.y + t.h / 2 + dp(5.5f), name, sp(15), i == _tab ? skin::kText : skin::kText2);
     _hits.push_back({t, [this, i](float, float) { _tab = i; }});
   }
   // the preview at the rail's foot, the picture's shape (a click on it closes the menu)
@@ -284,7 +287,7 @@ float Menu::slider(Painter &p, Rect c, float y, const std::string &value, float 
   p.text(c.x, y + rh / 2 + dp(5), value, sp(15), skin::kText);
   const Rect track{c.x + dp(90), y + rh / 2 - dp(2), c.w - dp(100), dp(4)};
   p.rect(track.x, track.y, track.w, track.h, skin::kFillStrong, dp(2));
-  p.rect(track.x, track.y, track.w * t, track.h, skin::kAccent, dp(2));
+  p.rect(track.x, track.y, track.w * t, track.h, skin::kBurnt, dp(2));
   p.rect(track.x + track.w * t - dp(10), track.y + dp(2) - dp(10), dp(20), dp(20), {1, 1, 1, 1}, dp(10));
   const auto at = [track, set](float x) { set(std::clamp((x - track.x) / track.w, 0.f, 1.f)); };
   _hits.push_back({{track.x - dp(12), y, track.w + dp(24), rh}, [this, at](float x, float) {
@@ -380,7 +383,7 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
       break;
     const bool on = std::abs(f.mhz - _s.channel_mhz) < 4;
     p.rect(chip.x, chip.y, chip.w, chip.h, skin::kFill, chip.h / 2);
-    p.outline(chip.x, chip.y, chip.w, chip.h, on ? skin::kAccent : skin::kStroke, chip.h / 2, std::max(1.f, dp(1)));
+    p.outline(chip.x, chip.y, chip.w, chip.h, on ? skin::kOrange : skin::kStroke, chip.h / 2, std::max(1.f, dp(on ? 2 : 1)));
     p.text(chip.x + dp(14), chip.y + chip.h / 2 + static_cast<float>(tpx) * 0.36f, title, tpx, skin::kText);
     bars(p, chip.x + chip.w - dp(13), chip.y + chip.h / 2 + dp(6), dp(2.6f), std::max(1, bars_for(f.snr_db)), skin::kAccent, skin::kFillStrong);
     _hits.push_back({chip, [this, mhz = f.mhz](float, float) {

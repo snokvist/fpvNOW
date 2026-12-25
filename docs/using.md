@@ -23,6 +23,8 @@ second, fpvDROID's NO SIGNAL card, with the channel's name.
 **The menu** (a click on the picture, or M, Enter, Space; Esc or a click on the small picture closes it) is
 fpvDROID's: the tabs on a rail with the live picture at its foot, the tab's settings in a card, the status line
 along the top with **REC** and **EXIT** at its right end; EXIT quits fpvNOW.
+The logo's prop at its top left and the paint behind the chosen tab move when it opens and when the tab changes; they are
+in the menu only, never on the picture.
 
 **Recording:** REC (or the R key) starts and ends one; a red dot with its time is on the picture meanwhile. It goes to
 `Videos/fpvNOW`, one MKV file with H.265 video and without fpvNOW's own figures. Digital video and its sound are saved as

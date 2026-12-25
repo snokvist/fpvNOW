@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Draws the fpvNOW logo, the app icon and the Steam pictures into this folder (logo.svg into ../docs/images/ if that exists).
+"""Draws the fpvNOW logo, the app icon and the Steam pictures into this folder (logo.svg into ../docs/images/, and the menu's
+prop and paint strokes, as outlines, into ../src/propwash_art.h, if those exist).
 Needs numpy, scipy, shapely, pycairo, PIL and gi with Rsvg 2.0; every letter is a brush stroke defined below, no font is used."""
 import io
 from pathlib import Path
@@ -258,6 +259,68 @@ def backdrop(w, h, centre, radius, turn, width=.5):
     return [(frame, ORANGE), (bold(ring.union(blades), 3, 3, 60).intersection(frame), INK)]
 
 
+# ---- the app's menu (src/propwash.cpp)
+
+PROP_BOX = 430          # the prop's square, its hub in the middle
+STROKE_BOX = 1072, 240  # a tab's stroke (its row: 188 x 42 dp); what is right of STROKE_END is the torn end, never stretched
+STROKE_END = 838
+
+
+def menu_prop():
+    """The prop taken apart: what stays still (the white edge, the torn ring), and what turns (the white round the blades, they, the hub)."""
+    def at(a, d):
+        return d * np.cos(a), d * np.sin(a)
+    wash, seeds, turn = [[0, 86], [.3, 92], [.75, 70], [1, 38]], (40, 51, 62), -.62
+    _, blades, _ = prop(at, 150, wash, seeds, turn, tear=(14, 84), fangs=(2, 2), slits=0, hub=.27, gap=10, rib=0, chord=1.12, slit=6, notch=6)
+    ring = []   # (whole: without the room prop() leaves for its blades)
+    for i, seed in enumerate(seeds):
+        tip = turn + i * TAU / 3
+        line = [at(a, 150 * (1 + .05 * j / 15)) for j, a in enumerate(np.linspace(tip + .11, tip - 1.99, 16))]
+        ring.append(Brush(line, wash, seed, (14, 84), (2, 2), 0, slit=6, notch=6).shape)
+    ring, blades = bold(unary_union(ring), 6, 5, 80), bold(blades, 1, 1, 80)
+    hub = Polygon([at(a, 150 * .27) for a in np.linspace(0, TAU, 121)])
+    nut = Polygon([at(a, 150 * .27 * .4) for a in np.linspace(0, TAU, 7)])
+    room = unary_union([blades.buffer(10), hub.buffer(10)])
+    edge = die_cut(ring.union(blades).union(hub), 15, limit=2)
+    # (the blades rest 96 degrees on from the icon's: with the menu over its foot, the icon's look like a face)
+    turned = lambda g: affinity.rotate(g, 96, origin=(0, 0))  # noqa: E731
+    layers = {"Edge": edge, "Ring": ring, "Room": turned(room), "Blades": turned(blades), "Hub": turned(hub.difference(nut))}
+    return {k: affinity.translate(g, PROP_BOX / 2, PROP_BOX / 2) for k, g in layers.items()}
+
+
+def menu_strokes():
+    """Three strokes for the chosen tab: each whole, and its torn end alone. (The seeds: ones whose tears stay right of STROKE_END, clear of the words.)"""
+    out = []
+    for points, width, seed, fangs, end in (
+            ([(20, 128), (500, 112), (985, 120)], [[0, 206], [.3, 222], [.75, 214], [1, 176]], 5, (4, 5), 9),
+            ([(24, 116), (480, 126), (975, 118)], [[0, 196], [.25, 218], [.7, 220], [1, 184]], 7, (3, 4), 14),
+            ([(18, 122), (520, 124), (990, 116)], [[0, 212], [.35, 216], [.8, 206], [1, 168]], 24, (5, 4), 21)):
+        whole = bold(Brush(points, width, seed, (20, 120), fangs, slits=0, slit=5, notch=5).shape, 3, 3, 200)
+        wet = Brush([(862, 124), (960, 118), (1120, 120)], [[0, 200], [.2, 240], [1, 240]], end, (50, 1), (5, 2), slits=0, slit=5, notch=5).shape
+        whole = whole.intersection(box(0, 0, *STROKE_BOX))
+        out.append((whole, bold(whole.intersection(affinity.translate(wet, STROKE_END + 2 - wet.bounds[0])), 3, 3, 120)))
+    return out
+
+
+def menu_art():
+    def words(g):  # (a path in lines of a source file)
+        d, lines = path(g, .6), []
+        while d:
+            n = len(d) if len(d) <= 150 else max(d.rfind(c, 0, 150) for c in " MLCZ")
+            lines.append(f'    "{d[:n]}"')
+            d = d[n:]
+        return "\n".join(lines)
+    text = ("// SPDX-License-Identifier: GPL-2.0-only\n// Written by art/make.py: change it there. Outlines as an SVG's paths (M, L, C, Z; even-odd)\n"
+            "#pragma once\n\nnamespace fpv::art {\n\n"
+            f"constexpr float kPropBox = {PROP_BOX}, kStrokeW = {STROKE_BOX[0]}, kStrokeH = {STROKE_BOX[1]}, kStrokeEnd = {STROKE_END};\n\n")
+    for name, g in menu_prop().items():
+        text += f"constexpr const char *kProp{name} =\n{words(g)};\n"
+    text += "\nstruct Stroke {\n  const char *whole, *end;\n};\nconstexpr Stroke kStrokes[] = {\n"
+    for whole, end in menu_strokes():
+        text += "    {\n" + words(whole) + ",\n" + words(end) + "},\n"
+    return text + "};\n\n} // namespace fpv::art\n"
+
+
 # ---- SVG
 
 def fit(p, err):
@@ -373,6 +436,10 @@ def main():
     images = HERE.parent / "docs" / "images"
     (images if images.is_dir() else HERE).joinpath("logo.svg").write_text(text)
     png(text, "steam-logo.png", 1000, round(1000 * h / w))
+
+    source = HERE.parent / "src"
+    if source.is_dir():
+        (source / "propwash_art.h").write_text(menu_art())
 
     prop_o = icon()
     x0, y0, x1, y1 = bounds(prop_o)
