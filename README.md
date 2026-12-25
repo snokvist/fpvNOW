@@ -29,6 +29,11 @@ the digital link, with no USB adapter plugged in.
   the picture on, not when it was on the screen), so there the latency figure is left out and the summary stops at
   handed over. Vsync there: swap interval 1.
 
+## Install
+
+[INSTALL.md](release/INSTALL.md): one package for a PC and the Steam Deck. With an AI agent, on a Deck: [DEPLOY-AI.md](release/DEPLOY-AI.md).
+The package is made by `release/build.sh VERSION`.
+
 ## Build
 
 ```
