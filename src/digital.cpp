@@ -78,7 +78,18 @@ const char *key_words(const std::string &camera_has, bool saved) {
     return "The camera has another key";
   if (camera_has == "none")
     return "The camera has no key";
-  return saved ? "Not checked with the camera yet" : "Marks your camera in the scan; not needed to watch. Its passphrase or key, then Enter";
+  return saved ? "Not checked with the camera yet" : "Needed to change its settings, not to watch. Passphrase or key, then Enter";
+}
+
+// Why the camera takes no commands: the first thing that is missing
+const char *locked(const LinkProcess::Live &l, bool picked, bool retransmit, bool saved) {
+  return !picked               ? "Pick a camera first (Find camera)"
+         : !retransmit         ? "Turn on Retransmission first (Signal)"
+         : !l.up               ? "Waiting for the camera to hear this adapter"
+         : l.key == "none"     ? "The camera has no key, so its settings cannot be changed from here"
+         : !saved              ? "Enter the camera key first"
+         : l.key == "other"    ? "The camera has another key than yours"
+                               : "Not just now";
 }
 
 // An adapter on ExpressLRS beside the link: the computer's own card, or the 8812BU the link leaves free. Opened on a thread of
@@ -117,7 +128,7 @@ public:
       };
       if (card)
         return listens(card->open(0, gain_db, {}, _none));
-      std::string why = "No second RTL8812BU found";
+      std::string why = "ELRS needs an RTL8812BU as the second adapter";
       for (const int bus : adapter_buses({not_on}, _stop))
         try {
           if (!_stop)
@@ -169,22 +180,26 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     const bool radio = video_in.empty();
     if (!radio)
       card = nullptr;
-    const auto rx2_elrs = [&] { return radio && adapters > 1 && s.rx2 == Job::Elrs; };
-    const auto card_elrs = [&] { return card && s.card == Job::Elrs; };
+    std::optional<LinkProcess> link; // (none: something else feeds the socket)
+    // (one of them is beside the link: the second USB adapter where there is one, else the card)
+    const auto two = [&] { return link && adapters > 1 && link->adapters().size() > 1; };
+    const auto rx2_elrs = [&] { return radio && adapters > 1 && s.rx2 == Job::Elrs && (two() || !card); };
+    const auto card_elrs = [&] { return card && s.card == Job::Elrs && link->looked() && !two(); };
     const auto card_video = [&] { return card && s.card == Job::Picture && !card->link_adapter().empty() ? card : nullptr; }; // (it may carry the link)
     ElrsView elrs;
     Listener listener(sound, recorder, elrs.links);
     // (no camera picked yet: now_link's own first id and channel, only to scan from: nothing is sent)
     const auto config = [&] {
-      return s.camera_id > 0 ? LinkProcess::Config{s.camera_id, s.camera_channel, s.retransmit, s.tx_qdb, rx2_elrs() ? 1 : adapters, card_video()}
-                             : LinkProcess::Config{0x5742, 36, false, s.tx_qdb, rx2_elrs() ? 1 : adapters, card_video()};
+      const int n = s.rx2 == Job::Picture ? adapters : 1;
+      return s.camera_id > 0 ? LinkProcess::Config{s.camera_id, s.camera_channel, s.retransmit, s.tx_qdb, n, s.tx_port, card_video()}
+                             : LinkProcess::Config{0x5742, 36, false, s.tx_qdb, n, s.tx_port, card_video()};
     };
-    std::optional<LinkProcess> link; // (none: something else feeds the socket)
     if (radio)
       link.emplace(config(), in);
-    const auto card_job = [&] { // (while the link has it, the link gives it back)
-      if (card && !(link && link->on_card()))
-        card->want(card_elrs());
+    bool card_asked = false; // (what for: ExpressLRS)
+    const auto card_job = [&] { // (while the link has it, the link gives it back; on ExpressLRS: once it is known whether there are two on USB)
+      if (card && !link->on_card() && (s.card != Job::Elrs || link->looked()))
+        card->want(card_asked = card_elrs());
     };
     Timing timing(log);
     PerSecond rate;
@@ -201,6 +216,11 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       elrs.links.clear();
       actions.link();
       card_job();
+    };
+    actions.transmitter = [&] {
+      actions.jobs(); // (RX2 is the other one now)
+      if (link)
+        link->restart(); // (also where the one picked was chosen before, but was not there)
     };
     actions.scan = [&] {
       if (link)
@@ -238,8 +258,8 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       if (link)
         link->tick(picture, rate.fps > 15 && rate.damaged < 20);
       const bool on_card = link && link->on_card();
-      if (card && !on_card && (had_card || card->settle()))
-        card_job(); // (the link has let go of it; or chosen anew meanwhile)
+      if (card && !on_card && (had_card || card->settle() || card_elrs() != card_asked))
+        card_job(); // (the link has let go of it; chosen anew meanwhile; or a second one on USB came or went)
       if (card_elrs() && card->on() && !on_card)
         listener.run(card, -1, s.gain_db);
       else if (rx2_elrs() && link->alone_on() >= 0)
@@ -302,20 +322,30 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       MenuState &m = o.menu;
       m.tone = picture ? MenuState::Tone::Locked : MenuState::Tone::Searching;
       m.headline = picture ? "" : "No video";
-      m.detail = o.status.empty() ? "Watching " + name(s.camera_id, s.camera_channel) : o.status;
+      m.detail = o.status.empty() ? "Watching " + name(s.camera_id, s.camera_channel) : link && live.known && !picked && !scan.running && link->problem().empty() ? "Pick a camera: Scan, then click yours" : o.status;
       m.scanning = scan.running, m.scanned = scan.done, m.scan_step = scan.step, m.scan_steps = scan.steps;
       for (const LinkProcess::Camera &c : scan.found)
         m.cameras.push_back(row(c, c.id == s.camera_id && c.channel == s.camera_channel));
-      m.camera = picked ? name(s.camera_id, s.camera_channel) : "No camera picked";
-      m.camera_note = picked ? heard(live) : "Scan, then click yours";
-      m.adapters_note = std::string(!live.known ? "The link is not running" : picked && s.retransmit ? "One receives and transmits" : "One receives");
-      if (radio && adapters > 1 && (link->two() || rx2_elrs())) {
-        m.adapters_note += ". A new job for RX2 stops the picture for some 3 s: on the ground";
-        m.adapters.push_back({AdapterRow::Kind::Second, "RX2 \xc2\xb7 the second RTL8812BU", rx2_elrs() ? listener.words(elrs) : live.second ? "Helps the link receive" : "Not used now"});
+      if (picked)
+        m.camera = name(s.camera_id, s.camera_channel), m.camera_note = heard(live);
+      if (radio && s.retransmit && link->adapters().size() > 1) {
+        const std::string on = link->port();
+        m.tx_port = on.empty() ? s.tx_port : on;
+        std::string chosen = "USB " + s.tx_port;
+        for (const Plugged &p : link->adapters()) { // (by its model; two of a kind: and the USB port)
+          const auto same = std::count_if(link->adapters().begin(), link->adapters().end(), [&](const Plugged &q) { return q.model == p.model; });
+          m.tx_ports.push_back(p.place());
+          m.tx_names.push_back(p.model + (same > 1 ? " \xc2\xb7 USB " + p.place() : ""));
+          if (p.place() == s.tx_port)
+            chosen = m.tx_names.back();
+        }
+        m.tx_note = s.tx_port.empty() || s.tx_port == m.tx_port ? "Sends to the camera, and receives" : chosen + " could not be used";
       }
-      if (card) {
+      if (two() || rx2_elrs()) {
+        m.adapters.push_back({AdapterRow::Kind::Second, "Second adapter", rx2_elrs() ? listener.words(elrs) : s.rx2 == Job::Off ? "Not used" : live.second ? "Helps to receive the video" : "Not helping now"});
+      } else if (card) {
         const std::string why = card->words();
-        m.adapters.push_back({AdapterRow::Kind::Card, card->title(), card_video() && !on_card ? "Carries the link while no RTL8812BU is plugged in"
+        m.adapters.push_back({AdapterRow::Kind::Card, card->title(), card_video() && !on_card ? "Carries the link with no USB adapter plugged in"
                               : !why.empty()         ? why
                               : on_card              ? "Carries the link"
                               : card_elrs()          ? listener.words(elrs)
@@ -327,20 +357,20 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       const bool job = rx2_elrs() || card_elrs();
       elrs.show(o, s, !job || (!listener.on() && elrs.links.channels() == 0) ? "" : card_elrs() ? ElrsView::card(*card) : ElrsView::rx2());
       if (job && !listener.on())
-        m.elrs_note = (card_elrs() ? card->name : "RX2") + " does not listen now: Signal says why";
+        m.elrs_note = (card_elrs() ? card->name : "The second adapter") + " does not listen now: Signal says why";
+      m.has_key = has_link_key();
       m.commands = live.commands && live.moving_to == 0, m.quality = live.quality, m.camera_channel = s.camera_channel;
       if (live.moving_to > 0)
         moving = live.moving_to;
       m.move_note = link && link->busy()                    ? link->said()
                     : live.moving_to > 0                      ? "Moving to channel " + std::to_string(moving) + ": it goes back by itself if the link does not hold there"
-                    : !live.commands                        ? "Can be changed when the camera is linked both ways (Signal: Retransmission) and has your key (Signal: The camera's key)"
+                    : !live.commands                        ? locked(live, picked, s.retransmit, m.has_key)
                     : moving > 0 && moving != s.camera_channel ? "The link did not hold on channel " + std::to_string(moving) + ": back on " + std::to_string(s.camera_channel)
                                                             : "Moves the camera and this adapter together. If the link does not hold there, both come back after 10 s. Do it on the ground";
       m.settings = live.settings;
       if (link)
         m.setting_note = link->said();
       m.sound = st.in.audio > 0;
-      m.has_key = has_link_key();
       m.key_note = !key_said.empty() ? key_said : key_words(live.key, m.has_key);
       o.card = picked ? "CH " + std::to_string(s.camera_channel) : "";
       if (s.info == Info::Full) {

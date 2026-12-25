@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The RTL8812BUs on USB: which there are, and each at USB 3.
+// The adapters on USB: the RTL8812BUs, each at USB 3, and all that digital video can use.
 #pragma once
 #include <atomic>
 #include <cstdint>
@@ -15,8 +15,18 @@ struct Plugged {
   uint16_t vid, pid;
   std::string port; // port path: "1", "1.2"
   bool usb3, can_open;
+  std::string model; // "RTL8812BU"
+  std::string place() const { return std::to_string(bus) + "-" + port; } // "2-1": another one at USB 2 than at USB 3
 };
 std::vector<Plugged> plugged_8812bus(bool check_open = false);
+
+// Those the digital link can use, at USB 2 as well: the ones waybeam-now knows (its capabilities.h), and every 8812BU
+std::vector<Plugged> plugged_digital(bool check_open = false);
+const char *digital_model(uint16_t vid, uint16_t pid); // "RTL8812CU"; "": not one of them
+
+// The one the digital link runs on, and transmits with: the one at `chosen` (a place(); "": none chosen) if it can be
+// opened, else the first at USB 3 that can, else the first that can; null: none can
+const Plugged *link_adapter(const std::vector<Plugged> &there, const std::string &chosen);
 
 // The buses the 8812BUs are on (one adapter a bus here; wifi-sdr's open picks it by bus). One at USB 2 (each comes up
 // so when plugged in, and gives a fraction of the samples there: a picture with gaps, no colour) is switched to USB 3

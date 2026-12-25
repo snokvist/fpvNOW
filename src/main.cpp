@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// fpvNOW: a low-latency FPV viewer. One or two RTL8812BUs on an analog transmitter (analog.h) or a waybeam-now camera
+// fpvNOW: a low-latency FPV viewer. One or two adapters on an analog transmitter (analog.h) or a waybeam-now camera
 // (digital.h), the picture in a window, and how long each took from the adapter to the screen. This: the options, and the
 // one or the other, as the menu has it.
 //   fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu channel|view|picture|signal|elrs|camera] [--scan] [--seconds S] [--log FILE.csv]

@@ -1,16 +1,18 @@
 # fpvNOW
 
-A low-latency FPV viewer for the desktop: one or two RTL8812BUs on an analog video transmitter or on a waybeam-now
+A low-latency FPV viewer for the desktop: one or two RTL8812BUs on an analog video transmitter, or one or two USB adapters (list below) on a waybeam-now
 camera (digital, H.265), the picture full screen, drawn as soon as it is decoded, with fpvDROID's look and menu. The computer's own
 Wi-Fi card can join an analog picture, or be its only receiver, if it is an MT7922, an MT7921 or the Steam Deck's RTL8822CE;
 the second 8812BU or that card can instead show an ExpressLRS link's figures and sticks on it. The Deck's card can also carry
-the digital link, with no 8812BU plugged in.
+the digital link, with no USB adapter plugged in.
 
 - **Decoder:** fpvDROID's, both antennas of each adapter joined by its combiner; two adapters merged line by line
   (wsdr-studio's `kp::FieldMerge`). Taken from wsdr-studio as a pinned submodule (`external/wsdr-studio`), not
   copied: its `third_party/fpvdroid`, `src/kp` and, through it, wifi-sdr. fpvDROID's OSD painter comes with
   the decoder; its NO SIGNAL card and scan plan are vendored unchanged in `third_party/fpvdroid-extra`, the HDZero
   goggles' Betaflight font (MIT) in `third_party/fpvdroid-osd`.
+- **Adapters:** analog needs an RTL8812BU at USB 3, or the computer's own card. Digital also takes an RTL8812AU, 8812CU, 8812EU,
+  8733BU or MT7612U, and USB 2 is enough (`now_link`'s own list; tried here: 8812BU and 8812CU).
 - **USB 3:** an 8812BU comes up at USB 2 when plugged in, where it gives a fraction of the samples (too few for
   a picture). At start fpvNOW switches each one at USB 2 to USB 3 (wifi-sdr's `request_usb3`, as
   wsdr-studio and the kernel driver do) and waits for it to come back, up to 8 s; it stays at USB 3 until unplugged.
@@ -123,23 +125,25 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
 
 Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and ends: `src/link_process.h`):
 
-- **Channel:** the camera, and **Scan** (every channel, 4 s): a click on one it found watches it. One that is linked to
+- **Find camera:** the camera, and **Scan** (every channel, 4 s): a click on one it found watches it. One that is linked to
   another viewer, or has another key than yours, is opened with Retransmission off, and it stays off until you turn it on.
 - **View:** the figures, the camera's **sound** (on by default; played about 40 ms after it comes, a lost or late piece made
   up for by the decoder), full screen.
 - **Signal:** **Retransmission** (on by default): the camera sends lost video again and adapts its bitrate. For that
   **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
-  **Transmit power**, in dB under the adapter's own. A second 8812BU (RX2) helps to receive (**Video**), or listens
-  for **ELRS** in place of that (a change starts the link again: no picture for some 3 s, so on the ground; not two 8812BUs behind one USB
-  hub: RX2 must be on a USB bus of its own, as in analog); the computer's own card is **Off** or on **ELRS** (as analog's Signal tab, with the same settings). An RTL8822CE can
-  also be on **Video** (the same setting as analog's Picture): with no 8812BU plugged in it carries the link and, with Retransmission on, transmits. The
-  computer has no Wi-Fi meanwhile. An 8812BU plugged in later is used after the next change of camera, key or Retransmission, or when fpvNOW starts
+  **Adapter power**, in dB under its full power. **TX adapter** (two or more USB adapters): which one transmits
+  (two of a kind: by USB port). If it cannot be used, another one does. The **Second adapter**: **Off**, **Video** (helps to
+  receive) or **ELRS** (an 8812BU, on a USB bus of its own as in analog: not two behind one hub). A change of either starts the link
+  again: no picture for some seconds, so on the ground. With fewer than two USB adapters the row is the computer's own card's:
+  **Off** or **ELRS** (as analog's Signal tab, with the same setting). An RTL8822CE can
+  also be on **Video** (the same setting as analog's Picture): with no USB adapter plugged in it carries the link and, with Retransmission on, transmits. The
+  computer has no Wi-Fi meanwhile. One plugged in later is used after the next change of camera, key or Retransmission, or when fpvNOW starts
   again. Changing the camera or the key takes a few seconds longer on this card. A link that ends there
-  within 30 s of its start is not tried again before a setting is changed. **The camera's key**: its
+  within 30 s of its start is not tried again before a setting is changed.
+- **Camera settings** (linked both ways, with the camera's key; else it says what is missing). The **Camera key**: its
   passphrase or the key itself (32 hex digits), kept in `~/.config/fpvnow/camera_key`; neither video nor retransmission
-  needs it.
-- **Camera** (linked both ways, with the camera's key): its **video quality**; a new one can stop the picture for some 10 s,
-  so on the ground, not in flight. And where the camera has waybeam-now's `wbn_set`: its **transmit power**, **error
+  needs it. The camera's **video quality**; a new one can stop the picture for some 10 s,
+  so on the ground, not in flight. And where the camera has waybeam-now's `wbn_set`: its **power**, **error
   correction**, **recording** on its memory card and recording from power-on. A new power is on trial: kept after 10 s of good link and picture (a higher one: any picture), else
   the camera goes back to the old one by itself. One set too low cannot be raised from here once the link is lost.
   **Auto**, where the camera has it, turns the power down while the signal is strong and up when it gets weak, with no trial.

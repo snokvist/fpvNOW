@@ -28,7 +28,7 @@ struct Settings {
   // signal
   bool gain_auto = true; // automatic gain (fpvNOW's for the 8812BUs: Adapter::steer_gain); else gain_db
   int gain_db = 20;       // Manual's; also where Auto starts, scans and ExpressLRS
-  // the adapters' jobs: the second 8812BU's (Picture or Elrs), the computer's own card's; one at most on Elrs
+  // the adapters' jobs: the second USB adapter's (Off: digital's only), the computer's own card's; one at most on Elrs
   Job rx2 = Job::Picture, card = Job::Off;
   // ExpressLRS: the link whose figures are on the picture: its id (ElrsLink::id); -1: none chosen, the one heard best
   int elrs_link = -1;
@@ -40,6 +40,7 @@ struct Settings {
   int camera_id = 0, camera_channel = 0; // (0: none picked yet)
   bool retransmit = true;
   int tx_qdb = 0;
+  std::string tx_port; // the USB adapter that carries the link, so the one that transmits, by its USB port (Plugged::place); "": none chosen
   bool sound = true; // the camera's or the video transmitter's, played
 
   void watch(double mhz); // channel_mhz: mhz's channel (and band) where it is one, else mhz; saved
