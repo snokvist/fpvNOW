@@ -58,7 +58,7 @@ struct MenuState {
   std::string phrase_note;    // ... and under the binding phrase
   std::vector<LinkRow> elrs;  // ... the links heard
   // Digital video (Settings::digital: its own Channel, View, Signal and Camera in place of the analog tabs)
-  std::string camera, camera_note; // the camera, how it is heard
+  std::string camera, camera_note; // the camera, how it is heard ("": none picked)
   std::vector<LinkRow> cameras;    // those the last scan found
   std::vector<std::string> tx_ports, tx_names; // the USB ports of the adapters to choose the transmitting one from, and their names; empty: no choice
   std::string tx_port, tx_note;      // ... the one that does; the words under it

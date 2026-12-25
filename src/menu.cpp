@@ -16,7 +16,7 @@ namespace fpv {
 namespace {
 
 const char *kTabs[] = {"Channel", "View", "Picture", "Signal", "ELRS"}; // (ELRS: with an adapter for it)
-const char *kDigitalTabs[] = {"Channel", "View", "Signal", "Camera", "Camera channel", "ELRS"};
+const char *kDigitalTabs[] = {"Find camera", "View", "Signal", "Camera settings", "Camera channel", "ELRS"};
 
 // fpvDROID's sizes (dp; MenuView.kt and Widgets.kt)
 constexpr float kRailDp = 204, kTabDp = 42, kTabGapDp = 2, kCardGapDp = 12, kRadiusDp = 22, kPagePadDp = 20;
@@ -388,7 +388,9 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
 }
 
 void Menu::page_cameras(Painter &p, Rect c, const MenuState &st) {
-  float y = c.y + setting_row(p, c, c.y, st.camera, st.camera_note, 0) + dp(kScanTopDp);
+  float y = c.y;
+  if (!st.camera.empty())
+    y += setting_row(p, c, y, st.camera, st.camera_note, 0) + dp(kScanTopDp);
   scan_row(p, c, y, st, "cameras");
   y += dp(kScanRowDp) + dp(kScanTopDp);
   link_rows(p, c, y, st.cameras, [this](int id) { _a.camera(id); });
@@ -398,7 +400,7 @@ void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
   const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
   {
-    const float h = setting_row(p, c, y, "Retransmission", "On: the camera sends lost video again. This adapter transmits, so one viewer at a time\nOff: it only receives", dp(50));
+    const float h = setting_row(p, c, y, "Retransmission", "The camera sends lost video again. This adapter transmits: one such viewer per camera\nChanges here, other than of the power, stop the picture for some seconds", dp(50));
     toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.retransmit, [this](bool on) {
       _s.retransmit = on;
       _s.save();
@@ -407,7 +409,7 @@ void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
     y += h;
   }
   if (_s.retransmit) { // what it transmits with: from 31 dB under the adapter's own power up to that
-    y += setting_row(p, c, y, "Transmit power", "Higher reaches further. In dB under the adapter's full power", 0);
+    y += setting_row(p, c, y, "Adapter power", "In dB under full power. Higher reaches further", 0);
     constexpr float kLow = 31;
     const float db = std::min(kLow, static_cast<float>(-_s.tx_qdb) / 4);
     y += slider(p, c, y, _s.tx_qdb == 0 ? "Full" : "-" + std::to_string(static_cast<int>(db)) + " dB", 1 - db / kLow, [this](float t) {
@@ -430,21 +432,23 @@ void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
     y += h;
   }
   y = adapter_rows(p, c, y, st);
-  divider();
-  text_row(p, c, y, "The camera's key", st.key_note, _key, st.has_key ? "saved" : "optional",
-           st.has_key ? [this] { _a.key(""); } : std::function<void()>());
 }
 
 void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
   const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
+  const auto key_row = [&] {
+    y += text_row(p, c, y, "Camera key", st.key_note, _key, st.has_key ? "saved" : "none", st.has_key ? [this] { _a.key(""); } : std::function<void()>());
+  };
   if (!st.commands) {
-    setting_row(p, c, y, "The camera's settings", st.move_note, 0);
+    y += setting_row(p, c, y, "Camera settings", st.move_note, 0);
+    divider();
+    key_row();
     return;
   }
   static const std::vector<std::string> names{"Auto 50", "Auto 60", "4", "8", "12"}, values{"auto", "auto60", "4000", "8000", "12000"};
   const float qw = dp(66) * static_cast<float>(names.size());
-  const float h = setting_row(p, c, y, "Video quality", "Auto follows the signal, at 50 or 60 fps. Or fixed, in Mbit/s: 4 reaches furthest. Change it on the ground: the picture can stop for 10 s", qw);
+  const float h = setting_row(p, c, y, "Video quality", "Auto: 50 or 60 fps. 4 to 12: Mbit/s, 4 reaches furthest. On the ground: it can stop the picture for 10 s", qw);
   segmented(p, {c.x + c.w - qw, y + (h - dp(kRowDp)) / 2, qw, dp(kRowDp)}, names,
             static_cast<int>(std::find(values.begin(), values.end(), st.quality) - values.begin()), [this](int i) { _a.quality(values[static_cast<size_t>(i)]); });
   y += h;
@@ -479,18 +483,19 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
       std::snprintf(now, sizeof now, ", now %.4g", std::atoi(q.c_str()) / 4.0);
     if (!says("txpwr_auto").empty()) // (else the camera is older than it)
       labels.insert(labels.begin(), "Auto"), to.insert(to.begin(), "auto");
-    choose("txpwr_qdb", automatic ? "auto" : q, "Transmit power", std::string("In dB under full power") + now + (automatic ? ". Auto: only what the link needs, more where it gets weak" : ". Set too low it cannot be raised from here once the link is lost"), labels, to, 48);
+    choose("txpwr_qdb", automatic ? "auto" : q, "Camera power", std::string("In dB under full power") + now + (automatic ? ". Auto: only what the link needs, more where it gets weak" : ". Set too low it cannot be raised from here once the link is lost"), labels, to, 48);
     static const std::vector<std::string> fec{"auto", "on", "off"};
     choose("fec", says("fec"), "Error correction", "Repairs lost video without asking for it again. On and Off last until the camera's video restarts", {"Auto", "On", "Off"}, fec, 60);
     if (says("card") == "0") {
-      y += setting_row(p, c, y, "Recording", "The camera has no memory card", 0);
+      y += setting_row(p, c, y, "Record on camera", "The camera has no memory card", 0);
       divider();
     } else {
-      on_off("rec", "Recording", "On the camera's memory card");
+      on_off("rec", "Record on camera", "On its memory card");
     }
     on_off("rec_boot", "Record from power-on", "The camera starts recording by itself");
   }
-  if (const std::string words = !st.setting_note.empty() || !st.settings.empty() ? st.setting_note : "The camera does not say its transmit power, error correction and recording: they need waybeam-now's wbn_set on it"; !words.empty())
+  key_row();
+  if (const std::string words = !st.setting_note.empty() || !st.settings.empty() ? st.setting_note : "Camera power, error correction and recording need waybeam-now's wbn_set on the camera"; !words.empty())
     for (const std::string &l : wrap(p, words, sp(12.5f), c.w))
       p.text(c.x, y += dp(19), l, sp(12.5f), skin::kText2);
 }
@@ -528,7 +533,7 @@ void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
   }
   {
     const float cw = dp(80) * 3;
-    const float h = setting_row(p, c, y, "Fullscreen info", "The receiver's figures shown beside the picture", cw);
+    const float h = setting_row(p, c, y, "Figures", "The signal's and video's, beside the full-screen picture", cw);
     segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, {"None", "Minimal", "Full"}, static_cast<int>(_s.info), [this](int i) {
       _s.info = static_cast<Info>(i);
       _s.save();
@@ -546,7 +551,7 @@ void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
     divider();
   }
   {
-    const float h = setting_row(p, c, y, "Sound", !st.sound ? "None comes just now" : _s.digital ? "From the camera's microphone" : "From the video transmitter", dp(50));
+    const float h = setting_row(p, c, y, "Sound", !st.sound ? "No sound coming in" : _s.digital ? "From the camera's microphone" : "From the video transmitter", dp(50));
     toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.sound, [this](bool on) {
       _s.sound = on;
       _s.save();
