@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// link_adapter: the 8812BU the digital link transmits with: the one chosen where it can be used, else the first at USB 3.
+// digital_model: what the digital link can use. link_adapter: the adapter it transmits with: the one chosen where it can be used, else the first at USB 3.
 #include <cstdio>
 #include <string>
 
@@ -15,7 +15,13 @@ void check(const char *what, const std::vector<fpv::Plugged> &there, const std::
   bad += got != want;
 }
 
-fpv::Plugged at(int bus, const char *port, bool usb3, bool can_open = true) { return {bus, 1, 0x0bda, 0xb812, port, usb3, can_open}; }
+fpv::Plugged at(int bus, const char *port, bool usb3, bool can_open = true) { return {bus, 1, 0x0bda, 0xb812, port, usb3, can_open, ""}; }
+
+void model(uint16_t vid, uint16_t pid, const std::string &want) {
+  const std::string got = fpv::digital_model(vid, pid);
+  std::printf("%s %04x:%04x: %s\n", got == want ? "ok  " : "FAIL", vid, pid, got.empty() ? "none" : got.c_str());
+  bad += got != want;
+}
 
 } // namespace
 
@@ -32,5 +38,10 @@ int main() {
   check("only one at USB 2", {at(1, "1", false)}, "", "1-1");
   check("none can be opened", {at(4, "1", true, false)}, "4-1", "none");
   check("none there", {}, "4-1", "none");
+  model(0x0bda, 0xb812, "RTL8812BU");
+  model(0x0bda, 0xc812, "RTL8812CU");
+  model(0x0e8d, 0x7612, "MT7612U");
+  model(0x2357, 0x0115, "RTL8812BU"); // (wifi-sdr's list has it, waybeam-now's not)
+  model(0x0bda, 0x8153, "");           // (a Realtek network adapter, no radio)
   return bad ? 1 : 0;
 }

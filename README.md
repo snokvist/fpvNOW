@@ -1,16 +1,18 @@
 # fpvNOW
 
-A low-latency FPV viewer for the desktop: one or two RTL8812BUs on an analog video transmitter or on a waybeam-now
+A low-latency FPV viewer for the desktop: one or two RTL8812BUs on an analog video transmitter, or one or two USB adapters (list below) on a waybeam-now
 camera (digital, H.265), the picture full screen, drawn as soon as it is decoded, with fpvDROID's look and menu. The computer's own
 Wi-Fi card can join an analog picture, or be its only receiver, if it is an MT7922, an MT7921 or the Steam Deck's RTL8822CE;
 the second 8812BU or that card can instead show an ExpressLRS link's figures and sticks on it. The Deck's card can also carry
-the digital link, with no 8812BU plugged in.
+the digital link, with no USB adapter plugged in.
 
 - **Decoder:** fpvDROID's, both antennas of each adapter joined by its combiner; two adapters merged line by line
   (wsdr-studio's `kp::FieldMerge`). Taken from wsdr-studio as a pinned submodule (`external/wsdr-studio`), not
   copied: its `third_party/fpvdroid`, `src/kp` and, through it, wifi-sdr. fpvDROID's OSD painter comes with
   the decoder; its NO SIGNAL card and scan plan are vendored unchanged in `third_party/fpvdroid-extra`, the HDZero
   goggles' Betaflight font (MIT) in `third_party/fpvdroid-osd`.
+- **Adapters:** analog needs an RTL8812BU at USB 3, or the computer's own card. Digital also takes an RTL8812AU, 8812CU, 8812EU,
+  8733BU or MT7612U, and USB 2 is enough (`now_link`'s own list; tried here: 8812BU and 8812CU).
 - **USB 3:** an 8812BU comes up at USB 2 when plugged in, where it gives a fraction of the samples (too few for
   a picture). At start fpvNOW switches each one at USB 2 to USB 3 (wifi-sdr's `request_usb3`, as
   wsdr-studio and the kernel driver do) and waits for it to come back, up to 8 s; it stays at USB 3 until unplugged.
@@ -129,12 +131,12 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   up for by the decoder), full screen.
 - **Signal:** **Retransmission** (on by default): the camera sends lost video again and adapts its bitrate. For that
   **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
-  **Transmit power**, in dB under the adapter's own. **Transmits** (two 8812BUs): which one, by USB port (change it on
-  the ground). If it cannot be used, the other one does. A second 8812BU (RX2) helps to receive (**Video**), or listens
-  for **ELRS** in place of that (a change starts the link again: no picture for some 3 s, so on the ground; not two 8812BUs behind one USB
+  **Transmit power**, in dB under the adapter's own. **Transmits** (two USB adapters): which one (change it on the ground);
+  two of a kind go by USB port. If it cannot be used, the other one does. The second (RX2) helps to receive (**Video**), or, an 8812BU, listens
+  for **ELRS** in place of that (a change starts the link again: no picture for some seconds, so on the ground; not two 8812BUs behind one USB
   hub: RX2 must be on a USB bus of its own, as in analog); the computer's own card is **Off** or on **ELRS** (as analog's Signal tab, with the same settings). An RTL8822CE can
-  also be on **Video** (the same setting as analog's Picture): with no 8812BU plugged in it carries the link and, with Retransmission on, transmits. The
-  computer has no Wi-Fi meanwhile. An 8812BU plugged in later is used after the next change of camera, key or Retransmission, or when fpvNOW starts
+  also be on **Video** (the same setting as analog's Picture): with no USB adapter plugged in it carries the link and, with Retransmission on, transmits. The
+  computer has no Wi-Fi meanwhile. One plugged in later is used after the next change of camera, key or Retransmission, or when fpvNOW starts
   again. Changing the camera or the key takes a few seconds longer on this card. A link that ends there
   within 30 s of its start is not tried again before a setting is changed. **The camera's key**: its
   passphrase or the key itself (32 hex digits), kept in `~/.config/fpvnow/camera_key`; neither video nor retransmission

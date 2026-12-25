@@ -14,7 +14,7 @@ class Card;
 class Recorder;
 class Sound;
 
-// The camera the settings have, on up to `adapters` 8812BUs (the second, or the computer's own card, can listen for ExpressLRS), or on that card with none plugged in; or, with video_in, that socket and no radio. Until the window
+// The camera the settings have, on up to `adapters` USB adapters (the second, an 8812BU, or the computer's own card, can listen for ExpressLRS), or on that card with none plugged in; or, with video_in, that socket and no radio. Until the window
 // is closed, stop, `seconds` (0: no limit), or the menu's switch to analog. "", or why it could not run. sound: on while it runs
 std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &recorder, Card *card, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop);
 

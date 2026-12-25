@@ -60,7 +60,7 @@ struct MenuState {
   std::string camera, camera_note; // the camera, how it is heard
   std::vector<LinkRow> cameras;    // those the last scan found
   std::string adapters_note;       // what each adapter does
-  std::vector<std::string> tx_ports; // the USB ports of the 8812BUs to choose the transmitting one from; empty: no choice
+  std::vector<std::string> tx_ports, tx_names; // the USB ports of the adapters to choose the transmitting one from, and their names; empty: no choice
   std::string tx_port;               // ... the one that does
   bool sound = false;              // sound comes with the video
   std::string key_note;            // under its key

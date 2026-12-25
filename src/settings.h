@@ -40,7 +40,7 @@ struct Settings {
   int camera_id = 0, camera_channel = 0; // (0: none picked yet)
   bool retransmit = true;
   int tx_qdb = 0;
-  std::string tx_port; // the 8812BU that carries the link, so the one that transmits, by its USB port (Plugged::place); "": none chosen
+  std::string tx_port; // the USB adapter that carries the link, so the one that transmits, by its USB port (Plugged::place); "": none chosen
   bool sound = true; // the camera's or the video transmitter's, played
 
   void watch(double mhz); // channel_mhz: mhz's channel (and band) where it is one, else mhz; saved

@@ -117,7 +117,7 @@ public:
       };
       if (card)
         return listens(card->open(0, gain_db, {}, _none));
-      std::string why = "No second RTL8812BU found";
+      std::string why = "ELRS needs an RTL8812BU as RX2";
       for (const int bus : adapter_buses({not_on}, _stop))
         try {
           if (!_stop)
@@ -314,19 +314,29 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       m.camera = picked ? name(s.camera_id, s.camera_channel) : "No camera picked";
       m.camera_note = picked ? heard(live) : "Scan, then click yours";
       m.adapters_note = std::string(!live.known ? "The link is not running" : picked && s.retransmit ? "One receives and transmits" : "One receives");
-      const bool two = radio && link->ports().size() > 1, rx2 = radio && adapters > 1 && (two || rx2_elrs());
+      const bool two = radio && link->adapters().size() > 1, rx2 = radio && adapters > 1 && (two || rx2_elrs());
       if (two && s.retransmit) {
         const std::string on = link->port();
-        m.tx_ports = link->ports(), m.tx_port = on.empty() ? s.tx_port : on;
-        m.adapters_note = s.tx_port.empty() || s.tx_port == m.tx_port ? "By USB port" : "USB " + s.tx_port + " could not be used";
+        m.tx_port = on.empty() ? s.tx_port : on;
+        std::string chosen = "USB " + s.tx_port;
+        for (const Plugged &p : link->adapters()) { // (by its model; two of a kind: by the USB port)
+          const auto same = std::count_if(link->adapters().begin(), link->adapters().end(), [&](const Plugged &q) { return q.model == p.model; });
+          m.tx_ports.push_back(p.place());
+          m.tx_names.push_back(same > 1 ? "USB " + p.place() : p.model.substr(p.model.rfind("RTL", 0) == 0 ? 3 : 0));
+          if (p.place() == s.tx_port)
+            chosen = m.tx_names.back();
+        }
+        m.adapters_note = s.tx_port.empty() || s.tx_port == m.tx_port ? "" : chosen + " could not be used. ";
+      } else if (rx2) {
+        m.adapters_note += ". ";
       }
       if (!m.tx_ports.empty() || rx2)
-        m.adapters_note += std::string(". Changing ") + (m.tx_ports.empty() ? "RX2" : rx2 ? "this or RX2" : "this") + " stops the picture for 3 s";
+        m.adapters_note += std::string("Changing ") + (m.tx_ports.empty() ? "RX2" : rx2 ? "this or RX2" : "this") + " stops the picture for some seconds";
       if (rx2)
-        m.adapters.push_back({AdapterRow::Kind::Second, "RX2 \xc2\xb7 the other RTL8812BU", rx2_elrs() ? listener.words(elrs) : live.second ? "Helps the link receive" : "Not used now"});
+        m.adapters.push_back({AdapterRow::Kind::Second, "RX2 \xc2\xb7 the other adapter", rx2_elrs() ? listener.words(elrs) : live.second ? "Helps the link receive" : "Not used now"});
       if (card) {
         const std::string why = card->words();
-        m.adapters.push_back({AdapterRow::Kind::Card, card->title(), card_video() && !on_card ? "Carries the link while no RTL8812BU is plugged in"
+        m.adapters.push_back({AdapterRow::Kind::Card, card->title(), card_video() && !on_card ? "Carries the link with no USB adapter plugged in"
                               : !why.empty()         ? why
                               : on_card              ? "Carries the link"
                               : card_elrs()          ? listener.words(elrs)

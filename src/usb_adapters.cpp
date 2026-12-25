@@ -8,12 +8,17 @@
 #include <cstdio>
 #include <thread>
 
+#include "capabilities.h" // (waybeam-now's)
 #include "session.h"
 #include "usbmode.h"
 
 namespace fpv {
 
-std::vector<Plugged> plugged_8812bus(bool check_open) {
+namespace {
+
+const char *bu_model(uint16_t vid, uint16_t pid) { return wsdr::realtek_pid(vid, pid) == wsdr::kPid8812bu ? "RTL8812BU" : ""; }
+
+std::vector<Plugged> plugged(const char *(*model)(uint16_t vid, uint16_t pid), bool check_open) {
   std::vector<Plugged> v;
   libusb_context *ctx = nullptr;
   if (libusb_init(&ctx) != 0)
@@ -22,7 +27,7 @@ std::vector<Plugged> plugged_8812bus(bool check_open) {
   const ssize_t n = libusb_get_device_list(ctx, &list);
   for (ssize_t i = 0; i < n; i++) {
     libusb_device_descriptor d;
-    if (libusb_get_device_descriptor(list[i], &d) != 0 || wsdr::realtek_pid(d.idVendor, d.idProduct) != wsdr::kPid8812bu)
+    if (libusb_get_device_descriptor(list[i], &d) != 0 || !*model(d.idVendor, d.idProduct))
       continue;
     uint8_t path[8];
     const int k = libusb_get_port_numbers(list[i], path, sizeof path);
@@ -34,12 +39,22 @@ std::vector<Plugged> plugged_8812bus(bool check_open) {
     if (h)
       libusb_close(h);
     v.push_back({libusb_get_bus_number(list[i]), libusb_get_device_address(list[i]), d.idVendor, d.idProduct, port,
-                 libusb_get_device_speed(list[i]) >= LIBUSB_SPEED_SUPER, can_open});
+                 libusb_get_device_speed(list[i]) >= LIBUSB_SPEED_SUPER, can_open, model(d.idVendor, d.idProduct)});
   }
   libusb_free_device_list(list, 1);
   libusb_exit(ctx);
   return v;
 }
+
+} // namespace
+
+const char *digital_model(uint16_t vid, uint16_t pid) {
+  const now::KnownAdapter *a = now::known_adapter(vid, pid);
+  return a ? a->model : bu_model(vid, pid);
+}
+
+std::vector<Plugged> plugged_8812bus(bool check_open) { return plugged(bu_model, check_open); }
+std::vector<Plugged> plugged_digital(bool check_open) { return plugged(digital_model, check_open); }
 
 const Plugged *link_adapter(const std::vector<Plugged> &there, const std::string &chosen) {
   const Plugged *best = nullptr;
@@ -55,12 +70,12 @@ const Plugged *link_adapter(const std::vector<Plugged> &there, const std::string
 }
 
 std::vector<int> adapter_buses(const std::vector<int> &in_use, const std::atomic<bool> &stop) {
-  const auto plugged = [&](bool check_open) {
+  const auto left = [&](bool check_open) {
     std::vector<Plugged> v = plugged_8812bus(check_open);
     std::erase_if(v, [&](const Plugged &a) { return std::count(in_use.begin(), in_use.end(), a.bus) > 0; });
     return v;
   };
-  std::vector<Plugged> now = plugged(false);
+  std::vector<Plugged> now = left(false);
   const size_t before = now.size();
   std::vector<Plugged> asked;
   for (const Plugged &a : now)
@@ -75,7 +90,7 @@ std::vector<int> adapter_buses(const std::vector<int> &in_use, const std::atomic
   if (!asked.empty()) { // (back once each asked one is gone from where it was, as many as before, all openable: up to 8 s)
     for (int i = 0; i < 40 && !stop; i++) {
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
-      now = plugged(true);
+      now = left(true);
       const bool gone = std::none_of(asked.begin(), asked.end(), [&](const Plugged &a) {
         return std::any_of(now.begin(), now.end(), [&](const Plugged &b) { return b.bus == a.bus && b.devnum == a.devnum; });
       });
