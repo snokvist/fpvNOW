@@ -84,7 +84,7 @@ ExternalProject_Add(pci_rx BUILD_ALWAYS ON DEPENDS wsdr_fw now_link SOURCE_DIR $
 find_package(nlohmann_json 3 REQUIRED)
 pkg_check_modules(WLCURSOR REQUIRED IMPORTED_TARGET wayland-cursor xkbcommon)
 pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11) # (the window where there is no Wayland: the Deck's Game Mode)
-add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/fm_sound.cpp src/decode.cpp src/scan.cpp src/window.cpp src/fine_lines.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/settings.cpp src/elrs_links.cpp src/elrs_view.cpp src/card.cpp src/mt_mode.cpp src/pci_card.cpp src/osd.cpp
+add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/fm_sound.cpp src/decode.cpp src/scan.cpp src/window.cpp src/fine_lines.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/propwash.cpp src/settings.cpp src/elrs_links.cpp src/elrs_view.cpp src/card.cpp src/mt_mode.cpp src/pci_card.cpp src/osd.cpp
                ${PROTO_SOURCES})
 target_include_directories(fpvnow PRIVATE ${PROTO_OUT})
 set_source_files_properties(src/usb_adapters.cpp src/link_process.cpp PROPERTIES INCLUDE_DIRECTORIES "${WAYBEAM}/src;${WAYBEAM}/include") # (its adapters: capabilities.h)

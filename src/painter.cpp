@@ -4,9 +4,11 @@
 #include <fontconfig/fontconfig.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_OUTLINE_H
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace fpv {
@@ -127,6 +129,8 @@ Painter::Painter() : _file(sans_serif()) {
 Painter::~Painter() {
   for (auto &[px, f] : _fonts)
     glDeleteTextures(1, &f->tex);
+  for (auto &[name, m] : _masks)
+    glDeleteTextures(1, &m.tex);
   glDeleteTextures(1, &_none);
   glDeleteBuffers(1, &_vbo);
   glDeleteVertexArrays(1, &_vao);
@@ -254,6 +258,79 @@ void Painter::shape(float x, float y, float w, float h, Rgba c, float r, float l
   }
   // (a shape samples nothing: it joins whatever run is open)
   push(_runs.empty() ? _none : _runs.back().tex, v, sizeof v / sizeof(float));
+}
+
+Painter::Mask Painter::drawing(const std::string &name, const char *path, int w, int h, const std::function<float(float)> &across, float box_h, bool upside_down) {
+  Mask &m = _masks[name];
+  if (m.tex && m.w == w && m.h == h)
+    return m;
+  std::vector<FT_Vector> at;
+  std::vector<char> tag;
+  std::vector<short> ends; // (each contour's last point)
+  char is = 0;
+  int numbers = 0;
+  float x = 0;
+  for (const char *s = path; *s;) {
+    if (*s == 'Z') {
+      ends.push_back(static_cast<short>(at.size() - 1)), s++;
+    } else if (*s == 'M' || *s == 'L' || *s == 'C') {
+      is = *s++, numbers = 0;
+    } else if (*s == ' ') {
+      s++;
+    } else {
+      char *next;
+      const float v = std::strtof(s, &next);
+      if (next == s)
+        throw std::runtime_error("a drawing's path: " + name);
+      s = next;
+      if (numbers++ % 2 == 0) {
+        x = across(v);
+        continue;
+      }
+      const float y = v / box_h * static_cast<float>(h); // (FreeType's y goes up)
+      at.push_back({std::lround(x * 64), std::lround((upside_down ? y : static_cast<float>(h) - y) * 64)});
+      tag.push_back(is == 'C' && numbers % 6 != 0 ? FT_CURVE_TAG_CUBIC : FT_CURVE_TAG_ON);
+    }
+  }
+  FT_Library lib;
+  if (FT_Init_FreeType(&lib))
+    throw std::runtime_error("FreeType does not start");
+  FT_Outline o{};
+  o.n_points = static_cast<short>(at.size()), o.n_contours = static_cast<short>(ends.size());
+  o.points = at.data(), o.tags = reinterpret_cast<decltype(o.tags)>(tag.data()), o.contours = reinterpret_cast<decltype(o.contours)>(ends.data());
+  o.flags = FT_OUTLINE_EVEN_ODD_FILL;
+  std::vector<uint8_t> px(static_cast<size_t>(w) * h, 0);
+  FT_Bitmap b{};
+  b.rows = static_cast<unsigned>(h), b.width = static_cast<unsigned>(w), b.pitch = w, b.buffer = px.data();
+  b.num_grays = 256, b.pixel_mode = FT_PIXEL_MODE_GRAY;
+  const FT_Error e = FT_Outline_Get_Bitmap(lib, &o, &b);
+  FT_Done_FreeType(lib);
+  if (e)
+    throw std::runtime_error("FreeType does not draw " + name);
+  if (!m.tex)
+    glGenTextures(1, &m.tex);
+  m.w = w, m.h = h;
+  glBindTexture(GL_TEXTURE_2D, m.tex);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, px.data());
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); // (one to one but for while it moves)
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  return m;
+}
+
+void Painter::mask(const Mask &m, float x, float y, float w, Rgba c, float from, float to, float turn) {
+  const float hw = w / 2, hh = static_cast<float>(m.h) / 2, co = std::cos(turn), si = std::sin(turn);
+  constexpr float q[6][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, -1}, {1, 1}, {-1, 1}};
+  float v[6 * kFloats];
+  for (int k = 0; k < 6; k++) {
+    const float a = q[k][0] * hw, b = q[k][1] * hh;
+    const float vv[kFloats] = {x + hw + a * co - b * si, y + hh + a * si + b * co, q[k][0] < 0 ? from : to, q[k][1] < 0 ? 0.f : 1.f, c.r, c.g, c.b, c.a, 0, 0, 0, 0, -1, 0};
+    std::copy(vv, vv + kFloats, v + k * kFloats);
+  }
+  push(m.tex, v, sizeof v / sizeof(float));
 }
 
 void Painter::rect(float x, float y, float w, float h, Rgba c, float r) { shape(x, y, w, h, c, r, 0); }

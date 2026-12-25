@@ -8,6 +8,7 @@
 #include <linux/input-event-codes.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -287,6 +288,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   std::string card_words;
   // The last picture stays this long after it, the status line saying so and for how long; then the no-signal card
   constexpr double kHoldS = 30, kFrozenS = 0.5;
+  constexpr double kMoveS = 0.012; // (what moves in the menu: this long between two draws at least)
 
   // One frame: the picture (the field, or the card), the strip and the figures; with the field's record for shown()
   const auto draw = [&](bool field) {
@@ -330,13 +332,14 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE); // (the window stays opaque: blending keeps its alpha at 1)
     p.menu->fullscreen = p.is_fs;
     if (p.menu->open) { // the menu, the picture small in its preview
-      const Rect pv = p.menu->draw(*p.paint, p.w, p.h, ov.menu);
+      const Rect pv = p.menu->draw(*p.paint, p.w, p.h, ov.menu, std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
       p.paint->draw(p.w, p.h);
       if (have_field || card)
         picture(pv.x, pv.y, pv.w, pv.h, p.menu->preview_radius());
       p.menu->over(*p.paint, ov.menu);
       p.paint->draw(p.w, p.h);
     } else {
+      p.menu->not_drawn();
       if (have_field || card)
         picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph), 0);
       // fpvDROID's sizes by a dp that fits its 470 dp menu to the window: the status line 12.5 sp, labels 11
@@ -370,7 +373,12 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     // the server's events, or the decoders' fd (vsync: only once the server has taken the last present; their newest
     // field waits)
     const bool can_draw = !(p.vsync && p.waiting);
-    const int wait_ms = static_cast<int>(std::clamp(std::ceil((next_overlay - now_s()) * 1e3), 0.0, 50.0)); // (the figures' tick too)
+    // (the logo in the menu moves with the picture, a draw for each field; by itself only where none come)
+    const auto moves = [&](double at) { return p.menu->open && p.menu->moving() && at - last_field > 0.1; };
+    double next = next_overlay;
+    if (can_draw && moves(now_s()))
+      next = std::min(next, last_draw + kMoveS);
+    const int wait_ms = static_cast<int>(std::clamp(std::ceil((next - now_s()) * 1e3), 0.0, 50.0)); // (the figures' tick too)
     const bool field_in = p.host->wait(field_fd, can_draw, wait_ms);
     if (p.closed)
       break;
@@ -451,7 +459,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     // (the figures and a new size go up with the next field; without fields, by themselves)
     // (new figures wait for the next field, unless none comes: a present between two fields would hold the next one
     // back by up to a refresh where the display's refresh follows the presents)
-    if (dirty && can_draw && (card || input || now - last_draw > 0.1))
+    const bool move = moves(now) && now - last_draw >= kMoveS;
+    if (can_draw && (move || (dirty && (card || input || now - last_draw > 0.1))))
       draw(false);
   }
 }

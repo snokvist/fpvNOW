@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "painter.h"
+#include "propwash.h"
 #include "settings.h"
 
 namespace fpv {
@@ -105,8 +106,11 @@ public:
   bool open = false;
   void show(int tab) { open = true, _tab = tab, _typing = nullptr, _dropped = false; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel, 5 ELRS)
   bool fullscreen = false; // (the window's, for the switch)
-  // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over())
-  Rect draw(Painter &p, int w, int h, const MenuState &st);
+  // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over()).
+  // now: seconds on a clock that is never set, for what moves
+  Rect draw(Painter &p, int w, int h, const MenuState &st, double now);
+  void not_drawn() { _drawn_tab = -1, _moving = false; }           // (closed: it opens anew the next time)
+  bool moving() const { return _moving; }                          // the logo in it was still on its way when last drawn: to be drawn again soon
   void over(Painter &p, const MenuState &st); // the dot and headline over the preview
   float preview_radius() const { return dp(13); }
   void record() { if (_a.record) _a.record(); } // (the R key too)
@@ -163,6 +167,9 @@ private:
   std::string *_typing = nullptr; // the text field that takes the keys: the binding phrase's or the key's
   std::string _key;               // the camera's key as it is typed (told of at Enter)
   float _dp = 1;
+  PropWash _wash;
+  bool _moving = false;
+  int _drawn_tab = -1; // (as last drawn, the digital ones from 10 on; -1: not open)
   Rect _preview;
   std::vector<Hit> _hits;
   bool _dropped = false; // the page's drop-down is open
