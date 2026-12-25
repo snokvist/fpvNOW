@@ -662,8 +662,8 @@ float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
       segmented(p, at, three ? std::vector<std::string>{"Off", st.tx_ports.empty() ? "Video" : "Spare", "ELRS"} : std::vector<std::string>{"Off", "ELRS"}, // (Spare: beside one on USB)
                 three ? static_cast<int>(tx ? Job::Picture : _s.card) : _s.card == Job::Elrs, [this, three, tx](int i) {
         _s.card = !three && i == 1 ? Job::Elrs : static_cast<Job>(i);
-        if (tx && _s.card != Job::Picture)
-          _s.tx_port.clear(); // (it has another job now)
+        if (_s.tx_port == kCardPlace && (_s.card == Job::Elrs || (tx && _s.card == Job::Off)))
+          _s.tx_port.clear(); // (it has another job now; ELRS in analog too: never the one that transmits)
         if (_s.card == Job::Elrs && _s.rx2 == Job::Elrs)
           _s.rx2 = Job::Picture;
         _s.save();
