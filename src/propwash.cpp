@@ -3,8 +3,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iterator>
-#include <string>
 
 #include "propwash_art.h"
 
@@ -16,26 +14,53 @@ constexpr Rgba kWhite{1, 1, 1, 1}, kInk{11 / 255.f, 11 / 255.f, 12 / 255.f, 1};
 
 constexpr double kRiseS = 0.3, kSpinS = 1.4, kSpinDeg = 960; // the menu opens
 constexpr double kFlickS = 0.42, kFlickDeg = 120;            // another tab
-constexpr double kPaintS = 0.25, kWetS = 0.17, kWetAfterS = 0.13; // the stroke, and its torn end lighting up
 
-// A stroke: its torn end begins this far after the words; and never shorter than this, so that it stays a stroke
-constexpr float kAfterWordsDp = 7, kShortestDp = 108;
+// The mark: how long the pill is on its way, the blade (a turn from one blade to the next, a little too far and back), and
+// the words: they wait until the blade's edge is there, then keep just ahead of it; those it leaves go back
+constexpr double kSlideS = 0.2, kSwingS = 0.34, kSwingDeg = 120, kUntouchedS = 0.06, kPushS = 0.24;
+constexpr double kNoBladeS = 0.06, kComesAfterS = 0.13; // (as the menu opens: from where no blade is in the pill, a little later)
+constexpr double kTrailDeg = 17;                       // the blade's trail, this far after it
+constexpr float kHubXDp = -26, kHubYDp = -10;          // the great prop's hub, from the pill's top left
 
 double part(double t, double of) { return std::clamp(t / of, 0.0, 1.0); }
 double slowing(double t, double power) { return 1 - std::pow(1 - t, power); } // 0..1, fast at first
+double over(double t) { return 1 + 2.1 * std::pow(t - 1, 3) + 1.1 * std::pow(t - 1, 2); } // ... and a little over 1 before its end
 
 } // namespace
 
-void PropWash::opened(double now) {
-  _from = _opened = now, _painted = now + 0.13, _flick = 0;
+void PropWash::opened(double now, int tab) {
+  _from = _opened = now, _flick = 0;
   _until = now + kSpinS;
+  _tab = tab, _row = static_cast<float>(tab), _pushed.fill(0);
+  _swung = now + kComesAfterS - kNoBladeS, _swung_least = kNoBladeS, _turn = kSwingDeg;
 }
 
-void PropWash::chosen(double now) {
+void PropWash::chosen(double now, int tab, bool other_tabs) {
+  static_assert(kFlickS >= kSwingS && kFlickS >= kSlideS && kFlickS >= kUntouchedS + kPushS);
   _flick = std::min(flick(now) + kFlickDeg, 4 * kFlickDeg), _flicked = now; // (on from where it is)
-  _painted = now + 0.02;
-  _until = std::max(moving(now) ? _until : 0, now + std::max(kFlickS, 0.02 + std::max(kPaintS, kWetAfterS + kWetS)));
+  _until = std::max(moving(now) ? _until : 0, now + kFlickS);
   _from = now;
+  std::array<float, 8> aside = {};
+  if (!other_tabs)
+    for (size_t i = 0; i < aside.size(); i++)
+      aside[i] = pushed(static_cast<int>(i), now);
+  _pushed = aside, _row = row(now), _turn = std::fmod(turn(now), kSwingDeg) + kSwingDeg; // (its blades are alike)
+  _tab = tab, _swung = now, _swung_least = 0;
+}
+
+double PropWash::swing(double now) const { return std::max(now - _swung, _swung_least); }
+
+double PropWash::turn(double now) const { return _turn * (1 - over(part(swing(now), kSwingS))); }
+
+float PropWash::row(double now) const {
+  return _row + (static_cast<float>(_tab) - _row) * static_cast<float>(slowing(part(swing(now), kSlideS), 3));
+}
+
+float PropWash::pushed(int tab, double now) const {
+  const float was = _pushed.at(static_cast<size_t>(tab));
+  if (tab == _tab)
+    return was + (1 - was) * static_cast<float>(over(part(swing(now) - kUntouchedS, kPushS)));
+  return was * static_cast<float>(1 - slowing(part(swing(now), kPushS), 3));
 }
 
 double PropWash::flick(double now) const { return _flick * (1 - slowing(part(now - _flicked, kFlickS), 3)); }
@@ -48,7 +73,7 @@ void PropWash::prop(Painter &p, float x, float y, float dp, double now) const {
   const float turn = static_cast<float>(-(kSpinDeg * (1 - slowing(part(now - _opened, kSpinS), 3.2)) + flick(now)) * M_PI / 180);
   x = std::round(x), y = std::round(y + static_cast<float>(off) * dp);
   const auto layer = [&](const char *name, const char *path, Rgba c, float a) {
-    p.mask(p.drawing(name, path, px, px, [k = static_cast<float>(px) / art::kPropBox](float v) { return v * k; }, art::kPropBox), x, y, c, a);
+    p.mask(p.drawing(name, path, px, art::kPropBox), x, y, c, a);
   };
   layer("edge", art::kPropEdge, kWhite, 0);
   layer("ring", art::kPropRing, kInk, 0);
@@ -57,34 +82,18 @@ void PropWash::prop(Painter &p, float x, float y, float dp, double now) const {
   layer("hub", art::kPropHub, kInk, turn);
 }
 
-void PropWash::stroke(Painter &p, float x, float y, float w, float h, float text_end, int tab, double now) const {
-  constexpr int kShapes = std::size(art::kStrokes);
-  const art::Stroke &s = art::kStrokes[tab % kShapes];
-  const bool over = tab / kShapes % 2; // (upside down: six tabs, no two alike)
-  const float k = h / art::kStrokeH, dp = h / 42; // (the row is 42 dp high)
-  const float torn = (art::kStrokeW - art::kStrokeEnd) * k;
-  const int iw = static_cast<int>(std::lround(std::clamp(text_end - x + kAfterWordsDp * dp + torn, kShortestDp * dp, w))), ih = static_cast<int>(std::lround(h));
-  // the middle gives or takes what is over; both ends stay as they are drawn
-  constexpr float kHead = 70;
-  const float mid = (static_cast<float>(iw) - torn - kHead * k) / (art::kStrokeEnd - kHead);
-  const auto along = [=](float v) {
-    return v < kHead ? v * k : v < art::kStrokeEnd ? kHead * k + (v - kHead) * mid : static_cast<float>(iw) - (art::kStrokeW - v) * k;
-  };
-  const std::string n = std::to_string(tab);
-  const Painter::Mask whole = p.drawing("stroke" + n, s.whole, iw, ih, along, art::kStrokeH, over), end = p.drawing("end" + n, s.end, iw, ih, along, art::kStrokeH, over);
-  x = std::round(x), y = std::round(y);
-  const double t = now - _painted;
-  const float all = static_cast<float>(iw), head = std::round(kHead * k), end_at = 1 - std::round(torn) / all;
-  const float now_long = std::round(all * static_cast<float>(slowing(part(t, kPaintS), 2.5))), tail = std::min(std::round(torn), now_long - head);
-  if (tail <= 0)
-    return;
-  // it grows: its start in place, its torn end pushed on by the middle
-  p.mask(whole, x, y, head, skin::kBurnt, 0, head / all);
-  p.mask(whole, x + head, y, now_long - head - tail, skin::kBurnt, head / all, end_at);
-  p.mask(whole, x + now_long - tail, y, tail, skin::kBurnt, end_at, 1);
-  Rgba wet = skin::kOrange;
-  wet.a = static_cast<float>(part(t - kWetAfterS, kWetS));
-  p.mask(end, x + now_long - tail, y, tail, wet, end_at, 1);
+void PropWash::mark(Painter &p, float x, float y, float w, float h, float step, double now) const {
+  const float dp = h / 42; // (the row is 42 dp high)
+  const Painter::Rounded pill{std::round(x), std::round(y + row(now) * step), w, h, h / 2};
+  p.rect(pill.x, pill.y, pill.w, pill.h, skin::kFillStrong, pill.r);
+  const int px = static_cast<int>(std::lround(art::kBladesBox / art::kBladesPerDp * dp));
+  const Painter::Mask blades = p.drawing("mark", art::kBlades, px, art::kBladesBox);
+  const float bx = std::round(pill.x + kHubXDp * dp - static_cast<float>(px) / 2), by = std::round(pill.y + kHubYDp * dp - static_cast<float>(px) / 2);
+  const double to_go = turn(now);
+  Rgba trail = skin::kOrange;
+  trail.a = 0.35f;
+  p.mask(blades, bx, by, trail, static_cast<float>((to_go * 1.12 + kTrailDeg) * M_PI / 180), &pill);
+  p.mask(blades, bx, by, skin::kOrange, static_cast<float>(to_go * M_PI / 180), &pill);
 }
 
 } // namespace fpv

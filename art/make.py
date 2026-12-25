@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 """Draws the fpvNOW logo, the app icon and the Steam pictures into this folder (logo.svg into ../docs/images/, and the menu's
-prop and paint strokes, as outlines, into ../src/propwash_art.h, if those exist).
+prop and the blade that marks a tab, as outlines, into ../src/propwash_art.h, if those exist).
 Needs numpy, scipy, shapely, pycairo, PIL and gi with Rsvg 2.0; every letter is a brush stroke defined below, no font is used."""
 import io
 from pathlib import Path
@@ -262,8 +262,7 @@ def backdrop(w, h, centre, radius, turn, width=.5):
 # ---- the app's menu (src/propwash.cpp)
 
 PROP_BOX = 430          # the prop's square, its hub in the middle
-STROKE_BOX = 1072, 240  # a tab's stroke (its row: 188 x 42 dp); what is right of STROKE_END is the torn end, never stretched
-STROKE_END = 838
+BLADES_BOX = 1880       # the square of the prop whose blade marks the chosen tab, in tenths of a dp
 
 
 def menu_prop():
@@ -288,18 +287,25 @@ def menu_prop():
     return {k: affinity.translate(g, PROP_BOX / 2, PROP_BOX / 2) for k, g in layers.items()}
 
 
-def menu_strokes():
-    """Three strokes for the chosen tab: each whole, and its torn end alone. (The seeds: ones whose tears stay right of STROKE_END, clear of the words.)"""
-    out = []
-    for points, width, seed, fangs, end in (
-            ([(20, 128), (500, 112), (985, 120)], [[0, 206], [.3, 222], [.75, 214], [1, 176]], 5, (4, 5), 9),
-            ([(24, 116), (480, 126), (975, 118)], [[0, 196], [.25, 218], [.7, 220], [1, 184]], 7, (3, 4), 14),
-            ([(18, 122), (520, 124), (990, 116)], [[0, 212], [.35, 216], [.8, 206], [1, 168]], 24, (5, 4), 21)):
-        whole = bold(Brush(points, width, seed, (20, 120), fangs, slits=0, slit=5, notch=5).shape, 3, 3, 200)
-        wet = Brush([(862, 124), (960, 118), (1120, 120)], [[0, 200], [.2, 240], [1, 240]], end, (50, 1), (5, 2), slits=0, slit=5, notch=5).shape
-        whole = whole.intersection(box(0, 0, *STROKE_BOX))
-        out.append((whole, bold(whole.intersection(affinity.translate(wet, STROKE_END + 2 - wet.bounds[0])), 3, 3, 120)))
-    return out
+def menu_blades(radius=92, root=.2, sweep=-34, chord=33, at=14):
+    """The great prop whose blade shows in the chosen tab's pill, in dp round its hub: the logo's sweep, slimmer. at: where a blade rests, degrees."""
+    def middle(t):
+        r, a = radius * (root + (1 - root) * t), np.radians(180 - at + sweep * t ** 1.4)
+        return np.array([r * np.cos(a), r * np.sin(a)])
+
+    def half(t):  # (its width: widest at .6, round at the tip)
+        return chord / 2 * (.42 + .58 * np.sin(t / .6 * np.pi / 2) if t < .6 else max(0, 1 - ((t - .6) / .4) ** 2.6) ** .5)
+    lead, trail = [], []
+    for t in 1 - np.linspace(1, 0, 241) ** 2:
+        d = middle(min(1, t + .001)) - middle(max(0, t - .001))
+        d /= np.hypot(*d)
+        side = np.array([d[1], -d[0]]) * half(t)
+        lead.append(middle(t) + side)
+        trail.append(middle(t) - side)
+    blade = Polygon(lead + trail[::-1]).buffer(0)
+    blades = unary_union([affinity.rotate(blade, a, origin=(0, 0)) for a in (0, 120, 240)])
+    # (seen from its other side: it is left of the pill)
+    return affinity.translate(affinity.scale(blades, -10, 10, origin=(0, 0)), BLADES_BOX / 2, BLADES_BOX / 2)
 
 
 def menu_art():
@@ -312,13 +318,10 @@ def menu_art():
         return "\n".join(lines)
     text = ("// SPDX-License-Identifier: GPL-2.0-only\n// Written by art/make.py: change it there. Outlines as an SVG's paths (M, L, C, Z; even-odd)\n"
             "#pragma once\n\nnamespace fpv::art {\n\n"
-            f"constexpr float kPropBox = {PROP_BOX}, kStrokeW = {STROKE_BOX[0]}, kStrokeH = {STROKE_BOX[1]}, kStrokeEnd = {STROKE_END};\n\n")
+            f"constexpr float kPropBox = {PROP_BOX}, kBladesBox = {BLADES_BOX}, kBladesPerDp = 10;\n\n")
     for name, g in menu_prop().items():
         text += f"constexpr const char *kProp{name} =\n{words(g)};\n"
-    text += "\nstruct Stroke {\n  const char *whole, *end;\n};\nconstexpr Stroke kStrokes[] = {\n"
-    for whole, end in menu_strokes():
-        text += "    {\n" + words(whole) + ",\n" + words(end) + "},\n"
-    return text + "};\n\n} // namespace fpv::art\n"
+    return text + f"constexpr const char *kBlades =\n{words(menu_blades())};\n\n}} // namespace fpv::art\n"
 
 
 # ---- SVG

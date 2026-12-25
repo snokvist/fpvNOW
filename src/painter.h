@@ -7,7 +7,6 @@
 #include <GLES3/gl3.h>
 
 #include <cstdint>
-#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -52,16 +51,18 @@ public:
   // A rounded rectangle filled (r: its corners' radius; h / 2 for a pill, w / 2 = h / 2 for a disc), or its outline
   void rect(float x, float y, float w, float h, Rgba c, float r = 0);
   void outline(float x, float y, float w, float h, Rgba c, float r, float line = 1);
-  // A drawing in one colour: an SVG's path (M, L, C and Z, absolute, even-odd) filled in w x h pixels. across: the pixel
-  // for each of its x; its y from 0..box_h, or from the bottom up. Made once, and anew when a name comes in another size
+  // A drawing in one colour: an SVG's path (M, L, C and Z, absolute, even-odd) in a square of `box`, filled in one of px
+  // pixels. Made once, and anew when a name comes in another size
   struct Mask {
     GLuint tex = 0;
-    int w = 0, h = 0;
+    int px = 0;
   };
-  Mask drawing(const std::string &name, const char *path, int w, int h, const std::function<float(float)> &across, float box_h, bool upside_down = false);
-  // ... its top left at x, y, turned about its middle (radians, clockwise); or of its width only from..to (0..1), w wide
-  void mask(const Mask &m, float x, float y, Rgba c, float turn = 0) { mask(m, x, y, static_cast<float>(m.w), c, 0, 1, turn); }
-  void mask(const Mask &m, float x, float y, float w, Rgba c, float from, float to, float turn = 0);
+  Mask drawing(const std::string &name, const char *path, int px, float box);
+  // ... its top left at x, y, turned about its middle (radians, clockwise); of it only what is inside a rounded rectangle
+  struct Rounded {
+    float x, y, w, h, r;
+  };
+  void mask(const Mask &m, float x, float y, Rgba c, float turn = 0, const Rounded *inside = nullptr);
   void draw(int w, int h); // everything since the last draw, then cleared
 
 private:
@@ -89,7 +90,7 @@ private:
     size_t first, count; // vertices
   };
   std::vector<Run> _runs;
-  std::vector<float> _v; // per vertex: x y | u v | r g b a | local x y | half w, half h, radius, line
+  std::vector<float> _v; // per vertex: x y | u v | r g b a | local x y | half w, half h, radius, line (a glyph, a drawing: radius -1, line: its frame's radius or 0)
 };
 
 } // namespace fpv

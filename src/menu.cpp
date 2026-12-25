@@ -184,8 +184,10 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   }
   _tabs = elrs_tab() + (st.elrs_tab ? 1 : 0);
   _tab = std::min(_tab, _tabs - 1);
-  if (const int tab = _tab + (_s.digital ? 10 : 0); tab != _drawn_tab)
-    _drawn_tab < 0 ? _wash.opened(now) : _wash.chosen(now), _drawn_tab = tab;
+  if (const int tab = _tab + (_s.digital ? 10 : 0); tab != _drawn_tab) {
+    _drawn_tab < 0 ? _wash.opened(now, _tab) : _wash.chosen(now, _tab, tab / 10 != _drawn_tab / 10);
+    _drawn_tab = tab;
+  }
   _moving = _wash.moving(now);
   const float top = m + dp(30), bottom = static_cast<float>(h) - m;
   _wash.prop(p, x0 + dp(4), dp(2), _dp, now);
@@ -200,12 +202,13 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
     _tab = 0;
   });
   const float tabs_y = rail.y + pad + dp(kRowDp) + pad;
+  _wash.mark(p, rail.x + pad, tabs_y, rail.w - 2 * pad, dp(kTabDp), dp(kTabDp) + dp(kTabGapDp), now);
   for (int i = 0; i < _tabs; i++) {
     const Rect t{rail.x + pad, tabs_y + static_cast<float>(i) * (dp(kTabDp) + dp(kTabGapDp)), rail.w - 2 * pad, dp(kTabDp)};
     const char *name = (_s.digital ? kDigitalTabs : kTabs)[i];
-    if (i == _tab)
-      _wash.stroke(p, t.x, t.y, t.w, t.h, t.x + dp(14) + p.width(name, sp(15)), i, now);
-    p.text(t.x + dp(14), t.y + t.h / 2 + dp(5.5f), name, sp(15), i == _tab ? skin::kText : skin::kText2);
+    // (the blade pushes the words aside: a font with wide letters less far, they stay in the pill)
+    const float aside = std::clamp(t.w - dp(24) - p.width(name, sp(15)), dp(38), dp(46));
+    p.text(t.x + dp(14) + _wash.pushed(i, now) * aside, t.y + t.h / 2 + dp(5.5f), name, sp(15), i == _tab ? skin::kText : skin::kText2);
     _hits.push_back({t, [this, i](float, float) { _tab = i; }});
   }
   // the preview at the rail's foot, the picture's shape (a click on it closes the menu)
