@@ -37,7 +37,8 @@ git -C external/wifi-sdr submodule update --init external/devourer
 cmake -S . -B build && cmake --build build -j
 ```
 
-(Not `--recursive`: that also fetches the vendor drivers devourer was written from, some 470 MB that are not built.)
+Both `git` commands again after each pull: the first alone leaves devourer, the adapters' driver, at its old commit. (Not
+`--recursive`: that also fetches the vendor drivers devourer was written from, some 470 MB that are not built.)
 
 Needs libusb-1.0, FFTW 3 (float), wayland-client, wayland-egl, wayland-protocols, libX11, EGL, GLES 3, FreeType,
 fontconfig and GStreamer (base, good and bad).

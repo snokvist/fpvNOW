@@ -6,6 +6,7 @@ From [wsdr-studio](https://github.com/snokvist/wsdr-studio), commit `eb025d79a4c
 - `elrs.cpp`, `elrs.h` (`src/`), unchanged: the ExpressLRS decoder. `dsp.h` is not a copy: the one declaration it needs.
 - `kp/` (`src/kp/`), unchanged: each line's quality (`line_quality.*`) and the merge of several adapters' pictures
   (`field_merge.*`), against fpvDROID's decoder (`third_party/fpvdroid`). How it was measured: `docs/ANALOG-MERGE.md` there.
+  The `README.md` their first lines name is `src/kp/README.md` there.
 - `tests/elrs_test.cpp` and `tests/merge_test.cpp` at the top of this project: its tests of these (`tests/test_core.cpp`).
 
 What changed there since:

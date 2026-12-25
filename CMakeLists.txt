@@ -19,7 +19,7 @@ foreach(f ${WSDR}/external/devourer/CMakeLists.txt ${WAYBEAM}/CMakeLists.txt)
     message(FATAL_ERROR "submodules missing: git submodule update --init && git -C external/wifi-sdr submodule update --init external/devourer")
   endif()
 endforeach()
-set(DEVOURER_DIR ${WSDR}/external/devourer CACHE PATH "devourer source tree" FORCE) # (a build folder from before has another one)
+set(DEVOURER_DIR ${WSDR}/external/devourer) # (over the one an older build folder has in its cache, which stays for older commits)
 add_subdirectory(${WSDR} wifi-sdr EXCLUDE_FROM_ALL)
 
 find_package(PkgConfig REQUIRED)
