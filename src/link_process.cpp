@@ -96,7 +96,10 @@ LinkProcess::LinkProcess(Config c, std::string video_out)
 LinkProcess::~LinkProcess() {
   _stop = true;
   if (_on)
-    _on->want(false); // (not waited for: it goes back to Wi-Fi by itself)
+    _on->want(false);
+  // (its second adapter is free for analog only then; a card that hangs on its way back is not waited for)
+  for (const double end = now_s() + 5; _on && _on->linking() && now_s() < end;)
+    usleep(10000);
   if (_pid > 0) {
     kill(_pid, SIGTERM);
     const double t = now_s();
@@ -111,7 +114,7 @@ LinkProcess::~LinkProcess() {
 
 std::string LinkProcess::ask(const std::string &request) const {
   std::string r;
-  if ((_pid <= 0 && !_on) || _asked)
+  if (port().empty())
     return r;
   const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
   const timeval tv{0, 300000};
@@ -248,7 +251,8 @@ void LinkProcess::tick(bool picture, bool clean) {
       if (WIFSIGNALED(status))
         last = "signal " + std::to_string(WTERMSIG(status)); // (its last words were about something else)
       ended("The link ended" + (last.empty() ? "" : ": " + last));
-      _card_from = now + 5; // (an adapter with a loose plug is back before that)
+      if (!_asked)
+        _card_from = now + 5; // (an adapter with a loose plug is back before that)
     } else if (_asked) {
       if (now > _asked_at + kEndS)
         kill(_pid, SIGKILL);
@@ -258,8 +262,8 @@ void LinkProcess::tick(bool picture, bool clean) {
     }
   } else if (_on) {
     if (!_on->linking()) {
-      if (!_asked && now < _started + 30)
-        _card_from = 1e18; // (it would take the card from Wi-Fi again and again: not before something is changed)
+      if (!_asked) // (soon: it would take the card from Wi-Fi again and again, so not before something is changed; else an adapter on USB first)
+        _card_from = now < _started + 30 ? 1e18 : now + 5;
       ended(_on->name + ": " + _on->words()), _on = nullptr;
     } else if (!_asked && _want != _runs) {
       _on->want(false);
@@ -300,8 +304,10 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   std::sort(_there.begin(), _there.end(), [](const Plugged &p, const Plugged &q) { return p.place() < q.place(); }); // (in the menu each stays where it was)
   std::error_code ec;
   const std::string program = (std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / "now_link").string();
-  Card *card = there.empty() ? _want.card : nullptr;
-  const Plugged *a = link_adapter(there, _want.tx_port);
+  // The card, where it is chosen: another where it cannot be had, or its link ended soon after its start
+  Card *card = _want.card && (there.empty() || (_want.tx_port == kCardPlace && now_s() >= _card_from && _want.card->can_link())) ? _want.card : nullptr;
+  const Plugged *a = card ? nullptr : link_adapter(there, _want.tx_port);
+  _bus = a ? a->bus : -1, _on_port = card ? kCardPlace : a ? a->place() : "";
   if ((!a && !card) || access(program.c_str(), X_OK) != 0) {
     _problem = a || card ? program + " is missing" : there.empty() ? "No adapter found: plug one in" : "The adapter cannot be opened";
     _next = now_s() + 1;
@@ -372,7 +378,6 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
     _problem = "The link could not be started", _next = now_s() + 1;
     return;
   }
-  _bus = a->bus, _on_port = a->place();
   _pid = pid, _first = false, started(adapter + " at USB " + (a->usb3 ? "3" : "2"));
 }
 

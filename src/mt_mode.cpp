@@ -112,7 +112,7 @@ std::string MtCard::words() const {
   if (_mode.state() == MtMode::State::Failed)
     return mt_card().empty() ? "It has no driver now, so no Wi-Fi: " + std::string(kBack) + ". (" + _mode.message() + ")"
                              : std::string(_mode.to_sdr() ? "It did not switch to SDR mode: " : "It did not switch back to Wi-Fi: ") + _mode.message();
-  return on() ? "" : "No Wi-Fi or Bluetooth while used. Needs root or passwordless sudo";
+  return on() ? "" : "No Wi-Fi or Bluetooth while used";
 }
 
 } // namespace fpv

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The digital link: waybeam-now's now_link (the one beside this program), run as a child on one USB adapter (the one chosen,
-// else the first), a second one helping it receive; with none plugged in, on the computer's own card where that can (card.h). It receives
+// else the first), a second one helping it receive; or on the computer's own card where that can (card.h), chosen or with no other. It receives
 // the camera's video and sends it on to a socket (h265.h), and says how the link is twenty times a second. With
 // retransmission it also TRANSMITS: the acknowledgements and receipts the camera resends by, and none of it needs the
 // camera's key. Started again when it ends or its settings change; ended with this program, however that ends.
@@ -36,9 +36,9 @@ public:
     int camera = 0, channel = 0; // its link id and Wi-Fi channel
     bool retransmit = true;      // false: nothing is sent at all (now_link --mute)
     int tx_qdb = 0;              // the transmit power, in quarter dB under the chip's own (0: that)
-    int adapters = 2;            // USB adapters at most: one the link's, the second only receives (now_link --ear)
-    std::string tx_port;         // the link's, where it is plugged in (Plugged::place); "": none chosen
-    Card *card = nullptr;        // carries it while no USB adapter is plugged in; null: none does
+    int adapters = 2;            // at most: one the link's, the second, a USB one, only receives (now_link --ear)
+    std::string tx_port;         // the link's, where it is plugged in (Plugged::place; kCardPlace: `card`); "": none chosen
+    Card *card = nullptr;        // carries it where it is the one chosen, or no USB adapter is plugged in; null: it does not
     bool operator==(const Config &) const = default;
   };
   // What now_link last said, less than half a second ago (else all unknown)
@@ -90,14 +90,16 @@ public:
   // Often, on the thread that made it (the child ends with that thread). There is a picture now; most of it is undamaged
   void tick(bool picture, bool clean);
   Live live() const;
-  // The USB bus of the adapter it runs on, while that is all it was to use (Config::adapters 1: a second is free); else -1
-  int alone_on() const { return _pid > 0 && !_asked && _runs.adapters == 1 ? _bus : -1; }
+  // It runs, on all it was to use (Config::adapters 1: another USB adapter is free). bus(): that of the one it runs on; -1: the card
+  bool alone() const { return _runs.adapters == 1 && !port().empty(); }
+  int bus() const { return _bus; }
   bool on_card() const { return _on; } // it runs on the computer's own card, which is its until this is false again
+  bool for_card() const { return _on_port == kCardPlace; } // the card was the one to use when it last started or tried to
   // The USB adapters there were when it last started or tried to (looked: it has), and the port of the one it runs on
-  // (Plugged::place; "" while it does not, or is on its way to another)
+  // (Plugged::place or kCardPlace; "" while it does not, or is on its way to another)
   const std::vector<Plugged> &adapters() const { return _there; }
   bool looked() const { return _looked; }
-  std::string port() const { return _pid > 0 && !_asked ? _on_port : ""; }
+  std::string port() const { return (_pid > 0 || _on) && !_asked ? _on_port : ""; }
   const std::string &problem() const { return _problem; }     // why it does not run; "" nothing wrong
 
 private:
@@ -120,7 +122,7 @@ private:
   int _bus = -1;
   std::vector<Plugged> _there;
   bool _looked = false;
-  std::string _on_port;
+  std::string _on_port; // of the last start, or try (port(): while it runs)
   bool _asked = false, _first = true; // asked to end; not started before
   double _started = 0, _asked_at = 0, _next = 0;
   std::string _problem;

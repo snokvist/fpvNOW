@@ -26,6 +26,7 @@ public:
   std::string words() const override;
   std::string link_adapter() const override { return "pci-direct:" + _address; }
   bool link(const std::vector<std::string> &args) override;
+  bool can_link() const override;
   bool linking() const override { return _running && _linking; }
 
 private:

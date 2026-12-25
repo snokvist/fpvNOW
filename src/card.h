@@ -28,6 +28,7 @@ public:
   // The digital link on it, in place of receiving. Its name as an adapter of now_link; "": it cannot carry one
   virtual std::string link_adapter() const { return ""; }
   virtual bool link(const std::vector<std::string> &) { return false; } // now_link's command line, run until want(false); false: not now, words() says why
+  virtual bool can_link() const { return false; }                       // false: it cannot be had now, and that does not pass by itself: words() says why
   virtual bool linking() const { return false; }                        // it runs, or the card is not back from it yet
   // The Signal tab's
   std::string title() const { return "Built-in Wi-Fi \xc2\xb7 " + name; }
