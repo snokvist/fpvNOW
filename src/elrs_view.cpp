@@ -10,19 +10,18 @@
 namespace fpv {
 
 std::string ElrsView::adapter_words(uint64_t dropped) const {
-  return "ExpressLRS: " + std::to_string(links.channels()) + " of the 80 channels heard, " + std::to_string(dropped) + " banks dropped";
+  return "Listens to " + std::to_string(links.channels()) + " of the 80 channels" + (dropped ? ", " + std::to_string(dropped) + " banks dropped" : "");
 }
 
 void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   MenuState &m = o.menu;
   char b[96];
   const bool listening = !listens.empty();
-  m.elrs_note = listening ? listens : "No adapter listens for ExpressLRS: give one the ELRS job in Signal.";
+  m.elrs_note = listening ? listens : "No adapter is on ELRS: choose it in Signal";
   const std::vector<ElrsLink> ls = listening ? links.list() : std::vector<ElrsLink>{};
   if (listening)
-    m.elrs_note += ls.empty()       ? " Looking for links ..."
-                   : s.ground_osd ? " A click on a link puts its figures and sticks on the picture"
-                                  : " A click on a link picks it for the Ground OSD, which is off (View)";
+    m.elrs_note += ls.empty() ? " Looking for links ..."
+                               : " Click the one to show";
   // the binding phrase: its link is "yours", and put on the picture when it is found (or the phrase is typed)
   const ElrsLink *mine = nullptr;
   if (!s.phrase.empty())
@@ -35,7 +34,7 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   }
   _mine_was = mine ? mine->id : -1;
   if (s.phrase.empty())
-    m.phrase_note = "Marks your own link \"yours\" and picks it for the Ground OSD once found. Kept until fpvNOW ends, never saved";
+    m.phrase_note = "Finds and shows your own link. Forgotten when fpvNOW ends";
   else if (mine)
     m.phrase_note = "It matches the " + std::to_string(mine->rate) + " Hz link, marked \"yours\"";
   else

@@ -350,7 +350,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       if (words.empty())
         words = !card_error.empty() ? "It did not open: " + card_error
                 : !card_rx               ? card->idle_words()
-                : card_job == Job::Elrs ? elrs.adapter_words(card_rx->lost_banks()) + " (" + card->band + ")"
+                : card_job == Job::Elrs ? elrs.adapter_words(card_rx->lost_banks())
                                       : video(*card_rx, card->tag, static_cast<size_t>(card_slot));
       m.adapters.push_back({Kind::Card, card->title(), words});
     }
@@ -379,7 +379,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         m.headline = "Scanning";
       } else if (adapters.empty() && card_job != Job::Picture) {
         o.status = s.card == Job::Picture && !card->words().empty() ? card->name + ": " + card->words()
-                                                                     : (unopened.empty() ? "No receiver: plug in an RTL8812BU" : unopened) + ", or give the " + card->name + " the picture (Signal)";
+                                                                     : (unopened.empty() ? "No receiver: plug in an RTL8812BU" : unopened) + ", or set the built-in Wi-Fi to Video (Signal)";
         m.headline = "No receiver";
         m.tone = MenuState::Tone::Idle;
       } else if (mhz <= 0) {
@@ -410,6 +410,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       o.status = lost + " is gone: check its cable";
     m.detail = o.status.empty() ? "Watching " + (ch ? ch->name() + ", " : std::string()) + std::to_string(static_cast<int>(std::lround(mhz))) + " MHz" +
                                       (latency.empty() ? "" : ", " + latency)
+                : mhz <= 0 && !adapters.empty() && !scanning ? "Pick a channel, or Scan"
                                 : o.status;
     // the full-screen figures as View sets them: the receiver's all, the essentials, or none
     if (s.info == Info::Full) {

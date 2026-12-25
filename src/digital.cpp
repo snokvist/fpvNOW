@@ -308,7 +308,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         right.push_back({b, *live.rssi < -85 ? 2 : *live.rssi < -78 ? 1 : 0});
       }
       if (link && !link->problem().empty())
-        o.status = link->problem();
+        o.status = link->problem() + (link->adapters().empty() && card && !card->link_adapter().empty() && s.card != Job::Picture ? ", or set the built-in Wi-Fi to Video (Signal)" : "");
       else if (s.retransmit && live.other_ground)
         o.status = "Another viewer is linked to this camera: turn Retransmission off to only watch";
       else if (scan.running)
@@ -357,7 +357,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       const bool job = rx2_elrs() || card_elrs();
       elrs.show(o, s, !job || (!listener.on() && elrs.links.channels() == 0) ? "" : card_elrs() ? ElrsView::card(*card) : ElrsView::rx2());
       if (job && !listener.on())
-        m.elrs_note = (card_elrs() ? card->name : "The second adapter") + " does not listen now: Signal says why";
+        m.elrs_note = std::string(card_elrs() ? "The built-in Wi-Fi" : "The second adapter") + " does not listen now: Signal says why";
       m.has_key = has_link_key();
       m.commands = live.commands && live.moving_to == 0, m.quality = live.quality, m.camera_channel = s.camera_channel;
       if (live.moving_to > 0)

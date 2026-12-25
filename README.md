@@ -91,9 +91,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   retunes through fpvDROID's plan (5645-5945 MHz, then the low band, about 30 steps, 15 s), finds the signals and
   checks each for a picture; then the channel watched before if it was seen, else the strongest. What it found is
   listed with signal bars (a click watches it); a strong VTX's copy beside it is left out.
-- **View:** aspect ratio (4:3, 16:9), the receiver's full-screen figures (None, Minimal, Full), the Ground OSD (on by
-  default: the ELRS link's figures and sticks, which fpvNOW draws itself; an analog quad's own OSD is in the picture),
-  full screen.
+- **View:** aspect ratio (4:3, 16:9), the full-screen picture's figures (None, Minimal, Full), full screen.
   **Sound** (on by default): the video transmitter's, from its carrier at 6.5 MHz (no other); silent where it has none or the signal is
   too weak for it. With two adapters, from the one that gives most of the picture.
 - **Picture:** comb filter, smooth lines, fine lines (off by default: cleaner edges in motion, by the graphics chip,
@@ -104,7 +102,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   to about -12 dBFS when above -7 dBFS (where the 8812BU starts to saturate: S/N 104 at 0 dB gain, 64 at 18 dB with
   a VTX on the desk) or below -22 dBFS; scans and ExpressLRS at the slider's gain; not the chip's own control, which
   pulls the gain down at every line's sync and streaks the picture; Manual: a slider; the 8812BUs'), and each adapter with its figures and its
-  job: RX1 the picture; RX2 **Picture** or **ELRS**; a MediaTek card (MT7922 or MT7921) **Off**, **Picture** or
+  job: RX1 the video; RX2 **Video** or **ELRS**; the built-in Wi-Fi, a MediaTek card (MT7922 or MT7921), **Off**, **Video** or
   **ELRS** (its own gain control). One adapter at most on ELRS: given to one, the other goes back to the picture. The
   card's jobs need SDR mode: given one, the card is switched to it, and back to Wi-Fi when its job is Off again or
   fpvNOW ends (if fpvNOW switched it). The switch is mt-wifi-sdr's own `tools/sdr-up.sh` and `sdr-down.sh` from the
@@ -118,7 +116,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   used once the card is Off, or at the next start.
 - **ELRS** (with a second adapter or the computer's own card): the ExpressLRS 2.4 GHz links the ELRS adapter hears (wsdr-studio's ELRS decoder):
   a MediaTek card at 80 MS/s hears the whole band, an RTL8822CE a quarter, RX2 at 40 MS/s the middle half (about half of each link's packets). A
-  click puts a link on the picture (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
+  click puts a link on the picture, with the **Ground OSD** on (its default; an analog quad's own OSD is in the video) (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
   14 % of a core at 40 MS/s. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
   "yours" and picks it for the Ground OSD once it is found; it is kept until fpvNOW ends, never saved.
@@ -136,7 +134,7 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   receive) or **ELRS** (an 8812BU, on a USB bus of its own as in analog: not two behind one hub). A change of either starts the link
   again: no picture for some seconds, so on the ground. With fewer than two USB adapters the row is the computer's own card's:
   **Off** or **ELRS** (as analog's Signal tab, with the same setting). An RTL8822CE can
-  also be on **Video** (the same setting as analog's Picture): with no USB adapter plugged in it carries the link and, with Retransmission on, transmits. The
+  also be on **Video** (the same setting as analog's): with no USB adapter plugged in it carries the link and, with Retransmission on, transmits. The
   computer has no Wi-Fi meanwhile. One plugged in later is used after the next change of camera, key or Retransmission, or when fpvNOW starts
   again. Changing the camera or the key takes a few seconds longer on this card. A link that ends there
   within 30 s of its start is not tried again before a setting is changed.
@@ -149,7 +147,7 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   **Auto**, where the camera has it, turns the power down while the signal is strong and up when it gets weak, with no trial.
 - **Camera channel** (the same conditions): a move takes both ends along and goes back by itself where the link does not
   hold. On the ground, not in flight.
-- **ELRS** (with a second 8812BU or the computer's own card): as analog's. The Ground OSD's switch is in View.
+- **ELRS** (with a second 8812BU or the computer's own card): as analog's.
 
 **One-way** in the figures: video comes, but the camera hears nothing back, so it sends each packet once. It stays 3 s longer,
 so also after a start. If it stays on with a strong signal, look first at whether this adapter transmits. **Camera not

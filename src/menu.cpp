@@ -163,7 +163,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st) {
       const bool on = !st.recording.empty();
       const std::string words = on ? "STOP " + st.recording : "REC";
       const float rw = p.width("STOP 00:00", epx) + 2 * dp(16), ww = p.width(words, epx) + (on ? 0 : dp(15));
-      const Rect r{e.x - dp(10) - rw, e.y, rw, e.h};
+      const Rect r{e.x - dp(40) - rw, e.y, rw, e.h}; // (EXIT quits at once: not beside it)
       p.rect(r.x, r.y, r.w, r.h, on ? skin::kRecord : skin::kFillStrong, r.h / 2);
       p.outline(r.x, r.y, r.w, r.h, skin::kStroke, r.h / 2, std::max(1.f, dp(1)));
       float x = r.x + (r.w - ww) / 2;
@@ -260,10 +260,13 @@ float Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, const std
 }
 
 void Menu::link_rows(Painter &p, Rect c, float y, const std::vector<LinkRow> &rows, std::function<void(int id)> pick) {
-  for (const LinkRow &r : rows) {
+  const float each = dp(kTileDp + kTileGapDp), room = c.y + c.h - y;
+  size_t fit = rows.size();
+  if (static_cast<float>(fit) * each - dp(kTileGapDp) > room) // (and a line that says how many more)
+    fit = static_cast<size_t>(std::max(0.f, (room - dp(18)) / each));
+  for (size_t i = 0; i < fit; i++) {
+    const LinkRow &r = rows[i];
     const Rect t{c.x, y, c.w, dp(kTileDp)};
-    if (t.y + t.h > c.y + c.h)
-      break;
     p.rect(t.x, t.y, t.w, t.h, r.shown ? Rgba{1, 1, 1, 235 / 255.f} : skin::kFill, dp(14));
     if (!r.shown)
       p.outline(t.x, t.y, t.w, t.h, skin::kStroke, dp(14), std::max(1.f, dp(1)));
@@ -271,8 +274,10 @@ void Menu::link_rows(Painter &p, Rect c, float y, const std::vector<LinkRow> &ro
     p.text(t.x + dp(14), mid - dp(2), r.title, sp(15), r.shown ? skin::kOnLight : skin::kText);
     p.text(t.x + dp(14), mid + dp(16), r.detail, sp(11.5f), r.shown ? Rgba{16 / 255.f, 18 / 255.f, 22 / 255.f, 170 / 255.f} : skin::kText2);
     _hits.push_back({t, [pick, id = r.id](float, float) { pick(id); }});
-    y += t.h + dp(kTileGapDp);
+    y += each;
   }
+  if (fit < rows.size())
+    p.text(c.x, y + dp(12.5f), std::to_string(rows.size() - fit) + " more found, no room to show them", sp(12.5f), skin::kText2);
 }
 
 float Menu::slider(Painter &p, Rect c, float y, const std::string &value, float t, std::function<void(float t)> set) {
@@ -541,15 +546,6 @@ void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
     y += h;
   }
   divider();
-  if (!_s.digital || st.elrs_tab) {
-    const float h = setting_row(p, c, y, "Ground OSD", "Your ELRS link's figures and sticks, drawn by fpvNOW (the quad's own OSD is in the picture)", dp(50));
-    toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.ground_osd, [this](bool on) {
-      _s.ground_osd = on;
-      _s.save();
-    });
-    y += h;
-    divider();
-  }
   {
     const float h = setting_row(p, c, y, "Sound", !st.sound ? "No sound coming in" : _s.digital ? "From the camera's microphone" : "From the video transmitter", dp(50));
     toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.sound, [this](bool on) {
@@ -630,12 +626,12 @@ float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
   for (const AdapterRow &r : st.adapters) {
     p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
     const bool three = r.kind == AdapterRow::Kind::Card ? !_s.digital || r.video : _s.digital;
-    const float cw = r.kind == AdapterRow::Kind::First ? p.width("Picture", sp(13.5f)) : dp(80) * (three ? 3 : 2);
+    const float cw = r.kind == AdapterRow::Kind::First ? p.width("Video", sp(13.5f)) : dp(80) * (three ? 3 : 2);
     const float rh = setting_row(p, c, y, r.title, r.detail, cw);
     const Rect at{c.x + c.w - cw, y + (rh - dp(kRowDp)) / 2, cw, dp(kRowDp)};
     switch (r.kind) {
     case AdapterRow::Kind::First:
-      p.text(at.x, at.y + at.h / 2 + dp(4.5f), "Picture", sp(13.5f), skin::kText2);
+      p.text(at.x, at.y + at.h / 2 + dp(4.5f), "Video", sp(13.5f), skin::kText2);
       break;
     case AdapterRow::Kind::Second:
       if (_s.digital) {
@@ -648,7 +644,7 @@ float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
         });
         break;
       }
-      segmented(p, at, {"Picture", "ELRS"}, _s.rx2 == Job::Elrs ? 1 : 0, [this](int i) {
+      segmented(p, at, {"Video", "ELRS"}, _s.rx2 == Job::Elrs ? 1 : 0, [this](int i) {
         _s.rx2 = i == 1 ? Job::Elrs : Job::Picture;
         if (_s.rx2 == Job::Elrs && _s.card == Job::Elrs)
           _s.card = Job::Picture;
@@ -657,7 +653,7 @@ float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
       });
       break;
     case AdapterRow::Kind::Card:
-      segmented(p, at, three ? std::vector<std::string>{"Off", _s.digital ? "Video" : "Picture", "ELRS"} : std::vector<std::string>{"Off", "ELRS"},
+      segmented(p, at, three ? std::vector<std::string>{"Off", "Video", "ELRS"} : std::vector<std::string>{"Off", "ELRS"},
                 three ? static_cast<int>(_s.card) : _s.card == Job::Elrs, [this, three](int i) {
         _s.card = !three && i == 1 ? Job::Elrs : static_cast<Job>(i);
         if (_s.card == Job::Elrs && _s.rx2 == Job::Elrs)
@@ -674,14 +670,19 @@ float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
 
 void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
-  y += text_row(p, c, y, "Your binding phrase", st.phrase_note, _s.phrase, "optional", _s.phrase.empty() ? std::function<void()>() : [this] { _s.phrase.clear(); }) + dp(12);
-  for (const std::string &l : wrap(p, st.elrs_note, sp(12.5f), c.w)) {
-    p.text(c.x, y + dp(12.5f), l, sp(12.5f), skin::kText2);
-    y += dp(17);
+  const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
+  {
+    const float h = setting_row(p, c, y, "Ground OSD", "The ELRS link's figures and sticks on the picture", dp(50));
+    toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.ground_osd, [this](bool on) {
+      _s.ground_osd = on;
+      _s.save();
+    });
+    y += h;
   }
-  if (st.elrs.empty())
-    return;
-  y += dp(14);
+  divider();
+  y += text_row(p, c, y, "Your binding phrase", st.phrase_note, _s.phrase, "optional", _s.phrase.empty() ? std::function<void()>() : [this] { _s.phrase.clear(); });
+  divider();
+  y += setting_row(p, c, y, "Links", st.elrs_note, 0);
   // (a click puts it on the picture)
   link_rows(p, c, y, st.elrs, [this](int id) {
     _s.elrs_link = id;

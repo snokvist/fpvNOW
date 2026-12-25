@@ -30,7 +30,7 @@ public:
   virtual bool link(const std::vector<std::string> &) { return false; } // now_link's command line, run until want(false); false: not now, words() says why
   virtual bool linking() const { return false; }                        // it runs, or the card is not back from it yet
   // The Signal tab's
-  std::string title() const { return name + (on() ? "" : " \xc2\xb7 Wi-Fi mode"); }
+  std::string title() const { return "Built-in Wi-Fi \xc2\xb7 " + name; }
   virtual std::string words() const = 0; // why it has no job done now; "": it is on
   virtual std::string idle_words() const { return "Taken from Wi-Fi, not used here"; }
 };
