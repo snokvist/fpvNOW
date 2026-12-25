@@ -383,7 +383,7 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
       break;
     const bool on = std::abs(f.mhz - _s.channel_mhz) < 4;
     p.rect(chip.x, chip.y, chip.w, chip.h, skin::kFill, chip.h / 2);
-    p.outline(chip.x, chip.y, chip.w, chip.h, on ? skin::kBurnt : skin::kStroke, chip.h / 2, std::max(1.f, dp(1)));
+    p.outline(chip.x, chip.y, chip.w, chip.h, on ? skin::kOrange : skin::kStroke, chip.h / 2, std::max(1.f, dp(on ? 2 : 1)));
     p.text(chip.x + dp(14), chip.y + chip.h / 2 + static_cast<float>(tpx) * 0.36f, title, tpx, skin::kText);
     bars(p, chip.x + chip.w - dp(13), chip.y + chip.h / 2 + dp(6), dp(2.6f), std::max(1, bars_for(f.snr_db)), skin::kAccent, skin::kFillStrong);
     _hits.push_back({chip, [this, mhz = f.mhz](float, float) {

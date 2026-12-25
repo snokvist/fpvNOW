@@ -7,8 +7,9 @@
 #include FT_OUTLINE_H
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
-#include <cstdlib>
+#include <cstring>
 #include <stdexcept>
 
 namespace fpv {
@@ -270,7 +271,7 @@ Painter::Mask Painter::drawing(const std::string &name, const char *path, int w,
   char is = 0;
   int numbers = 0;
   float x = 0;
-  for (const char *s = path; *s;) {
+  for (const char *s = path, *const last = path + std::strlen(path); s < last;) {
     if (*s == 'Z') {
       ends.push_back(static_cast<short>(at.size() - 1)), s++;
     } else if (*s == 'M' || *s == 'L' || *s == 'C') {
@@ -278,9 +279,9 @@ Painter::Mask Painter::drawing(const std::string &name, const char *path, int w,
     } else if (*s == ' ') {
       s++;
     } else {
-      char *next;
-      const float v = std::strtof(s, &next);
-      if (next == s)
+      float v = 0;
+      const auto [next, bad] = std::from_chars(s, last, v); // (whatever the locale)
+      if (bad != std::errc())
         throw std::runtime_error("a drawing's path: " + name);
       s = next;
       if (numbers++ % 2 == 0) {

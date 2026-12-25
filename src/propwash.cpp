@@ -12,7 +12,7 @@ namespace fpv {
 
 namespace {
 
-constexpr Rgba kWhite{1, 1, 1, 1}, kInk{11 / 255.f, 11 / 255.f, 12 / 255.f, 1}, kOrange{1, 90 / 255.f, 31 / 255.f, 1};
+constexpr Rgba kWhite{1, 1, 1, 1}, kInk{11 / 255.f, 11 / 255.f, 12 / 255.f, 1};
 
 constexpr double kRiseS = 0.3, kSpinS = 1.4, kSpinDeg = 960; // the menu opens
 constexpr double kFlickS = 0.42, kFlickDeg = 120;            // another tab
@@ -53,7 +53,7 @@ void PropWash::prop(Painter &p, float x, float y, float dp, double now) const {
   layer("edge", art::kPropEdge, kWhite, 0);
   layer("ring", art::kPropRing, kInk, 0);
   layer("room", art::kPropRoom, kWhite, turn);
-  layer("blades", art::kPropBlades, kOrange, turn);
+  layer("blades", art::kPropBlades, skin::kOrange, turn);
   layer("hub", art::kPropHub, kInk, turn);
 }
 
@@ -82,7 +82,7 @@ void PropWash::stroke(Painter &p, float x, float y, float w, float h, float text
   p.mask(whole, x, y, head, skin::kBurnt, 0, head / all);
   p.mask(whole, x + head, y, now_long - head - tail, skin::kBurnt, head / all, end_at);
   p.mask(whole, x + now_long - tail, y, tail, skin::kBurnt, end_at, 1);
-  Rgba wet = kOrange;
+  Rgba wet = skin::kOrange;
   wet.a = static_cast<float>(part(t - kWetAfterS, kWetS));
   p.mask(end, x + now_long - tail, y, tail, wet, end_at, 1);
 }

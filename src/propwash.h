@@ -14,7 +14,7 @@ public:
   bool moving(double now) const { return now >= _from && now < _until; }
   // Both in window pixels, dp: a dp in them. The prop in a square of kPropDp, its foot to be drawn over by the rail
   void prop(Painter &p, float x, float y, float dp, double now) const;
-  // The stroke over a tab's row (as high as it), as long as its words need: text_x to text_end
+  // The stroke over a tab's row (as high as it), as long as its words need, which end at text_end
   void stroke(Painter &p, float x, float y, float w, float h, float text_end, int tab, double now) const;
   static constexpr float kPropDp = 66.5f;
 

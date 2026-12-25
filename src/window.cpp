@@ -288,7 +288,10 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   std::string card_words;
   // The last picture stays this long after it, the status line saying so and for how long; then the no-signal card
   constexpr double kHoldS = 30, kFrozenS = 0.5;
-  constexpr double kMoveS = 0.012; // (what moves in the menu: this long between two draws at least)
+  // What moves in the menu goes by itself where no fields come: this long between two draws. With vsync longer than a
+  // refresh (at 50 Hz too): a draw still waiting for the display when the picture comes would hold back every one after it
+  const auto move_s = [&p] { return p.vsync ? 0.021 : 0.012; };
+  double moved = 0; // (the last such draw)
 
   // One frame: the picture (the field, or the card), the strip and the figures; with the field's record for shown()
   const auto draw = [&](bool field) {
@@ -374,10 +377,10 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     // field waits)
     const bool can_draw = !(p.vsync && p.waiting);
     // (the logo in the menu moves with the picture, a draw for each field; by itself only where none come)
-    const auto moves = [&](double at) { return p.menu->open && p.menu->moving() && at - last_field > 0.1; };
+    const auto moves = [&](double at) { return p.menu->open && p.menu->moving() && at - last_field > kFrozenS; };
     double next = next_overlay;
     if (can_draw && moves(now_s()))
-      next = std::min(next, last_draw + kMoveS);
+      next = std::min(next, last_draw + move_s());
     const int wait_ms = static_cast<int>(std::clamp(std::ceil((next - now_s()) * 1e3), 0.0, 50.0)); // (the figures' tick too)
     const bool field_in = p.host->wait(field_fd, can_draw, wait_ms);
     if (p.closed)
@@ -443,6 +446,10 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         }
       }
       have_field = true, card = false, full_upload = false, last_field = now;
+      if (p.vsync && now - moved < move_s()) { // (the display still has the menu's: the next one, then, and none waits)
+        dirty = true;
+        continue;
+      }
       draw(true);
       continue;
     }
@@ -459,9 +466,12 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     // (the figures and a new size go up with the next field; without fields, by themselves)
     // (new figures wait for the next field, unless none comes: a present between two fields would hold the next one
     // back by up to a refresh where the display's refresh follows the presents)
-    const bool move = moves(now) && now - last_draw >= kMoveS;
-    if (can_draw && (move || (dirty && (card || input || now - last_draw > 0.1))))
+    const bool move = moves(now) && now - last_draw >= move_s();
+    if (can_draw && (move || (dirty && (card || input || now - last_draw > 0.1)))) {
       draw(false);
+      if (move)
+        moved = last_draw;
+    }
   }
 }
 
