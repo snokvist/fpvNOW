@@ -38,7 +38,7 @@ if [ "$(cat "$C/packages" 2>/dev/null)" != "$BASE $PACKAGES" ]; then
 fi
 
 # The committed files, this repository's and its submodules' (not the vendor drivers under devourer, which are not built)
-rm -rf "$C/src" "$C/build" "$C/pack"; mkdir -p "$C/src/$NAME-source" "$C/build" "$C/pack/$NAME"/{gst,system,licenses} "$OUT"
+rm -rf "$C/src" "$C/build" "$C/pack"; mkdir -p "$C/src/$NAME-source" "$C/build" "$C/pack/$NAME"/{gst,system,licenses,art} "$OUT"
 export_tree() { mkdir -p "$C/src/$NAME-source/$2"; git -C "$TOP/$1" archive HEAD | tar x -C "$C/src/$NAME-source/$2"; }
 export_tree . .
 for m in external/wifi-sdr external/wifi-sdr/external/devourer external/waybeam-now external/mt-wifi-sdr; do export_tree $m $m; done
@@ -53,7 +53,8 @@ ctest --test-dir "$C/build" -j 4 > "$C/test.log" 2>&1 || { for t in sound_trap l
 
 P=$C/pack/$NAME
 for f in fpvnow now_link pci_rx; do strip -o "$P/$f" "$C/build/$f"; done
-cp "$C/build/pcie_direct_run.py" "$SRC/VERSION" "$SRC"/release/{install.sh,fpvnow.sh,INSTALL.md,DEPLOY-AI.md} "$P/"; cp "$SRC/README.md" "$P/README.md"
+cp "$C/build/pcie_direct_run.py" "$SRC/VERSION" "$SRC"/release/{install.sh,fpvnow.sh} "$P/"
+cp "$SRC/docs/install.md" "$P/INSTALL.md"; cp "$SRC/docs/deploy-ai.md" "$P/DEPLOY-AI.md"; cp "$SRC"/art/*.png "$P/art/"
 cp "$SRC/release/70-fpvnow.rules" "$P/system/"
 tar --zstd -xOf "$C/dl/$VA" usr/lib/gstreamer-1.0/libgstva.so > "$P/gst/libgstva.so"
 cp "$SRC/LICENSE" "$P/licenses/fpvNOW-GPL-2.0.txt"; cp "$SRC/third_party/fpvdroid/LICENSE" "$P/licenses/fpvDROID.txt"

@@ -50,7 +50,7 @@ void MtMode::start(bool sdr) {
   const std::string script = (std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / FPVNOW_MT_SDR / "tools" / (sdr ? "sdr-up.sh" : "sdr-down.sh")).string();
   if (access(script.c_str(), X_OK) != 0) {
     std::lock_guard<std::mutex> l(_m);
-    _message = script + " is not there (README: A MediaTek card)";
+    _message = script + " is not there (docs/build.md: A MediaTek card)";
     _state = State::Failed;
     return;
   }

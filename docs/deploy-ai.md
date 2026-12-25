@@ -1,7 +1,7 @@
 # Deploying fpvNOW to a Steam Deck with an AI agent
 
 For an AI agent that sets up fpvNOW on somebody's Steam Deck, on the Deck itself or over SSH from another computer. For the owner: give your agent
-this file and say "deploy fpvNOW to my Steam Deck by this guide". INSTALL.md has the background to every step.
+this file and say "deploy fpvNOW to my Steam Deck by this guide". INSTALL.md (`docs/install.md` in the repository) has the background to every step.
 
 ## Rules for the agent
 

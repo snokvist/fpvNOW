@@ -1,0 +1,36 @@
+# Building from source
+
+```
+git submodule update --init
+git -C external/wifi-sdr submodule update --init external/devourer
+cmake -S . -B build && cmake --build build -j
+```
+
+Both `git` commands again after each pull: the first alone leaves devourer, the adapters' driver, at its old commit. (Not
+`--recursive`: that also fetches the vendor drivers devourer was written from, some 470 MB that are not built.)
+
+Needs libusb-1.0, FFTW 3 (float), wayland-client, wayland-egl, wayland-protocols, libX11, EGL, GLES 3, FreeType,
+fontconfig and GStreamer (base, good and bad).
+
+Digital video (H.265, `src/h265.h`) is decoded by the graphics chip through GStreamer's VA-API plugin. SteamOS has the
+rest of GStreamer but not that plugin: there its package's `libgstva.so` (`gst-plugin-va`, of the same version as the
+Deck's GStreamer) goes into `gst/` beside `fpvnow`. The build also makes `now_link`, waybeam-now's link program: it
+goes beside `fpvnow` too.
+
+## A MediaTek card
+
+A MediaTek card (MT7922 or MT7921), on a workstation built for it: its SDR driver is mt-wifi-sdr's (the submodule
+`external/mt-wifi-sdr`), built there for the running kernel. It needs the kernel headers, the mt76 source of that
+kernel and an NDS32 assembler (mt-wifi-sdr's README); on Ubuntu's 7.0 kernels:
+
+```
+cd external/mt-wifi-sdr
+NDS32_CROSS=/path/to/nds32le-elf- MT76_PATCH=$PWD/driver/mt76-sdr-ubuntu-7.0.patch tools/build.sh /path/to/mt76
+```
+
+The RTL8822CE needs nothing built for the kernel: `pci_rx`, `pcie_direct_run.py` and `now_link` from the build go beside `fpvnow`.
+
+### After a kernel update
+
+The MediaTek driver: again after each kernel update. It only runs on the card its radio tables were read from (mt-wifi-sdr's
+identity gate).

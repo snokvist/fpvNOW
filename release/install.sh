@@ -51,12 +51,12 @@ install_files() {
       echo "the version before is in $DIR/previous"
     fi
     for f in $PROGRAMS; do cp "$SRC/$f" "$DIR/.new" && mv "$DIR/.new" "$DIR/$f" || die "could not write $DIR/$f"; done
-    mkdir -p "$DIR/gst" "$DIR/system" && cp "$SRC"/gst/* "$DIR/gst/" && cp "$SRC"/system/* "$DIR/system/" && cp -r "$SRC"/*.md "$SRC/licenses" "$DIR/" || die "could not write to $DIR"
+    mkdir -p "$DIR/gst" "$DIR/system" "$DIR/art" && cp "$SRC"/gst/* "$DIR/gst/" && cp "$SRC"/art/* "$DIR/art/" && cp "$SRC"/system/* "$DIR/system/" && cp -r "$SRC"/*.md "$SRC/licenses" "$DIR/" || die "could not write to $DIR"
   fi
   mkdir -p "$(dirname "$MENU")"
   { echo "[Desktop Entry]"; echo "Type=Application"; echo "Name=fpvNOW"; echo "Comment=Low-latency FPV video, analog and digital"
     echo "Exec=\"$DIR/fpvnow.sh\"$([ -z "$STEAMOS" ] && echo " --window")"
-    echo "Icon=camera-video"; echo "Terminal=false"; echo "Categories=AudioVideo;Video;"; echo "StartupWMClass=fpvnow"; } > "$MENU"
+    echo "Icon=$DIR/art/fpvnow.png"; echo "Terminal=false"; echo "Categories=AudioVideo;Video;"; echo "StartupWMClass=fpvnow"; } > "$MENU"
   echo "installed $(cat "$DIR/VERSION") in $DIR, menu entry $MENU"
   echo; echo "Next: $DIR/install.sh --check"
 }
@@ -114,7 +114,7 @@ check() {
       *) continue ;;
     esac
     n=$((n + 1)); dev=$(printf '/dev/bus/usb/%03d/%03d' "$(cat "$d/busnum")" "$(cat "$d/devnum")")
-    [ -w "$dev" ] && ok "adapter $id at $(basename "$d") ($t), $(cat "$d/speed") Mbit/s" || bad "adapter $id at $(basename "$d") ($t) may not be opened: ./install.sh --system, then plug it in again"
+    [ -w "$dev" ] && ok "adapter $id at $(basename "$d") ($t), $(cat "$d/speed") Mbit/s$([ "$(cat "$d/speed")" -lt 5000 ] && [ "${t#RTL8812BU}" != "$t" ] && echo ", USB 2 for now: fpvNOW switches it to USB 3 when it starts")" || bad "adapter $id at $(basename "$d") ($t) may not be opened: ./install.sh --system, then plug it in again"
   done
   [ $n = 0 ] && note "no USB adapter that fpvNOW knows is plugged in"
   [ -n "$STEAMOS" ] && { [ -e "$KEEP" ] && ok "fpvNOW's system files are kept over SteamOS updates" || note "a SteamOS update will take the system files away: ./install.sh --system adds them to the keep list"; }
@@ -132,7 +132,27 @@ steam() { # (Valve's own script; Steam keeps the entry by the path of fpvnow.sh,
   not_root
   [ -x "$DIR/fpvnow.sh" ] || die "install fpvNOW first: ./install.sh"
   command -v steamos-add-to-steam >/dev/null || die "only on SteamOS. Elsewhere: Steam, Games, Add a Non-Steam Game, $DIR/fpvnow.sh"
-  steamos-add-to-steam "$MENU" && echo "added to Steam: fpvNOW"
+  if [ -n "$(steam_ids)" ]; then echo "fpvNOW is in the Steam library already"
+  else steamos-add-to-steam "$MENU" && echo "added to Steam: fpvNOW" || die "Steam did not take it. By hand: Add a Non-Steam Game, $DIR/fpvnow.sh"; fi
+  for _ in 1 2 3 4 5 6 7 8; do [ -n "$(steam_ids)" ] && break; sleep 1; done
+  local dir id n=0
+  while read -r dir id; do # (pictures you chose yourself stay)
+    mkdir -p "$dir/grid"
+    [ -e "$dir/grid/${id}p.png" ] || [ -e "$dir/grid/${id}p.jpg" ] || { cp "$DIR/art/steam-cover.png" "$dir/grid/${id}p.png"; cp "$DIR/art/steam-wide.png" "$dir/grid/$id.png"
+      cp "$DIR/art/steam-hero.png" "$dir/grid/${id}_hero.png"; cp "$DIR/art/steam-logo.png" "$dir/grid/${id}_logo.png"; n=$((n + 1)); }
+  done < <(steam_ids)
+  [ $n = 0 ] || echo "its pictures are in place; Steam shows them after it starts again"
+}
+
+# fpvNOW's entries in the Steam library: the user's config folder and the entry's number. Only reads Steam's file
+steam_ids() {
+  python3 -I - "$DIR/" "${FPVNOW_STEAM:-$HOME/.local/share/Steam}" <<'P'
+import glob, re, struct, sys
+for f in glob.glob(sys.argv[2] + "/userdata/*/config/shortcuts.vdf"):
+    for m in re.finditer(rb"\x02appid\0(.{4})\x01AppName\0[^\0]*\0\x01Exe\0([^\0]*)\0", open(f, "rb").read(), re.S | re.I):
+        if sys.argv[1].encode() in m[2]:
+            print(f.rsplit("/", 1)[0], struct.unpack("<I", m[1])[0])
+P
 }
 
 zen() { zenity --title="fpvNOW" --width=640 "$@" 2>/dev/null; }
@@ -177,7 +197,7 @@ uninstall() {
   # (sudoers.d can be closed to us: asked for by name all the same)
   [ -n "$there" ] || [ -n "$STEAMOS" ] && { root rm -fv "$RULES" "$BLACKLIST" "$SUDOERS" "$KEEP" && root udevadm control --reload; }
   for f in $PROGRAMS; do rm -f "$DIR/$f"; done
-  rm -rf "$DIR/gst" "$DIR/system" "$DIR/licenses" "$DIR/previous"; rm -f "$DIR"/{INSTALL,DEPLOY-AI,README}.md "$DIR"/fpvnow.log{,.old} "$MENU"
+  rm -rf "$DIR/gst" "$DIR/system" "$DIR/art" "$DIR/licenses" "$DIR/previous"; rm -f "$DIR"/{INSTALL,DEPLOY-AI}.md "$DIR"/fpvnow.log{,.old} "$MENU"
   rmdir "$DIR" 2>/dev/null
   echo "gone. Left: your settings (${XDG_CONFIG_HOME:-$HOME/.config}/fpvnow$([ -d "$DIR" ] && echo ", $DIR")) and Videos/fpvNOW."
 }

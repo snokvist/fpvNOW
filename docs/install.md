@@ -13,7 +13,7 @@ fpvNOW shows analog and digital (waybeam-now) FPV video with little delay. This 
   | RTL8812AU, 8812CU, 8812EU, 8733BU, MT7612U | no | yes; of these only the 8812CU has been tried here |
 
 - **Or a built-in card:** the Steam Deck **LCD**'s RTL8822CE works without a USB adapter, after an extra step (below). The Deck **OLED**
-  has another card, which fpvNOW cannot use. A PC's MT7922 or MT7921 needs a driver built for that very computer (README, "Build").
+  has another card, which fpvNOW cannot use. A PC's MT7922 or MT7921 needs a driver built for that very computer ([Building from source](https://github.com/snokvist/fpvNOW/blob/main/docs/build.md#a-mediatek-card)).
 
 **Transmitting:** digital video uses the adapter as a transmitter too (Retransmission, on by default). Which channels and how much
 power are allowed depends on your country, and is up to you. With Retransmission off nothing is sent.

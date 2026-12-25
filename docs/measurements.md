@@ -1,0 +1,65 @@
+# Measured so far
+
+**Live, 2026-12-22**, on screen: an 8812BU on a PAL VTX, a 100 Hz display with variable refresh (FreeSync), driftwm.
+Times from the capture of the newest line shown; the compositor's presentation time (the flip, before scan-out
+and the monitor's own delay).
+
+| | → decoded | → handed to the compositor | → on the screen | top of the field → on the screen |
+|---|---|---|---|---|
+| one adapter, whole fields | 1.6 ms | 1.8 ms | 3.1 ms | 21.5 ms |
+| one adapter, strips | 0.5 ms | 0.5 ms | 4.7 ms | ~7 ms |
+| one adapter, vsync (as a player) | 1.8 ms | 2.1 ms | 14.8 ms | 33.1 ms |
+| two adapters merged | 1.9 ms | 2.3 ms | 3.7 ms | 22.1 ms |
+| two adapters merged in strips (full screen) | 0.6 ms | 0.7 ms | 4.9 ms | 7.0 ms |
+| two merged, all 12 cores busy (12 busy loops) | 5.3 ms | 7.1 ms | 14.2 ms | 32.6 ms |
+| the same, run as root (real-time priority) | 2.7 ms | 3.1 ms | 6.8 ms | 25.1 ms |
+| with the figures and strip, full screen (replay, two merged) | 1.7 ms | 2.0 ms | 3.8 ms | 22.1 ms |
+
+- Whole fields come every 20 ms, so variable refresh flips each one at once (1.3 ms, steady). Strips come about
+  450 a second, faster than the display's 100 Hz, so each waits for the next refresh (about 4 ms).
+- Without Vsync the adapters' strips are merged as they come (wsdr-studio's `kp::FieldMerge::strip`): each band of
+  rows goes up once every adapter keeping up has it: the top of the field on the screen 7.0 ms after capture, against
+  22.8 with whole fields (live, two 8812BUs, 2026-12-22; three adapters with the MT7922: 7.1 ms, its share about
+  11 %). An adapter more than 6 ms behind the others is not waited for, and gives nothing to the picture until it
+  has caught up.
+- Under load: each adapter's work runs on two threads (demodulator, picture decoder), and the trial ran in a scope
+  with CPUWeight=10000 (`systemd-run --user --scope -p CPUWeight=10000`; no root needed). With one thread per
+  adapter it fell behind (fields 34 ms late, a thousand banks dropped): with the other cores' threads busy, a
+  thread needs 80-90 % of a core instead of 36 %. What is left under load is waking up late and the compositor's
+  own share (handed over -> on the screen 7 ms instead of 1.4); with real-time priority (root, CAP_SYS_NICE or an rtprio limit: the decoders and the window take SCHED_FIFO 5,
+  below wifi-sdr's USB thread at 10) the decoders keep up as on a quiet machine, and what is left is the
+  compositor's share. As root: `sudo env WAYLAND_DISPLAY=$WAYLAND_DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR build/fpvnow`;
+  or once, `sudo setcap cap_sys_nice+ep build/fpvnow`, and it runs as the user (each build clears it).
+
+**Sound filter, 2026-12-24** (`src/sound_trap.h`): the VTX's sound carrier is in the video signal at 6.5 MHz, and the decoder
+keeps a clean signal's detail up to 6.7, so plain areas had fine vertical stripes that sway with the sound. Their amplitude
+off and on, of 255 levels, a VTX on R6: 8812BU 8.8 and 0.4, MT7922 8.9 and 0.3. Synthetic video without sound stays
+the same within 0.03 dB of PSNR. While weak signal recovery is at work it pauses, to save its time: with noise
+added to the two recordings, the picture was the same with the filter and without well before that.
+
+**Late strips on the Steam Deck, 2026-12-24** (`src/pci_feed.h`): on a weak signal (sync S/N 31 to 35) its own card's decoder
+threads fell behind now and then: 8.2 and 8.4 % of strips over 5 ms from capture to decoded. With pci_rx on a core of its
+own and the two threads together on another: 0.0 %, and 2.6 % in a run with one stall of 0.5 s at about the time of a
+screenshot. No system setting is changed for it.
+
+**Fine lines, 2026-12-24** (`src/fine_lines.h`): a field has every second line of the picture. Smooth lines makes the others up
+along one of five directions; Fine lines has a small neural network do it (NNEDI3's smallest, GPL-2.0-or-later,
+`third_party/nnedi3`), held against the picture before as Smooth lines is, so that a still OSD does not flicker, and at
+half strength on noisy lines. Three moving synthetic scenes with an OSD, the made-up lines nearer to the pictures sent
+than Smooth lines': carrier to noise 40 dB 0.7 to 1.6 dB of PSNR, 10 dB 0.2 to 0.9, 3 dB 0.2 to 0.4. Nothing to be seen where the
+picture stands still. Recordings have Smooth lines'.
+
+Both cost little: replaying one 8812BU's recording on a PC (Ryzen 5 7640HS, Radeon 760M), 58 % of a core with both on, 55 %
+with neither, the graphics chip busy 27 % and 20 %, and no delay to be measured. Measured with `tools/enhance_fields.cpp`,
+`enhance_lines.cpp` (`cmake --build build --target enhance_fields enhance_lines`) and `enhance_compare.py`.
+
+**Replay, 2026-12-21**, screen off (up to the compositor only):
+
+| | captured → decoded | → handed to the compositor |
+|---|---|---|
+| one adapter, whole fields | 1.3 ms | 1.6 ms |
+| one adapter, strips | 0.3 ms | 0.3 ms |
+| two adapters merged | 1.5 ms | 1.9 ms |
+
+For comparison, wsdr-studio's page had the field on its canvas 12.4 ms (median) after capture, live, before
+Chromium's compositor.
