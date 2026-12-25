@@ -307,9 +307,9 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     const auto video = [&](Adapter &a, const std::string &name, size_t slot) {
       const kp::DecoderStats st = a.stats();
       const float db = a.picture_db();
-      std::snprintf(b, sizeof b, "%s, sync S/N %.0f dB, lines %.0f dB, %.0f%% locked, %llu banks dropped",
+      std::snprintf(b, sizeof b, "%s, sync S/N %.0f dB, lines %.0f dB, %.0f%% locked%s",
                     st.acquiring ? "searching" : st.colour ? "colour" : "black and white", st.sync_snr, std::isnan(db) ? 0.f : db,
-                    100 * st.lock_recent, static_cast<unsigned long long>(a.lost_banks()));
+                    100 * st.lock_recent, a.lost_banks() ? (", " + std::to_string(a.lost_banks()) + " banks dropped").c_str() : "");
       if (a.lost()) {
         right.push_back({name + " lost", 2});
         lost = name;

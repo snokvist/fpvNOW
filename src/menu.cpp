@@ -277,7 +277,7 @@ void Menu::link_rows(Painter &p, Rect c, float y, const std::vector<LinkRow> &ro
     y += each;
   }
   if (fit < rows.size())
-    p.text(c.x, y + dp(12.5f), std::to_string(rows.size() - fit) + " more found, no room to show them", sp(12.5f), skin::kText2);
+    p.text(c.x, y + dp(12.5f), std::to_string(rows.size() - fit) + " more", sp(12.5f), skin::kText2);
 }
 
 float Menu::slider(Painter &p, Rect c, float y, const std::string &value, float t, std::function<void(float t)> set) {
@@ -405,7 +405,7 @@ void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
   const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
   {
-    const float h = setting_row(p, c, y, "Retransmission", "The camera sends lost video again. This adapter transmits: one such viewer per camera\nChanges here, other than of the power, stop the picture for some seconds", dp(50));
+    const float h = setting_row(p, c, y, "Retransmission", "On: lost video is sent again; this adapter transmits. One such viewer per camera\nOn the ground: changes here, except power, can stop the picture for about 10 s", dp(50));
     toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.retransmit, [this](bool on) {
       _s.retransmit = on;
       _s.save();
@@ -414,7 +414,7 @@ void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
     y += h;
   }
   if (_s.retransmit) { // what it transmits with: from 31 dB under the adapter's own power up to that
-    y += setting_row(p, c, y, "Adapter power", "In dB under full power. Higher reaches further", 0);
+    y += setting_row(p, c, y, "Adapter power", "In dB under full power", 0);
     constexpr float kLow = 31;
     const float db = std::min(kLow, static_cast<float>(-_s.tx_qdb) / 4);
     y += slider(p, c, y, _s.tx_qdb == 0 ? "Full" : "-" + std::to_string(static_cast<int>(db)) + " dB", 1 - db / kLow, [this](float t) {
@@ -446,14 +446,14 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
     y += text_row(p, c, y, "Camera key", st.key_note, _key, st.has_key ? "saved" : "none", st.has_key ? [this] { _a.key(""); } : std::function<void()>());
   };
   if (!st.commands) {
-    y += setting_row(p, c, y, "Camera settings", st.move_note, 0);
+    y += setting_row(p, c, y, "Camera settings", st.locked_note, 0);
     divider();
     key_row();
     return;
   }
   static const std::vector<std::string> names{"Auto 50", "Auto 60", "4", "8", "12"}, values{"auto", "auto60", "4000", "8000", "12000"};
   const float qw = dp(66) * static_cast<float>(names.size());
-  const float h = setting_row(p, c, y, "Video quality", "Auto: 50 or 60 fps. 4 to 12: Mbit/s, 4 reaches furthest. On the ground: it can stop the picture for 10 s", qw);
+  const float h = setting_row(p, c, y, "Video quality", "Auto follows the signal, at 50 or 60 fps. 4 to 12: fixed Mbit/s. On the ground: it can stop the picture for 10 s", qw);
   segmented(p, {c.x + c.w - qw, y + (h - dp(kRowDp)) / 2, qw, dp(kRowDp)}, names,
             static_cast<int>(std::find(values.begin(), values.end(), st.quality) - values.begin()), [this](int i) { _a.quality(values[static_cast<size_t>(i)]); });
   y += h;
@@ -488,7 +488,7 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
       std::snprintf(now, sizeof now, ", now %.4g", std::atoi(q.c_str()) / 4.0);
     if (!says("txpwr_auto").empty()) // (else the camera is older than it)
       labels.insert(labels.begin(), "Auto"), to.insert(to.begin(), "auto");
-    choose("txpwr_qdb", automatic ? "auto" : q, "Camera power", std::string("In dB under full power") + now + (automatic ? ". Auto: only what the link needs, more where it gets weak" : ". Set too low it cannot be raised from here once the link is lost"), labels, to, 48);
+    choose("txpwr_qdb", automatic ? "auto" : q, "Camera power", std::string("In dB under full power") + now + ". Set too low, it cannot be raised once the link is lost", labels, to, 48);
     static const std::vector<std::string> fec{"auto", "on", "off"};
     choose("fec", says("fec"), "Error correction", "Repairs lost video without asking for it again. On and Off last until the camera's video restarts", {"Auto", "On", "Off"}, fec, 60);
     if (says("card") == "0") {
@@ -538,7 +538,7 @@ void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
   }
   {
     const float cw = dp(80) * 3;
-    const float h = setting_row(p, c, y, "Figures", "The signal's and video's, beside the full-screen picture", cw);
+    const float h = setting_row(p, c, y, "Figures", "The signal's and video's, on the full-screen picture", cw);
     segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, {"None", "Minimal", "Full"}, static_cast<int>(_s.info), [this](int i) {
       _s.info = static_cast<Info>(i);
       _s.save();
@@ -557,7 +557,7 @@ void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
     divider();
   }
   {
-    const float h = setting_row(p, c, y, "Full screen", "The picture fills the screen. Also F, F11 or a double click", dp(50));
+    const float h = setting_row(p, c, y, "Full screen", "Also F, F11 or a double click", dp(50));
     toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, fullscreen, [this](bool) { _a.fullscreen(); });
   }
 }
@@ -600,7 +600,7 @@ void Menu::page_picture(Painter &p, Rect c) {
 void Menu::page_signal(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
   const float cw = dp(80) * 2;
-  const float h = setting_row(p, c, y, "Gain", "Automatic: set from the signal's level, once a second. Manual holds the gain you set", cw);
+  const float h = setting_row(p, c, y, "Gain", "Auto follows the signal's level", cw);
   segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, {"Auto", "Manual"}, _s.gain_auto ? 0 : 1, [this](int i) {
     _s.gain_auto = i == 0;
     _s.save();

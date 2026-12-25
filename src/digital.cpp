@@ -81,15 +81,15 @@ const char *key_words(const std::string &camera_has, bool saved) {
   return saved ? "Not checked with the camera yet" : "Needed to change its settings, not to watch. Passphrase or key, then Enter";
 }
 
-// Why the camera takes no commands: the first thing that is missing
-const char *locked(const LinkProcess::Live &l, bool picked, bool retransmit, bool saved) {
-  return !picked               ? "Pick a camera first (Find camera)"
-         : !retransmit         ? "Turn on Retransmission first (Signal)"
-         : !l.up               ? "Waiting for the camera to hear this adapter"
-         : l.key == "none"     ? "The camera has no key, so its settings cannot be changed from here"
-         : !saved              ? "Enter the camera key first"
-         : l.key == "other"    ? "The camera has another key than yours"
-                               : "Not just now";
+// Why the camera takes no commands: the first thing that is missing (beside_key: said where the key is typed in)
+const char *locked(const LinkProcess::Live &l, bool picked, bool retransmit, bool saved, bool beside_key) {
+  return !picked           ? "Pick a camera first (Find camera)"
+         : !retransmit     ? "Turn on Retransmission first (Signal)"
+         : !l.up           ? "Waiting for the camera to hear this adapter"
+         : l.key == "none" ? "The camera has no key, so its settings cannot be changed from here"
+         : saved && l.key != "other" ? "Not just now"
+         : beside_key      ? "Needs the camera's own key"
+                           : "Needs the camera's own key (Camera settings)";
 }
 
 // An adapter on ExpressLRS beside the link: the computer's own card, or the 8812BU the link leaves free. Opened on a thread of
@@ -324,7 +324,11 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       m.headline = picture ? "" : "No video";
       m.detail = o.status.empty() ? "Watching " + name(s.camera_id, s.camera_channel) : link && live.known && !picked && !scan.running && link->problem().empty() ? "Pick a camera: Scan, then click yours" : o.status;
       m.scanning = scan.running, m.scanned = scan.done, m.scan_step = scan.step, m.scan_steps = scan.steps;
-      for (const LinkProcess::Camera &c : scan.found)
+      std::vector<LinkProcess::Camera> found = scan.found; // yours first, then the strongest: not all may fit
+      std::stable_sort(found.begin(), found.end(), [](const LinkProcess::Camera &a, const LinkProcess::Camera &b) {
+        return std::pair(a.key == "ours", a.rssi) > std::pair(b.key == "ours", b.rssi);
+      });
+      for (const LinkProcess::Camera &c : found)
         m.cameras.push_back(row(c, c.id == s.camera_id && c.channel == s.camera_channel));
       if (picked)
         m.camera = name(s.camera_id, s.camera_channel), m.camera_note = heard(live);
@@ -364,9 +368,10 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         moving = live.moving_to;
       m.move_note = link && link->busy()                    ? link->said()
                     : live.moving_to > 0                      ? "Moving to channel " + std::to_string(moving) + ": it goes back by itself if the link does not hold there"
-                    : !live.commands                        ? locked(live, picked, s.retransmit, m.has_key)
+                    : !live.commands                        ? locked(live, picked, s.retransmit, m.has_key, false)
                     : moving > 0 && moving != s.camera_channel ? "The link did not hold on channel " + std::to_string(moving) + ": back on " + std::to_string(s.camera_channel)
                                                             : "Moves the camera and this adapter together. If the link does not hold there, both come back after 10 s. Do it on the ground";
+      m.locked_note = live.moving_to > 0 || (link && link->busy()) ? m.move_note : locked(live, picked, s.retransmit, m.has_key, true);
       m.settings = live.settings;
       if (link)
         m.setting_note = link->said();

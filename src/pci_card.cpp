@@ -171,7 +171,7 @@ std::string PciCard::words() const {
     return "Another program has it, or it could not be given back to Wi-Fi: then restart the computer." + (_said.empty() ? "" : " (" + _said + ")");
   if (!_said.empty())
     return "It stopped, and is back with Wi-Fi: " + _said;
-  return "In use: no Wi-Fi or sleep until Off or EXIT. Needs root or passwordless sudo";
+  return "No Wi-Fi or sleep while used. Needs root or passwordless sudo";
 }
 
 } // namespace fpv
