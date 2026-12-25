@@ -1,0 +1,124 @@
+# Using fpvNOW
+
+```
+build/fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu TAB] [--scan] [--seconds S] [--log FILE.csv]
+build/fpvnow --mhz 5806.2 --replay REC/bus2 --replay REC/bus8   # wsdr-studio two-antenna recordings, in real time (centre: PREFIX.json's)
+build/fpvnow --camera 5742@36 [--view-only] [--tx-qdb -127..0]   # digital video from a waybeam-now camera: its link id and channel
+build/fpvnow --video-in @NAME                                    # digital video from a socket (RTP H.265), no radio
+```
+
+## The screen
+
+The screen is laid out as fpvDROID's with its menu closed: full screen, the picture filling the height, and the
+status line along the top while it has something to say. The figures are OSD characters, drawn as the HDZero goggles
+draw a flight controller's (fpvDROID's OSD painter, the goggles' Betaflight font, their 50 x 18 grid over the
+screen's 16:9 middle): the channel's up the bottom left (its name, frequency, PAL or NTSC, how old the picture is on
+the screen), the link's up the bottom right (each adapter's lines' S/N and, merged, its share of the picture; the
+lock; the gain), the Ground OSD down the top right. A figure that is badly off blinks.
+Beside the picture's right edge, each line's quality (green good, yellow fair, red poor). With no picture for half a
+second, fpvDROID's NO SIGNAL card, with the channel's name.
+
+## The menu
+
+**The menu** (a click on the picture, or M, Enter, Space; Esc or a click on the small picture closes it) is
+fpvDROID's: the tabs on a rail with the live picture at its foot, the tab's settings in a card, the status line
+along the top with **REC** and **EXIT** at its right end; EXIT quits fpvNOW.
+
+**Recording:** REC (or the R key) starts and ends one; a red dot with its time is on the picture meanwhile. It goes to
+`Videos/fpvNOW`, one MKV file with H.265 video and without fpvNOW's own figures. Digital video and its sound are saved as
+they came (the camera's own OSD is in its picture); analog video is encoded on the graphics chip (`vah265enc`, about
+8 Mbit/s). It has sound if sound was coming when it began. A file that was cut off still plays.
+
+## Analog
+
+The switch over the tabs: **Analog** or **Digital**, kept for the next start. Analog's tabs:
+
+- **Channel:** the band (R F A B E L), its eight channels (a click watches one), and **Scan**: the first adapter
+  retunes through fpvDROID's plan (5645-5945 MHz, then the low band, about 30 steps, 15 s), finds the signals and
+  checks each for a picture; then the channel watched before if it was seen, else the strongest. What it found is
+  listed with signal bars (a click watches it); a strong VTX's copy beside it is left out.
+- **View:** aspect ratio (4:3, 16:9), the full-screen picture's figures (None, Minimal, Full), full screen.
+  **Sound** (on by default): the video transmitter's, from its carrier at 6.5 MHz (no other); silent where it has none or the signal is
+  too weak for it. With two adapters, from the one that gives most of the picture.
+- **Picture:** comb filter, smooth lines, fine lines (off by default: cleaner edges in motion, by the graphics chip,
+  below), hide static rows, weak signal recovery (each line's carrier followed by the lines before: twice the
+  demodulator's work while the signal is weak), noise filter, sound filter (on by default: the transmitter's 6.5 MHz sound
+  carrier taken out of the picture, below), auto levels (off by default), Vsync (off: drawn as decoded, in strips of about 32 lines, merged across adapters as they come).
+- **Signal:** gain (Auto by default, on the OSD with each picture adapter's gain: set from each adapter's level once a second,
+  to about -12 dBFS when above -7 dBFS (where the 8812BU starts to saturate: S/N 104 at 0 dB gain, 64 at 18 dB with
+  a VTX on the desk) or below -22 dBFS; scans and ExpressLRS at the slider's gain; not the chip's own control, which
+  pulls the gain down at every line's sync and streaks the picture; Manual: a slider; the 8812BUs'), and each adapter with its figures and its
+  job: RX1 the video; RX2 **Video** or **ELRS**; the built-in Wi-Fi, a MediaTek card (MT7922 or MT7921), **Off**, **Video** or
+  **ELRS** (its own gain control). One adapter at most on ELRS: given to one, the other goes back to the picture. The
+  card's jobs need SDR mode: given one, the card is switched to it, and back to Wi-Fi when its job is Off again or
+  fpvNOW ends (if fpvNOW switched it). The switch is mt-wifi-sdr's own `tools/sdr-up.sh` and `sdr-down.sh` from the
+  submodule, run directly as root or by `sudo -n` (passwordless sudo; it never prompts). In SDR mode the PC has no
+  Wi-Fi or Bluetooth. (Passwordless sudo for just these two scripts protects nothing: whoever can change them, in your
+  checkout, has root.)
+  An **RTL8822CE** (Steam Deck) has the same jobs, but cannot scan, and on ELRS it hears a quarter of the band. While it has the job there is no Wi-Fi and
+  the computer does not sleep; it goes back to Wi-Fi at Off or when fpvNOW ends, also after a crash. Needs root or passwordless
+  sudo. **Nothing limits which memory the card writes to.** If its row says that it could not be given back, restart the computer.
+- **With no 8812BU** the card alone gives the picture: give it the job, and pick the channel. An 8812BU plugged in later is
+  used once the card is Off, or at the next start.
+- **ELRS** (with a second adapter or the computer's own card): the ExpressLRS 2.4 GHz links the ELRS adapter hears (wsdr-studio's ELRS decoder):
+  a MediaTek card at 80 MS/s hears the whole band, an RTL8822CE a quarter, RX2 at 40 MS/s the middle half (about half of each link's packets). A
+  click puts a link on the picture, with the **Ground OSD** on (its default; an analog quad's own OSD is in the video) (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
+  flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
+  14 % of a core at 40 MS/s. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
+  "yours" and picks it for the Ground OSD once it is found; it is kept until fpvNOW ends, never saved.
+
+## Digital
+
+Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and ends: `src/link_process.h`):
+
+- **Find camera:** the camera, and **Scan** (every channel, 4 s): a click on one it found watches it. One that is linked to
+  another viewer, or has another key than yours, is opened with Retransmission off, and it stays off until you turn it on.
+- **View:** the figures, the camera's **sound** (on by default; played about 40 ms after it comes, a lost or late piece made
+  up for by the decoder), full screen.
+- **Signal:** **Retransmission** (on by default): the camera sends lost video again and adapts its bitrate. For that
+  **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
+  **Adapter power**, in dB under its full power. **TX adapter** (two or more, a built-in RTL8822CE too): which one transmits
+  (two of a kind: by USB port), not one on ELRS. If it cannot be used, or the link on the RTL8822CE ends, another one does. The **Second adapter**, on USB: **Off**, **Video** (helps to
+  receive) or **ELRS** (an 8812BU, on a USB bus of its own as in analog: not two behind one hub). A change of either starts the link
+  again: no picture for some seconds, so on the ground. With no USB adapter left over the row is the computer's own card's:
+  **Off** or **ELRS** (as analog's Signal tab, with the same setting). An RTL8822CE can
+  also be on **Video** (the same setting as analog's; **Spare** while one is on USB): as the TX adapter, or with no USB adapter plugged in, it carries the
+  link and, with Retransmission on, transmits. The computer has no Wi-Fi meanwhile. One plugged in later is used after the next change of camera, key or Retransmission, or when fpvNOW starts
+  again. Changing the camera or the key takes a few seconds longer on this card. A link that ends there
+  within 30 s of its start is not tried again before a setting is changed or an adapter on USB goes.
+- **Camera settings** (linked both ways, with the camera's key; else it says what is missing). The **Camera key**: its
+  passphrase or the key itself (32 hex digits), kept in `~/.config/fpvnow/camera_key`; neither video nor retransmission
+  needs it. The camera's **video quality**; a new one can stop the picture for some 10 s,
+  so on the ground, not in flight. And where the camera has waybeam-now's `wbn_set`: its **power**, **error
+  correction**, **recording** on its memory card and recording from power-on. A new power is on trial: kept after 10 s of good link and picture (a higher one: any picture), else
+  the camera goes back to the old one by itself. One set too low cannot be raised from here once the link is lost.
+  **Auto**, where the camera has it, turns the power down while the signal is strong and up when it gets weak, with no trial.
+- **Camera channel** (the same conditions): a move takes both ends along and goes back by itself where the link does not
+  hold. On the ground, not in flight.
+- **ELRS** (with a second 8812BU or the computer's own card): as analog's.
+
+**One-way** in the figures: video comes, but the camera hears nothing back, so it sends each packet once. It stays 3 s longer,
+so also after a start. If it stays on with a strong signal, look first at whether this adapter transmits. **Camera not
+reached:** not linked, and no one-way video either.
+
+A picture that stops stays for 30 s, with PICTURE FROZEN and for how long over it (analog too); then the no-signal card.
+
+A source that cannot run (no adapter, no decoder) says why and is tried again every 2 s; the menu can switch to the other.
+Digital's adapters are switched to USB 3 where the port gives it; one that stays at USB 2 is used so. `now_link`'s output is in
+`~/.config/fpvnow/link`, on the computer's own card in `~/.config/fpvnow/card`.
+
+## Settings, keys and options
+
+Settings are kept in `~/.config/fpvnow/settings.json`. The options above override them for the run.
+
+- Keys: R starts and ends a recording, F or F11 (or a double click) full screen on and off, Esc leaves it, Q quits; in the menu Tab / Shift+Tab or
+  Up / Down change the tab.
+- `--window`: start in a window (1280 x 720). `--menu channel|view|picture|signal|elrs|camera`: start with the menu open.
+  `--scan`: start with a scan.
+- At the end it prints, from the capture of the newest line: decoded, handed to the compositor (swapped), and on
+  the screen; with `--log`, one row per present (X11: per swap, t_presented -1).
+- Real-time priority for the decoders and the window where allowed (root, CAP_SYS_NICE or an rtprio limit), else
+  nice -10, else normal: printed at start. Not on the Steam Deck in Game Mode: a file capability (setcap) closes the
+  process's /proc entries, and Game Mode's performance overlay, reading them, crashes and restarts every few
+  seconds, each time stalling the screen 60-110 ms. The Deck keeps up without (a 15 minute
+  walk, weak signal recovery on, 2026-12-23: 1.3 ms from capture to handed over, 98 % of lines locked, nothing dropped).

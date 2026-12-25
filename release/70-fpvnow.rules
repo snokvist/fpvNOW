@@ -1,0 +1,11 @@
+# fpvNOW: the person logged in at the screen may open these USB Wi-Fi adapters without root.
+# (The number matters: it must come before 73-seat-late.rules, where "uaccess" is applied.)
+SUBSYSTEM!="usb", GOTO="fpvnow_end"
+ENV{DEVTYPE}!="usb_device", GOTO="fpvnow_end"
+# RTL8812AU, 8812BU, 8812CU, 8812EU, 8733BU
+ATTR{idVendor}=="0bda", ATTR{idProduct}=="8812|b812|c812|a81a|f72b", TAG+="uaccess"
+# RTL8812BU as TP-Link sells it: Archer T3U, T3U Plus, T4U v3, T5U Plus
+ATTR{idVendor}=="2357", ATTR{idProduct}=="012d|0138|0115|0116", TAG+="uaccess"
+# MT7612U
+ATTR{idVendor}=="0e8d", ATTR{idProduct}=="7612", TAG+="uaccess"
+LABEL="fpvnow_end"

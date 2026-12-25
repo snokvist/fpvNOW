@@ -1,0 +1,8 @@
+#!/usr/bin/env xdg-open
+[Desktop Entry]
+Type=Application
+Name=Install fpvNOW
+Comment=Download the newest fpvNOW, then install, update or uninstall it
+Exec=bash -c "f=\\$(mktemp) && curl -fsSL --connect-timeout 30 -o \\$f https://github.com/snokvist/fpvNOW/releases/latest/download/get.sh && bash \\$f || echo 'It could not be downloaded or installed (above).'; rm -f \\$f; read -r -p 'Press Enter to close ' _"
+Icon=camera-video
+Terminal=true

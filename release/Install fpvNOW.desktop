@@ -1,0 +1,8 @@
+#!/usr/bin/env xdg-open
+[Desktop Entry]
+Type=Application
+Name=Install fpvNOW
+Comment=Install, update or uninstall fpvNOW from this folder
+Exec=bash -c "f=\\$1; f=\\${f#file://}; cd \\"\\$(dirname \\"\\$f\\")\\" && ./install.sh --gui; echo; read -r -p 'Press Enter to close ' _" _ %k
+Icon=camera-video
+Terminal=true
