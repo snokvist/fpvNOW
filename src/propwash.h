@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The logo in the menu, and only there: the prop, which comes up behind the menu's rail as it opens, and the chosen tab's
+// The logo: beside a notice over the picture, always turning (spinning_prop). And in the menu: the prop, which comes up behind the menu's rail as it opens, and the chosen tab's
 // mark: a pill, and in its left end a blade of a great prop beside the rail, which pushes the tab's words aside. They
 // move when the menu opens and when another tab is chosen, together, and are otherwise still.
 #pragma once
@@ -8,6 +8,9 @@
 #include "painter.h"
 
 namespace fpv {
+
+// The whole prop in a square of px pixels, turning evenly, clockwise as in the menu
+void spinning_prop(Painter &p, float x, float y, int px, double now);
 
 class PropWash {
 public:

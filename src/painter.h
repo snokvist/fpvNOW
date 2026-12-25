@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fpv {
@@ -45,9 +46,12 @@ class Painter {
 public:
   Painter();
   ~Painter();
-  // Text px high (em). Baseline at y; spacing: extra pixels after each letter. Returns the x after it.
-  float text(float x, float y, const std::string &utf8, int px, Rgba c, float spacing = 0);
-  float width(const std::string &utf8, int px, float spacing = 0);
+  // Edge: the bold letters' silhouette, grown by their outline; to be drawn under them
+  enum class Face { Regular, Bold, Edge };
+  // Text px high (em). Baseline at y. Returns the x after it.
+  float text(float x, float y, const std::string &utf8, int px, Rgba c, Face face = Face::Regular);
+  float width(const std::string &utf8, int px, Face face = Face::Regular);
+  std::vector<std::string> wrap(const std::string &utf8, int px, float width, Face face = Face::Regular); // its lines, none wider
   // A rounded rectangle filled (r: its corners' radius; h / 2 for a pill, w / 2 = h / 2 for a disc), or its outline
   void rect(float x, float y, float w, float h, Rgba c, float r = 0);
   void outline(float x, float y, float w, float h, Rgba c, float r, float line = 1);
@@ -75,13 +79,20 @@ private:
     GLuint tex = 0;
     std::vector<Glyph> g; // code points 0..255 (Latin-1)
   };
-  Font &font(int px);
-  void bake(Font &f, int px);
+  Font &font(int px, Face face);
+  void bake(Font &f, int px, Face face);
   void shape(float x, float y, float w, float h, Rgba c, float r, float line);
   void push(GLuint tex, const float *v, size_t floats);
 
-  std::string _file;
-  std::map<int, std::unique_ptr<Font>> _fonts;
+  struct File {
+    std::string name;
+    int index = 0;
+    bool embolden = false; // (no bold one there: made so)
+  };
+  static File sans_serif(bool bold);
+
+  File _regular, _bold;
+  std::map<std::pair<int, Face>, std::unique_ptr<Font>> _fonts;
   std::map<std::string, Mask> _masks;
   GLuint _prog = 0, _vao = 0, _vbo = 0, _none = 0;
   GLint _u_size = -1;

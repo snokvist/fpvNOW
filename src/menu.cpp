@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
-#include <sstream>
 #include <utility>
 
 #include "link_process.h"
@@ -27,34 +26,6 @@ constexpr float kRowDp = 38, kTilesTopDp = 12, kTileDp = 60, kTileGapDp = 8, kSc
 namespace {
 int bars_for(float snr) { return snr >= 35 ? 4 : snr >= 25 ? 3 : snr >= 15 ? 2 : snr > 0 ? 1 : 0; } // fpvDROID's: 0..4
 } // namespace
-
-std::vector<std::string> Menu::wrap(Painter &p, const std::string &text, int px, float width) {
-  std::vector<std::string> lines;
-  std::istringstream paras(text);
-  std::string para;
-  while (std::getline(paras, para)) {
-    std::istringstream words(para);
-    std::string word, line;
-    while (words >> word) {
-      const std::string next = line.empty() ? word : line + " " + word;
-      if (!line.empty() && p.width(next, px) > width) {
-        lines.push_back(line);
-        line = word;
-      } else {
-        line = next;
-      }
-      while (line.size() > 1 && p.width(line, px) > width) { // (a word too long for a line, as a file's path: broken)
-        size_t n = line.size() - 1;
-        while (n > 1 && ((line[n] & 0xC0) == 0x80 || p.width(line.substr(0, n), px) > width)) // (a UTF-8 character stays whole)
-          n--;
-        lines.push_back(line.substr(0, n));
-        line.erase(0, n);
-      }
-    }
-    lines.push_back(line);
-  }
-  return lines;
-}
 
 void Menu::bars(Painter &p, float right, float bottom, float unit, int n, Rgba lit, Rgba dim) {
   if (n <= 0)
@@ -130,7 +101,7 @@ void Menu::toggle(Painter &p, Rect r, bool on, std::function<void(bool)> set) {
 // returns the row's height. A hairline under it but for the last.
 float Menu::setting_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float control_w, float pad) {
   const float words_w = c.w - control_w - dp(20);
-  const std::vector<std::string> lines = wrap(p, detail, sp(12.5f), words_w);
+  const std::vector<std::string> lines = p.wrap(detail, sp(12.5f), words_w);
   const float title_h = dp(20), line_h = dp(17);
   const float h = std::max(dp(40 + 2 * pad), dp(pad) * 2 + title_h + dp(4) + line_h * static_cast<float>(lines.size()));
   float ty = y + (h - (title_h + dp(4) + line_h * static_cast<float>(lines.size()))) / 2;
@@ -176,7 +147,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
     }
     const float y = m + dp(14);
     const float words_x = x0 + dp(80);
-    std::vector<std::string> lines = wrap(p, starting() ? _s.digital ? "Starting digital" : "Starting analog" : st.detail, sp(12.5f), right - words_x - dp(20));
+    std::vector<std::string> lines = p.wrap(starting() ? _s.digital ? "Starting digital" : "Starting analog" : st.detail, sp(12.5f), right - words_x - dp(20));
     if (lines.size() > 2) // (room for two; a card's words are whole in its row)
       lines.resize(2), lines[1] += " ...";
     for (size_t i = 0; i < lines.size(); i++)
@@ -516,7 +487,7 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
   }
   key_row();
   if (const std::string words = !st.setting_note.empty() || !st.settings.empty() ? st.setting_note : "Camera power, error correction and recording need waybeam-now's wbn_set on the camera"; !words.empty())
-    for (const std::string &l : wrap(p, words, sp(12.5f), c.w))
+    for (const std::string &l : p.wrap(words, sp(12.5f), c.w))
       p.text(c.x, y += dp(19), l, sp(12.5f), skin::kText2);
 }
 
@@ -596,7 +567,7 @@ void Menu::page_picture(Painter &p, Rect c) {
   // The rows as far apart as the page has room for (setting_row's heights: a title, and the detail's lines)
   float words = 0;
   for (const Row &r : rows)
-    words += dp(24) + dp(17) * static_cast<float>(wrap(p, r.detail, sp(12.5f), c.w - dp(70)).size());
+    words += dp(24) + dp(17) * static_cast<float>(p.wrap(r.detail, sp(12.5f), c.w - dp(70)).size());
   const float pad = std::clamp((c.h - words) / dp(2) / static_cast<float>(std::size(rows)), 0.f, 9.f);
   float y = c.y;
   for (size_t i = 0; i < std::size(rows); i++) {

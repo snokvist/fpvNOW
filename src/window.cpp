@@ -23,6 +23,7 @@
 #include "menu.h"
 #include "osd.h"
 #include "painter.h"
+#include "propwash.h"
 #include "window_impl.h"
 
 namespace fpv {
@@ -222,10 +223,12 @@ std::string Window::describe() const {
 
 namespace {
 
-// The sticks, the status line and the strip over a window w wide whose picture is at (px, py, pw, ph) (the figures:
+constexpr float kNoticePropDp = 52.5f, kNoticeDp = 15.5f;
+
+// The sticks, the notice and the strip over a window w wide whose picture is at (px, py, pw, ph) (the figures:
 // OSD characters, osd.h)
-void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w, int px, int py, int pw, int ph, int em_px,
-             int small_px) {
+void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w, int px, int py, int pw, int ph, float dp, double now) {
+  const int em_px = static_cast<int>(std::lround(12.5f * dp));
   const float em = static_cast<float>(em_px);
   const float m = std::round(em * 0.9f);
   const Rgba shade{skin::kPanel.r, skin::kPanel.g, skin::kPanel.b, 0.6f};
@@ -241,20 +244,26 @@ void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w,
     gimbal(x0, ov.sticks[3], ov.sticks[2]);
     gimbal(x0 + g + gap, ov.sticks[0], ov.sticks[1]);
   }
-  if (!ov.status.empty()) { // the wordmark, then what is to be said
-    const float small = static_cast<float>(small_px), sp = std::round(small * 0.32f);
-    const float y = m + em;
-    const float ww = pt.width("fpvNOW", small_px, sp), sw = pt.width(ov.status, em_px);
-    if (m + ww + em + sw > static_cast<float>(px) || py > 0) // (over the picture: on a shade)
-      pt.rect(m * 0.5f, y - em * 1.1f, ww + em + sw + m, em * 1.55f, shade);
-    pt.text(m, y, "fpvNOW", small_px, skin::kText3, sp);
-    pt.text(m + ww + em, y, ov.status, em_px, skin::kText2);
-  }
+  float free = static_cast<float>(w) * (ov.osd.empty() ? 0.75f : 0.6f); // how far right a notice may go: clear of the link's figures
   if (!ov.recording.empty()) {
     const float dot = std::round(em * 0.8f), tw = pt.width(ov.recording, em_px), all = dot + em * 0.5f + tw, x = std::round((static_cast<float>(w) - all) / 2), y = m + em;
+    free = std::min(free, x - em * 1.2f);
     pt.rect(x - em * 0.6f, y - em * 1.1f, all + em * 1.2f, em * 1.55f, shade, em * 0.75f);
     pt.rect(x, y - em * 0.33f - dot / 2, dot, dot, skin::kRecord, dot / 2);
     pt.text(x + dot + em * 0.5f, y, ov.recording, em_px, skin::kText);
+  }
+  if (!ov.status.empty()) { // what is to be said, beside the prop
+    using Face = Painter::Face;
+    const int prop = static_cast<int>(std::lround(kNoticePropDp * dp)), size = static_cast<int>(std::lround(kNoticeDp * dp));
+    const float x = m + static_cast<float>(prop) + std::round(9 * dp), step = std::round(static_cast<float>(size) * 1.25f);
+    const std::vector<std::string> lines = pt.wrap(ov.status, size, std::max(free - x, 8.f * static_cast<float>(size)), Face::Bold);
+    // (the lines about the prop's middle; more than it is high: from its top)
+    const float over = static_cast<float>(prop) - step * static_cast<float>(lines.size());
+    const float y = m + std::max(0.f, over / 2) + step / 2 + static_cast<float>(size) * 0.36f;
+    spinning_prop(pt, m, m, prop, now);
+    for (const auto &[face, colour] : {std::pair(Face::Edge, Rgba{0, 0, 0, 1}), std::pair(Face::Bold, Rgba{1, 1, 1, 1})})
+      for (size_t i = 0; i < lines.size(); i++)
+        pt.text(x, y + step * static_cast<float>(i), lines[i], size, colour, face);
   }
   if (q && !q->empty()) { // each row's quality beside the picture's right edge (over it where there is no bar)
     const float sw = std::max(3.f, std::round(em * 0.3f));
@@ -345,10 +354,9 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       p.menu->not_drawn();
       if (have_field || card)
         picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph), 0);
-      // fpvDROID's sizes by a dp that fits its 470 dp menu to the window: the status line 12.5 sp, labels 11
+      // fpvDROID's sizes by a dp that fits its 470 dp menu to the window
       const float dp = std::clamp(static_cast<float>(p.h) / 560.f, 0.8f, 3.f);
-      lay_out(*p.paint, ov, card || now_s() - last_field > kFrozenS ? nullptr : &f.q, p.w, px, py, pw, ph, static_cast<int>(std::lround(12.5f * dp)),
-              static_cast<int>(std::lround(11 * dp)));
+      lay_out(*p.paint, ov, card || now_s() - last_field > kFrozenS ? nullptr : &f.q, p.w, px, py, pw, ph, dp, now_s());
       p.paint->draw(p.w, p.h);
       { // the figures as OSD characters, over the screen's 16:9 middle (the goggles' screen), last: over the strip
         constexpr int kW = kp::OsdPainter::kScreenW; // (the layer: the goggles' screen, smoothed to this one by the shader)
@@ -387,8 +395,9 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     // the server's events, or the decoders' fd (vsync: only once the server has taken the last present; their newest
     // field waits)
     const bool can_draw = !(p.vsync && p.waiting);
-    // (the logo in the menu moves with the picture, a draw for each field; by itself only where none come)
-    const auto moves = [&](double at) { return p.menu->open && p.menu->moving() && at - last_field > kFrozenS; };
+    // (the logo moves with the picture, a draw for each field; by itself only where none come. In the menu as it changes,
+    // beside a notice all the time)
+    const auto moves = [&](double at) { return (p.menu->open ? p.menu->moving() : !ov.status.empty()) && at - last_field > kFrozenS; };
     double next = next_overlay;
     if (can_draw && moves(now_s()))
       next = std::min(next, last_draw + move_s());

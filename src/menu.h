@@ -156,7 +156,6 @@ private:
                  std::function<void()> forget);
   float setting_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float control_w, float pad = 9);
   void bars(Painter &p, float right, float bottom, float unit, int n, Rgba lit, Rgba dim);
-  std::vector<std::string> wrap(Painter &p, const std::string &text, int px, float width);
   float dp(float v) const { return v * _dp; }
   int sp(float v) const { return static_cast<int>(v * _dp + 0.5f); }
 

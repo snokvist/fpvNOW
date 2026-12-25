@@ -9,22 +9,21 @@ build/fpvnow --video-in @NAME                                    # digital video
 
 ## The screen
 
-The screen is laid out as fpvDROID's with its menu closed: full screen, the picture filling the height, and the
-status line along the top while it has something to say. The figures are OSD characters, drawn as the HDZero goggles
-draw a flight controller's (fpvDROID's OSD painter, the goggles' Betaflight font, their 50 x 18 grid over the
-screen's 16:9 middle): the channel's up the bottom left (its name, frequency, PAL or NTSC, how old the picture is on
-the screen), the link's up the bottom right (each adapter's lines' S/N and, merged, its share of the picture; the
-lock; the gain), the Ground OSD down the top right. A figure that is badly off blinks.
-Beside the picture's right edge, each line's quality (green good, yellow fair, red poor). With no picture for half a
-second, fpvDROID's NO SIGNAL card, with the channel's name.
+The screen is laid out as fpvDROID's with its menu closed: full screen, the picture filling the height, and the notice
+at the top left while there is something to say, beside a turning propeller. The figures are OSD characters, drawn as
+the HDZero goggles draw a flight controller's (fpvDROID's OSD painter, the goggles' Betaflight font, their 50 x 18 grid
+over the screen's 16:9 middle): the channel's up the bottom left (its name, frequency, PAL or NTSC, how old the picture
+is on the screen), the link's up the bottom right (each adapter's lines' S/N and, merged, its share of the picture; the
+lock; the gain), the Ground OSD down the top right. A figure that is badly off blinks. Beside the picture's right edge,
+each line's quality (green good, yellow fair, red poor). With no picture for half a second, fpvDROID's NO SIGNAL card,
+with the channel's name.
 
 ## The menu
 
 **The menu** (a click on the picture, or M, Enter, Space; Esc or a click on the small picture closes it) is
 fpvDROID's: the tabs on a rail with the live picture at its foot, the tab's settings in a card, the status line
 along the top with **REC** and **EXIT** at its right end; EXIT quits fpvNOW.
-The logo's prop at its top left and the blade that marks the chosen tab move when it opens and when the tab changes; they
-are in the menu only, never on the picture.
+The logo's prop at its top left and the blade that marks the chosen tab move when it opens and when the tab changes.
 
 **Recording:** REC (or the R key) starts and ends one; a red dot with its time is on the picture meanwhile. It goes to
 `Videos/fpvNOW`, one MKV file with H.265 video and without fpvNOW's own figures. Digital video and its sound are saved as

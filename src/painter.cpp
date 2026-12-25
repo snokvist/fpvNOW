@@ -4,12 +4,15 @@
 #include <fontconfig/fontconfig.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_GLYPH_H
 #include FT_OUTLINE_H
+#include FT_STROKER_H
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <sstream>
 #include <stdexcept>
 
 namespace fpv {
@@ -17,24 +20,6 @@ namespace fpv {
 namespace {
 
 constexpr int kFloats = 14; // a vertex
-
-std::string sans_serif() {
-  std::string file;
-  if (!FcInit())
-    return file;
-  FcPattern *p = FcNameParse(reinterpret_cast<const FcChar8 *>("sans-serif:weight=medium"));
-  FcConfigSubstitute(nullptr, p, FcMatchPattern);
-  FcDefaultSubstitute(p);
-  FcResult r;
-  if (FcPattern *m = FcFontMatch(nullptr, p, &r)) {
-    FcChar8 *f = nullptr;
-    if (FcPatternGetString(m, FC_FILE, 0, &f) == FcResultMatch)
-      file = reinterpret_cast<const char *>(f);
-    FcPatternDestroy(m);
-  }
-  FcPatternDestroy(p);
-  return file;
-}
 
 // The next code point of UTF-8 text (Latin-1 is all that is drawn; anything else comes out as '?')
 uint32_t next_cp(const std::string &s, size_t &i) {
@@ -49,6 +34,28 @@ uint32_t next_cp(const std::string &s, size_t &i) {
 }
 
 } // namespace
+
+Painter::File Painter::sans_serif(bool bold) {
+  File file;
+  if (!FcInit())
+    return file;
+  FcPattern *p = FcNameParse(reinterpret_cast<const FcChar8 *>(bold ? "sans-serif:weight=bold" : "sans-serif:weight=medium"));
+  FcConfigSubstitute(nullptr, p, FcMatchPattern);
+  FcDefaultSubstitute(p);
+  FcResult r;
+  if (FcPattern *m = FcFontMatch(nullptr, p, &r)) {
+    FcChar8 *f = nullptr;
+    FcBool embolden = FcFalse;
+    if (FcPatternGetString(m, FC_FILE, 0, &f) == FcResultMatch)
+      file.name = reinterpret_cast<const char *>(f);
+    if (FcPatternGetInteger(m, FC_INDEX, 0, &file.index) != FcResultMatch)
+      file.index = 0;
+    file.embolden = FcPatternGetBool(m, FC_EMBOLDEN, 0, &embolden) == FcResultMatch && embolden;
+    FcPatternDestroy(m);
+  }
+  FcPatternDestroy(p);
+  return file;
+}
 
 GLuint compile_shader(GLenum kind, const char *src) {
   GLuint s = glCreateShader(kind);
@@ -79,8 +86,8 @@ GLuint link_program(const char *vs, const char *fs) {
   return g;
 }
 
-Painter::Painter() : _file(sans_serif()) {
-  if (_file.empty())
+Painter::Painter() : _regular(sans_serif(false)), _bold(sans_serif(true)) {
+  if (_regular.name.empty() || _bold.name.empty())
     throw std::runtime_error("no sans-serif font (fontconfig)");
   // A glyph or a drawing (shape.z < 0) takes its coverage from its texture, inside its frame if it has one; a shape, from its rounded box's distance at the pixel
   // (an outline: the distance from the box's edge band, `line` wide)
@@ -130,7 +137,7 @@ Painter::Painter() : _file(sans_serif()) {
 }
 
 Painter::~Painter() {
-  for (auto &[px, f] : _fonts)
+  for (auto &[key, f] : _fonts)
     glDeleteTextures(1, &f->tex);
   for (auto &[name, m] : _masks)
     glDeleteTextures(1, &m.tex);
@@ -140,22 +147,29 @@ Painter::~Painter() {
   glDeleteProgram(_prog);
 }
 
-Painter::Font &Painter::font(int px) {
+Painter::Font &Painter::font(int px, Face face) {
   px = std::clamp(px, 6, 160);
-  auto &f = _fonts[px];
+  auto &f = _fonts[{px, face}];
   if (!f) {
     f = std::make_unique<Font>();
-    bake(*f, px);
+    bake(*f, px, face);
   }
   return *f;
 }
 
-void Painter::bake(Font &f, int px) {
+void Painter::bake(Font &f, int px, Face kind) {
+  const File &file = kind == Face::Regular ? _regular : _bold;
   FT_Library lib;
   FT_Face face;
-  if (FT_Init_FreeType(&lib) || FT_New_Face(lib, _file.c_str(), 0, &face))
-    throw std::runtime_error("FreeType: cannot open " + _file);
+  if (FT_Init_FreeType(&lib) || FT_New_Face(lib, file.name.c_str(), file.index, &face))
+    throw std::runtime_error("FreeType: cannot open " + file.name);
   FT_Set_Pixel_Sizes(face, 0, static_cast<FT_UInt>(px));
+  FT_Stroker grow = nullptr;
+  if (kind == Face::Edge) {
+    if (FT_Stroker_New(lib, &grow))
+      throw std::runtime_error("FreeType makes no outlines");
+    FT_Stroker_Set(grow, std::max(96L, std::lround(px * 64 * 0.11)), FT_STROKER_LINECAP_ROUND, FT_STROKER_LINEJOIN_ROUND, 0);
+  }
   // Glyphs on shelves in an atlas 1024 wide
   const int aw = 1024;
   std::vector<uint8_t> atlas(static_cast<size_t>(aw) * 1024, 0);
@@ -163,17 +177,30 @@ void Painter::bake(Font &f, int px) {
   f.g.assign(256, Glyph{});
   std::vector<std::pair<int, int>> at(256, {0, 0});
   for (uint32_t cp = 32; cp < 256; cp++) {
-    if ((cp >= 127 && cp < 160) || FT_Load_Char(face, cp, FT_LOAD_RENDER))
+    if ((cp >= 127 && cp < 160) || FT_Load_Char(face, cp, kind == Face::Regular ? FT_LOAD_DEFAULT : FT_LOAD_NO_BITMAP))
       continue;
-    const FT_Bitmap &b = face->glyph->bitmap;
+    if (kind != Face::Regular && file.embolden && face->glyph->format == FT_GLYPH_FORMAT_OUTLINE)
+      FT_Outline_Embolden(&face->glyph->outline, px * 64 / 24);
+    FT_Glyph drawn;
+    if (FT_Get_Glyph(face->glyph, &drawn))
+      continue;
+    if ((grow && FT_Glyph_StrokeBorder(&drawn, grow, false, true)) || FT_Glyph_To_Bitmap(&drawn, FT_RENDER_MODE_NORMAL, nullptr, true)) {
+      FT_Done_Glyph(drawn);
+      continue;
+    }
+    const auto *const made = reinterpret_cast<FT_BitmapGlyph>(drawn);
+    const FT_Bitmap &b = made->bitmap;
     Glyph &g = f.g[cp];
     g.w = static_cast<int>(b.width), g.h = static_cast<int>(b.rows);
-    g.left = face->glyph->bitmap_left, g.top = face->glyph->bitmap_top;
+    g.left = made->left, g.top = made->top;
     g.advance = static_cast<float>(face->glyph->advance.x) / 64.f;
     if (x + g.w + 1 > aw)
       x = 0, y += shelf + 1, shelf = 0;
-    if (y + g.h > 1024)
+    if (y + g.h > 1024) {
+      g = Glyph{};
+      FT_Done_Glyph(drawn);
       break;
+    }
     for (int r = 0; r < g.h; r++)
       for (int c = 0; c < g.w; c++)
         atlas[(y + r) * aw + x + c] = b.buffer[r * b.pitch + c];
@@ -181,7 +208,9 @@ void Painter::bake(Font &f, int px) {
     x += g.w + 1;
     shelf = std::max(shelf, g.h);
     ah = std::max(ah, y + g.h);
+    FT_Done_Glyph(drawn);
   }
+  FT_Stroker_Done(grow);
   FT_Done_Face(face);
   FT_Done_FreeType(lib);
   for (uint32_t cp = 0; cp < 256; cp++) {
@@ -209,20 +238,48 @@ void Painter::push(GLuint tex, const float *v, size_t floats) {
     _runs.push_back({tex, first, floats / kFloats});
 }
 
-float Painter::width(const std::string &t, int px, float spacing) {
-  const Font &f = font(px);
+float Painter::width(const std::string &t, int px, Face face) {
+  const Font &f = font(px, face);
   float w = 0;
   for (size_t i = 0; i < t.size();) {
     uint32_t cp = next_cp(t, i);
     if (cp >= 256 || f.g[cp].advance <= 0)
       cp = '?';
-    w += f.g[cp].advance + spacing;
+    w += f.g[cp].advance;
   }
-  return w > 0 ? w - spacing : 0;
+  return w;
 }
 
-float Painter::text(float x, float y, const std::string &t, int px, Rgba c, float spacing) {
-  const Font &f = font(px);
+std::vector<std::string> Painter::wrap(const std::string &text, int px, float width, Face face) {
+  std::vector<std::string> lines;
+  std::istringstream paras(text);
+  std::string para;
+  while (std::getline(paras, para)) {
+    std::istringstream words(para);
+    std::string word, line;
+    while (words >> word) {
+      const std::string next = line.empty() ? word : line + " " + word;
+      if (!line.empty() && this->width(next, px, face) > width) {
+        lines.push_back(line);
+        line = word;
+      } else {
+        line = next;
+      }
+      while (line.size() > 1 && this->width(line, px, face) > width) { // (a word too long for a line, as a file's path: broken)
+        size_t n = line.size() - 1;
+        while (n > 1 && ((line[n] & 0xC0) == 0x80 || this->width(line.substr(0, n), px, face) > width)) // (a UTF-8 character stays whole)
+          n--;
+        lines.push_back(line.substr(0, n));
+        line.erase(0, n);
+      }
+    }
+    lines.push_back(line);
+  }
+  return lines;
+}
+
+float Painter::text(float x, float y, const std::string &t, int px, Rgba c, Face face) {
+  const Font &f = font(px, face);
   x = std::round(x), y = std::round(y);
   for (size_t i = 0; i < t.size();) {
     uint32_t cp = next_cp(t, i);
@@ -241,7 +298,7 @@ float Painter::text(float x, float y, const std::string &t, int px, Rgba c, floa
       }
       push(f.tex, v, sizeof v / sizeof(float));
     }
-    x += g.advance + spacing;
+    x += g.advance;
   }
   return x;
 }

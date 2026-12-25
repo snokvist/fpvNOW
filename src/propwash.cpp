@@ -26,7 +26,24 @@ double part(double t, double of) { return std::clamp(t / of, 0.0, 1.0); }
 double slowing(double t, double power) { return 1 - std::pow(1 - t, power); } // 0..1, fast at first
 double over(double t) { return 1 + 2.1 * std::pow(t - 1, 3) + 1.1 * std::pow(t - 1, 2); } // ... and a little over 1 before its end
 
+// set: whose drawings (each has them in its own size)
+void draw_prop(Painter &p, const std::string &set, float x, float y, int px, float turn) {
+  const auto layer = [&](const char *name, const char *path, Rgba c, float a) {
+    p.mask(p.drawing(set + name, path, px, art::kPropBox), x, y, c, a);
+  };
+  layer("edge", art::kPropEdge, kWhite, 0);
+  layer("ring", art::kPropRing, kInk, 0);
+  layer("room", art::kPropRoom, kWhite, turn);
+  layer("blades", art::kPropBlades, skin::kOrange, turn);
+  layer("hub", art::kPropHub, kInk, turn);
+}
+
 } // namespace
+
+void spinning_prop(Painter &p, float x, float y, int px, double now) {
+  constexpr double kTurnS = 1.5;
+  draw_prop(p, "notice ", std::round(x), std::round(y), px, static_cast<float>(2 * M_PI * std::fmod(now, kTurnS) / kTurnS));
+}
 
 void PropWash::opened(double now, int tab) {
   _from = _opened = now, _flick = 0;
@@ -72,14 +89,7 @@ void PropWash::prop(Painter &p, float x, float y, float dp, double now) const {
   const double off = up < 0.72 ? 56 - 59 * slowing(up / 0.72, 2.5) : -3 * (1 - (up - 0.72) / 0.28);
   const float turn = static_cast<float>(-(kSpinDeg * (1 - slowing(part(now - _opened, kSpinS), 3.2)) + flick(now)) * M_PI / 180);
   x = std::round(x), y = std::round(y + static_cast<float>(off) * dp);
-  const auto layer = [&](const char *name, const char *path, Rgba c, float a) {
-    p.mask(p.drawing(name, path, px, art::kPropBox), x, y, c, a);
-  };
-  layer("edge", art::kPropEdge, kWhite, 0);
-  layer("ring", art::kPropRing, kInk, 0);
-  layer("room", art::kPropRoom, kWhite, turn);
-  layer("blades", art::kPropBlades, skin::kOrange, turn);
-  layer("hub", art::kPropHub, kInk, turn);
+  draw_prop(p, "menu ", x, y, px, turn);
 }
 
 void PropWash::mark(Painter &p, float x, float y, float w, float h, float step, double now) const {
