@@ -1,8 +1,8 @@
 <h1 align="center"><img alt="fpvNOW" src="docs/images/logo.svg" width="460"></h1>
 <p align="center">Low-latency FPV video for the PC and the Steam Deck, analog and digital.</p>
 <p align="center">
-    <a href="LICENSE"><img alt="License: GPL-2.0-only" src="https://img.shields.io/badge/license-GPL--2.0--only-3ddcb4"></a>
-    <a href="https://github.com/snokvist/fpvNOW/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/snokvist/fpvNOW?logo=github&color=3ddcb4"></a>
+    <a href="LICENSE"><img alt="License: GPL-2.0-only" src="https://img.shields.io/badge/license-GPL--2.0--only-ff5a1f"></a>
+    <a href="https://github.com/snokvist/fpvNOW/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/snokvist/fpvNOW?logo=github&color=ff5a1f"></a>
 </p>
 
 <p align="center"><img alt="fpvNOW full screen: the picture, with the channel and the link's figures over it" src="docs/images/flight.webp" width="860"></p>

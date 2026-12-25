@@ -16,4 +16,4 @@ knows is in the USB rule, and that no path of your computer is in the package. T
 The names have no version in them: the installer's links go to the newest release.
 
 Before publishing, try the package on a PC and a Steam Deck, analog and digital, and on the Deck also with its built-in card.
-The artwork is drawn by `art/make.py` (needs pycairo, librsvg's Python binding and the Ubuntu Sans font).
+The artwork is drawn by `art/make.py`: the logo, the icon and the pictures for a Steam library (its first lines say which Python packages it needs).
