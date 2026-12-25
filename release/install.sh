@@ -5,7 +5,7 @@
 #   ./install.sh              copy the program and add it to the menu; no root
 #   ./install.sh --system     access to the USB adapters (asks for the sudo password)
 #   ./install.sh --card       the Steam Deck LCD's built-in RTL8822CE (asks for the sudo password; read INSTALL.md first)
-#   ./install.sh --steam      add fpvNOW to the Steam library (SteamOS, in Desktop Mode)
+#   ./install.sh --steam      add fpvNOW to the Steam library (SteamOS, with Steam running)
 #   ./install.sh --check      look and report; changes nothing
 #   ./install.sh --uninstall  take it all away again, except your settings and videos
 #
