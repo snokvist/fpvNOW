@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The ExpressLRS decoder (third_party/wsdr-studio/elrs.h): wsdr-studio's own tests of it (tests/test_core.cpp there), unchanged.
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <complex>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <random>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "../third_party/wsdr-studio/elrs.h"
+
+static int g_fail = 0;
+#define CHECK(c)                                                                                   \
+  do {                                                                                             \
+    if (!(c)) {                                                                                    \
+      std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);                                     \
+      g_fail++;                                                                                    \
+    }                                                                                              \
+  } while (0)
+
+
+// ExpressLRS (elrs.h): bytes <-> symbols, the CRC and its seed, and a made burst in noise back to its bytes
+static std::vector<std::complex<float>> elrs_burst(const studio::elrs::Mode &m, const std::vector<int> &pay, double fs, double f_hz,
+                                                   float noise, uint32_t seed, double lead = 0.4e-3) {
+  using namespace studio::elrs;
+  struct Sym {
+    int value;
+    bool down;
+    double len;
+  };
+  std::vector<Sym> seq;
+  for (int i = 0; i < m.preamble; i++)
+    seq.push_back({0, false, 1});
+  seq.push_back({8, false, 1}), seq.push_back({16, false, 1});
+  seq.push_back({0, true, 1}), seq.push_back({0, true, 1}), seq.push_back({0, true, 0.25});
+  for (int i = 0; i < m.fine_syms; i++)
+    seq.push_back({1, false, 1});
+  for (int v : pay)
+    seq.push_back({v, false, 1});
+  const double T = m.symbol_s();
+  const int n = 1 << m.sf;
+  double total = lead + 0.3e-3;
+  for (const Sym &s : seq)
+    total += s.len * T;
+  std::vector<std::complex<float>> x(size_t(total * fs));
+  std::mt19937 rng(seed);
+  std::normal_distribution<float> g(0, noise);
+  double ph = 0, t0 = lead;
+  size_t k = 0;
+  for (size_t i = 0; i < x.size(); i++) {
+    const double t = double(i) / fs;
+    while (k < seq.size() && t >= t0 + seq[k].len * T)
+      t0 += seq[k].len * T, k++;
+    std::complex<float> v(g(rng), g(rng));
+    if (t >= lead && k < seq.size()) {
+      const double u = std::fmod(seq[k].value + (t - t0) * kBw, double(n));
+      const double f = (seq[k].down ? kBw / 2 - u * kBw / n : -kBw / 2 + u * kBw / n) + f_hz;
+      ph += 2 * M_PI * f / fs;
+      v += std::complex<float>(float(std::cos(ph)), float(std::sin(ph)));
+    }
+    x[i] = v;
+  }
+  return x;
+}
+
+static void test_elrs() {
+  using namespace studio::elrs;
+  const auto uid = uid_of_phrase("test phrase");
+  const uint8_t want[6] = {0x85, 0x4b, 0xb5, 0xa2, 0x68, 0xd7};
+  CHECK(std::memcmp(uid.data(), want, 6) == 0);
+  const uint16_t seed = uint16_t(((uid[4] << 8 | uid[5]) ^ 3) & 0x3FFF); // OTA version 3
+  CHECK(mode_for(150) == nullptr);
+  for (int rate : {50, 250}) {
+    const Mode *m = mode_for(rate);
+    CHECK(m != nullptr);
+    CHECK(std::abs(m->burst_s() - (rate == 50 ? 10.79e-3 : 3.328e-3)) < 0.02e-3);
+    // sticks 532, 517, 1011, 513 and a switch byte, as a stick packet
+    uint8_t b[kBytes] = {uint8_t(kSticks), 0, 0, 0, 0, 0, 0x45, 0};
+    const int ch[4] = {532, 517, 1011, 513};
+    uint64_t w = 0;
+    for (int c = 0; c < 4; c++)
+      w |= uint64_t(ch[c]) << (10 * c);
+    for (int i = 0; i < 5; i++)
+      b[1 + i] = uint8_t(w >> (8 * i));
+    set_crc(b, seed);
+    CHECK(seed_of(b) == seed);
+    int ver = -1;
+    CHECK(seed_matches(seed_of(b), "test phrase", &ver) && ver == 3);
+    CHECK(!seed_matches(seed_of(b), "another phrase"));
+    int got[4];
+    sticks_of(b, got);
+    CHECK(got[0] == 532 && got[1] == 517 && got[2] == 1011 && got[3] == 513);
+    std::vector<int> syms;
+    symbols_from_bytes(b, *m, syms);
+    CHECK(int(syms.size()) == m->payload_syms);
+    uint8_t back[kBytes];
+    int fixed = -1;
+    CHECK(bytes_from_symbols(syms.data(), *m, back, &fixed) && fixed == 0 && std::memcmp(b, back, kBytes) == 0);
+    auto bad = syms;
+    const int n = 1 << m->sf, at = m->short_syms + 1; // a whole symbol
+    bad[at] = (syms[at] + 1) % n; // one step off: one bit, corrected
+    CHECK(bytes_from_symbols(bad.data(), *m, back, &fixed) && fixed == 1 && std::memcmp(b, back, kBytes) == 0);
+    for (int i = 0; i < 6; i++) // six symbols far off: not this packet any more
+      bad[at + i] = (syms[at + i] + 3 + 5 * i) % n;
+    CHECK(!bytes_from_symbols(bad.data(), *m, back) || std::memcmp(b, back, kBytes) != 0);
+    // a burst 7.4 MHz off the centre, its carrier 55 kHz off the channel, in noise 3 dB over it (in 40 MHz)
+    Demod dm(*m, 40e6);
+    auto x = elrs_burst(*m, syms, 40e6, 7.4e6 + 55e3, 1.0f, 7u + static_cast<uint32_t>(rate));
+    std::vector<int> rx;
+    Demod::Info info;
+    CHECK(dm.run(x.data(), x.size(), 7.4e6, rx, &info));
+    CHECK(rx == syms);
+    CHECK(bytes_from_symbols(rx.data(), *m, back) && std::memcmp(b, back, kBytes) == 0);
+    CHECK(std::abs(info.cfo_hz - 55e3) < 4e3); // a quarter of a bin: 0.8 kHz at SF8, 3.2 kHz at SF6
+    CHECK(std::abs(info.first_sample - 0.4e-3 * 40e6) < 60); // where the preamble begins: 1.5 us
+    // wherever the burst begins against the buffer (a symbol in 64 steps), and with the carrier 140 kHz either way
+    int good = 0;
+    for (int k = 0; k < 64; k++) {
+      x = elrs_burst(*m, syms, 40e6, -11.6e6 + (k % 2 ? 140e3 : -140e3), 1.0f, 100u + static_cast<uint32_t>(k),
+                     0.3e-3 + k / 64.0 * m->symbol_s());
+      good += dm.run(x.data(), x.size(), -11.6e6, rx) && rx == syms;
+    }
+    CHECK(good == 64);
+    // not the next channels: a strong burst 1 MHz and 2 MHz away, and none where nothing is
+    for (double away : {1e6, -1e6, 2e6, -2e6, 10.8e6}) {
+      x = elrs_burst(*m, syms, 40e6, 3.4e6 + away, 0.1f, 55);
+      CHECK(!dm.run(x.data(), x.size(), 3.4e6, rx));
+    }
+    // a strong 20 MHz wide pulse over two payload symbols: what a Wi-Fi frame on top does
+    x = elrs_burst(*m, syms, 40e6, 7.4e6, 0.3f, 77);
+    {
+      std::mt19937 rng(5);
+      std::normal_distribution<float> g(0, 3.0f); // 20 dB over the burst
+      const size_t from = static_cast<size_t>((0.4e-3 + (m->preamble + 4.25 + m->fine_syms + 9) * m->symbol_s()) * 40e6);
+      for (size_t i = from; i < from + static_cast<size_t>(2 * m->symbol_s() * 40e6); i++)
+        x[i] += std::complex<float>(g(rng), g(rng));
+    }
+    const bool hit = dm.run(x.data(), x.size(), 7.4e6, rx) && bytes_from_symbols(rx.data(), *m, back);
+    CHECK(!hit || std::memcmp(b, back, kBytes) == 0 || seed_of(back) != seed); // the bytes, or not this link's
+  }
+}
+
+// The scanner (elrs.h): two made links hopping in one span, a 250 Hz one and a 50 Hz one, in noise and
+// under a wideband burst
+static void elrs_packet(uint8_t b[studio::elrs::kBytes], int type, const int ch[4], uint8_t sw, uint16_t seed) {
+  using namespace studio::elrs;
+  std::memset(b, 0, kBytes);
+  b[0] = static_cast<uint8_t>(type);
+  uint64_t w = 0;
+  for (int c = 0; c < 4; c++)
+    w |= static_cast<uint64_t>(ch[c]) << (10 * c);
+  for (int i = 0; i < 5; i++)
+    b[1 + i] = static_cast<uint8_t>(w >> (8 * i));
+  b[6] = sw;
+  set_crc(b, seed);
+}
+
+// The narrow spans: a link that stays on one channel, each packet found at once, whole and at its time, wherever it begins
+static void test_elrs_narrow(double fs, int channels) {
+  using namespace studio::elrs;
+  const int ch[4] = {532, 517, 12, 513};
+  uint8_t b[kBytes];
+  elrs_packet(b, kSticks, ch, 0x85, 0x1234);
+  std::vector<std::complex<float>> noise(8192);
+  std::mt19937 rng(3);
+  std::normal_distribution<float> g(0, 0.1f);
+  for (auto &v : noise)
+    v = {g(rng), g(rng)};
+  for (int rate : {50, 250}) {
+    const Mode &m = *mode_for(rate);
+    std::vector<int> syms;
+    symbols_from_bytes(b, m, syms);
+    Scanner sc;
+    sc.reset(fs, 2442e6);
+    CHECK(sc.channels() == channels);
+    std::vector<studio::elrs::Packet> got;
+    double t = 0;
+    const auto nothing = [&](double secs) {
+      for (const double end = t + secs; t < end;)
+        t += static_cast<double>(noise.size()) / fs, sc.feed(noise.data(), noise.size(), t, 0, got);
+    };
+    for (size_t k = 0; k < 34; k++) {
+      if (k == 17) // (a 50 Hz link can be on other channels this long)
+        nothing(5);
+      const double lead = m.burst_s() / 2 + static_cast<double>(k) / 32 * m.symbol_s(), at = t + lead;
+      const auto x = elrs_burst(m, syms, fs, -0.6e6 + (k % 2 ? 100e3 : -100e3), 0.1f, 100u + static_cast<uint32_t>(k), lead);
+      t += static_cast<double>(x.size()) / fs;
+      sc.feed(x.data(), x.size(), t, 0, got);
+      CHECK(got.size() == (k < 2 ? 0 : k - 1)); // (a link from its third packet)
+      if (!got.empty())
+        CHECK(got.back().mhz == 2441.4 && std::abs(got.back().t - at) < 2e-6 && std::memcmp(got.back().bytes, b, kBytes) == 0);
+    }
+    if (channels < 3) { // a burst on neither channel (2443.4 MHz, folded in): not one that was missed
+      const auto x = elrs_burst(m, syms, fs, -1.1e6, 0.1f, 55, m.burst_s() / 2);
+      t += static_cast<double>(x.size()) / fs;
+      sc.feed(x.data(), x.size(), t, 0, got);
+      nothing(0.1);
+      CHECK(got.size() == 32 && sc.missed(rate) == 2); // (the link's first two)
+    }
+  }
+}
+
+// A strong burst, its samples given from every place within a symbol on
+static void test_elrs_starts() {
+  using namespace studio::elrs;
+  const int ch[4] = {532, 517, 12, 513};
+  uint8_t b[kBytes], r[kBytes];
+  elrs_packet(b, kSticks, ch, 0x85, 0x1234);
+  const Mode &m = *mode_for(250);
+  std::vector<int> syms, back;
+  symbols_from_bytes(b, m, syms);
+  const double fs = 40e6;
+  const auto x = elrs_burst(m, syms, fs, 0, 0.01f, 9, 0.15e-3);
+  Demod d(m, fs);
+  int bad = 0;
+  for (size_t k = 0; k < static_cast<size_t>(m.symbol_s() * fs); k++)
+    bad += !(d.run(x.data() + k, x.size() - k, 0, back, nullptr) && bytes_from_symbols(back.data(), m, r) && !std::memcmp(r, b, kBytes));
+  CHECK(bad == 0);
+}
+
+static void test_elrs_scanner(double fs, double centre, int channels) {
+  using namespace studio::elrs;
+  const double secs = 0.45;
+  std::vector<std::complex<float>> x(static_cast<size_t>(secs * fs));
+  {
+    std::mt19937 rng(3);
+    const float per = static_cast<float>(std::sqrt(fs / 40e6)); // (the same noise in a channel at any rate)
+    std::normal_distribution<float> g(0, 0.2f * per); // a burst of amplitude 1: 28 dB over the noise in its channel
+    for (auto &v : x)
+      v = {g(rng), g(rng)};
+    // a burst over the whole span, 10 dB over a link's bursts, for 3 ms (a Wi-Fi frame: what is under it is lost)
+    std::normal_distribution<float> wide(0, 2.2f * per);
+    for (size_t i = static_cast<size_t>(0.2 * fs); i < static_cast<size_t>(0.203 * fs); i++)
+      x[i] += std::complex<float>(wide(rng), wide(rng));
+  }
+  struct Sent {
+    double t, mhz;
+    int rate, type, ch3;
+  };
+  std::vector<Sent> sent;
+  const int sticks[4] = {532, 517, 12, 513};
+  const uint16_t seedA = 0x1234, seedB = 0x0abc;
+  std::mt19937 hop(11);
+  const auto link = [&](int rate, uint16_t seed, double t0, float amp) {
+    const Mode &m = *mode_for(rate);
+    double mhz = 0;
+    for (int k = 0; t0 + k / static_cast<double>(rate) + m.burst_s() + 1e-3 < secs; k++) {
+      if (k % m.hop_every == 0)
+        mhz = 2400.4 + static_cast<int>(hop() % 80); // (at 40 MHz about half of them outside this span)
+      const double t = t0 + k / static_cast<double>(rate), off = mhz * 1e6 - centre;
+      if (std::abs(off) > fs / 2 - 1e6)
+        continue;
+      const int type = k % 4 == 3 ? kTelemetry : kSticks;
+      int ch[4] = {sticks[0], sticks[1], 12 + k, sticks[3]}; // (the throttle counts the packets)
+      uint8_t b[kBytes];
+      elrs_packet(b, type, ch, static_cast<uint8_t>(0x80 | (k % 7) << 3 | 5), seed);
+      std::vector<int> syms;
+      symbols_from_bytes(b, m, syms);
+      const auto y = elrs_burst(m, syms, fs, off + 40e3, 0, 1, 0);
+      const size_t at = static_cast<size_t>(t * fs);
+      const float a = type == kTelemetry ? amp * 0.5f : amp; // the receiver is further away
+      for (size_t i = 0; i < y.size() && at + i < x.size(); i++)
+        x[at + i] += a * y[i];
+      sent.push_back({t, mhz, rate, type, ch[2]});
+    }
+  };
+  link(250, seedA, 0.0101, 1.0f);
+  link(50, seedB, 0.0123, 0.7f);
+  Scanner sc;
+  sc.reset(fs, centre);
+  CHECK(sc.channels() == channels);
+  std::vector<studio::elrs::Packet> got;
+  for (size_t i = 0; i < x.size(); i += 8192) {
+    const size_t n = std::min<size_t>(8192, x.size() - i);
+    sc.feed(x.data() + i, n, static_cast<double>(i + n) / fs, 1000 + static_cast<double>(i + n) / fs, got);
+  }
+  int nA = 0, nB = 0, sentA = 0, sentB = 0, wrong = 0;
+  for (const Sent &s : sent)
+    (s.rate == 250 ? sentA : sentB)++;
+  for (const studio::elrs::Packet &p : got) {
+    const Sent *s = nullptr;
+    for (const Sent &q : sent)
+      if (std::abs(q.t - p.t) < 60e-6 && std::abs(q.mhz - p.mhz) < 0.01)
+        s = &q;
+    int ch[4];
+    sticks_of(p.bytes, ch);
+    const bool ok = s && p.rate_hz == s->rate && p.seed == (s->rate == 250 ? seedA : seedB) && packet_type(p.bytes) == s->type &&
+                    ch[2] == s->ch3 && std::abs(p.t_utc - 1000 - p.t) < 1e-9 && std::abs(p.dur_us - mode_for(s->rate)->burst_s() * 1e6) < 80;
+    if (!ok)
+      wrong++;
+    else
+      (s->rate == 250 ? nA : nB)++;
+    if (ok && s->type == kSticks)
+      CHECK(p.db > 24 && p.db < 32);
+  }
+  CHECK(wrong == 0);
+  // all of them but each link's first two (a link from its third packet), what the wide burst and the other
+  // link's bursts on the same or the next channel cover, and what starts before the floors have settled
+  CHECK(sentA > 40 && nA >= sentA - 8);
+  CHECK(sentB > 8 && nB >= sentB - (channels > 40 ? 4 : 3));
+  CHECK(sc.missed(250) >= 2 && sc.missed(250) <= 10 && sc.missed(50) >= 2 && sc.missed(50) <= 5 && sc.missed(150) == 0);
+  // a hole in the samples: the links stay known, the next packet counts at once
+  {
+    const uint64_t before = sc.missed(250);
+    sc.gap();
+    std::vector<studio::elrs::Packet> more;
+    const size_t from = static_cast<size_t>(0.25 * fs) + 5;
+    for (size_t i = from; i < from + static_cast<size_t>(0.1 * fs); i += 8192)
+      sc.feed(x.data() + i, 8192, static_cast<double>(i + 8192) / fs, 0, more);
+    int a = 0;
+    for (const auto &p : more)
+      a += p.seed == seedA;
+    int in = 0;
+    for (const Sent &q : sent)
+      in += q.rate == 250 && q.t > 0.251 && q.t < 0.345;
+    CHECK(in >= 6 && a >= in - 1 && sc.missed(250) <= before + 2);
+  }
+  Scanner two;
+  two.reset(40e6, 2422e6);
+  const int lower = two.channels();
+  two.reset(40e6, 2462e6);
+  CHECK(lower == 40 && two.channels() == 38); // 2402.4 .. 2441.4 and 2442.4 .. 2479.4: 78 of the 80
+  // 20 MS/s, and a span with no channel of the band in it
+  sc.reset(20e6, 2440e6);
+  CHECK(sc.channels() == 20);
+  sc.reset(40e6, 5190e6);
+  CHECK(sc.channels() == 0);
+}
+
+namespace studio {
+std::mutex &fftw_plan_mutex() { // (in fpvnow: src/elrs_links.cpp)
+  static std::mutex m;
+  return m;
+}
+} // namespace studio
+
+int main() {
+  test_elrs();
+  test_elrs_starts();
+  test_elrs_narrow(2.5e6, 2); // an 8812BU on a slow USB 2 host
+  test_elrs_narrow(5e6, 4);
+  test_elrs_narrow(10e6, 10);
+  test_elrs_scanner(40e6, 2440e6, 40); // 2420.4 .. 2459.4
+  test_elrs_scanner(80e6, 2442e6, 78); // 2402.4 .. 2479.4: an MT7922
+  return g_fail ? 1 : 0;
+}

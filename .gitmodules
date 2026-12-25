@@ -1,9 +1,9 @@
-[submodule "external/wsdr-studio"]
-	path = external/wsdr-studio
-	url = https://github.com/snokvist/wsdr-studio.git
 [submodule "external/mt-wifi-sdr"]
 	path = external/mt-wifi-sdr
 	url = https://github.com/snokvist/mt-wifi-sdr.git
 [submodule "external/waybeam-now"]
 	path = external/waybeam-now
 	url = https://github.com/snokvist/waybeam-now.git
+[submodule "external/wifi-sdr"]
+	path = external/wifi-sdr
+	url = https://github.com/snokvist/wifi-sdr.git

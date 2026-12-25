@@ -17,8 +17,8 @@
 #include <thread>
 #include <vector>
 
-#include "../external/wsdr-studio/src/kp/field_merge.h"
-#include "../external/wsdr-studio/src/kp/line_quality.h"
+#include "../third_party/wsdr-studio/kp/field_merge.h"
+#include "../third_party/wsdr-studio/kp/line_quality.h"
 #include "receiver.h"
 #include "elrs_links.h"
 #include "fm_sound.h"
