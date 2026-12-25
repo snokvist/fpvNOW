@@ -36,6 +36,8 @@ the keyboard.
 
 **To update or uninstall:** double-click the same icon again.
 
+**No picture on its tile in Steam?** Tick **Add fpvNOW to the Steam library** (it is off for an update), then restart the Deck.
+
 ### The built-in card (LCD only)
 
 It can be the only receiver, or help a USB adapter. In digital it can also transmit.
