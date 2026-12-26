@@ -51,6 +51,20 @@ int main() {
     r.rest(8), r.hold(M, M, H, M, 1);
     CHECK(r.open(4.9).empty() && r.open(0.3) == "O" && r.rest().empty() && r.open(0.9).empty() && r.open(0.3) == "O");
   }
+  { // the seconds left, where only they are missing: not with the throttle up, armed, or where the quad says how it is
+    Radio r("");
+    r.hold(M, M, H, M, 1);
+    CHECK(r.nav.wait() == 0 && r.rest(0.5).empty() && r.nav.wait() == 5 && r.rest(3).empty() && r.nav.wait() == 2 && r.rest(2).empty() && r.nav.wait() == 0);
+    r.l.steady_arm = 1, r.rest(1);
+    CHECK(r.nav.wait() == 0);
+    Radio s;
+    s.hold(M, M, H, M, 1), s.telemetry = false, s.rest(0.5);
+    CHECK(s.nav.wait() == 0);
+    s.l.steady_arm = 1, s.rest(0.5), s.l.steady_arm = 0, s.rest(0.5); // (disarmed: its word comes soon)
+    CHECK(s.nav.wait() == 0 && s.rest(5).empty());
+    s.hold(M, M, H, M, 1), s.rest(1.5);
+    CHECK(s.nav.wait() == 4); // (its telemetry is long gone)
+  }
   { // not asked for a while (the window stood still): what it knew counts no more
     Radio r("");
     CHECK(r.hold(M, M, L, M, 6).empty() && r.hold(H, M, L, M, 0.3) == "S" && r.rest().empty());
@@ -162,6 +176,13 @@ int main() {
     r.silent = true;
     CHECK(r.hold(M, H, L, M, 3).empty());
     CHECK(!r.nav.step(nullptr, r.t));
+  }
+  { // its receiver away and back: from the start, and armed meanwhile: the menu goes
+    Radio r;
+    r.rest(1), r.nav.step(nullptr, r.t), r.l.steady_arm = 1;
+    CHECK(r.rest(0.1) == "C");
+    Radio s("");
+    CHECK(s.rest(6).empty() && !s.nav.step(nullptr, s.t) && s.hold(M, M, L, M, 0.3).empty() && s.nav.wait() == 5 && s.hold(H, M, L, M, 1).empty());
   }
   return g_fail ? 1 : 0;
 }

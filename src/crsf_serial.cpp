@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <fstream>
+#include <utility>
 
 namespace fpv {
 
@@ -84,6 +86,8 @@ const ElrsLink *CrsfSerial::read(double now) {
       if (now >= _fresh_at)
         take(d, static_cast<size_t>(n), now);
     if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { // (unplugged)
+      if (_found)
+        std::fprintf(stderr, "ELRS receiver: %s is gone\n", _port.c_str());
       close(), _since = now;
     } else if (now - std::max(_since, _linked_at) > kTryS) {
       _since = now;
@@ -138,7 +142,8 @@ void CrsfSerial::frame(uint8_t type, const uint8_t *d, size_t n, double now) {
     _l.heard = d[2] > 0;
     _l.dbm = -(d[1] && d[1] < d[0] ? d[1] : d[0]), _l.lq = d[2], _l.snr = static_cast<int8_t>(d[3]);
     _linked_at = d[2] > 0 ? now : 0; // (0: what comes from now on is its failsafe's)
-    _found |= d[2] > 0;
+    if (d[2] > 0 && !std::exchange(_found, true) && !_port.empty())
+      std::fprintf(stderr, "ELRS receiver: found on %s\n", _port.c_str());
   } else if (type == 0x16 && n == 22) { // 16 channels of 11 bits
     if (now - _linked_at > kLinkedS) // (its failsafe's, or of what else the board has: no pilot's)
       return;

@@ -25,9 +25,11 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   if (now - _looked > 1)
     _looked = now, _ports = !CrsfSerial::ports().empty();
   m.uart = _ports || s.uart, m.elrs_tab = m.elrs_tab || m.uart;
-  const ElrsLink *wired = s.uart ? _uart.read(now) : (_uart.close(), nullptr);
+  _uart.set(s.uart, s.stick_link == 0);
+  const UartSticks::State uart = _uart.look(now);
+  const ElrsLink *wired = uart.link ? &*uart.link : nullptr;
   const bool listening = !listens.empty() && !s.uart;
-  m.elrs_note = s.uart ? _uart.words(now) : listening ? listens : deaf(s);
+  m.elrs_note = s.uart ? uart.words : listening ? listens : deaf(s);
   const std::vector<ElrsLink> ls = listening ? links.list() : std::vector<ElrsLink>{};
   if (listening)
     m.elrs_note += ls.empty() ? " Looking for links ..."
@@ -55,7 +57,7 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
     std::snprintf(b, sizeof b, "The receiver moves");
   m.stick_note = !s.uart && s.stick_link < 0 && s.elrs_link < 0 ? "First pick your link below"
                                                       : (s.stick_link < 0 ? std::string("Your radio moves") : b) + " this menu while disarmed";
-  const ElrsLink *pick = wired, *steers = s.stick_link == 0 ? wired : nullptr;
+  const ElrsLink *pick = wired, *steers = nullptr;
   for (const ElrsLink &l : ls) {
     if (l.id == s.stick_link)
       steers = &l;
@@ -64,7 +66,9 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   }
   if (s.uart || (steers && now - steers->mode_at > 5)) // (nothing says now that the quad stands: stick_nav.h)
     m.stick_hold = StickNav::kLandedS, m.stick_note += ", once the throttle was low for " + std::to_string(StickNav::kLandedS) + " s";
-  o.nav = _sticks.step(steers, now);
+  o.nav = _sticks.step(steers, now), m.stick_wait = _sticks.wait();
+  if (s.uart)
+    o.nav = uart.nav, m.stick_wait = uart.wait;
   if (listening || wired) {
     for (const ElrsLink &l : ls) {
       std::snprintf(b, sizeof b, "Link %04X \xc2\xb7 %d Hz%s", l.id, l.rate, &l == mine ? " \xc2\xb7 yours" : "");

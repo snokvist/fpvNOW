@@ -20,21 +20,29 @@
 #include "recorder.h"
 #include "settings.h"
 #include "sound.h"
+#include "uart_sticks.h"
 #include "window.h"
 
 namespace {
 
 std::atomic<bool> g_stop{false};
 
-// A source that could not run: why, with the menu there to switch to the other or quit; for 2 s, then it is tried again
-void hold(fpv::Window &win, const fpv::Settings &s, const std::string &why) {
+// A source that could not run: why, with the menu there (for the sticks of a receiver on UART, too) to switch to the other or
+// quit; for 2 s, then it is tried again
+void hold(fpv::Window &win, const fpv::Settings &s, fpv::UartSticks &uart, const std::string &why) {
   fpv::MenuActions actions;
   actions.quit = [] { g_stop = true; };
   fpv::Overlay o;
   o.status = o.menu.detail = why, o.menu.headline = "No video";
   const bool digital = s.digital;
   const double end = fpv::now_s() + 2;
-  win.run(actions, -1, [](fpv::Field &) { return false; }, [&] { return g_stop || s.digital != digital || fpv::now_s() > end; }, [](const fpv::Shown &) {}, [&] { return o; });
+  win.run(actions, -1, [](fpv::Field &) { return false; }, [&] { return g_stop || s.digital != digital || fpv::now_s() > end; }, [](const fpv::Shown &) {}, [&] {
+    uart.set(s.uart, s.stick_link == 0);
+    const fpv::UartSticks::State u = uart.look(fpv::now_s());
+    o.nav = u.nav, o.menu.stick_wait = u.wait;
+    o.menu.elrs_tab = o.menu.uart = s.uart, o.menu.elrs_note = u.words, o.menu.stick_hold = fpv::StickNav::kLandedS; // (its tab stays)
+    return o;
+  });
 }
 
 } // namespace
@@ -112,18 +120,19 @@ int main(int argc, char **argv) {
     // this thread has its priority: theirs is an ordinary one)
     fpv::Sound sound;
     fpv::Recorder recorder;
+    fpv::UartSticks uart; // (it goes on listening over a switch)
     const std::unique_ptr<fpv::Card> card = fpv::find_card(); // (kept over a switch between the two; at the end back to Wi-Fi)
     std::string said;
     for (;;) { // analog or digital, and the other when the menu switches
       const bool digital = s.digital, trial = !analog.replay.empty() || !video_in.empty() || seconds > 0;
-      const std::string why = digital ? fpv::run_digital(win, s, sound, recorder, card.get(), video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, card.get(), analog, seconds, log, g_stop);
+      const std::string why = digital ? fpv::run_digital(win, s, sound, recorder, card.get(), uart, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, card.get(), uart, analog, seconds, log, g_stop);
       if (!why.empty() && why != said)
         std::fprintf(stderr, "%s: %s\n", digital ? "digital" : "analog", why.c_str());
       said = why;
       if (g_stop || win.closed() || (s.digital == digital && (trial || why.empty())))
         return why.empty() ? 0 : 1;
       if (!why.empty() && s.digital == digital) // (switched meanwhile: the other one starts at once)
-        hold(win, s, why);
+        hold(win, s, uart, why);
       if (g_stop || win.closed())
         return 1;
       analog.mhz = 0; // (the settings have it, and what the menu makes of it)

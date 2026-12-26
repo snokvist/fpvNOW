@@ -272,6 +272,8 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
       lines.resize(2), lines[1] += " ...";
     for (size_t i = 0; i < lines.size(); i++)
       p.text(words_x, y + dp(lines.size() == 1 ? 0 : i == 0 ? -8.f : 8.f), lines[i], sp(12.5f), skin::kText2);
+    if (st.stick_wait > 0) // beside the prop
+      p.text(x0 + dp(66), dp(17), std::to_string(st.stick_wait), sp(12.5f), skin::kOrange);
   }
   _tabs = elrs_tab() + (st.elrs_tab ? 1 : 0);
   _tab = std::min(_tab, _tabs - 1);

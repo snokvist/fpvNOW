@@ -6,6 +6,7 @@
 #include <string>
 
 #include "settings.h"
+#include "uart_sticks.h"
 #include "window.h"
 
 namespace fpv {
@@ -16,6 +17,6 @@ class Sound;
 
 // The camera the settings have, on up to `adapters` USB adapters (the second, an 8812BU, or the computer's own card, can listen for ExpressLRS), or on that card with none plugged in; or, with video_in, that socket and no radio. Until the window
 // is closed, stop, `seconds` (0: no limit), or the menu's switch to analog. "", or why it could not run. sound: on while it runs
-std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &recorder, Card *card, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop);
+std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &recorder, Card *card, UartSticks &uart, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop);
 
 } // namespace fpv

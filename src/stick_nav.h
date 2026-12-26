@@ -18,6 +18,7 @@ class StickNav {
 public:
   // As often as the sticks are looked at (40 times a second); l: the link that steers, null: none. now: now_s
   std::optional<Nav> step(const ElrsLink *l, double now);
+  int wait() const { return _wait; } // seconds until the sticks count, the throttle low for that long; 0: they do, or something else is missing
   static constexpr int kHoldS = 1, kLandedS = 5; // the opening held; without the flight controller's word: the throttle low for so long first
 
 private:
@@ -27,6 +28,7 @@ private:
   double _off_at = 0;
   bool _flies = false;            // what the flight controller said last, also when that is long ago or gone (a new packet rate)
   double _low = 0;                // since when the throttle is low (0: it is not)
+  int _wait = 0;
   double _corner = 0;             // since when the sticks are where they open it (0: they are not)
   std::optional<Nav> _held = Nav::Close; // the step the stick is still out for (Close, Open: they must come back first)
   double _again = 0;              // ... and when it counts once more
