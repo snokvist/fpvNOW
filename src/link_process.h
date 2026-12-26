@@ -94,7 +94,7 @@ public:
   bool alone() const { return _runs.adapters == 1 && !port().empty(); }
   bool on_card() const { return _on; } // it runs on the computer's own card, which is its until this is false again
   bool for_card() const { return _on_port == kCardPlace; } // the card was the one to use when it last started or tried to
-  // The USB adapters there were when it last started or tried to (looked: it has), and the port of the one it runs on
+  // The USB adapters there were when it last started or tried to (looked: it has), or found another to help it, and the port of the one it runs on
   // (Plugged::place or kCardPlace; "" while it does not, or is on its way to another)
   const std::vector<Plugged> &adapters() const { return _there; }
   bool looked() const { return _looked; }
@@ -104,12 +104,15 @@ public:
 private:
   void read_live();
   void read_scan();
+  void help(double now);
   void follow_setting(bool picture, bool clean);
   std::string ask(const std::string &request) const; // now_link's web page on this PC: "GET /scan"; "" no answer
+  void found(const std::vector<Plugged> &there);
   void start(const std::vector<Plugged> &there);
   void ended(const std::string &why); // (why: where it was not asked to)
 
   std::atomic<bool> _stop{false}; // (the end: a switch to USB 3 is not waited for)
+  std::atomic<bool> _help_stop{false}; // (nor by help(), once the link it was for has ended)
   Config _want, _runs;
   std::string _video, _live_name, _dir;
   int _live_fd = -1;
@@ -127,6 +130,16 @@ private:
   Live _live;
   double _live_at = 0, _one_way_at = 0;
   int _port = 0; // of its web page
+  // A second adapter while the link runs without one (help()): the look for it, the next one, and how long after one it was
+  // told to use; those that stayed at USB 2 after a switch are used so, until they are unplugged
+  struct Look {
+    std::vector<Plugged> there;
+    std::vector<std::string> stayed; // the 8812BUs still at USB 2 after a switch, by place()
+  };
+  std::future<Look> _helper;
+  double _help_next = 0, _help_wait = 0;
+  std::vector<std::string> _help_usb2;
+  std::string _help_at, _help_none; // usb_devices() at the last look, and when there was no other adapter: not looked again before it changes
   Scan _scan;
   int _scan_seq = 0; // now_link's number of the last scan read
   struct { // a setting asked for: now_link's number of it (0: none), what it was

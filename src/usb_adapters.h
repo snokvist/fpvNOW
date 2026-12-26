@@ -24,11 +24,14 @@ inline constexpr const char *kCardPlace = "card"; // the computer's own card, wh
 
 // Those the digital link can use, at USB 2 as well: the ones waybeam-now knows (its capabilities.h), and every 8812BU
 std::vector<Plugged> plugged_digital(bool check_open = false);
+std::string usb_devices(); // all that is plugged in, in a form only good to compare: another one after each change. Costs next to nothing; "": unknown
 const char *digital_model(uint16_t vid, uint16_t pid); // "RTL8812CU"; "": not one of them
 
 // The one the digital link runs on, and transmits with: the one at `chosen` (a place(); "": none chosen) if it can be
 // opened, else the first at USB 3 that can, else the first that can; null: none can
 const Plugged *link_adapter(const std::vector<Plugged> &there, const std::string &chosen);
+// ... and the one that helps it to receive: not the one at `link` (its place()), at USB 3 first; null: none can
+const Plugged *helper_adapter(const std::vector<Plugged> &there, const std::string &link);
 
 // The 8812BUs, by where they are (waybeam-sdr's open takes the bus and the port: two can be on one bus). One at USB 2 (each comes up
 // so when plugged in, and gives a fraction of the samples there: a picture with gaps, no colour) is switched to USB 3

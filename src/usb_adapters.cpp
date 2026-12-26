@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "usb_adapters.h"
 
+#include <dirent.h>
 #include <libusb.h>
 
 #include <algorithm>
@@ -49,6 +50,21 @@ std::vector<Plugged> plugged(const char *(*model)(uint16_t vid, uint16_t pid), b
 
 } // namespace
 
+std::string usb_devices() {
+  std::vector<std::string> v;
+  if (DIR *d = opendir("/sys/bus/usb/devices")) {
+    while (const dirent *e = readdir(d))
+      if (e->d_name[0] != '.')
+        v.push_back(e->d_name + (":" + std::to_string(e->d_ino))); // (another number when it is plugged in again)
+    closedir(d);
+  }
+  std::sort(v.begin(), v.end());
+  std::string s;
+  for (const std::string &e : v)
+    s += e + " ";
+  return s;
+}
+
 const char *digital_model(uint16_t vid, uint16_t pid) {
   const now::KnownAdapter *a = now::known_adapter(vid, pid);
   return a ? a->model : bu_model(vid, pid);
@@ -67,6 +83,14 @@ const Plugged *link_adapter(const std::vector<Plugged> &there, const std::string
     if (!best || (p.usb3 && !best->usb3))
       best = &p;
   }
+  return best;
+}
+
+const Plugged *helper_adapter(const std::vector<Plugged> &there, const std::string &link) {
+  const Plugged *best = nullptr;
+  for (const Plugged &p : there)
+    if (p.can_open && p.place() != link && (!best || (p.usb3 && !best->usb3)))
+      best = &p;
   return best;
 }
 

@@ -94,7 +94,7 @@ LinkProcess::LinkProcess(Config c, std::string video_out)
 }
 
 LinkProcess::~LinkProcess() {
-  _stop = true;
+  _stop = _help_stop = true;
   if (_on)
     _on->want(false);
   // (its second adapter is free for analog only then; a card that hangs on its way back is not waited for)
@@ -271,7 +271,13 @@ void LinkProcess::tick(bool picture, bool clean) {
     }
   }
   if (_pid > 0 || _on)
-    return;
+    return help(now);
+  if (_helper.valid()) { // (one look at a time: both would switch an adapter to USB 3)
+    _help_stop = true;
+    if (_helper.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+      return;
+    _helper = {};
+  }
   if (_finding.valid()) {
     if (_finding.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
       return;
@@ -288,6 +294,57 @@ void LinkProcess::tick(bool picture, bool clean) {
   }
 }
 
+// The link goes on without its second adapter: one that was unplugged and is back, or was plugged in later, is given to
+// now_link as it runs, at USB 3 where that can be had. So the picture does not stop for it
+void LinkProcess::help(double now) {
+  if (_helper.valid()) {
+    if (_helper.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+      return;
+    Look look = _helper.get();
+    const std::vector<Plugged> &there = look.there;
+    const Plugged *p = helper_adapter(there, _on_port);
+    _help_usb2 = std::move(look.stayed);
+    _help_next = now + 1;
+    _help_none = std::all_of(there.begin(), there.end(), [&](const Plugged &q) { return q.place() == _on_port; }) ? _help_at : "";
+    if (p)
+      found(there); // (one that came since the start is in the menu too)
+    if (!p)
+      _help_wait = 0;
+    else if (!_asked && !live().second) {
+      const bool taken = !ask("POST /ear?adapter=" + usb_spec(*p)).empty();
+      _help_wait = std::clamp(2 * _help_wait, 8., 30.); // (it is up after some 1.5 s; one that fails is not reset again and again)
+      _help_next = now + _help_wait;
+      std::fprintf(stderr, "now_link: %s at USB %s %s\n", usb_spec(*p).c_str(), p->usb3 ? "3" : "2", taken ? "is to help" : "is not taken to help");
+    }
+    return;
+  }
+  const Live l = live();
+  if (l.second)
+    _help_wait = 0;
+  if (_asked || !l.known || _live_at < _started || l.second || // (not what the one before said last)
+       _want.adapters < 2 || _scan.running || now < _help_next)
+    return;
+  _help_at = usb_devices();
+  if (!_help_at.empty() && _help_at == _help_none) {
+    _help_next = now + 1;
+    return;
+  }
+  _help_stop = false;
+  _helper = std::async(std::launch::async, [this, on = _on_port, leave = _help_usb2]() mutable {
+    leave.push_back(on);
+    Look look;
+    for (const Plugged &p : usb3_8812bus(leave, _help_stop))
+      if (!p.usb3 && p.can_open)
+        look.stayed.push_back(p.place());
+    look.there = plugged_digital(true);
+    leave.pop_back();
+    for (const std::string &at : leave)
+      if (std::any_of(look.there.begin(), look.there.end(), [&](const Plugged &p) { return p.place() == at; }))
+        look.stayed.push_back(at);
+    return look;
+  });
+}
+
 void LinkProcess::ended(const std::string &why) {
   _scan.running = false, _scan_seq = 0;
   _said = busy() && _want.camera == _runs.camera ? "The link was started again: look here whether the camera took it" : ""; // (and not of the camera before)
@@ -299,9 +356,14 @@ void LinkProcess::ended(const std::string &why) {
   std::fprintf(stderr, "now_link: %s\n", why.c_str());
 }
 
-void LinkProcess::start(const std::vector<Plugged> &there) {
-  _looked = true, _there = there;
+void LinkProcess::found(const std::vector<Plugged> &there) {
+  _there = there;
   std::sort(_there.begin(), _there.end(), [](const Plugged &p, const Plugged &q) { return p.place() < q.place(); }); // (in the menu each stays where it was)
+}
+
+void LinkProcess::start(const std::vector<Plugged> &there) {
+  _looked = true, found(there);
+  _help_none.clear(), _help_next = _help_wait = 0; // (another one may be the link's now)
   std::error_code ec;
   const std::string program = (std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / "now_link").string();
   // The card, where it is chosen: another where it cannot be had, or its link ended soon after its start
