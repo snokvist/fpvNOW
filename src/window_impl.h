@@ -47,6 +47,7 @@ struct Window::Impl {
   bool is_fs = false;
   bool active = false; // it has the keyboard: then a gamepad is for it
   Gamepad pad;
+  bool last_digital = false; // the last run's
   std::unique_ptr<Host> host;
   EGLDisplay ed = EGL_NO_DISPLAY;
   EGLContext ctx = EGL_NO_CONTEXT;
@@ -82,6 +83,7 @@ struct Window::Impl {
   // What input does (F / F11 / a double click full screen, Esc leaves it or the menu, Q quits; evdev key codes: the
   // keys' places, any layout; typed: what the key types, for a text field)
   void key(uint32_t code, bool shift, const char *typed);
+  void focus(bool on);                                        // it has the keyboard now, or not
   void press(const void *who, float x, float y, uint32_t ms); // the left button
   void drag(const void *who, float x);                        // ... moved while down
   void release(const void *who);                              // ... up, or its pointer gone

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Gamepads (the Steam Deck's own controls, one on USB or Bluetooth) as keys: up and down on the D-pad, A is Enter, B is Back,
-// Start is M. (Left and right are none: with the arrows they go back and select, and a thumb rolls over them.) So they do what the keyboard does, in the menu and over the picture.
+// Start is M. (Left and right are none: with the arrows they go back and select, and a thumb rolls over them.) So they do
+// what the keyboard does, in the menu and over the picture.
 #pragma once
 #include <linux/input.h>
 
@@ -39,8 +40,7 @@ private:
   };
   void look();
   std::string _dev, _sys;
-  int _news = -1;    // inotify: something new in _dev
-  bool _was = false; // active, the last time
+  int _news = -1; // inotify: something new in _dev
   std::vector<Pad> _pads;
 };
 

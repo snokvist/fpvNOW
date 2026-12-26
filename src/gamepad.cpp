@@ -88,12 +88,10 @@ void Gamepad::look() {
 std::vector<unsigned> Gamepad::read(double now, bool active) {
   std::vector<unsigned> keys;
   bool changed = false;
-  const bool mine = active && _was; // (what waits when the window has just got the keyboard was pressed before)
-  _was = active;
   // (where Steam makes one, the pad it is made from is there too: each press would count twice)
   const bool steam = std::any_of(_pads.begin(), _pads.end(), [](const Pad &p) { return p.steam; });
   for (auto p = _pads.begin(); p != _pads.end();) {
-    const bool counts = mine && p->steam == steam;
+    const bool counts = active && p->steam == steam;
     input_event e;
     ssize_t n;
     while ((n = ::read(p->fd, &e, sizeof e)) == static_cast<ssize_t>(sizeof e))

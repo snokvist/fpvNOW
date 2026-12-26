@@ -70,7 +70,7 @@ struct Wayland : Host {
     }
   };
   std::vector<std::unique_ptr<Seat>> seats;
-  void set_active() { p->active = std::any_of(seats.begin(), seats.end(), [](const auto &s) { return s->active; }); }
+  void set_active() { p->focus(std::any_of(seats.begin(), seats.end(), [](const auto &s) { return s->active; })); }
   wp_presentation *pres = nullptr;
   wp_tearing_control_manager_v1 *tearing = nullptr;
   clockid_t pclock = CLOCK_MONOTONIC;

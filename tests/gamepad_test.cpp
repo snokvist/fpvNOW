@@ -113,9 +113,6 @@ static void test_pads() {
     input_event e;
     return ::read(fd, &e, sizeof e) < 0;
   };
-  // the first press after the window got the keyboard was for another
-  Pads::press(first, BTN_SOUTH);
-  CHECK(read().empty());
   Pads::press(first, BTN_SOUTH);
   CHECK(read() == Keys{KEY_ENTER} && read().empty());
   Pads::press(first, BTN_SOUTH);
@@ -154,8 +151,11 @@ static void test_pads() {
   const auto fds = [] { return std::distance(std::filesystem::directory_iterator("/proc/self/fd"), {}); };
   const auto before = fds();
   for (int k = 0; k < 20; k++) {
-    p.unplug("event3", again), again = p.plug("event3");
-    read(), Pads::press(again, BTN_START);
+    const int old = again;
+    unlink((p.dev + "event3").c_str()), again = p.plug("event3");
+    if (k % 2) // (seen before the old one says that it is gone)
+      read();
+    close(old), read(), read(), Pads::press(again, BTN_START);
     CHECK(read() == Keys{KEY_M});
   }
   CHECK(fds() == before);
