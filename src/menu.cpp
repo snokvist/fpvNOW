@@ -129,14 +129,18 @@ bool Menu::nav(Nav n, double now, bool sticks) {
   if (_focus == kOnTabs) {
     if (n == Nav::Up && _tab == 0)
       _focus = _page - 1;
+    else if (n == Nav::Down && _tab == _tabs - 1)
+      _focus = kOnPreview;
     else if (moves)
       go(std::clamp(_tab + dir, 0, _tabs - 1));
     else if (n == Nav::Back)
       open = false;
     else
       _focus = next(_start, 1, kOnTabs); // (none: nothing to set there)
-  } else if (n == Nav::Back) {
+  } else if (n == Nav::Back || (_focus == kOnPreview && n == Nav::Up)) {
     _focus = kOnTabs;
+  } else if (_focus == kOnPreview) {
+    open = n != Nav::Select;
   } else if (moves && _focus < _page) { // (over the tabs)
     _focus = n == Nav::Up ? std::max(_focus - 1, 0) : _focus + 1 < _page ? _focus + 1 : kOnTabs;
   } else if (moves) {
@@ -307,6 +311,8 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   _preview = {rail.x + pad, rail.y + rail.h - pad - ph, pw, ph};
   p.rect(_preview.x, _preview.y, _preview.w, _preview.h, {0, 0, 0, 1}, preview_radius());
   _hits.push_back({_preview, [this](float, float) { open = false; }});
+  if (_stepping && _focus == kOnPreview)
+    ring(p, _preview, preview_radius(), false);
   // the card: the chosen tab
   const Rect card{rail.x + rail.w + dp(kCardGapDp), top, x0 + total_w - (rail.x + rail.w + dp(kCardGapDp)), bottom - top};
   p.rect(card.x, card.y, card.w, card.h, skin::kPanel, dp(kRadiusDp));

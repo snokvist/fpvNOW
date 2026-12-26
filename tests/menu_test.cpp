@@ -183,6 +183,12 @@ int main() {
     b.draw();
     CHECK(b.m.open);
   }
+  { // under the last tab the preview: Select there closes the menu
+    Bench b(false, 3);
+    CHECK(b.go("DDU").empty() && b.m.open);
+    CHECK(b.go("DB").empty() && b.m.open);
+    CHECK(b.go("DS").empty() && !b.m.open);
+  }
   { // opened by the sticks it closes by itself, by a hand it does not; a key makes it the hand's
     Bench b(false, 0);
     CHECK(!b.m.idle(b.t + 1000));

@@ -122,8 +122,8 @@ public:
   void press(float x, float y);
   void drag(float x);
   void release();
-  // One step. On the rail Up and Down go through the tabs (over them Analog and Digital, then REC), Select goes into the
-  // page, Back closes the menu. On the page they go through what can be set, Select does it (of two it takes the other
+  // One step. On the rail Up and Down go through the tabs (over them Analog and Digital, then REC; under them the
+  // preview, where Select closes the menu), Select goes into the page, Back closes the menu. On the page they go through what can be set, Select does it (of two it takes the other
   // one; of more, and on a slider, Up and Down then change it, Select takes it), Back returns. sticks: what is for a hand
   // only is passed over, and a menu they opened closes by itself (idle) after some time without a step. True: taken
   bool nav(Nav n, double now, bool sticks = false);
@@ -207,10 +207,10 @@ private:
     int id = -1;                   // a link's or a camera's: its row can move
     bool hand = false;             // not by sticks: a text field, what forgets one, whose link it is
   };
-  static constexpr int kOnTabs = -1;
+  static constexpr int kOnTabs = -1, kOnPreview = -2;
   std::vector<Item> _items;       // REC and the switch over the tabs, then from _page on the page's
   int _page = 0, _start = 0;      // (_start: where one comes in, the one chosen)
-  int _focus = kOnTabs, _at = 0;  // where: an item, or on the tabs; the choice among an item's while inside it
+  int _focus = kOnTabs, _at = 0;  // where: an item, on the tabs or on the preview under them; the choice among an item's while inside it
   bool _inside = false;
   bool _stepping = false; // the last input was a step: where they are is shown
   double _shut_at = 0;    // when a menu the sticks opened closes by itself (0: it does not)

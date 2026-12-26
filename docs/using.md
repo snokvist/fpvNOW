@@ -79,6 +79,8 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   | roll right | goes in, or changes |
   | roll left | goes back; from the tabs it closes the menu |
 
+  Down past the last tab is the small picture: roll right there shows it full again.
+
   Keep yaw in the middle and the throttle low. **It works while the quad is disarmed:** channel 5 off, and its telemetry must not say that it flies.
   Without telemetry the throttle must have been low for 5 s first. Channel 5 has to be your arm switch, as ExpressLRS wants it. Arming closes the
   menu while the link is heard; one opened by the sticks also closes after 15 s without a step. The camera's key, the binding phrase and the choice of the link need a mouse or keys.
