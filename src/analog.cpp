@@ -19,7 +19,7 @@
 #include "usb_adapters.h"
 
 namespace fpv {
-std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorder, Card *card, UartSticks &uart, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop) {
+std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorder, Card *card, UartSticks &uart, StickNav &air, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop) {
   double mhz = o.mhz > 0 ? o.mhz : s.channel_mhz; // (what is watched; a recording's own may be off the channel)
   int want = o.adapters;
   const std::vector<std::string> &replay = o.replay;
@@ -42,7 +42,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   pic.set_sound_trap(s.sound_trap);
   const auto sound_on = [&] { sound.set(s.sound ? Sound::Of::Analog : Sound::Of::Off); };
   sound_on();
-  ElrsView elrs(uart); // ExpressLRS: the second 8812BU's job, or the card's
+  ElrsView elrs(uart, air); // ExpressLRS: the second 8812BU's job, or the card's
   bool rx2_elrs = false;
   std::unique_ptr<Adapter> card_rx; // (open while it has a job)
   Job card_job = Job::Off;

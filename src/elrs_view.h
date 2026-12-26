@@ -15,7 +15,7 @@ namespace fpv {
 
 class ElrsView {
 public:
-  explicit ElrsView(UartSticks &uart) : _uart(uart) {}
+  ElrsView(UartSticks &uart, StickNav &air) : _sticks(air), _uart(uart) {} // (air: the sticks heard over the air, longer there than this)
   ElrsLinks links; // (an Adapter's listen_elrs() feeds it)
   // Each overlay. listens: which adapter does, in the tab's words (rx2(), card()); "": none
   static std::string deaf(const Settings &s); // the one on ELRS does not listen; "Off": none is
@@ -26,7 +26,7 @@ public:
   void log(double t);                                // the links, to stderr
 
 private:
-  StickNav _sticks;
+  StickNav &_sticks;
   UartSticks &_uart;
   double _looked = 0; // when for serial ports last
   bool _ports = false;

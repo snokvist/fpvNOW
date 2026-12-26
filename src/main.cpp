@@ -20,6 +20,7 @@
 #include "recorder.h"
 #include "settings.h"
 #include "sound.h"
+#include "stick_nav.h"
 #include "uart_sticks.h"
 #include "window.h"
 
@@ -121,11 +122,12 @@ int main(int argc, char **argv) {
     fpv::Sound sound;
     fpv::Recorder recorder;
     fpv::UartSticks uart; // (it goes on listening over a switch)
+    fpv::StickNav air;    // (what was known over the air stays known: armed during a switch, the menu closes once the radio is heard)
     const std::unique_ptr<fpv::Card> card = fpv::find_card(); // (kept over a switch between the two; at the end back to Wi-Fi)
     std::string said;
     for (;;) { // analog or digital, and the other when the menu switches
       const bool digital = s.digital, trial = !analog.replay.empty() || !video_in.empty() || seconds > 0;
-      const std::string why = digital ? fpv::run_digital(win, s, sound, recorder, card.get(), uart, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, card.get(), uart, analog, seconds, log, g_stop);
+      const std::string why = digital ? fpv::run_digital(win, s, sound, recorder, card.get(), uart, air, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, card.get(), uart, air, analog, seconds, log, g_stop);
       if (!why.empty() && why != said)
         std::fprintf(stderr, "%s: %s\n", digital ? "digital" : "analog", why.c_str());
       said = why;
