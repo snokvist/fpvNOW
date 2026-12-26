@@ -30,6 +30,8 @@ is on the screen), the link's up the bottom right (each adapter's lines' S/N and
 lock; the gain), the Ground OSD down the top right. A figure that is badly off blinks. Figures and Ground OSD
 say what is shown, in both styles.
 
+![Characters: an ExpressLRS link's quality, signal, battery and flight mode at the top right, the video's figures at the bottom, the sticks between them](images/characters.webp)
+
 ## The menu
 
 **The menu** (a click on the picture, or M, Enter, Space; Esc, M or a click on the small picture closes it) is
