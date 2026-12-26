@@ -27,6 +27,7 @@
 #include "../src/sound.h"
 #include "../src/stick_nav.h"
 #include "session.h"
+#include "usbmode.h"
 
 namespace {
 
@@ -78,7 +79,7 @@ int libusb_get_device_descriptor(libusb_device *, libusb_device_descriptor *d) {
 uint8_t libusb_get_bus_number(libusb_device *d) { return reinterpret_cast<Dev *>(d)->bus; }
 uint8_t libusb_get_device_address(libusb_device *d) { return reinterpret_cast<Dev *>(d)->port; }
 int libusb_get_port_numbers(libusb_device *d, uint8_t *p, int) { return p[0] = reinterpret_cast<Dev *>(d)->port, 1; }
-int libusb_get_device_speed(libusb_device *) { return LIBUSB_SPEED_SUPER; }
+int libusb_get_device_speed(libusb_device *d) { return reinterpret_cast<Dev *>(d)->bus == 1 ? LIBUSB_SPEED_HIGH : LIBUSB_SPEED_SUPER; }
 int libusb_open(libusb_device *d, libusb_device_handle **h) {
   const std::lock_guard g(g_m);
   if (g_shut.count(reinterpret_cast<Dev *>(d)->place()))
@@ -138,6 +139,21 @@ RxStatus Receiver::status() const {
     g_lost.insert(this);
   s.state = g_lost.count(this) ? RxState::Lost : RxState::Streaming;
   return s;
+}
+} // namespace wsdr
+
+// Bus 1 is the USB 2 side of bus 2's ports: switched, an adapter is there a second later
+namespace wsdr {
+const char *usb3_switch_name(Usb3Switch) { return "requested"; }
+Usb3Switch request_usb3(uint16_t, int bus, const std::string &port, std::string *, bool) {
+  const std::lock_guard g(g_m);
+  std::erase_if(g_devs, [&](const Dev &d) { return d.bus == bus && std::to_string(d.port) == port; });
+  std::thread([port] {
+    sleep(1);
+    const std::lock_guard g(g_m);
+    g_devs.push_back({2, static_cast<uint8_t>(std::stoi(port))});
+  }).detach();
+  return Usb3Switch::Requested;
 }
 } // namespace wsdr
 
@@ -332,6 +348,36 @@ void banks_lost() { // one the chip sent too early and two the receiver dropped:
   CHECK(why.empty() && step == 4);
 }
 
+// Both away (the ports' power off in sleep); back at USB 2: both, or only the second, which then gives the picture
+void slept(bool both) {
+  double in = 0, first = 0, second = 0;
+  const std::string why = run(both ? "both back at USB 2" : "the second back at USB 2", kOneBus, {}, 2, [&](double t, const fpv::Overlay &o) {
+    const std::lock_guard g(g_m);
+    if (in == 0 && t > 0.5 && t < 2)
+      g_devs = {};
+    else if (in == 0 && t >= 2)
+      in = t, g_devs = both ? std::vector<Dev>{{1, 1}, {1, 2}} : std::vector<Dev>{{1, 2}};
+    else if (in > 0) {
+      first = first == 0 && has(o, "RX1 searching") ? t : first;
+      second = second == 0 && has(o, "RX2 searching") ? t : second;
+    }
+    return (first > 0 && (second > 0 || !both)) || t > 12;
+  });
+  CHECK(why.empty() && first > 0 && first - in < 4 && (!both || (second > 0 && second - in < 5)));
+}
+
+void moved() { // the second, which was to hear ExpressLRS, is gone, and the first is plugged in there: it goes on with the picture
+  double back = 0;
+  const std::string why = run("moved to the other's port", kOneBus, {}, 2, [&](double t, const fpv::Overlay &o) {
+    const std::lock_guard g(g_m);
+    g_devs = t < 0.5 ? kOneBus : t < 2 ? std::vector<Dev>{{2, 1}} : t < 4 ? std::vector<Dev>{} : std::vector<Dev>{{2, 2}};
+    if (t > 4.1 && has(o, "RX1 searching"))
+      back = t;
+    return back > 0 || t > 9;
+  }, nullptr, fpv::Job::Elrs);
+  CHECK(why.empty() && back > 0);
+}
+
 void recordings() { // two played: no adapter is opened, and none looked for again
   char dir[] = "/tmp/fpvnow-adapters-XXXXXX";
   CHECK(mkdtemp(dir) != nullptr);
@@ -398,7 +444,9 @@ void both_lost() { // the first has gone to another program (tried ever more sel
 } // namespace
 
 int main() {
-  std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost, recordings, banks_lost};
+  std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost, recordings, banks_lost, moved};
+  cases.push_back([] { slept(true); });
+  cases.push_back([] { slept(false); });
   cases.push_back([] { out_beside(true, 1); });
   cases.push_back([] { out_beside(false, 8); });
   for (const auto &d : {kOneBus, kTwoBuses}) {

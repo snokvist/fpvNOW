@@ -3,8 +3,8 @@
 D=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 LOG=$D/fpvnow.log
 [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 2000000 ] && mv "$LOG" "$LOG.old"
-# The same program twice: fpvnow-v3 is for processors with AVX2 and FMA (since about 2015; x86-64-v3) and decodes analog video
-# with about a fifth less of them. (Not one older than fpvnow: that was then put here by itself)
+# The same program twice: fpvnow-v3 is for processors with AVX2 and FMA (since about 2015; x86-64-v3) and needs about a fifth less
+# of them to decode analog video, an eighth less in all. (Not one older than fpvnow: that was then put here by itself)
 P=fpvnow
 if [ -x "$D/fpvnow-v3" ] && [ ! "$D/fpvnow" -nt "$D/fpvnow-v3" ]; then
   P=fpvnow-v3; has=" $(grep -m1 '^flags' /proc/cpuinfo) "
