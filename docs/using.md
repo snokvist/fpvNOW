@@ -67,22 +67,22 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
   14 % of a core at 40 MS/s. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
   "yours" and picks it for the Ground OSD once it is found; it is kept until fpvNOW ends, never saved.
-  Read are ExpressLRS 3's 50 and 250 Hz rates, with "hybrid" or "wide" switches; a link with "wide" ones shows from its first sync
-  packet on (within some seconds). ExpressLRS 4 at the same rates: its sticks, arm switch, LQ and dBm, not battery and flight mode; made
-  from its source, not yet tried on a real one.
-- **Stick control** (ELRS tab, off by default): your radio's sticks move through the menu, as in waybeam-hub, in Digital too. Only of the link you
-  clicked or whose binding phrase you gave, only while it is disarmed, and only with the throttle low:
+  It reads ExpressLRS 3 at 50 and 250 Hz, "hybrid" and "wide" switches; ExpressLRS 4 at the same rates shows after some seconds: sticks, arm
+  switch, LQ and dBm, no battery or flight mode (written from its source, not tried on a real link).
+- **Stick control** (ELRS tab, off by default): your radio's sticks move the menu, in Digital too. Pick your link, then switch it on: it is for that
+  link, also when you look at another one later.
 
-  | Sticks (mode 2) | |
+  | Sticks | |
   |---|---|
-  | roll, pitch and throttle low with yaw right, held 1 s: both sticks down and to the middle | opens the menu, or closes it |
-  | pitch | up and down (held: goes on) |
-  | roll right | into the page; takes or changes what is marked |
-  | roll left | back; in the tabs it closes the menu |
+  | throttle, pitch and roll low, for 1 s | opens the menu |
+  | pitch | up and down |
+  | roll right | goes in, or changes |
+  | roll left | goes back; from the tabs it closes the menu |
 
-  Arming closes the menu, and one the sticks opened closes by itself after half a minute. **A quad with no arm switch arms by yaw right with the
-  other stick in the middle** (Betaflight, after 0.5 s): move the right stick down to the left first. The other steps are none of Betaflight's
-  stick commands.
+  Keep yaw in the middle and the throttle low. **It works while the quad is disarmed:** channel 5 off, and its telemetry must not say that it flies.
+  Without telemetry the throttle must have been low for 5 s first. Channel 5 has to be your arm switch, as ExpressLRS wants it. Arming closes the
+  menu; one opened by the sticks also closes after 15 s without a step. The camera's key, the binding phrase and the choice of the link need a mouse or keys.
+  On INAV with several missions loaded, roll held to a side also changes the mission: flick it.
 
 ## Digital
 
@@ -129,8 +129,8 @@ Digital's adapters are switched to USB 3 where the port gives it; one that stays
 Settings are kept in `~/.config/fpvnow/settings.json`. The options above override them for the run.
 
 - Keys: R starts and ends a recording, F or F11 (or a double click) full screen on and off, Esc leaves it, Q quits; in the menu Tab / Shift+Tab
-  change the tab, and the arrows and Enter reach everything: Up / Down go through the tabs, Right or Enter goes into the page, there Up / Down go
-  through it, Right or Enter changes what is marked (of more than two, and on a slider: Up / Down, then Enter), Left goes back.
+  change the tab, Up / Down move, Right or Enter goes in or changes, Left goes back. With more than two choices, or a slider: Right, then Up / Down,
+  then Right.
 - `--window`: start in a window (1280 x 720). `--menu channel|view|picture|signal|elrs|camera`: start with the menu open.
   `--scan`: start with a scan.
 - At the end it prints, from the capture of the newest line: decoded, handed to the compositor (swapped), and on

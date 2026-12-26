@@ -47,8 +47,7 @@ uint16_t crc14(const uint8_t *data, size_t n, uint16_t seed);
 uint16_t seed_of(const uint8_t bytes[kBytes]);             // the seed this packet's CRC is right with
 void set_crc(uint8_t bytes[kBytes], uint16_t seed);        // (tests, and a transmitter's side)
 std::array<uint8_t, 6> uid_of_phrase(const std::string &phrase);
-// Is seed the phrase's? The firmware's OTA version is folded into the seed: up to 3 in its low bits (any of 0..15
-// counts), from 4 on eight bits further up.
+// Is seed the phrase's? The firmware's OTA version is folded into the seed: 3 in its low bits, 4 eight bits further up.
 bool seed_matches(uint16_t seed, const std::string &phrase, int *ota_version = nullptr);
 
 enum : int { kSticks = 0, kData = 1, kSync = 2, kTelemetry = 3 }; // byte 0's low 2 bits
@@ -98,12 +97,12 @@ struct Packet {
 // before that, and for a burst that does not decode (not on a 2.5 MHz span: most are on no channel of it), missed()
 // counts.
 // The seed a packet reads as is its link's in ExpressLRS 3 with "hybrid" switches. With "wide" switches a stick packet's
-// CRC also takes in its place in the hop, 1 to the hop interval, in byte 0: it reads as seed ^ place << 8. In ExpressLRS 4
-// every packet but a sync packet takes in the link's packet counter: it reads as seed ^ counter (8 bits). A sync packet
-// always reads as the link's own seed, and carries the bytes of the UID the seed is made of, so it proves itself: such a
-// link is known from its first one (the transmitter sends one about every 5 s, without a receiver much more often, on the
-// band's middle channel), and until then its packets, which look like a family of links, are held back. Packet::seed is the link's.
-// (Version 4 from its source, and tried on made packets only.)
+// CRC also takes in its place in the hop, 1 to the hop interval, in byte 0: it reads as seed ^ place << 8, and two of one
+// hop give the seed. In ExpressLRS 4 every packet but a sync packet takes in the link's packet counter: it reads as
+// seed ^ counter (8 bits). A sync packet always reads as the link's own seed, and carries the bytes of the UID the seed is
+// made of, so it proves itself: such a link is known from its first one (about every 5 s, without a receiver much more
+// often, on 2440.4 MHz). Until then the packets, which look like a family of links, are held back. Packet::seed is the
+// link's. (Version 4 from its source, and tried on made packets only.)
 class Scanner {
 public:
   Scanner();

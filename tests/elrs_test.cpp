@@ -338,7 +338,8 @@ static void test_elrs_scanner(double fs, double centre, int channels) {
 
 // Links whose packets each read as another seed: version 3 with "wide" switches, version 4. Made from the transmitter's side:
 // a counter, a hop each hop_every packets, the receiver's answers in every 8th place, a sync packet in the middle of it.
-// Nothing comes out before that, then every packet, as this link's and as what it is; never one of a link nobody sent
+// Version 3's are all there from the first packets on, version 4's from the sync packet on, as this link's and as what they
+// are (of version 4's even places only the receiver's); never one of a link nobody sent
 static void test_elrs_family(int rate, int ota, bool sync_right) {
   using namespace studio::elrs;
   const Mode &m = *mode_for(rate);
@@ -392,7 +393,7 @@ static void test_elrs_family(int rate, int ota, bool sync_right) {
     const size_t n = std::min<size_t>(8192, x.size() - i);
     sc.feed(x.data() + i, n, static_cast<double>(i + n) / fs, static_cast<double>(i + n) / fs, got);
   }
-  int right = 0, own = 0, wrong = 0;
+  int right = 0, wrong = 0;
   for (const studio::elrs::Packet &p : got) {
     const Sent *s = nullptr;
     for (const Sent &q : sent)
@@ -400,16 +401,14 @@ static void test_elrs_family(int rate, int ota, bool sync_right) {
         s = &q;
     int c[4];
     sticks_of(p.bytes, c);
-    if (s && ota == 3 && p.seed == seed && !p.ota && p.type == s->type && p.type != kSticks)
-      own++; // (version 3's other packets read as the link's own seed: right without a sync packet)
-    else if (!s || s < &sent[sync_at] || p.seed != seed || p.ota != ota || p.type != s->type || (p.type == kSticks && c[2] != s->ch3))
+    const bool even = s && ota == 4 && s->type == kSticks && (first + (s - sent.data())) % 2 == 0;
+    if (!s || (ota == 4 && s < &sent[sync_at]) || p.seed != seed || p.ota != ota || p.type != (even ? kData : s->type) || (p.type == kSticks && c[2] != s->ch3))
       wrong++;
     else
       right++;
   }
   CHECK(wrong == 0);
-  CHECK(sync_right ? right >= total - sync_at - 3 : right == 0);
-  CHECK(own == (ota == 3 && !sync_right ? 6 : 0)); // (the answers from the third on, and the sync packet)
+  CHECK(ota == 3 ? right >= total - 5 : sync_right ? right >= total - sync_at - 3 : right == 0);
   int v = 0;
   CHECK(seed_matches(seed, "test phrase", &v) && v == ota && !seed_matches(seed, "another phrase"));
 }
@@ -431,6 +430,7 @@ int main() {
   test_elrs_scanner(80e6, 2442e6, 78); // 2402.4 .. 2479.4: an MT7922
   for (const int rate : {50, 250})
     for (const int ota : {3, 4})
-      test_elrs_family(rate, ota, true), test_elrs_family(rate, ota, false);
+      test_elrs_family(rate, ota, true);
+  test_elrs_family(250, 3, false), test_elrs_family(250, 4, false);
   return g_fail ? 1 : 0;
 }

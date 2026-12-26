@@ -11,10 +11,12 @@ namespace {
 
 // Of the sticks' 0..1023 (988..2012 us, the middle 512)
 constexpr int kMiddle = 512, kLow = 100;  // the throttle is down (under 1088 us)
-constexpr int kCorner = 300;              // out by so much: in the opening's corner
-constexpr int kOut = 250, kBack = 120;    // a step's stick out, and in the middle again
+constexpr int kCorner = 300;              // out by so much: where they open it
+constexpr int kOut = 250, kAside = 150, kBack = 120; // a step's stick out, the other one then, and both in the middle again
 constexpr double kHoldS = 1, kStaleS = 0.5; // the opening held; without a packet for so long nothing goes on
 constexpr double kFirstS = 0.5, kRepeatS = 0.2; // up and down held
+constexpr double kLandedS = 5;            // the throttle low for so long: it does not fly
+constexpr double kSaysS = 10;             // the flight controller said so not longer ago: it is disarmed
 
 // What the flight controller says: it flies (Betaflight: the mode without *, ! or ? at its end; INAV: other than its
 // three words on the ground). It also knows of a quad armed by its sticks, which channel 5 does not
@@ -27,53 +29,55 @@ bool flies(const std::string &mode) {
 } // namespace
 
 std::optional<Nav> StickNav::step(const ElrsLink *l, double now) {
-  if (!l || l->steady[0] < 0 || now - l->sticks_at > kStaleS) {
-    _corner = 0, _rest = true, _held.reset();
+  if (!l) {
+    *this = {};
     return {};
   }
-  constexpr double kModeS = 10; // (a mode this old says nothing: its battery may be out)
-  const bool flying = flies(l->mode) && now - l->mode_at < kModeS;
-  if (l->steady_arm != 0 || flying) {
-    _corner = 0, _rest = true, _held.reset();
-    // (just armed: the menu goes. Three packets that do not agree yet: neither)
-    if ((l->steady_arm == 1 || flying) && !std::exchange(_armed, true))
-      return Nav::Close;
+  const double silent = now - l->sticks_at;
+  if (l->steady[0] < 0 || silent > kStaleS || l->steady_arm < 0) { // (or three packets that do not agree on channel 5)
+    _corner = 0, _held = Nav::Close;
+    if (silent > 3)
+      _low = 0;
     return {};
   }
-  _armed = false;
+  if (std::exchange(_arm, l->steady_arm) == 1 && _arm == 0)
+    _off_at = now; // (what it said before that counts no more: its battery may be out by now)
+  const bool says = !l->mode.empty() && l->mode_at > _off_at, flying = says && flies(l->mode);
+  const bool down = says && !flying && now - l->mode_at < kSaysS;
+  const bool armed = _arm == 1 || flying, was = _armed.value_or(true), low = l->steady[2] < kLow && !armed;
+  _armed = armed;
+  if (!low)
+    _low = 0;
+  else if (_low == 0)
+    _low = now;
   const int roll = l->steady[0] - kMiddle, pitch = l->steady[1] - kMiddle, yaw = l->steady[3] - kMiddle;
-  const bool low = l->steady[2] < kLow;
-  if (low && roll < -kCorner && pitch < -kCorner && yaw > kCorner) {
-    _held.reset();
+  if (!low || (!down && now - _low < kLandedS) || std::abs(yaw) > kOut) {
+    _corner = 0, _held = Nav::Close;
+    return armed && !was ? std::optional(Nav::Close) : std::nullopt; // (just armed: the menu goes)
+  }
+  if (roll < -kCorner && pitch < -kCorner) {
+    _held = Nav::Open;
     if (_corner == 0)
       _corner = now;
-    if (_corner > 0 && l->sticks_at - _corner >= kHoldS) {
-      _corner = -1, _rest = true; // (once, until they leave it)
-      return Nav::Toggle;
-    }
-    return {};
+    if (l->sticks_at - _corner < kHoldS)
+      return {};
+    _corner = INFINITY; // (once, until they leave it)
+    return Nav::Open;
   }
   _corner = 0;
-  const bool middle = std::abs(roll) < kBack && std::abs(pitch) < kBack;
-  if (middle && std::abs(yaw) < kBack)
-    _rest = false;
-  if (middle)
+  if (std::abs(roll) < kBack && std::abs(pitch) < kBack)
     _held.reset();
-  if (!low || _rest || std::abs(yaw) > kOut)
-    return {};
-  if (_held) {
-    if ((*_held == Nav::Up && pitch > kOut) || (*_held == Nav::Down && pitch < -kOut)) {
-      if (l->sticks_at < _again) // (a packet says so, not only the clock)
-        return {};
-      _again = now + kRepeatS;
-      return _held;
-    }
-    return {}; // (roll: once each time it is out)
+  if (_held) { // (up and down go on while a packet says so, not only the clock; the others: once each time)
+    const bool out = *_held == Nav::Up ? pitch > kOut : *_held == Nav::Down && pitch < -kOut;
+    if (!out || l->sticks_at < _again)
+      return {};
+    _again = now + kRepeatS;
+    return _held;
   }
-  const bool up_down = std::abs(pitch) > kOut && std::abs(roll) < kOut / 2 + 25, sideways = std::abs(roll) > kOut && std::abs(pitch) < kOut / 2 + 25;
-  if (!up_down && !sideways)
-    return {};
-  _held = up_down ? pitch > 0 ? Nav::Up : Nav::Down : roll > 0 ? Nav::Select : Nav::Back;
+  if (std::abs(pitch) > kOut && std::abs(roll) < kAside)
+    _held = pitch > 0 ? Nav::Up : Nav::Down;
+  else if (std::abs(roll) > kOut && std::abs(pitch) < kAside)
+    _held = roll > 0 ? Nav::Select : Nav::Back;
   _again = now + kFirstS;
   return _held;
 }

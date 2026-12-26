@@ -47,7 +47,6 @@ struct Overlay {
   std::string card;                // what the NO SIGNAL card says: the channel ("R5"), "" for NO SIGNAL
   std::vector<Figure> osd;         // the chosen ExpressLRS link's, down the top right
   std::array<int, 4> sticks{-1, -1, -1, -1}; // ... its sticks (roll, pitch, throttle, yaw: 0..1023; -1 none), at the foot
-  bool quick = false;              // asked for 40 times a second, as with sticks
   std::optional<Nav> nav;          // a step through the menu, from a radio's sticks
   std::string recording;           // how long it has recorded ("0:12"): with a red dot, top middle; "": it does not
   MenuState menu;

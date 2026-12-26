@@ -38,8 +38,8 @@ struct ElrsLink {
   bool battery = false;
   float volts = 0;
   int percent = 0;
-  double mode_at = 0; // (now_s) the mode's last
   std::string mode; // the flight controller's flight mode ("" none yet; not read in ExpressLRS 4)
+  double mode_at = 0; // when it last came (now_s)
 };
 
 class ElrsLinks {

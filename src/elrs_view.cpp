@@ -40,20 +40,19 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
     m.phrase_note = "It matches the " + std::to_string(mine->rate) + " Hz link, marked \"yours\"";
   else
     m.phrase_note = "It marks your link \"yours\" once that is found";
-  m.stick_note = "This menu from your radio, while disarmed: roll, pitch and throttle low with yaw right for 1 s opens it. Pitch moves, roll right selects, roll left goes back";
-  o.quick = s.stick_menu && listening;
-  if (!o.quick)
-    _sticks = {};
+  if (s.stick_link >= 0)
+    std::snprintf(b, sizeof b, "Link %04X moves", s.stick_link);
+  m.stick_note = s.stick_link < 0 && s.elrs_link < 0 ? "First pick your link below"
+                                                      : (s.stick_link < 0 ? std::string("Your radio moves") : b) + " this menu while disarmed. To open it: throttle, pitch and roll low for 1 s";
+  const ElrsLink *pick = nullptr, *steers = nullptr;
+  for (const ElrsLink &l : ls) {
+    if (l.id == s.stick_link)
+      steers = &l;
+    if (s.elrs_link >= 0 ? l.id == s.elrs_link : !l.lost && (!pick || l.seen > pick->seen))
+      pick = &l;
+  }
+  o.nav = _sticks.step(steers, now_s());
   if (listening) {
-    const ElrsLink *pick = nullptr;
-    for (const ElrsLink &l : ls)
-      if (s.elrs_link >= 0 ? l.id == s.elrs_link : !l.lost && (!pick || l.seen > pick->seen))
-        pick = &l;
-    if (s.stick_menu) { // (the link chosen, or the binding phrase's: not just the one heard best, which can be anyone's)
-      if (s.elrs_link < 0)
-        m.stick_note = "Click your link below first, or give its binding phrase";
-      o.nav = _sticks.step(s.elrs_link >= 0 ? pick : nullptr, now_s());
-    }
     for (const ElrsLink &l : ls) {
       std::snprintf(b, sizeof b, "Link %04X \xc2\xb7 %d Hz%s", l.id, l.rate, &l == mine ? " \xc2\xb7 yours" : "");
       std::string d;

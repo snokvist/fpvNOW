@@ -101,19 +101,19 @@ struct Rect {
 };
 
 // A step through the menu without a pointer: the arrow keys and Enter, or a radio's sticks (stick_nav.h)
-enum class Nav { Up, Down, Select, Back, Toggle, Close }; // (Toggle: opens or closes it)
+enum class Nav { Up, Down, Select, Back, Open, Close };
 
 class Menu {
 public:
   explicit Menu(Settings &s) : _s(s) {}
   void tell(MenuActions a) { release(), _a = std::move(a), _hits.clear(), _items.clear(), _inside = false, _digital = _s.digital; } // (what was drawn before: another's)
   bool open = false;
-  void show(int tab) { open = true, _tab = tab, _typing = nullptr, _dropped = _inside = false, _focus = kOnTabs; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel, 5 ELRS)
+  void show(int tab) { open = true, _tab = tab, _typing = nullptr, _dropped = false; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel, 5 ELRS)
   bool fullscreen = false; // (the window's, for the switch)
   // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over()).
   // now: seconds on a clock that is never set, for what moves
   Rect draw(Painter &p, int w, int h, const MenuState &st, double now);
-  void not_drawn() { _drawn_tab = -1, _moving = false; }           // (closed: it opens anew the next time)
+  void not_drawn() { _drawn_tab = -1, _moving = false, _typing = nullptr, _focus = kOnTabs, _key.clear(), _inside = _dropped = _stepping = false, _shut_at = 0; } // (closed: it opens anew the next time)
   bool moving() const { return _moving; }                          // the logo in it was still on its way when last drawn: to be drawn again soon
   void over(Painter &p, const MenuState &st); // the dot and headline over the preview
   float preview_radius() const { return dp(13); }
@@ -124,9 +124,9 @@ public:
   void release();
   // One step. On the rail Up and Down go through the tabs (over them Analog and Digital, then REC), Select goes into the
   // page, Back closes the menu. On the page they go through what can be set, Select does it (of two it takes the other
-  // one; of more, and on a slider, Up and Down then change it, Select takes it), Back returns. sticks: a text field is
-  // left out, and a menu they opened closes by itself (idle) after half a minute without a step. True: taken
-  bool nav(Nav n, bool sticks, double now);
+  // one; of more, and on a slider, Up and Down then change it, Select takes it), Back returns. sticks: what is for a hand
+  // only is passed over, and a menu they opened closes by itself (idle) after some time without a step. True: taken
+  bool nav(Nav n, double now, bool sticks = false);
   bool idle(double now); // true: it closed
   // Keys (evdev codes): Esc closes; Tab and Shift+Tab change the tab; the arrows and Enter: nav; typed: what the key types in
   // the keyboard's layout (UTF-8), for a text field while it is being typed in (printable ASCII; Enter or Esc ends that).
@@ -151,9 +151,8 @@ private:
   // the controls; each notes its hit
   void hit(Rect r, float radius, std::function<void()> act); // a button: a click or Select
   void ring(Painter &p, Rect r, float radius, bool inside);
+  void go(int tab);
   void focus(Painter &p); // where the steps are, over the page
-  void switch_mode(bool digital);
-  int next(int from, int dir, bool sticks) const; // the page's next thing to set; from: none there
   void segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   // The one selected; a click opens the list of all under it (drawn last, over the page: drop_list)
   void dropdown(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
@@ -196,23 +195,24 @@ private:
     std::function<void(int)> pick;
   };
   std::optional<Drop> _drop; // ... as this draw has it
-  // What the steps can reach on the page, in its order, as last drawn
+  // What the steps can reach, in its order, as last drawn
   struct Item {
     Rect r;
     float radius;
     int n = 1, selected = 0;       // of so many the one selected (1: a button, 0: a slider)
     std::function<void(int)> pick; // (a slider: so many steps on)
-    bool text = false, list = false; // a text field; a drop-down
+    bool list = false;             // a drop-down
+    bool hand = false;             // not by sticks: a text field, what forgets one, whose link it is
   };
-  static constexpr int kOnTabs = -1, kOnMode = -2, kOnRec = -3;
-  std::vector<Item> _items;
-  int _focus = kOnTabs, _at = 0;  // where: an item, or on the rail; the choice among an item's while inside it
+  static constexpr int kOnTabs = -1;
+  std::vector<Item> _items;       // REC and the switch over the tabs, then from _page on the page's
+  int _page = 0, _start = 0;      // (_start: where one comes in, the one chosen)
+  int _focus = kOnTabs, _at = 0;  // where: an item, or on the tabs; the choice among an item's while inside it
   bool _inside = false;
-  bool _stepping = false, _by_sticks = false; // the last input was a step: where they are is shown; the sticks opened it
-  double _stepped = 0;
-  Rect _was;            // the item's place as last drawn, and how many there were: when they change it is found again by it
-  size_t _were = 0;
-  Rect _mode_at, _rec_at;
+  int _n = 0;             // (its Item::n as it was entered)
+  bool _stepping = false; // the last input was a step: where they are is shown
+  double _shut_at = 0;    // when a menu the sticks opened closes by itself (0: it does not)
+  int _were = 0; // how many there were as last drawn
   std::function<void(float x)> _dragging; // the slider under the pointer, while it is held
 };
 

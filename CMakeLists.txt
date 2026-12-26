@@ -124,6 +124,11 @@ add_executable(stick_nav_test tests/stick_nav_test.cpp src/stick_nav.cpp)
 target_link_libraries(stick_nav_test PRIVATE elrs PkgConfig::FONTS)
 target_compile_options(stick_nav_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME stick_nav COMMAND stick_nav_test)
+add_executable(menu_test tests/menu_test.cpp src/menu.cpp src/propwash.cpp src/settings.cpp)
+target_include_directories(menu_test PRIVATE ${WAYBEAM}/src ${WAYBEAM}/include)
+target_link_libraries(menu_test PRIVATE elrs nlohmann_json::nlohmann_json PkgConfig::FONTS)
+target_compile_options(menu_test PRIVATE -O2 -Wall -Wextra)
+add_test(NAME menu COMMAND menu_test)
 set_tests_properties(fine_lines PROPERTIES SKIP_RETURN_CODE 77) # (no graphics without a window)
 
 # Measuring what is done to the picture (not built by default): fields out of the decoder, and Fine lines on them

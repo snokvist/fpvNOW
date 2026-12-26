@@ -66,21 +66,12 @@ void Menu::ring(Painter &p, Rect r, float radius, bool inside) {
 }
 
 void Menu::focus(Painter &p) {
-  if (_items.size() != _were && _focus >= 0) { // (rows came or went: the one nearest to where it was)
+  const int n = static_cast<int>(_items.size());
+  if (n != _were && _focus >= _page) // (rows came or went)
+    _inside = _dropped = false, _focus = n > _page ? std::min(_focus, n - 1) : kOnTabs;
+  _were = n;
+  if (_inside && _items[static_cast<size_t>(_focus)].n != _n) // (its choices did)
     _inside = _dropped = false;
-    int best = kOnTabs;
-    float least = INFINITY;
-    for (size_t i = 0; i < _items.size(); i++) {
-      const Rect &r = _items[i].r;
-      const float d = std::hypot(r.x + r.w - _was.x - _was.w, r.y + r.h / 2 - _was.y - _was.h / 2);
-      if (d < least)
-        least = d, best = static_cast<int>(i);
-    }
-    _focus = best;
-  }
-  _were = _items.size();
-  if (_focus >= 0)
-    _was = _items[static_cast<size_t>(_focus)].r;
   if (!_stepping || _focus < 0)
     return;
   const Item &i = _items[static_cast<size_t>(_focus)];
@@ -94,85 +85,76 @@ void Menu::focus(Painter &p) {
   }
 }
 
-int Menu::next(int from, int dir, bool sticks) const {
-  for (int i = from + dir; i >= 0 && i < static_cast<int>(_items.size()); i += dir)
-    if (!sticks || !_items[static_cast<size_t>(i)].text)
-      return i;
-  return from;
-}
-
-bool Menu::nav(Nav n, bool sticks, double now) {
-  const auto shut = [this] {
-    if (_inside) // (a slider may have moved)
-      _s.save();
-    open = _inside = _dropped = _by_sticks = false, _typing = nullptr;
-  };
-  if (n == Nav::Toggle && !open) {
-    open = _stepping = true, _by_sticks = sticks, _stepped = now;
-    _focus = kOnTabs, _inside = _dropped = false;
-    return true;
-  }
-  if (!open)
+bool Menu::nav(Nav n, double now, bool sticks) {
+  constexpr double kAlone = 15;
+  if (open == (n == Nav::Open))
     return false;
-  if (n == Nav::Toggle || n == Nav::Close)
-    return shut(), true;
-  _stepping = true, _stepped = now, _typing = nullptr;
+  if (n == Nav::Open)
+    return open = _stepping = true, _shut_at = now + kAlone, true;
+  if (n == Nav::Close)
+    return open = false, true;
+  _stepping = true, _typing = nullptr, _key.clear();
+  if (_shut_at > 0)
+    _shut_at = now + kAlone;
   if (_focus >= static_cast<int>(_items.size()))
     _focus = kOnTabs, _inside = false;
   const int dir = n == Nav::Down ? 1 : -1;
+  const auto next = [&](int i, int d, int none) { // the page's from i on that can be had
+    for (; i >= _page && i < static_cast<int>(_items.size()); i += d)
+      if (!sticks || !_items[static_cast<size_t>(i)].hand)
+        return i;
+    return none;
+  };
   const bool moves = n == Nav::Up || n == Nav::Down;
   if (_inside) {
     const Item i = _items[static_cast<size_t>(_focus)]; // (a copy: what it does may draw on)
     if (moves && i.n == 0)
-      return i.pick(-dir), true; // (Up: more)
+      return i.pick(-dir), _s.save(), true; // (Up: more)
     if (moves)
       return _at = std::clamp(_at + dir, 0, i.n - 1), true;
     _inside = _dropped = false;
-    if (i.n == 0)
-      _s.save();
-    else if (n == Nav::Select && (_at != i.selected || i.list)) // (a drop-down's: the same again may count)
+    if (i.n > 0 && n == Nav::Select && (_at != i.selected || i.list)) // (a drop-down's: the same again may count)
       i.pick(_at);
     return true;
   }
-  if (_focus == kOnRec || _focus == kOnMode) {
-    if (n == Nav::Up)
-      _focus = _a.record ? kOnRec : kOnMode;
-    else if (n == Nav::Down)
-      _focus = _focus == kOnRec ? kOnMode : kOnTabs;
-    else if (n == Nav::Back)
-      _focus = kOnTabs;
-    else if (_focus == kOnRec)
-      record();
-    else
-      switch_mode(!_s.digital);
-  } else if (_focus == kOnTabs) {
+  _dropped = false; // (a click had opened it)
+  if (_focus == kOnTabs) {
     if (n == Nav::Up && _tab == 0)
-      _focus = kOnMode;
+      _focus = _page - 1;
     else if (moves)
-      _tab = std::clamp(_tab + dir, 0, _tabs - 1);
+      go(std::clamp(_tab + dir, 0, _tabs - 1));
     else if (n == Nav::Back)
-      shut();
+      open = false;
     else
-      _focus = next(-1, 1, sticks); // (-1, kOnTabs: nothing to set there)
+      _focus = next(_start, 1, kOnTabs); // (none: nothing to set there)
   } else if (n == Nav::Back) {
     _focus = kOnTabs;
+  } else if (moves && _focus < _page) { // (over the tabs)
+    _focus = n == Nav::Up ? std::max(_focus - 1, 0) : _focus + 1 < _page ? _focus + 1 : kOnTabs;
   } else if (moves) {
-    _focus = next(_focus, dir, sticks);
+    _focus = next(_focus + dir, dir, _focus);
   } else {
     const Item i = _items[static_cast<size_t>(_focus)];
+    if (sticks && i.hand)
+      return true;
     if (i.n == 1)
       i.pick(0);
-    else if (i.n == 2 && i.selected < 2)
+    else if (i.n == 2 && i.selected < 2 && !i.list)
       i.pick(1 - i.selected);
     else
-      _inside = true, _dropped = i.list, _at = i.selected < i.n ? i.selected : 0;
+      _inside = true, _n = i.n, _dropped = i.list, _at = i.selected < i.n ? i.selected : 0;
   }
   return true;
 }
 
+void Menu::go(int tab) {
+  if (tab != _tab)
+    _items.resize(static_cast<size_t>(_page)); // (the page's go with it)
+  _tab = tab, _start = _page;
+}
+
 bool Menu::idle(double now) {
-  constexpr double kAlone = 30;
-  return open && _by_sticks && now - _stepped > kAlone && nav(Nav::Close, true, now);
+  return _shut_at > 0 && now > _shut_at && nav(Nav::Close, now);
 }
 
 void Menu::dropdown(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick) {
@@ -184,7 +166,7 @@ void Menu::dropdown(Painter &p, Rect r, const std::vector<std::string> &labels, 
   for (float i = 0; i < n; i++) // (an arrow down)
     p.rect(cx - (n - i), top + i, 2 * (n - i), 1, skin::kText2);
   _hits.push_back({r, [this](float, float) { _dropped = true; }});
-  _items.push_back({r, r.h / 2, static_cast<int>(labels.size()), selected, pick, false, true});
+  _items.push_back({r, r.h / 2, static_cast<int>(labels.size()), selected, pick, true});
   if (_dropped)
     _drop = Drop{r, labels, selected, std::move(pick)};
 }
@@ -240,7 +222,7 @@ float Menu::setting_row(Painter &p, Rect c, float y, const std::string &title, c
 }
 
 Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
-  _hits.clear(), _drop.reset();
+  _hits.clear(), _items.clear(), _drop.reset();
   // a dp: the menu (470 dp high, 760 dp wide at least, as fpvDROID's) fits the window
   _dp = std::clamp(std::min(static_cast<float>(h) / 560.f, static_cast<float>(w) / 820.f), 0.8f, 3.f);
   const float m = dp(16);
@@ -267,8 +249,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
       if (!on)
         p.rect(x, r.y + (r.h - dp(9)) / 2, dp(9), dp(9), skin::kRecord, dp(4.5f)), x += dp(15);
       p.text(x, r.y + r.h / 2 + static_cast<float>(epx) * 0.36f, words, epx, skin::kText);
-      _hits.push_back({r, [this](float, float) { record(); }});
-      _rec_at = r;
+      hit(r, r.h / 2, [this] { record(); });
       right = r.x;
     }
     const float y = m + dp(14);
@@ -282,7 +263,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   _tabs = elrs_tab() + (st.elrs_tab ? 1 : 0);
   _tab = std::min(_tab, _tabs - 1);
   if (const int tab = _tab + (_s.digital ? 10 : 0); tab != _drawn_tab) {
-    if (_focus >= 0) // (its page is another's now)
+    if (_focus >= _page) // (its page is another's now)
       _focus = kOnTabs, _inside = false;
     _drawn_tab < 0 ? _wash.opened(now, _tab) : _wash.chosen(now, _tab, tab / 10 != _drawn_tab / 10);
     _drawn_tab = tab;
@@ -295,8 +276,11 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   p.rect(rail.x, rail.y, rail.w, rail.h, skin::kPanel, dp(kRadiusDp));
   p.outline(rail.x, rail.y, rail.w, rail.h, skin::kStroke, dp(kRadiusDp), std::max(1.f, dp(1)));
   const float pad = dp(8);
-  _mode_at = {rail.x + pad, rail.y + pad, rail.w - 2 * pad, dp(kRowDp)};
-  segmented(p, _mode_at, {"Analog", "Digital"}, _s.digital ? 1 : 0, [this](int i) { switch_mode(i == 1); });
+  segmented(p, {rail.x + pad, rail.y + pad, rail.w - 2 * pad, dp(kRowDp)}, {"Analog", "Digital"}, _s.digital ? 1 : 0, [this](int i) {
+    _s.digital = i == 1; // (what runs sees it and ends; the other starts)
+    _s.save();
+    _tab = 0;
+  });
   const float tabs_y = rail.y + pad + dp(kRowDp) + pad;
   _wash.mark(p, rail.x + pad, tabs_y, rail.w - 2 * pad, dp(kTabDp), dp(kTabDp) + dp(kTabGapDp), now);
   for (int i = 0; i < _tabs; i++) {
@@ -309,10 +293,6 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
     if (_stepping && _focus == kOnTabs && i == _tab)
       ring(p, {t.x + dp(3), t.y + dp(3), t.w - dp(6), t.h - dp(6)}, t.h / 2 - dp(3), false); // (on its edge: the tabs lie close)
   }
-  if (_stepping && _focus == kOnMode)
-    ring(p, _mode_at, _mode_at.h / 2, false);
-  if (_stepping && _focus == kOnRec)
-    ring(p, _rec_at, _rec_at.h / 2, false);
   // the preview at the rail's foot, the picture's shape (a click on it closes the menu)
   const float pw = rail.w - 2 * pad, ph = pw / (_s.wide || _s.digital ? 16.f / 9.f : 4.f / 3.f);
   _preview = {rail.x + pad, rail.y + rail.h - pad - ph, pw, ph};
@@ -324,7 +304,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   p.outline(card.x, card.y, card.w, card.h, skin::kStroke, dp(kRadiusDp), std::max(1.f, dp(1)));
   const Rect c{card.x + dp(kPagePadDp), card.y + dp(kPagePadDp), card.w - 2 * dp(kPagePadDp), card.h - 2 * dp(kPagePadDp)};
   const size_t rail_hits = _hits.size();
-  _items.clear(); // (the page's only)
+  _page = _start = static_cast<int>(_items.size());
   if (_tab == elrs_tab())
     page_elrs(p, c, st);
   else switch (_tab) {
@@ -335,18 +315,12 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   default: page_camera_channel(p, c, st); break;
   }
   if (starting()) // (its page: nobody there yet to do it)
-    _items.clear();
+    _items.resize(static_cast<size_t>(_page));
   focus(p);
   drop_list(p, static_cast<float>(w), static_cast<float>(h));
   if (starting())
     _hits.resize(rail_hits);
   return _preview;
-}
-
-void Menu::switch_mode(bool digital) {
-  _s.digital = digital; // (what runs sees it and ends; the other starts)
-  _s.save();
-  _tab = 0;
 }
 
 void Menu::over(Painter &p, const MenuState &st) {
@@ -369,8 +343,11 @@ float Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, const std
   p.rect(b.x, b.y, b.w, b.h, st.scanning || !st.can_scan ? skin::kFill : skin::kFillStrong, b.h / 2);
   p.outline(b.x, b.y, b.w, b.h, skin::kStroke, b.h / 2, std::max(1.f, dp(1)));
   p.text(b.x + dp(18), b.y + b.h / 2 + static_cast<float>(bpx) * 0.36f, label, bpx, st.scanning || !st.can_scan ? skin::kText3 : skin::kText);
-  if (!st.scanning && st.can_scan)
-    hit(b, b.h / 2, [this] { _a.scan(); });
+  if (st.can_scan)
+    hit(b, b.h / 2, [this, busy = st.scanning] {
+      if (!busy)
+        _a.scan();
+    });
   const std::string words = !st.can_scan                       ? "Needs an RTL8812BU: pick the channel"
                             : st.scanning                        ? "Scanning " + std::to_string(st.scan_step) + " of " + std::to_string(st.scan_steps)
                             : !st.scanned                          ? "Looks for " + what + " on every channel"
@@ -438,12 +415,13 @@ float Menu::text_row(Painter &p, Rect c, float y, const std::string &title, cons
   if (typing)
     p.rect(end + dp(1), f.y + dp(9), std::max(1.f, dp(1.5f)), f.h - dp(18), skin::kText, 0);
   hit(f, dp(10), [this, &text] { _typing = &text; });
-  _items.back().text = true;
+  _items.back().hand = true;
   if (forget) {
     const Rect fb{f.x + f.w + gap, f.y, bw, f.h};
     p.rect(fb.x, fb.y, fb.w, fb.h, skin::kFill, fb.h / 2);
     p.text(fb.x + (fb.w - p.width("Forget", sp(13))) / 2, fb.y + fb.h / 2 + dp(4.5f), "Forget", sp(13), skin::kText);
     hit(fb, fb.h / 2, forget);
+    _items.back().hand = true;
   }
   return h;
 }
@@ -490,6 +468,8 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
       _s.watch(mhz);
       _a.tune();
     });
+    if (chosen)
+      _start = static_cast<int>(_items.size()) - 1;
   }
   // Scan, what it is doing, and what it found (a click on one watches it)
   const float sy = c.y + dp(kRowDp) + dp(kTilesTopDp) + 2 * dp(kTileDp) + dp(kTileGapDp) + dp(kScanTopDp);
@@ -647,8 +627,12 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
     const std::string words = std::to_string(ch);
     p.rect(t.x, t.y, t.w, t.h, on ? Rgba{1, 1, 1, 235 / 255.f} : skin::kFill, dp(12));
     p.text(t.x + (t.w - p.width(words, sp(14))) / 2, t.y + t.h / 2 + dp(5), words, sp(14), on ? skin::kOnLight : skin::kText);
-    if (!on)
-      hit(t, dp(12), [this, ch] { _a.move(ch); });
+    hit(t, dp(12), [this, ch, on] {
+      if (!on)
+        _a.move(ch);
+    });
+    if (on)
+      _start = static_cast<int>(_items.size()) - 1;
   }
 }
 
@@ -815,8 +799,8 @@ void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
   divider();
   {
     const float h = setting_row(p, c, y, "Stick control", st.stick_note, dp(50));
-    toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.stick_menu, [this](bool on) {
-      _s.stick_menu = on;
+    toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.stick_link >= 0, [this](bool on) {
+      _s.stick_link = on ? _s.elrs_link : -1; // (another link shown later does not take over)
       _s.save();
     });
     y += h;
@@ -826,17 +810,20 @@ void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
   divider();
   y += setting_row(p, c, y, "Links", st.elrs_note, 0);
   // (a click puts it on the picture)
+  const size_t rows = _items.size();
   link_rows(p, c, y, st.elrs, [this](int id) {
     _s.elrs_link = id;
     _s.save();
   });
+  for (size_t i = rows; i < _items.size(); i++)
+    _items[i].hand = true;
 }
 
 void Menu::press(float x, float y) {
   if (!open)
     return;
   _key.clear(); // (typed and not entered)
-  _dropped = _inside = _stepping = _by_sticks = false;
+  _dropped = _inside = _stepping = false, _shut_at = 0;
   _typing = nullptr; // (a click anywhere ends the typing; one on the field starts it again)
   for (auto it = _hits.rbegin(); it != _hits.rend(); ++it)
     if (it->r.in(x, y)) {
@@ -878,25 +865,23 @@ bool Menu::key(unsigned code, bool shift, const char *typed, double now) {
     return true;
   }
   _typing = nullptr;
-  _by_sticks = false;
+  _shut_at = 0;
   switch (code) {
-  case KEY_UP: return nav(Nav::Up, false, now);
-  case KEY_DOWN: return nav(Nav::Down, false, now);
-  case KEY_LEFT: return nav(Nav::Back, false, now);
+  case KEY_UP: return nav(Nav::Up, now);
+  case KEY_DOWN: return nav(Nav::Down, now);
+  case KEY_LEFT: return nav(Nav::Back, now);
   case KEY_RIGHT:
   case KEY_ENTER:
-  case KEY_KPENTER: return nav(Nav::Select, false, now);
+  case KEY_KPENTER: return nav(Nav::Select, now);
   default: break;
   }
   const bool inside = std::exchange(_inside, false), dropped = std::exchange(_dropped, false);
-  if (inside) // (a slider may have moved)
-    _s.save();
   if ((inside || dropped) && code == KEY_ESC)
     return true; // (only what was being chosen)
   if (code == KEY_ESC)
     open = false;
   else if (code == KEY_TAB)
-    _tab = (_tab + (shift ? _tabs - 1 : 1)) % _tabs, _focus = kOnTabs;
+    go((_tab + (shift ? _tabs - 1 : 1)) % _tabs), _focus = kOnTabs;
   else
     return false;
   return true;
