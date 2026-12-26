@@ -89,6 +89,7 @@ private:
   double row_time(const Pending &p, int r) const;
   void emit(Pending &p, int lo, int hi);
   bool ready(const Pending &p) const;
+  void set_back(int source, double t);
   void flush();
   void flush_strips();
   void done();

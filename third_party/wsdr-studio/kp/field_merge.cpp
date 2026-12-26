@@ -10,6 +10,8 @@ namespace kp {
 namespace {
 // An adapter whose last field is this much older than the newest field of any is not waited for (s): five fields.
 constexpr double kAlive = 0.1;
+// An adapter's own times only go on, but for a few ms: one this much (s) before its last is by a clock that was set back.
+constexpr double kSetBack = 0.1;
 // At most so many moments wait (beyond them the oldest goes out as it is)
 constexpr size_t kMostPending = 8;
 }  // namespace
@@ -52,9 +54,22 @@ FieldMerge::Pending &FieldMerge::moment(double t, double t_last, int width, int 
                           std::move(p));
 }
 
+// Adapter `source` gives a time: after a step of the clock back, all that was before it is later than what comes now, and
+// would hold it back for as long as the step. (By the adapter's own times: one that is late behind the others is no step.
+// Another whose times step only later gives one more field by the old clock, and then does this again.)
+void FieldMerge::set_back(int source, double t) {
+  if (t > _last[source] - kSetBack) return;
+  for (Pending &p : _pending) _spare.push_back(std::move(p));
+  _pending.clear();
+  std::fill(_last.begin(), _last.end(), 0.0);
+  std::fill(_began.begin(), _began.end(), 0.0);
+  _sent = 0;
+}
+
 void FieldMerge::field(int source, const Frame &f, std::span<const float> q, float weight) {
   if (source < 0 || source >= _n || !f.finished() || f.times.t_first <= 0) return;
   const double t = f.times.t_first;
+  set_back(source, t);
   _last[source] = std::max(_last[source], t);
   if (t > _sent + kMatch) {  // (else its moment has gone out: too late for it)
     Pending &p = moment(t, f.times.t_last, f.width, f.height);
@@ -77,6 +92,7 @@ void FieldMerge::strip(int source, const Frame &f, std::span<const float> q, flo
   if (!_strips)  // (the first strip: times none() gave before it are not rows; whoever is searching is not waited for)
     _strips = true, std::fill(_last.begin(), _last.end(), 0.0);
   const double t_last = f.times.t_last > 0 ? f.times.t_last : f.times.t_first;
+  set_back(source, t_last);
   _last[source] = std::max(_last[source], t_last);
   // Its moment's entry: a field's first strip finds or makes it (not for a moment gone out, nor one before a moment
   // part gone out: rows go out in order), and the rest of the field's strips go to it. A field not in hand (too late,
