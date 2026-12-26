@@ -36,7 +36,7 @@ struct ElrsLink {
   int dbm = 0, lq = 0;
   float snr = 0;
   bool battery = false;
-  float volts = 0;
+  float volts = 0, most_volts = 0; // (the most it has said)
   int percent = 0;
   bool gauged = false; // the flight controller knows the percentage (it has said more than 0 once): 0 is empty
   bool metered = false; // the flight controller measures the current (it has said more than 0 once):

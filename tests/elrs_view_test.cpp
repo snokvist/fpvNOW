@@ -99,8 +99,8 @@ int main() {
     CHECK(o.quad.empty() && o.sticks[0] < 0 && o.lean[0] >= 0);
     CHECK(look(true, false, true).lean[0] < 0 && look(false, true, true).lean[0] < 0);
     // the battery's warning stays as it runs empty; a flight controller that never knew the percentage shows none
-    const auto battery = [&](int percent) {
-      uint8_t f[12] = {0xc8, 10, 0x08, 0, 140, 0, 0, 0, 0, 0, static_cast<uint8_t>(percent), 0};
+    const auto battery = [&](int percent, int dv = 140) {
+      uint8_t f[12] = {0xc8, 10, 0x08, 0, static_cast<uint8_t>(dv), 0, 0, 0, 0, 0, static_cast<uint8_t>(percent), 0};
       for (int i = 2; i < 11; i++) {
         f[11] ^= f[i];
         for (int n = 0; n < 8; n++)
@@ -122,6 +122,7 @@ int main() {
     CHECK(q.big.level == 2 && q.beside == (fpv::Figure{"5%", 2}));
     q = battery(0);
     CHECK(q.big.level == 2 && q.beside == (fpv::Figure{"0%", 2}) && q.bars[0].full == 0 && q.bars[0].level == 2);
+    CHECK(battery(0, 99).big.text == fpv::hud_number("9.9", 4) && fpv::hud_number("9.9", 4) == "\xc2\xa0" "9.9"); // (the V stays where it was at 14.0)
     s.elrs_link = kSeed, g_now += 5; // (nothing more comes from the one chosen)
     v.links.add({}, g_now, 80);
     o = look(true, true, true);

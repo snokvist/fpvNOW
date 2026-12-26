@@ -48,7 +48,6 @@ private:
   // (in units; side: 1 the left panel, -1 the right one, whose x go from 0 at the edge down)
   float text(float x, float y, const std::string &s, int size, Weight w, Rgba c, float shrink = 1);
   float figure(float x, float y, const Figure &f, int size, Weight w, Rgba c, float shrink = 1); // by its level; x: its left
-  float figure_width(const Figure &f, int size, Weight w) const;
   void box(float x, float y, float w, float h, Rgba from, Rgba to, float slant = 0); // from: its left's
   void box(float x, float y, float w, float h, Rgba c, float slant = 0) { box(x, y, w, h, c, c, slant); }
   void bar(const HudPanel::Bar &b, float y, float h, int n, Rgba c, int side);

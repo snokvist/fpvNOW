@@ -374,7 +374,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         if (merged && slot < shares.size()) {
           const int share = static_cast<int>(std::lround(100 * shares[slot]));
           std::snprintf(f, sizeof f, "  %3d%%", share);
-          fig += f, hud += " " + hud_number(share, 2) + "%";
+          fig += f, hud += " " + hud_number(share, 3) + "%";
         }
         right.push_back({fig, std::isnan(db) ? 0 : db < 7 ? 2 : db < 10 ? 1 : 0});
         hud_rx.push_back({hud, right.back().level});
@@ -442,18 +442,20 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         m.headline = "Searching";
       }
     }
+    std::string gain; // (the HUD's)
     if (replay.empty()) {
       if (s.gain_auto) { // (with each 8812BU's on the picture as steered now: "Gain auto 15 dB", "Gain auto 15/30 dB")
         std::string figs;
         for (Adapter *a : watching())
           if (const int g = a->gain_now(); g >= 0 && !a->lost()) {
             std::snprintf(b, sizeof b, "%s%2d", figs.empty() ? " " : "/", g);
-            figs += b;
+            figs += b, gain += (gain.empty() ? "auto " : "/") + hud_number(g, 2);
           }
+        gain = gain.empty() ? "auto" : gain + " dB";
         right.push_back({"Gain auto" + (figs.empty() ? "" : figs + " dB")});
       } else {
         std::snprintf(b, sizeof b, "Gain %2d dB", s.gain_db);
-        right.push_back({b});
+        right.push_back({b}), gain = hud_number(static_cast<int>(s.gain_db), 2) + " dB";
       }
     }
     if (!lost.empty())
@@ -467,7 +469,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       HudPanel &h = o.video;
       const bool full = s.info == Info::Full;
       if (full && lock >= 0)
-        h.big = {std::to_string(static_cast<int>(std::lround(100 * lock))), lock < 0.7f ? 2 : lock < 0.9f ? 1 : 0}, h.unit = "% lock", h.beside = {ch ? ch->name() : tuned + " MHz"};
+        h.big = {hud_number(static_cast<int>(std::lround(100 * lock)), 3), lock < 0.7f ? 2 : lock < 0.9f ? 1 : 0}, h.unit = "% lock", h.beside = {ch ? ch->name() : tuned + " MHz"};
       else if (mhz > 0)
         h.big = {ch ? ch->name() : tuned}, h.unit = ch ? "" : "MHz";
       for (size_t i = 0; i < std::min<size_t>(hud_bars.size(), 2); i++)
@@ -478,8 +480,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       if (full && lock >= 0) {
         row.push_back({pal ? "PAL" : "NTSC"});
         if (const double ms = timing.recent_ms(); ms >= 0) {
-          std::snprintf(b, sizeof b, "%.1f ms", std::min(ms, 99.9));
-          row.push_back({b, ms > 30 ? 1 : 0});
+          std::snprintf(b, sizeof b, "%.1f", std::min(ms, 99.9));
+          row.push_back({hud_number(b, 4) + " ms", ms > 30 ? 1 : 0});
         }
       }
       if (!row.empty())
@@ -488,8 +490,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         last.push_back(hud_rx.back()), hud_rx.pop_back();
       if (!hud_rx.empty())
         h.rows.push_back(hud_rx);
-      if (full && !right.empty() && right.back().text.rfind("Gain", 0) == 0)
-        last.push_back({last.empty() ? right.back().text : right.back().text.substr(right.back().text.find(' ') + 1)});
+      if (full && !gain.empty())
+        last.push_back({last.empty() ? "Gain " + gain : gain});
       if (!last.empty())
         h.rows.push_back(last);
     }

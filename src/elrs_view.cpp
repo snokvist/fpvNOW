@@ -18,7 +18,7 @@ std::string ElrsView::deaf(const Settings &s) {
   return s.card != Job::Elrs && s.rx2 != Job::Elrs ? "Off" : std::string(s.card == Job::Elrs ? "The built-in Wi-Fi" : "The second adapter") + " does not listen now: Signal says why";
 }
 
-// The same figures for the HUD
+// The same figures for the HUD (numbers at the width of their longest: nothing beside them moves as they change)
 static HudPanel hud(const ElrsLink &l, bool wired) {
   HudPanel h;
   char b[48];
@@ -35,26 +35,26 @@ static HudPanel hud(const ElrsLink &l, bool wired) {
   std::vector<Figure> row;
   if (l.battery) {
     std::snprintf(b, sizeof b, "%.1f", l.volts);
-    h.big = {b}, h.unit = "V", h.bars[1] = quality;
+    h.big = {hud_number(b, l.most_volts >= 10 ? 4 : 3)}, h.unit = "V", h.bars[1] = quality;
     if (l.gauged) { // (else the flight controller does not know, and says 0)
       const int low = l.percent <= 10 ? 2 : l.percent <= 20 ? 1 : 0;
       h.beside = {std::to_string(l.percent) + "%", low}, h.bars[0] = {static_cast<float>(l.percent) / 100, low}, h.big.level = low;
     }
     row.push_back({(l.heard ? "LQ " + hud_number(l.lq, 3) : "Heard " + hud_number(l.seen, 3)) + "%", level});
   } else {
-    h.big = {std::to_string(l.heard ? l.lq : l.seen), level}, h.unit = l.heard ? "% LQ" : "% heard", h.bars[0] = quality;
+    h.big = {hud_number(l.heard ? l.lq : l.seen, 3), level}, h.unit = l.heard ? "% LQ" : "% heard", h.bars[0] = quality;
   }
   if (l.heard)
-    row.push_back({std::to_string(l.dbm) + " dBm"});
+    row.push_back({hud_number(l.dbm, 4) + " dBm"});
   if (!l.mode.empty())
     row.push_back({l.mode});
   if (!row.empty())
     h.rows.push_back(row);
   std::vector<Figure> last{{link}};
-  if (l.battery && l.metered) { // (what changes its width goes last: it moves nothing)
-    last.push_back({std::to_string(l.mah) + " mAh"});
-    std::snprintf(b, sizeof b, "%.1f A", l.amps);
-    last.push_back({b});
+  if (l.battery && l.metered) {
+    last.push_back({hud_number(l.mah, 4) + " mAh"});
+    std::snprintf(b, sizeof b, "%.1f", l.amps);
+    last.push_back({hud_number(b, 4) + " A"});
   }
   h.rows.push_back(last);
   return h;

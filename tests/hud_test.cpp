@@ -62,7 +62,7 @@ static Overlay flying() {
   Overlay o;
   o.quad.head = {"ARMED", 1}, o.quad.big = {"15.4"}, o.quad.unit = "V", o.quad.beside = {"78%"};
   o.quad.bars = {{{0.78f, 0}, {1, 0}}};
-  o.quad.rows = {{{"LQ 100%"}, {"-61 dBm"}, {"ACRO"}}, {{"ELRS 250 Hz"}, {"812 mAh"}, {"18.2 A"}}};
+  o.quad.rows = {{{"LQ 100%"}, {hud_number(-61, 4) + " dBm"}, {"ACRO"}}, {{"ELRS 250 Hz"}, {hud_number(812, 4) + " mAh"}, {"18.2 A"}}};
   o.video.big = {"-54"}, o.video.unit = "dBm", o.video.beside = {"Lost 0%"};
   o.video.bars[0] = {0.72f, 0};
   o.video.rows = {{{"Digital 36"}, {"38.4 ms"}}, {{"50 fps"}, {"12.0 Mbit/s"}}};
@@ -73,13 +73,13 @@ static Overlay trouble() {
   o.quad.big = {"13.1", 2}, o.quad.beside = {"8%", 2}, o.quad.bars = {{{0.08f, 2}, {0.62f, 2}}};
   o.quad.rows[0] = {{"LQ " + hud_number(62, 3) + "%", 2}, {"-104 dBm"}, {"ACRO"}};
   o.video.head = {"ONE-WAY", 1}, o.video.big = {"-86", 2}, o.video.beside = {"Lost 7%", 2}, o.video.bars[0] = {0.08f, 2};
-  o.video.rows = {{{"Digital 36"}, {"52.1 ms", 1}}, {{"43 fps"}, {"6.2 Mbit/s"}, {"Repaired 12%", 1}}};
+  o.video.rows = {{{"Digital 36"}, {"52.1 ms", 1}}, {{"Repaired 12%", 1}, {"43 fps"}, {hud_number("6.2", 4) + " Mbit/s"}}};
   return o;
 }
 static Overlay analog() {
   Overlay o;
   o.video.big = {"98"}, o.video.unit = "% lock", o.video.beside = {"R5"}, o.video.bars = {{{0.8f, 0}, {0.3f, 1}}};
-  o.video.rows = {{{"5806 MHz"}, {"PAL"}, {"21.4 ms"}}, {{"RX1 24 dB 57%"}, {"RX2 " + hud_number(9, 2) + " dB 43%", 1}}, {{"Gain auto 15/30 dB"}}};
+  o.video.rows = {{{"5806 MHz"}, {"PAL"}, {"21.4 ms"}}, {{"RX1 24 dB " + hud_number(57, 3) + "%"}, {"RX2 " + hud_number(9, 2) + " dB " + hud_number(43, 3) + "%", 1}}, {{"Gain auto 15/30 dB"}}};
   return o;
 }
 static Overlay lost() {
@@ -177,6 +177,45 @@ int main(int argc, char **argv) {
           (x < 167 ? changed : moved)++; // (the voltage's last digit ends there)
       }
     CHECK(changed > 50 && moved == 0);
+  }
+  { // on the right, whose rows end at the edge: how far from the edge what changes reaches. All else stays
+    const auto reach = [&](const Overlay &a, const Overlay &b) {
+      s.draw(hud, a, 3);
+      const auto was = s.px;
+      s.draw(hud, b, 4);
+      std::pair<int, int> r{W, -1}; // nearest, furthest
+      for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+          const size_t i = (static_cast<size_t>(H - 1 - y) * W + x) * 4;
+          if (std::abs(s.px[i] - was[i]) + std::abs(s.px[i + 1] - was[i + 1]) > 4)
+            r = {std::min(r.first, W - 1 - x), std::max(r.second, W - 1 - x)};
+        }
+      return r;
+    };
+    Overlay a, b;
+    const auto rows = [&](const std::string &ms, int level) {
+      Overlay v = analog();
+      v.video.rows = {{{"5843 MHz"}, {"PAL"}, {hud_number(ms, 4) + " ms"}}, {{"RX1 24 dB"}, {"RX2 " + hud_number(9, 2) + " dB", level}}};
+      return v;
+    };
+    a = rows("14.7", 1);
+    // (where a figure is: what changes as it alone gets another colour)
+    const auto place = [&](auto &&of) {
+      b = a, of(b.video).level = of(a.video).level == 1 ? 0 : 1;
+      return reach(a, b);
+    };
+    const auto pal = place([](HudPanel &v) -> Figure & { return v.rows[0][1]; }), rx1 = place([](HudPanel &v) -> Figure & { return v.rows[1][0]; });
+    const auto big = place([](HudPanel &v) -> Figure & { return v.big; }), channel = place([](HudPanel &v) -> Figure & { return v.beside; });
+    auto now = reach(a, rows("9.8", 1)); // one digit less: only its own place
+    std::printf("the latency changes from %d to %d px, PAL is from %d\n", now.first, now.second, pal.first);
+    CHECK(now.second > 0 && now.second < pal.first);
+    now = reach(a, rows("14.7", 2)); // on its red block: what is beside it stays
+    CHECK(now.second > 0 && now.second < rx1.first);
+    b = a, b.video.big.level = 2; // (the large figure: neither its unit, nor the channel at the far side)
+    now = reach(a, b);
+    CHECK(now.second > big.second && now.second < channel.first && now.first > big.first - 12);
+    b = a, b.video.rows[1].insert(b.video.rows[1].begin(), {"Third"}); // what comes and goes, first in its row
+    CHECK(reach(a, b).first > rx1.second);
   }
   { // it leans with the sticks, comes to rest there, and back
     HudMotion m;

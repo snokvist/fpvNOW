@@ -242,17 +242,13 @@ void Hud::box(float x, float y, float w, float h, Rgba from, Rgba to, float slan
   quad({{at(l, t), y + hh + t}, {at(r, t), y + hh + t}, {at(l, b), y + hh + b}, {at(r, b), y + hh + b}}, {{l, t}, {r, t}, {l, b}, {r, b}}, {mix(l), mix(r), mix(l), mix(r)}, hw, hh, 1);
 }
 
-namespace {
-constexpr float kPad = 6; // beside a figure on its red block
-}
-
-float Hud::figure_width(const Figure &f, int size, Weight w) const { return width(f.text, size, w) + (f.level == 2 ? 2 * kPad : 0); }
-
+// (its red block goes past it on both sides, into the gap there: as it gets bad, it moves neither itself nor what is beside it)
 float Hud::figure(float x, float y, const Figure &f, int size, Weight w, Rgba c, float shrink) {
   if (f.level == 2) {
     const auto s = static_cast<float>(size) * shrink;
-    box(x, y - s * 0.84f, figure_width(f, size, w) * shrink, s * 1.02f, kBad);
-    return text(x + kPad * shrink, y, f.text, size, w, {1, 1, 1, 1}, shrink) + kPad * shrink;
+    const float past = std::min(6.f, 0.26f * static_cast<float>(size)) * shrink;
+    box(x - past, y - s * 0.84f, width(f.text, size, w) * shrink + 2 * past, s * 1.02f, kBad);
+    return text(x, y, f.text, size, w, {1, 1, 1, 1}, shrink);
   }
   return text(x, y, f.text, size, w, f.level == 1 ? kFair : c, shrink);
 }
@@ -303,14 +299,14 @@ void Hud::panel(const HudPanel &p, int side) {
       line(top, -kBleed, kShoulder);
     } else {
       // (the head is in front: seen from the middle, what is under it lies nearer the edge)
-      const float w = figure_width(p.head, 24, SemiBold);
+      const float w = width(p.head.text, 24, SemiBold);
       line(top, -kBleed, kIn - 8), line(top, kIn + w + 12, kShoulder);
     }
     line(kFoot - 2.6f, -kBleed, kShoulder);
   }
   _z = 0;
   if (!p.head.text.empty()) {
-    const float w = figure_width(p.head, 24, SemiBold);
+    const float w = width(p.head.text, 24, SemiBold);
     Figure f = p.head;
     const Rgba c = f.level == 1 ? kLive : kQuiet;
     f.level = f.level == 2 ? 2 : 0;
@@ -318,14 +314,14 @@ void Hud::panel(const HudPanel &p, int side) {
   }
   float room = kOut - kIn; // for what is beside the big figure
   if (!p.big.text.empty()) {
-    const float w = figure_width(p.big, 52, SemiBold), u = width(p.unit, 22, Medium), gap = p.unit.empty() ? 0 : 8;
+    const float w = width(p.big.text, 52, SemiBold), u = width(p.unit, 22, Medium), gap = p.unit.empty() ? 0 : 10;
     const float x = from(kIn, w + gap + u);
     figure(x, big, p.big, 52, SemiBold, kText);
     text(x + w + gap, big, p.unit, 22, Medium, kQuiet);
     room -= w + gap + u + 12;
   }
   if (!p.beside.text.empty()) {
-    const float w = figure_width(p.beside, 26, Medium), k = std::clamp(room / w, 0.6f, 1.f);
+    const float w = width(p.beside.text, 26, Medium), k = std::clamp(room / w, 0.6f, 1.f);
     figure(side > 0 ? kOut - w * k : -kOut, big, p.beside, 26, Medium, kText, k);
   }
   if (p.bars[0].full >= 0)
@@ -338,8 +334,8 @@ void Hud::panel(const HudPanel &p, int side) {
     const float dot = width(between, size, Medium);
     float w = 0;
     for (const Figure &f : p.rows[i])
-      w += (w > 0 ? dot : 0) + figure_width(f, size, Medium);
-    const float k = std::min(1.f, (kOut - kIn + 8) / std::max(w, 1.f)); // (longer than there is room for: smaller)
+      w += (w > 0 ? dot : 0) + width(f.text, size, Medium);
+    const float k = std::min(1.f, (kOut - kIn + 16) / std::max(w, 1.f)); // (longer than there is room for: smaller)
     float x = from(kIn, w * k);
     const float at = first + kRow * static_cast<float>(i);
     for (size_t n = 0; n < p.rows[i].size(); n++) {

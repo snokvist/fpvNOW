@@ -311,7 +311,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         std::snprintf(b, sizeof b, "Signal %4.0f dBm", *live.rssi);
         right.push_back({b, level(-*live.rssi, 78, 85)});
       }
-      { // the same for the HUD: how it is linked in its top line, the signal large
+      { // the same for the HUD: how it is linked in its top line, the signal large. Its rows end at the screen's edge: numbers at the width of their longest, and what comes and goes first
         HudPanel &h = o.video;
         if (s.info != Info::None) {
           const bool full = s.info == Info::Full;
@@ -325,16 +325,16 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
           if (live.lost)
             h.beside = {"Lost " + std::to_string(std::lround(*live.lost)) + "%", level(*live.lost, 1, 5)};
           if (const double ms = timing.recent_ms(); full && picture && ms >= 0) {
-            std::snprintf(b, sizeof b, "%.1f ms", std::min(ms, 99.9));
-            row.push_back({b, ms > 50 ? 1 : 0});
-          }
-          if (full && picture) {
-            rest.push_back({hud_number(static_cast<int>(std::lround(rate.fps)), 2) + " fps"});
-            std::snprintf(b, sizeof b, "%.1f Mbit/s", rate.mbps);
-            rest.push_back({b});
+            std::snprintf(b, sizeof b, "%.1f", std::min(ms, 99.9));
+            row.push_back({hud_number(b, 4) + " ms", ms > 50 ? 1 : 0});
           }
           if (full && live.repaired && *live.repaired >= 0.5) // (none: left out, for room)
-            rest.push_back({"Repaired " + std::to_string(std::lround(*live.repaired)) + "%", level(*live.repaired, 10, 30)});
+            rest.push_back({"Repaired " + hud_number(static_cast<int>(std::lround(*live.repaired)), 2) + "%", level(*live.repaired, 10, 30)});
+          if (full && picture) {
+            rest.push_back({hud_number(static_cast<int>(std::lround(rate.fps)), 2) + " fps"});
+            std::snprintf(b, sizeof b, "%.1f", rate.mbps);
+            rest.push_back({hud_number(b, 4) + " Mbit/s"});
+          }
           h.rows.push_back(row);
           if (full)
             h.rows.push_back(rest);

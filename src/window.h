@@ -59,12 +59,13 @@ struct HudPanel {
 };
 
 // A number at a fixed width, for the HUD: figure spaces (Latin-1's no-break space, there as wide as a digit) before it
-inline std::string hud_number(int n, size_t width) {
-  std::string s = std::to_string(n), pad;
+inline std::string hud_number(const std::string &s, size_t width) {
+  std::string pad;
   for (size_t i = s.size(); i < width; i++)
     pad += "\xc2\xa0";
   return pad + s;
 }
+inline std::string hud_number(int n, size_t width) { return hud_number(std::to_string(n), width); }
 
 struct Overlay {
   std::string status;              // "" nothing to say
