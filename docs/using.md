@@ -88,7 +88,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
 
   | Sticks | |
   |---|---|
-  | throttle, pitch and roll low, for 1 s | opens the menu |
+  | throttle, pitch and roll low, for 1 s (without telemetry, as with UART, 5 s) | opens the menu |
   | pitch | up and down |
   | roll right | goes in, or changes |
   | roll left | goes back; from the tabs it closes the menu |
