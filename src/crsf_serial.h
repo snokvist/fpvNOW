@@ -15,8 +15,9 @@ namespace fpv {
 
 class CrsfSerial {
 public:
-  static std::vector<std::string> ports(); // the serial ports on USB
-  explicit CrsfSerial(std::function<std::vector<std::string>()> where = ports) : _where(std::move(where)) {} // (another: the tests)
+  // The serial ports on USB, without the Steam Deck's own controller, which has one too (dev, sys: other folders for the tests)
+  static std::vector<std::string> ports(const std::string &dev = "/dev/", const std::string &sys = "/sys/class/tty/");
+  explicit CrsfSerial(std::function<std::vector<std::string>()> where = [] { return ports(); }) : _where(std::move(where)) {} // (another: the tests)
   ~CrsfSerial() { close(); }
   // Often (up to 40 times a second), while one is wanted: takes in what has come. With no receiver yet it goes through the ports, a
   // second each; the one that has one is kept until it is unplugged. The receiver's link; null: none found
