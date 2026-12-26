@@ -27,7 +27,7 @@ and the monitor's own delay).
   adapter it fell behind (fields 34 ms late, a thousand banks dropped): with the other cores' threads busy, a
   thread needs 80-90 % of a core instead of 36 %. What is left under load is waking up late and the compositor's
   own share (handed over -> on the screen 7 ms instead of 1.4); with real-time priority (root, CAP_SYS_NICE or an rtprio limit: the decoders and the window take SCHED_FIFO 5,
-  below wifi-sdr's USB thread at 10) the decoders keep up as on a quiet machine, and what is left is the
+  below waybeam-sdr's USB thread at 10) the decoders keep up as on a quiet machine, and what is left is the
   compositor's share. As root: `sudo env WAYLAND_DISPLAY=$WAYLAND_DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR build/fpvnow`;
   or once, `sudo setcap cap_sys_nice+ep build/fpvnow`, and it runs as the user (each build clears it).
 

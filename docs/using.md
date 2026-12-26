@@ -56,7 +56,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   job: RX1 the video; RX2 too; the built-in Wi-Fi, a MediaTek card (MT7922 or MT7921), **Off** or **Video** (its own gain control);
   or **ELRS**, which is chosen in the ELRS tab. The
   card's jobs need SDR mode: given one, the card is switched to it, and back to Wi-Fi when its job is Off again or
-  fpvNOW ends (if fpvNOW switched it). The switch is mt-wifi-sdr's own `tools/sdr-up.sh` and `sdr-down.sh` from the
+  fpvNOW ends (if fpvNOW switched it). The switch is waybeam-sdr's own `mediatek/tools/sdr-up.sh` and `sdr-down.sh` from the
   submodule, run directly as root or by `sudo -n` (passwordless sudo; it never prompts). In SDR mode the PC has no
   Wi-Fi or Bluetooth. (Passwordless sudo for just these two scripts protects nothing: whoever can change them, in your
   checkout, has root.)

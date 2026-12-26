@@ -41,7 +41,7 @@ int main() {
   model(0x0bda, 0xb812, "RTL8812BU");
   model(0x0bda, 0xc812, "RTL8812CU");
   model(0x0e8d, 0x7612, "MT7612U");
-  model(0x2357, 0x0115, "RTL8812BU"); // (wifi-sdr's list has it, waybeam-now's not)
+  model(0x2357, 0x0115, "RTL8812BU"); // (waybeam-sdr's list has it, waybeam-now's not)
   model(0x0bda, 0x8153, "");           // (a Realtek network adapter, no radio)
   return bad ? 1 : 0;
 }

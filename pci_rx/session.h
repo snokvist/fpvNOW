@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// wifi-sdr's Session, for a PCIe card: what its 8822C stream (stream_cu.cpp) takes of one.
+// waybeam-sdr's Session, for a PCIe card: what its 8822C stream (stream_cu.cpp) takes of one.
 #pragma once
 #include "PcieDma88xx.h"
 #include "PcieTransport.h"

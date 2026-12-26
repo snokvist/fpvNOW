@@ -41,13 +41,13 @@ fi
 rm -rf "$C/src" "$C/build" "$C/pack"; mkdir -p "$C/src/$NAME-source" "$C/build" "$C/pack/$NAME"/{gst,system,licenses,art} "$OUT"
 export_tree() { mkdir -p "$C/src/$NAME-source/$2"; git -C "$TOP/$1" archive HEAD | tar x -C "$C/src/$NAME-source/$2"; }
 export_tree . .
-for m in external/wifi-sdr external/wifi-sdr/external/devourer external/waybeam-now external/mt-wifi-sdr; do export_tree $m $m; done
+for m in external/waybeam-sdr external/waybeam-sdr/external/devourer external/waybeam-now; do export_tree $m $m; done
 SRC=$C/src/$NAME-source
 echo "$V ($(git -C "$TOP" rev-parse --short HEAD))" > "$SRC/VERSION"
 
 in_root --ro-bind "$SRC" /src --bind "$C/build" /build -- bash -ec "
   cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
-    -DCMAKE_EXE_LINKER_FLAGS='-static-libstdc++ -static-libgcc' -DFPVNOW_MT_SDR=mt-wifi-sdr
+    -DCMAKE_EXE_LINKER_FLAGS='-static-libstdc++ -static-libgcc' -DFPVNOW_MT_SDR:STRING=waybeam-sdr/mediatek
   nice cmake --build /build -j $(nproc)" > "$C/build.log" 2>&1 || { tail -30 "$C/build.log"; exit 1; }
 ctest --test-dir "$C/build" -j 4 > "$C/test.log" 2>&1 || { for t in sound_trap link_adapter fine_lines merge elrs; do "$C/build/${t}_test" > /dev/null 2>&1 || [ $? = 77 ] || { echo "test $t failed"; exit 1; }; done; }
 
@@ -58,7 +58,7 @@ cp "$SRC/docs/install.md" "$P/INSTALL.md"; cp "$SRC/docs/deploy-ai.md" "$P/DEPLO
 cp "$SRC/release/70-fpvnow.rules" "$P/system/"
 tar --zstd -xOf "$C/dl/$VA" usr/lib/gstreamer-1.0/libgstva.so > "$P/gst/libgstva.so"
 cp "$SRC/LICENSE" "$P/licenses/fpvNOW-GPL-2.0.txt"; cp "$SRC/third_party/fpvdroid/LICENSE" "$P/licenses/fpvDROID.txt"
-cp "$SRC/external/wifi-sdr/external/devourer/LICENSE" "$P/licenses/devourer.txt"; cp "$SRC/third_party/fpvdroid-osd/README.md" "$P/licenses/HDZero-font.md"
+cp "$SRC/external/waybeam-sdr/external/devourer/LICENSE" "$P/licenses/devourer.txt"; cp "$SRC/third_party/fpvdroid-osd/README.md" "$P/licenses/HDZero-font.md"
 cp "$SRC/release/licenses-README.md" "$P/licenses/README.md"
 cp "$SRC/release/Install fpvNOW.desktop" "$P/"
 chmod 755 "$P/Install fpvNOW.desktop" "$P"/{fpvnow,now_link,pci_rx,pcie_direct_run.py,install.sh,fpvnow.sh}
