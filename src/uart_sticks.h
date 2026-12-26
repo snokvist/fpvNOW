@@ -3,10 +3,12 @@
 // known that the throttle stayed low and nobody armed while the window stands still (another adapter opens, Analog/Digital).
 #pragma once
 #include <condition_variable>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "crsf_serial.h"
 #include "stick_nav.h"
@@ -21,14 +23,15 @@ public:
     std::optional<Nav> nav;       // a step just made. Older ones are dropped (made for a picture that stood still), but for Close
     int wait = 0;                 // StickNav::wait()
   };
-  explicit UartSticks(CrsfSerial port = CrsfSerial(), bool thread = true); // (false: the tests, by tick())
+  UartSticks() : UartSticks([] { return CrsfSerial::ports(); }, true) {}
+  UartSticks(std::function<std::vector<std::string>()> where, bool thread); // (the tests: other ports; no thread, but tick())
   ~UartSticks();
   void set(bool on, bool steers); // the receiver is wanted; its sticks move the menu
   State look(double now);         // each step once
   void tick(double now);          // 40 times a second
 
 private:
-  std::mutex _m; // (all below)
+  std::mutex _m; // (all below but the thread)
   std::condition_variable _wake;
   bool _on = false, _steers = false, _end = false;
   CrsfSerial _port;

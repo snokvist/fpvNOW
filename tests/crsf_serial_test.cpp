@@ -4,11 +4,13 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <utility>
 
 #include "../src/crsf_serial.h"
@@ -17,7 +19,8 @@
 #include "../src/uart_sticks.h"
 
 namespace fpv {
-double now_s() { return 1000; }
+double g_now = 1000; // (0: the real time)
+double now_s() { return g_now > 0 ? g_now : std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 } // namespace fpv
 
 static int g_fail = 0;
@@ -254,7 +257,7 @@ int main() {
   }
   { // it goes on while the window stands still (Analog/Digital switched): the 5 s do not start again, and no old step is carried out
     Pty a;
-    fpv::UartSticks u(fpv::CrsfSerial([&] { return std::vector<std::string>{a.name}; }), false);
+    fpv::UartSticks u([&] { return std::vector<std::string>{a.name}; }, false);
     double now = 100;
     // the sticks so for s seconds, the window asking or not: the steps it got
     const auto hold = [&](int roll, int throttle, bool arm, double s, bool asks = true) {
@@ -278,11 +281,42 @@ int main() {
     hold(992, 172, true, 1, false), hold(992, 172, false, 6, false), hold(1811, 172, false, 0.3, false); // (armed meanwhile, disarmed, a Select: the menu goes all the same)
     hold(992, 172, false, 0.3, false);
     CHECK(hold(992, 172, false, 0.1) == "C" && hold(1811, 172, false, 0.3) == "S" && hold(992, 172, false, 0.3).empty());
-    u.set(true, false), u.set(true, true); // (stick control off and on: from the start)
+    const auto up = [&] { a.say(linked(100)), a.say(sticks(992, 1811, 172, 992, false)), a.say(sticks(992, 1811, 172, 992, false)), a.say(sticks(992, 1811, 172, 992, false)), u.tick(now); };
+    up();
+    CHECK(u.look(now - 0.001).nav == fpv::Nav::Up); // (asked with a time from just before)
+    CHECK(hold(992, 172, false, 0.3).empty());
+    up();
+    CHECK(!u.look(now + 0.2).nav && hold(992, 172, false, 0.3).empty()); // (old)
+    up(), u.set(true, false), u.tick(now), up();
+    CHECK(!u.look(now).nav && u.look(now).wait == 0 && u.look(now).link); // (stick control off: its figures stay)
+    u.set(true, true); // (... and on: from the start)
     CHECK(hold(992, 172, false, 0.5).empty() && u.look(now).wait == 5);
-    u.set(false, false);
+    u.set(false, false), u.tick(now);
     CHECK(!u.look(now).link && u.look(now).wait == 0);
+    u.set(true, true); // (its port was given back: looked for anew)
+    CHECK(u.look(now).words.rfind("Looking", 0) == 0);
   }
+  { // by its thread: found, off and on again, and the end while it runs
+    Pty a;
+    fpv::g_now = 0;
+    fpv::UartSticks u([&] { return std::vector<std::string>{a.name}; }, true);
+    const auto found = [&] {
+      for (int k = 0; k < 150; k++) {
+        a.say(linked(100)), a.say(sticks(992, 992, 172, 992, false)), std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if (const auto s = u.look(fpv::now_s()); s.link && s.wait == 5)
+          return true;
+      }
+      return false;
+    };
+    u.set(true, true);
+    CHECK(!u.look(fpv::now_s()).words.empty() && found());
+    u.set(false, false);
+    CHECK(!u.look(fpv::now_s()).link);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100)); // (it sleeps by now)
+    u.set(true, true);
+    CHECK(found());
+  }
+  fpv::g_now = 1000;
   { // the ports: not the Steam Deck's own controller
     namespace fs = std::filesystem;
     std::string dir = (fs::temp_directory_path() / "crsf_serial_test.XXXXXX").string();

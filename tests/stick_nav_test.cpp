@@ -60,6 +60,10 @@ int main() {
     Radio s;
     s.hold(M, M, H, M, 1), s.telemetry = false, s.rest(0.5);
     CHECK(s.nav.wait() == 0);
+    s.l.steady_arm = 1, s.rest(0.5), s.l.steady_arm = 0, s.rest(0.5); // (disarmed: its word comes soon)
+    CHECK(s.nav.wait() == 0 && s.rest(5).empty());
+    s.hold(M, M, H, M, 1), s.rest(1.5);
+    CHECK(s.nav.wait() == 4); // (its telemetry is long gone)
   }
   { // not asked for a while (the window stood still): what it knew counts no more
     Radio r("");

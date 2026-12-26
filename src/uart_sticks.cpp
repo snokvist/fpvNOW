@@ -2,13 +2,14 @@
 #include "uart_sticks.h"
 
 #include <chrono>
+#include <cmath>
 #include <utility>
 
 #include "decode.h" // now_s
 
 namespace fpv {
 
-UartSticks::UartSticks(CrsfSerial port, bool thread) : _port(std::move(port)) {
+UartSticks::UartSticks(std::function<std::vector<std::string>()> where, bool thread) : _port(std::move(where)) {
   if (thread)
     _thread = std::thread([this] {
       std::unique_lock l(_m);
@@ -42,7 +43,7 @@ void UartSticks::set(bool on, bool steers) {
   if (!on || !steers)
     _sticks = {}, _state.nav.reset(), _state.wait = 0;
   if (on && !_on)
-    _wake.notify_all();
+    _state.words = _port.words(0), _wake.notify_all();
   _on = on, _steers = on && steers;
 }
 
@@ -62,7 +63,7 @@ UartSticks::State UartSticks::look(double now) {
   const std::lock_guard l(_m);
   State s = _state;
   _state.nav.reset();
-  if (s.nav != Nav::Close && (now < _nav_at || now - _nav_at > 0.15))
+  if (s.nav != Nav::Close && std::abs(now - _nav_at) > 0.15)
     s.nav.reset();
   return s;
 }

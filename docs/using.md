@@ -96,7 +96,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   Down past the last tab is the small picture: roll right there shows it full again.
 
   Keep yaw in the middle and the throttle low. **It works while the quad is disarmed:** channel 5 off, and its telemetry must not say that it flies.
-  Without telemetry the throttle must have been low for 5 s first: the small number at the propeller counts them down. Over the air they start again after
+  Without telemetry the throttle must have been low for 5 s first: in the open menu a small number at the propeller counts them down. Over the air they start again after
   Analog/Digital; with UART they do not. EXIT is not for the sticks. Channel 5 has to be your arm switch, as ExpressLRS wants it. Arming closes the
   menu while the link is heard; one opened by the sticks also closes after 15 s without a step. The camera's key, the binding phrase and the choice of the link need a mouse or keys.
   On INAV with several missions loaded, roll held to a side also changes the mission: flick it.
