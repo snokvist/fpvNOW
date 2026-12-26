@@ -262,7 +262,7 @@ int main() {
       const bool taken = b.m.key(k, false, typed, b.t);
       return b.draw(), taken;
     };
-    b.go("SDDS");
+    b.go("SDDDS");
     CHECK(key(KEY_X, "x") && key(KEY_LEFT) && key(KEY_UP) && key(KEY_Q, "q") && b.s.phrase == "xq");
     CHECK(key(KEY_BACK) && !key(KEY_X, "x") && b.s.phrase == "xq" && b.m.open);
     CHECK(key(KEY_BACK) && b.m.open && key(KEY_BACK) && !b.m.open && !key(KEY_BACK));

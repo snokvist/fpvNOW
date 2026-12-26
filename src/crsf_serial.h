@@ -41,7 +41,6 @@ private:
   double _read_at = 0;         // read() last
   double _fresh_at = 0;        // what comes before that is old
   double _since = 0;           // this port opened, or looked after
-  double _heard_at = 0;        // its last good frame
   double _linked_at = 0;       // the receiver last said that it hears its transmitter
   std::vector<uint8_t> _b;     // not yet whole frames
   Steady _steady;

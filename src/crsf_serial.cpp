@@ -65,7 +65,7 @@ void CrsfSerial::close() {
   _fd = -1, _found = false, forget();
 }
 
-void CrsfSerial::forget() { _b.clear(), _l = {}, _steady = {}, _heard_at = _linked_at = 0; }
+void CrsfSerial::forget() { _b.clear(), _l = {}, _steady = {}, _linked_at = 0; }
 
 const ElrsLink *CrsfSerial::read(double now) {
   if (now < _read_at || now - _read_at > kStoodS) // (its reader stood still, or the clock was set)
@@ -129,13 +129,11 @@ void CrsfSerial::take(const uint8_t *d, size_t n, double now) {
 
 void CrsfSerial::frame(uint8_t type, const uint8_t *d, size_t n, double now) {
   if (type == 0x14 && n >= 10) { // link statistics: -dBm of both antennas, LQ, SNR, ..
-    _heard_at = now;
     _l.heard = d[2] > 0;
     _l.dbm = -(d[1] && d[1] < d[0] ? d[1] : d[0]), _l.lq = d[2], _l.snr = static_cast<int8_t>(d[3]);
     _linked_at = d[2] > 0 ? now : 0; // (0: what comes from now on is its failsafe's)
     _found |= d[2] > 0;
   } else if (type == 0x16 && n == 22) { // 16 channels of 11 bits
-    _heard_at = now;
     if (now - _linked_at > kLinkedS) // (its failsafe's, or of what else the board has: no pilot's)
       return;
     int ch[14];

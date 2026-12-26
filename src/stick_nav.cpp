@@ -36,7 +36,7 @@ std::optional<Nav> StickNav::step(const ElrsLink *l, double now) {
   if (now < _asked || now - _asked > kStaleS) // (the caller stood still, or its clock was set: nobody saw what the sticks did meanwhile. What
     _low = _corner = 0, _held = Nav::Close;   //  the flight controller said holds, and that it was not armed: arming now closes the menu)
   _asked = now;
-  const double silent = now - l->sticks_at;
+  const double silent = std::abs(now - l->sticks_at); // (a packet of later than now: the clock was set back)
   if (l->steady[0] < 0 || silent > kStaleS || l->steady_arm < 0) { // (or three packets that do not agree on channel 5)
     _corner = 0, _held = Nav::Close;
     if (silent > 3)

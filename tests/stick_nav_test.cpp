@@ -59,6 +59,12 @@ int main() {
     r.rest(), r.t -= 100; // (the clock was set back)
     CHECK(r.rest(1).empty() && r.hold(H, M, L, M, 3).empty());
   }
+  { // set back in the middle of the opening, and no packet after: the last one is no new one
+    Radio r;
+    CHECK(r.rest(1).empty() && r.open(0.8).empty());
+    r.t -= 100, r.silent = true;
+    CHECK(r.rest(3).empty());
+  }
   { // ... but not that it flies (armed by its sticks, then nothing more from it), nor that it was not armed: arming closes the menu
     Radio r("ACRO");
     r.telemetry = true, r.rest(1), r.l.mode.clear(), r.t += 2;
