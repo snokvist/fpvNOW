@@ -57,6 +57,7 @@ struct MenuState {
   bool elrs_tab = false;      // an adapter can listen for ExpressLRS: the ELRS tab
   std::string elrs_note;      // ... its words over the links
   std::string phrase_note;    // ... and under the binding phrase
+  std::string stick_note;     // ... and under Stick control
   std::vector<LinkRow> elrs;  // ... the links heard
   // Digital video (Settings::digital: its own Channel, View, Signal and Camera in place of the analog tabs)
   std::string camera, camera_note; // the camera, how it is heard ("": none picked)
@@ -99,17 +100,20 @@ struct Rect {
   bool in(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
 
+// A step through the menu without a pointer: the arrow keys and Enter, or a radio's sticks (stick_nav.h)
+enum class Nav { Up, Down, Select, Back, Open, Close };
+
 class Menu {
 public:
   explicit Menu(Settings &s) : _s(s) {}
-  void tell(MenuActions a) { release(), _a = std::move(a), _hits.clear(), _digital = _s.digital; } // (what was drawn before: another's)
+  void tell(MenuActions a) { release(), _a = std::move(a), _hits.clear(), _items.clear(), _page = _start = 0, _inside = false, _digital = _s.digital; } // (what was drawn before: another's)
   bool open = false;
   void show(int tab) { open = true, _tab = tab, _typing = nullptr, _dropped = false; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel, 5 ELRS)
   bool fullscreen = false; // (the window's, for the switch)
   // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over()).
   // now: seconds on a clock that is never set, for what moves
   Rect draw(Painter &p, int w, int h, const MenuState &st, double now);
-  void not_drawn() { _drawn_tab = -1, _moving = false; }           // (closed: it opens anew the next time)
+  void not_drawn() { _drawn_tab = -1, _moving = false, _typing = nullptr, _focus = kOnTabs, _key.clear(), _inside = _dropped = _stepping = false, _shut_at = 0; } // (closed: it opens anew the next time)
   bool moving() const { return _moving; }                          // the logo in it was still on its way when last drawn: to be drawn again soon
   void over(Painter &p, const MenuState &st); // the dot and headline over the preview
   float preview_radius() const { return dp(13); }
@@ -118,10 +122,16 @@ public:
   void press(float x, float y);
   void drag(float x);
   void release();
-  // Keys (evdev codes): Esc closes; Tab and Shift+Tab, or Up and Down, change the tab; typed: what the key types in
+  // One step. On the rail Up and Down go through the tabs (over them Analog and Digital, then REC; under them the
+  // preview, where Select closes the menu), Select goes into the page, Back closes the menu. On the page they go through what can be set, Select does it (of two it takes the other
+  // one; of more, and on a slider, Up and Down then change it, Select takes it), Back returns. sticks: what is for a hand
+  // only is passed over, and a menu they opened closes by itself (idle) after some time without a step. True: taken
+  bool nav(Nav n, double now, bool sticks = false);
+  bool idle(double now); // true: it closed
+  // Keys (evdev codes): Esc closes; Tab and Shift+Tab change the tab; the arrows and Enter: nav; typed: what the key types in
   // the keyboard's layout (UTF-8), for a text field while it is being typed in (printable ASCII; Enter or Esc ends that).
   // True: taken.
-  bool key(unsigned code, bool shift, const char *typed);
+  bool key(unsigned code, bool shift, const char *typed, double now);
 
 private:
   struct Hit {
@@ -137,8 +147,14 @@ private:
   void page_picture(Painter &p, Rect c);
   void page_signal(Painter &p, Rect c, const MenuState &st);
   float adapter_rows(Painter &p, Rect c, float y, const MenuState &st); // a line, then each with its figures and its job; returns where they end
+  float stick_help(Painter &p, Rect c, float y); // returns its height
   void page_elrs(Painter &p, Rect c, const MenuState &st);
   // the controls; each notes its hit
+  void hit(Rect r, float radius, std::function<void()> act); // a button: a click or Select
+  void ring(Painter &p, Rect r, float radius, bool inside);
+  void go(int tab);
+  struct Item;
+  void focus(Painter &p, const std::vector<Item> &before); // where the steps are, over the page
   void segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   // The one selected; a click opens the list of all under it (drawn last, over the page: drop_list)
   void dropdown(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
@@ -148,8 +164,8 @@ private:
   float scan_row(Painter &p, Rect c, float y, const MenuState &st, const std::string &what);
   // The rows to pick from, a tile each as far as they fit, the one shown lit
   void link_rows(Painter &p, Rect c, float y, const std::vector<LinkRow> &rows, std::function<void(int id)> pick);
-  // A slider with its value in words on its left; t: where it is, 0..1; returns its height
-  float slider(Painter &p, Rect c, float y, const std::string &value, float t, std::function<void(float t)> set);
+  // A slider with its value in words on its left; t: where it is, 0..1; step: of one Up; returns its height
+  float slider(Painter &p, Rect c, float y, const std::string &value, float t, float step, std::function<void(float t)> set);
   // A row with a text field (a click types in it; hint: shown while it is empty) and, where there is something to
   // forget, Forget beside it; returns the row's height
   float text_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, std::string &text, const char *hint,
@@ -181,6 +197,23 @@ private:
     std::function<void(int)> pick;
   };
   std::optional<Drop> _drop; // ... as this draw has it
+  // What the steps can reach, in its order, as last drawn
+  struct Item {
+    Rect r;
+    float radius;
+    int n = 1, selected = 0;       // of so many the one selected (1: a button, 0: a slider)
+    std::function<void(int)> pick; // (a slider: so many steps on)
+    bool list = false;             // a drop-down
+    int id = -1;                   // a link's, a camera's, a signal's found, an adapter's row: they can move
+    bool hand = false;             // not by sticks: a text field, what forgets one, whose link it is
+  };
+  static constexpr int kOnTabs = -1, kOnPreview = -2;
+  std::vector<Item> _items;       // REC and the switch over the tabs, then from _page on the page's
+  int _page = 0, _start = 0;      // (_start: where one comes in, the one chosen)
+  int _focus = kOnTabs, _at = 0;  // where: an item, on the tabs or on the preview under them; the choice among an item's while inside it
+  bool _inside = false;
+  bool _stepping = false; // the last input was a step: where they are is shown
+  double _shut_at = 0;    // when a menu the sticks opened closes by itself (0: it does not)
   std::function<void(float x)> _dragging; // the slider under the pointer, while it is held
 };
 

@@ -84,7 +84,7 @@ ExternalProject_Add(pci_rx BUILD_ALWAYS ON DEPENDS wsdr_fw now_link SOURCE_DIR $
 find_package(nlohmann_json 3 REQUIRED)
 pkg_check_modules(WLCURSOR REQUIRED IMPORTED_TARGET wayland-cursor xkbcommon)
 pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11) # (the window where there is no Wayland: the Deck's Game Mode)
-add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/fm_sound.cpp src/decode.cpp src/scan.cpp src/window.cpp src/fine_lines.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/propwash.cpp src/settings.cpp src/elrs_links.cpp src/elrs_view.cpp src/card.cpp src/mt_mode.cpp src/pci_card.cpp src/osd.cpp
+add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/fm_sound.cpp src/decode.cpp src/scan.cpp src/window.cpp src/fine_lines.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/propwash.cpp src/settings.cpp src/elrs_links.cpp src/elrs_view.cpp src/stick_nav.cpp src/card.cpp src/mt_mode.cpp src/pci_card.cpp src/osd.cpp
                ${PROTO_SOURCES})
 target_include_directories(fpvnow PRIVATE ${PROTO_OUT})
 set_source_files_properties(src/usb_adapters.cpp src/link_process.cpp PROPERTIES INCLUDE_DIRECTORIES "${WAYBEAM}/src;${WAYBEAM}/include") # (its adapters: capabilities.h)
@@ -120,6 +120,19 @@ add_executable(elrs_test tests/elrs_test.cpp)
 target_link_libraries(elrs_test PRIVATE elrs)
 target_compile_options(elrs_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME elrs COMMAND elrs_test)
+add_executable(stick_nav_test tests/stick_nav_test.cpp src/stick_nav.cpp)
+target_link_libraries(stick_nav_test PRIVATE elrs PkgConfig::FONTS)
+target_compile_options(stick_nav_test PRIVATE -O2 -Wall -Wextra)
+add_test(NAME stick_nav COMMAND stick_nav_test)
+add_executable(menu_test tests/menu_test.cpp src/menu.cpp src/propwash.cpp src/settings.cpp)
+target_include_directories(menu_test PRIVATE ${WAYBEAM}/src ${WAYBEAM}/include)
+target_link_libraries(menu_test PRIVATE elrs nlohmann_json::nlohmann_json PkgConfig::FONTS)
+target_compile_options(menu_test PRIVATE -O2 -Wall -Wextra)
+add_test(NAME menu COMMAND menu_test)
+add_executable(elrs_links_test tests/elrs_links_test.cpp src/elrs_links.cpp)
+target_link_libraries(elrs_links_test PRIVATE elrs kp fpvdroid_extra wsdrcore)
+target_compile_options(elrs_links_test PRIVATE -O2 -Wall -Wextra)
+add_test(NAME elrs_links COMMAND elrs_links_test)
 set_tests_properties(fine_lines PROPERTIES SKIP_RETURN_CODE 77) # (no graphics without a window)
 
 # Measuring what is done to the picture (not built by default): fields out of the decoder, and Fine lines on them

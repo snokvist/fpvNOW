@@ -23,7 +23,7 @@
 namespace studio::elrs {
 
 constexpr double kBw = 812500.0; // every LoRa rate's chirp bandwidth, Hz
-constexpr int kBytes = 8;
+constexpr int kBytes = 8, kFullBytes = 13; // a packet; one of the 8-channel rates (333 and 100 Hz)
 
 struct Mode {
   int rate_hz;      // packets a second
@@ -33,21 +33,27 @@ struct Mode {
   int short_syms;   // leading payload symbols that carry sf - 2 bits
   int fine_syms;    // extra up-chirps of value 1 after the down-chirps (SF 5 and 6)
   int hop_every;    // packets on one channel
+  int bytes = kBytes;
+  int code = 8;     // bits a codeword of 4: 8, or 6 (a wrong bit is seen then, not corrected)
   double symbol_s() const { return double(1 << sf) / kBw; }
   double burst_s() const { return (preamble + 4.25 + fine_syms + payload_syms) * symbol_s(); }
 };
-const Mode *mode_for(int rate_hz); // 50 and 250 (measured); nullptr for the others
+const Mode *mode_for(int rate_hz); // 50, 100, 150, 250, 333, 500; nullptr for the others (the FLRC ones)
 
-// The payload's symbol values for 8 bytes, and back. bytes_from_symbols corrects one wrong bit a codeword
+// The payload's symbol values for m.bytes bytes, and back. bytes_from_symbols corrects one wrong bit a codeword
 // (fixed counts them) and fails on more.
-void symbols_from_bytes(const uint8_t bytes[kBytes], const Mode &m, std::vector<int> &syms);
-bool bytes_from_symbols(const int *syms, const Mode &m, uint8_t bytes[kBytes], int *fixed = nullptr);
+void symbols_from_bytes(const uint8_t *bytes, const Mode &m, std::vector<int> &syms);
+bool bytes_from_symbols(const int *syms, const Mode &m, uint8_t *bytes, int *fixed = nullptr);
 
 uint16_t crc14(const uint8_t *data, size_t n, uint16_t seed);
 uint16_t seed_of(const uint8_t bytes[kBytes]);             // the seed this packet's CRC is right with
 void set_crc(uint8_t bytes[kBytes], uint16_t seed);        // (tests, and a transmitter's side)
+uint16_t crc16(const uint8_t *data, size_t n, uint16_t seed);
+// A packet of 13 bytes (their CRC has 16 bits) as the one of 8 that says the same: four sticks on the same scale, channel 5,
+// link statistics or a sync packet; what has no place in it is kData. Returns its seed, in the same 14 bits
+uint16_t from_full(const uint8_t full[kFullBytes], uint8_t bytes[kBytes]);
 std::array<uint8_t, 6> uid_of_phrase(const std::string &phrase);
-// Is seed the phrase's? The firmware's OTA version (3, 4, ..) is folded into the seed: any of 0..15 counts.
+// Is seed the phrase's? The firmware's OTA version is folded into the seed: 3 in its low bits, 4 eight bits further up.
 bool seed_matches(uint16_t seed, const std::string &phrase, int *ota_version = nullptr);
 
 enum : int { kSticks = 0, kData = 1, kSync = 2, kTelemetry = 3 }; // byte 0's low 2 bits
@@ -69,8 +75,9 @@ public:
   // x[0..n): one burst, at least 4 preamble chirps and the whole payload inside; f_off_hz: its channel's centre
   // in these samples. False when no preamble and sync word are found on that channel (a burst a channel away
   // is not taken: its carrier offset is out of range). A burst folded in from outside the span sits on a
-  // channel like any other: the caller tells those by level.
-  bool run(const std::complex<float> *x, size_t n, double f_off_hz, std::vector<int> &syms, Info *info = nullptr);
+  // channel like any other: the caller tells those by level. The sync word is looked for in the first `head` samples (0: in all),
+  // and only where it is found the rest is filtered: most bursts of a rate's length are Wi-Fi's.
+  bool run(const std::complex<float> *x, size_t n, double f_off_hz, std::vector<int> &syms, Info *info = nullptr, size_t head = 0);
 
 private:
   struct Impl;
@@ -87,15 +94,23 @@ struct Packet {
   uint16_t seed = 0; // the seed its CRC is right with: its link's
   float db = 0;      // the burst over its channel's noise floor
   uint8_t bytes[kBytes] = {0};
+  uint8_t full[kFullBytes] = {0}; // as it was sent, at an 8-channel rate (its telemetry has more than bytes can say)
+  int type = 0; // what it is (kSticks ..), in ExpressLRS 4 too, where byte 0 alone does not say it
+  int ota = 0;  // its link's OTA version, 3 or 4; 0: not known yet (no sync packet so far; one of version 3)
 };
 
 // A whole span's samples to the packets of the ExpressLRS links in it. A short-time spectrum gives the power in
 // each of the band's channels (2400.4 + k MHz, k = 0..79) every 51.2 us; a narrow burst of a rate's length on one
 // channel is demodulated. A seed counts as a link from its third packet (after 7 s without one it starts again):
 // before that, and for a burst that does not decode (not on a 2.5 MHz span: most are on no channel of it), missed()
-// counts. (ExpressLRS 3 with "hybrid" switches: the seed is one per link. With
-// "wide" switches a stick packet's CRC also takes in its place in the hop, 1 to the hop interval, which reads as
-// another seed: one link comes out as several, its sticks apart from its telemetry. ExpressLRS 4: not tried.)
+// counts.
+// The seed a packet reads as is its link's in ExpressLRS 3 with "hybrid" switches. With "wide" switches a stick packet's
+// CRC also takes in its place in the hop, 1 to the hop interval, in byte 0: it reads as seed ^ place << 8, and two of one
+// hop give the seed. In ExpressLRS 4 every packet but a sync packet takes in the link's packet counter: it reads as
+// seed ^ counter (8 bits). A sync packet always reads as the link's own seed, and carries the bytes of the UID the seed is
+// made of, so it proves itself: such a link is known from its first one (about every 5 s, without a receiver much more
+// often, on 2440.4 MHz). Until then the packets, which look like a family of links, are held back. Packet::seed is the
+// link's. (Version 4 from its source, and tried on made packets only.)
 class Scanner {
 public:
   Scanner();

@@ -20,7 +20,7 @@ with the channel's name.
 
 ## The menu
 
-**The menu** (a click on the picture, or M, Enter, Space; Esc or a click on the small picture closes it) is
+**The menu** (a click on the picture, or M, Enter, Space; Esc, M or a click on the small picture closes it) is
 fpvDROID's: the tabs on a rail with the live picture at its foot, the tab's settings in a card, the status line
 along the top with **REC** and **EXIT** at its right end; EXIT quits fpvNOW.
 The logo's prop at its top left and the blade that marks the chosen tab move when it opens and when the tab changes.
@@ -67,6 +67,25 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
   14 % of a core at 40 MS/s. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
   "yours" and picks it for the Ground OSD once it is found; it is kept until fpvNOW ends, never saved.
+  It reads ExpressLRS 3 at 50, 100, 150, 250, 333 and 500 Hz (not F500, F1000, D250 and D500, nor the dual-band ones), with any switch mode. ExpressLRS 4
+  at the same rates shows after some seconds, without battery and flight mode; at 100 and 333 Hz also without LQ and dBm, and with 12 or 16 channels its
+  sticks can be missing (written from its source, not tried on a real link).
+- **Stick control** (ELRS tab, off by default): your radio's sticks move the menu, in Digital too. Pick your link, then switch it on: it is for that
+  link, also when you look at another one later.
+
+  | Sticks | |
+  |---|---|
+  | throttle, pitch and roll low, for 1 s | opens the menu |
+  | pitch | up and down |
+  | roll right | goes in, or changes |
+  | roll left | goes back; from the tabs it closes the menu |
+
+  Down past the last tab is the small picture: roll right there shows it full again.
+
+  Keep yaw in the middle and the throttle low. **It works while the quad is disarmed:** channel 5 off, and its telemetry must not say that it flies.
+  Without telemetry the throttle must have been low for 5 s first. Channel 5 has to be your arm switch, as ExpressLRS wants it. Arming closes the
+  menu while the link is heard; one opened by the sticks also closes after 15 s without a step. The camera's key, the binding phrase and the choice of the link need a mouse or keys.
+  On INAV with several missions loaded, roll held to a side also changes the mission: flick it.
 
 ## Digital
 
@@ -81,8 +100,8 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   **Adapter power**, in dB under its full power. **TX adapter** (two or more, a built-in RTL8822CE too): which one transmits
   (two of a kind: by USB port), not one on ELRS. If it cannot be used, or the link on the RTL8822CE ends, another one does. The **Second adapter**, on USB: **Off**, **Video** (helps to
   receive) or **ELRS** (an 8812BU, on a USB bus of its own as in analog: not two behind one hub). A change of either starts the link
-  again: no picture for some seconds, so on the ground. With no USB adapter left over the row is the computer's own card's:
-  **Off** or **ELRS** (as analog's Signal tab, with the same setting). An RTL8822CE can
+  again: no picture for some seconds, so on the ground. The computer's own card has a row of its own:
+  **Off** or **ELRS** (as analog's Signal tab, with the same setting; one adapter at a time is on ELRS). An RTL8822CE can
   also be on **Video** (the same setting as analog's; **Spare** while one is on USB): as the TX adapter, or with no USB adapter plugged in, it carries the
   link and, with Retransmission on, transmits. The computer has no Wi-Fi meanwhile. One plugged in later is used after the next change of camera, key or Retransmission, or when fpvNOW starts
   again. Changing the camera or the key takes a few seconds longer on this card. A link that ends there
@@ -112,8 +131,9 @@ Digital's adapters are switched to USB 3 where the port gives it; one that stays
 
 Settings are kept in `~/.config/fpvnow/settings.json`. The options above override them for the run.
 
-- Keys: R starts and ends a recording, F or F11 (or a double click) full screen on and off, Esc leaves it, Q quits; in the menu Tab / Shift+Tab or
-  Up / Down change the tab.
+- Keys: R starts and ends a recording, F or F11 (or a double click) full screen on and off, Esc leaves it, Q quits; in the menu Tab / Shift+Tab
+  change the tab, Up / Down move, Right or Enter goes in or changes, Left goes back. With more than two choices, or a slider: Right, then Up / Down,
+  then Right.
 - `--window`: start in a window (1280 x 720). `--menu channel|view|picture|signal|elrs|camera`: start with the menu open.
   `--scan`: start with a scan.
 - At the end it prints, from the capture of the newest line: decoded, handed to the compositor (swapped), and on

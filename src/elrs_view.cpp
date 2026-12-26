@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "decode.h" // now_s
 #include "osd.h"
 
 namespace fpv {
@@ -39,11 +40,19 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
     m.phrase_note = "It matches the " + std::to_string(mine->rate) + " Hz link, marked \"yours\"";
   else
     m.phrase_note = "It marks your link \"yours\" once that is found";
+  if (s.stick_link >= 0)
+    std::snprintf(b, sizeof b, "Link %04X moves", s.stick_link);
+  m.stick_note = s.stick_link < 0 && s.elrs_link < 0 ? "First pick your link below"
+                                                      : (s.stick_link < 0 ? std::string("Your radio moves") : b) + " this menu while disarmed";
+  const ElrsLink *pick = nullptr, *steers = nullptr;
+  for (const ElrsLink &l : ls) {
+    if (l.id == s.stick_link)
+      steers = &l;
+    if (s.elrs_link >= 0 ? l.id == s.elrs_link : !l.lost && (!pick || l.seen > pick->seen))
+      pick = &l;
+  }
+  o.nav = _sticks.step(steers, now_s());
   if (listening) {
-    const ElrsLink *pick = nullptr;
-    for (const ElrsLink &l : ls)
-      if (s.elrs_link >= 0 ? l.id == s.elrs_link : !l.lost && (!pick || l.seen > pick->seen))
-        pick = &l;
     for (const ElrsLink &l : ls) {
       std::snprintf(b, sizeof b, "Link %04X \xc2\xb7 %d Hz%s", l.id, l.rate, &l == mine ? " \xc2\xb7 yours" : "");
       std::string d;

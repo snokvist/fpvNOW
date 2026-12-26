@@ -17,10 +17,14 @@ namespace {
 
 const Mode kModes[] = {
     {50, 8, 12, 18, 8, 0, 2},
+    {100, 7, 12, 32, 8, 0, 4, kFullBytes},
+    {150, 7, 12, 21, 8, 0, 4},
     {250, 6, 14, 22, 0, 2, 4},
+    {333, 5, 12, 42, 0, 2, 4, kFullBytes},
+    {500, 5, 12, 20, 0, 2, 4, kBytes, 6},
 };
 
-const uint8_t kWhiten[kBytes] = {0xFF, 0xFE, 0xFC, 0xF8, 0xF0, 0xE1, 0xC2, 0x85}; // LoRa's, its first bytes
+const uint8_t kWhiten[kFullBytes] = {0xFF, 0xFE, 0xFC, 0xF8, 0xF0, 0xE1, 0xC2, 0x85, 0x0B, 0x17, 0x2F, 0x5E, 0xBC}; // LoRa's, its first bytes
 
 uint8_t hamming(int nib) { // LoRa's Hamming(8,4): d0 d1 d2 d3 p0 p1 p2 p3 from the top bit, d0 the nibble's low bit
   const int d0 = nib & 1, d1 = (nib >> 1) & 1, d2 = (nib >> 2) & 1, d3 = (nib >> 3) & 1;
@@ -85,20 +89,21 @@ const Mode *mode_for(int rate_hz) {
   return nullptr;
 }
 
-void symbols_from_bytes(const uint8_t bytes[kBytes], const Mode &m, std::vector<int> &syms) {
-  uint8_t stream[16 * 8];
-  for (int c = 0; c < 16; c++) {
+void symbols_from_bytes(const uint8_t *bytes, const Mode &m, std::vector<int> &syms) {
+  uint8_t stream[2 * kFullBytes * 8];
+  const int words = 2 * m.bytes, bits = words * m.code;
+  for (int c = 0; c < words; c++) {
     const uint8_t by = bytes[c / 2] ^ kWhiten[c / 2];
     const uint8_t w = hamming(c % 2 ? by >> 4 : by & 15);
-    for (int b = 0; b < 8; b++)
-      stream[16 * b + c] = (w >> (7 - b)) & 1;
+    for (int b = 0; b < m.code; b++)
+      stream[words * b + c] = (w >> (7 - b)) & 1;
   }
   syms.assign(m.payload_syms, 0);
   const int n = 1 << m.sf;
   for (int i = 0, at = 0; i < m.payload_syms; i++) {
     int g = 0;
     for (int j = 0; j < bits_of(m, i); j++, at++)
-      g |= (at < 128 ? stream[at] : 0) << j;
+      g |= (at < bits ? stream[at] : 0) << j;
     int s = 0;
     for (int v = g; v; v >>= 1) // undo g = s ^ s >> 1
       s ^= v;
@@ -106,9 +111,9 @@ void symbols_from_bytes(const uint8_t bytes[kBytes], const Mode &m, std::vector<
   }
 }
 
-bool bytes_from_symbols(const int *syms, const Mode &m, uint8_t bytes[kBytes], int *fixed) {
-  uint8_t stream[16 * 8 + 16] = {0};
-  const int n = 1 << m.sf;
+bool bytes_from_symbols(const int *syms, const Mode &m, uint8_t *bytes, int *fixed) {
+  uint8_t stream[2 * kFullBytes * 8 + 16] = {0};
+  const int n = 1 << m.sf, words = 2 * m.bytes, mask = 0xFF << (8 - m.code) & 0xFF;
   for (int i = 0, at = 0; i < m.payload_syms; i++) {
     int s = ((syms[i] - 1) % n + n) % n;
     if (i < m.short_syms)
@@ -118,23 +123,23 @@ bool bytes_from_symbols(const int *syms, const Mode &m, uint8_t bytes[kBytes], i
       stream[at] = (g >> j) & 1;
   }
   int nfix = 0;
-  std::memset(bytes, 0, kBytes);
-  for (int c = 0; c < 16; c++) {
+  std::memset(bytes, 0, static_cast<size_t>(m.bytes));
+  for (int c = 0; c < words; c++) {
     int w = 0;
-    for (int b = 0; b < 8; b++)
-      w |= stream[16 * b + c] << (7 - b);
+    for (int b = 0; b < m.code; b++)
+      w |= stream[words * b + c] << (7 - b);
     int best = -1, dist = 9;
     for (int x = 0; x < 16; x++) {
-      const int d = __builtin_popcount(unsigned(w ^ hamming(x)));
+      const int d = __builtin_popcount(unsigned((w ^ hamming(x)) & mask));
       if (d < dist)
         dist = d, best = x;
     }
-    if (dist > 1)
+    if (dist > (m.code == 8 ? 1 : 0))
       return false;
     nfix += dist;
     bytes[c / 2] |= uint8_t(best << (c % 2 ? 4 : 0));
   }
-  for (int i = 0; i < kBytes; i++)
+  for (int i = 0; i < m.bytes; i++)
     bytes[i] ^= kWhiten[i];
   if (fixed)
     *fixed = nfix;
@@ -184,6 +189,50 @@ void set_crc(uint8_t bytes[kBytes], uint16_t seed) {
   bytes[7] = uint8_t(c);
 }
 
+uint16_t crc16(const uint8_t *data, size_t n, uint16_t seed) { // ... at 16 bits, poly 0x3D65
+  uint32_t crc = seed;
+  for (size_t i = 0; i < n; i++) {
+    crc ^= uint32_t(data[i]) << 8;
+    for (int k = 0; k < 8; k++)
+      crc = (crc << 1) ^ (crc & 0x8000 ? 0x3D65 : 0);
+    crc &= 0xFFFF;
+  }
+  return uint16_t(crc);
+}
+
+uint16_t from_full(const uint8_t full[kFullBytes], uint8_t bytes[kBytes]) {
+  static std::vector<uint16_t> undo; // (as seed_of's)
+  static std::once_flag once;
+  std::call_once(once, [] {
+    undo.assign(1 << 16, 0);
+    const uint8_t z[11] = {0};
+    for (int s = 0; s < 1 << 16; s++)
+      undo[crc16(z, 11, uint16_t(s))] = uint16_t(s);
+  });
+  const uint16_t seed = undo[crc16(full, 11, 0) ^ uint16_t(full[11] | full[12] << 8)] & 0x3FFF;
+  std::memset(bytes, 0, kBytes);
+  bytes[0] = full[0] & 3;
+  if (bytes[0] == kSync) {
+    std::memcpy(bytes + 1, full + 1, 6);
+  } else if (bytes[0] == kTelemetry) {
+    if (full[0] & 4) // (has link statistics)
+      bytes[1] = 1, std::memcpy(bytes + 2, full + 1, 4);
+  } else if (bytes[0] == kSticks && (full[0] & 0x40)) { // (channels 9 to 16, or 1 to 4 and 10 to 13: it does not say which)
+    bytes[0] = kData;
+  } else if (bytes[0] == kSticks) {
+    int ch[4];
+    sticks_of(full, ch);
+    uint64_t w = 0;
+    for (int c = 0; c < 4; c++) // CRSF's 0..1984 halved; 172..1811, 988 to 2012 us, are the others' 0..1023
+      w |= uint64_t(std::clamp((2 * ch[c] - 172) * 1023 / (1811 - 172), 0, 1023)) << (10 * c);
+    for (int i = 0; i < 5; i++)
+      bytes[1 + i] = uint8_t(w >> (8 * i));
+    bytes[6] = full[0] & 0x80;
+  }
+  set_crc(bytes, seed);
+  return seed;
+}
+
 std::array<uint8_t, 6> uid_of_phrase(const std::string &phrase) {
   const auto h = md5("-DMY_BINDING_PHRASE=\"" + phrase + "\""); // as the firmware's build derives it
   std::array<uint8_t, 6> uid;
@@ -194,10 +243,10 @@ std::array<uint8_t, 6> uid_of_phrase(const std::string &phrase) {
 bool seed_matches(uint16_t seed, const std::string &phrase, int *ota_version) {
   const auto uid = uid_of_phrase(phrase);
   const int v = ((uid[4] << 8 | uid[5]) & 0x3FFF) ^ seed;
-  if (v > 15)
+  if (v != 3 && v != 4 << 8)
     return false;
   if (ota_version)
-    *ota_version = v;
+    *ota_version = v == 3 ? 3 : 4;
   return true;
 }
 
@@ -382,10 +431,11 @@ Demod::~Demod() {
   fftwf_free(_d->in), fftwf_free(_d->out);
 }
 
-bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::vector<int> &syms, Info *info) {
+bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::vector<int> &syms, Info *info, size_t head) {
   Impl &d = *_d;
   const Mode &m = d.m;
-  d.decimate(x, n, f_off_hz);
+  const bool part = head > 0 && head < n;
+  d.decimate(x, part ? head : n, f_off_hz);
   // 1. On any grid the preamble reads one steady value, and the sync word 8 and 16 above it, in the windows
   //    that hold more than half of each; on a grid half a symbol off both halves tie, so two grids are tried.
   long grid = 0, sync = -1;
@@ -403,12 +453,14 @@ bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::ve
       bool steady = true;
       for (size_t b = 2; b <= 4; b++)
         steady = steady && std::abs(d.off(pk[j - b].bin, p0)) < 1.5;
-      if (steady && std::abs(d.off(pk[j].bin, p0) - 8) < 1.5 && std::abs(d.off(pk[j + 1].bin, p0) - 16) < 1.5)
+      if (steady && std::abs(d.off(pk[j].bin, p0 + 8)) < 1.5 && std::abs(d.off(pk[j + 1].bin, p0 + 16)) < 1.5) // (16 is half way round at SF 5)
         sync = static_cast<long>(j);
     }
   }
   if (sync < 0)
     return false;
+  if (part)
+    d.decimate(x, n, f_off_hz);
   const long coarse = grid + sync * d.win; // within half a symbol of the sync word's start
   // 2. How late that is: preamble value = offset + lateness, down-chirp value = offset - lateness (in chips).
   //    One of the two windows after the sync word lies wholly in the 2.25 down-chirps: the sharper one.
@@ -430,14 +482,14 @@ bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::ve
     if (!d.mean(start, 4, p0) || !d.symbol(start, false, s1) || !d.symbol(start + d.win, false, s2))
       return false;
     cfo = d.off(p0, 0) * kBw / d.n;
-    const double a = d.off(s1.bin, p0), b = d.off(s2.bin, p0);
-    if (std::abs(a - 8) < 1.5 && std::abs(b - 16) < 1.5)
+    const auto is = [&](const Impl::Peak &s, double v, double by) { return std::abs(d.off(s.bin, p0 + v)) < by; };
+    if (is(s1, 8, 1.5) && is(s2, 16, 1.5))
       break;
     if (tries == 1)
       return false;
-    if (std::abs(a) < 1.5 && std::abs(b - 8) < 1.5)
+    if (is(s1, 0, 1.5) && is(s2, 8, 1.5))
       start += d.win;
-    else if (std::abs(a - 15) < 3) // (16, or down to 14: the mean then has the sync word's first symbol in it)
+    else if (is(s1, 15, 3)) // (16, or down to 14: the mean then has the sync word's first symbol in it)
       start -= d.win;
     else
       return false;
@@ -490,6 +542,7 @@ struct Scanner::Impl {
     bool on = false;
     uint64_t first = 0, last = 0;
     double sum = 0;
+    Packet sticks; // the last stick packet on it
   };
   std::vector<Chan> ch;
   std::vector<std::unique_ptr<Demod>> demod; // one a mode (kModes' order)
@@ -497,9 +550,26 @@ struct Scanner::Impl {
     uint16_t seed;
     int n;
     uint64_t last;
+    bool sticks; // it reads as a stick packet's
   };
   std::vector<Seen> seen;
+  // The links a sync packet has named (kept: a link that comes back is known at once)
+  struct Link {
+    uint16_t seed;
+    int ota;
+    int tlm;     // the receiver answers in every tlm-th packet's place (1: never)
+    int counter; // version 4: the packet counter at time t, and the rate it counts at
+    double t;
+    int rate_hz;
+    bool sure = true; // (one that wide() has found only once: not yet)
+  };
+  std::vector<Link> links;
+  bool named(Packet &pk, Packet &before); // finds its link: the packet's seed, type and version; before: its channel's last
+  void sync(const Packet &pk); // a sync packet's link into links
+  void wide(const Packet &pk, const Packet &before); // ... that of two stick packets of one hop, "wide" switches
+  void add(const Link &l);
   uint64_t missed[sizeof kModes / sizeof kModes[0]] = {0};
+  unsigned vain[sizeof kModes / sizeof kModes[0]] = {0}; // bursts in a row that were none of the mode's
   // Runs that ended in the last few blocks. One that gave no packet counts as missed unless a much stronger one
   // that did decode ran at the same time: then it is that burst's image in the receiver (its mirror about the
   // centre, a product of a strong signal), which nobody sent.
@@ -551,6 +621,7 @@ void Scanner::reset(double fs, double centre_hz) {
   d.fs = fs, d.centre = centre_hz;
   d.fed = d.blocks = 0;
   d.seen.clear();
+  d.links.clear();
   d.ch.clear();
   d.done.clear();
   if (!same) {
@@ -674,6 +745,79 @@ void Scanner::Impl::block(std::vector<Packet> &found) {
   }
 }
 
+// A sync packet: hop index, counter, [3: switch mode 1 bit, telemetry ratio 3, rate 4; UID 3] [4: rate; the same byte],
+// UID 4, UID 5 (its low 6 bits changed by the model match). The seed is UID 4 and 5 with the version in it.
+void Scanner::Impl::sync(const Packet &pk) {
+  const uint8_t *b = pk.bytes;
+  for (const int ota : {3, 4}) {
+    const int uid = pk.seed ^ (ota == 3 ? ota : ota << 8);
+    if ((uid >> 8) != (b[5] & 0x3F) || ((uid ^ b[6]) & 0xC0))
+      continue;
+    const int ratio = (b[ota == 3 ? 3 : 4] >> 1) & 7; // 0: none, 1: 1 in 128, .. 7: 1 in 2
+    const Link l{pk.seed, ota, ratio ? 1 << (8 - ratio) : 1, b[2], pk.t, pk.rate_hz};
+    return add(l);
+  }
+}
+
+void Scanner::Impl::add(const Link &l) {
+  const auto had = std::find_if(links.begin(), links.end(), [&](const Link &o) { return o.seed == l.seed; });
+  if (had != links.end())
+    *had = l;
+  else if (links.push_back(l); links.size() > 64)
+    links.erase(links.begin());
+}
+
+// Two packets of one hop, their places p and p + n apart by n packets' time: how their seeds differ tells p (each pair of
+// places its own way), and so the link's seed. It counts once found twice in 7 s: a wrong decode can look so too
+void Scanner::Impl::wide(const Packet &pk, const Packet &before) {
+  const double apart = (pk.t - before.t) * pk.rate_hz;
+  const Mode &m = *mode_for(pk.rate_hz);
+  const int n = static_cast<int>(std::lround(apart)), hop = m.hop_every;
+  if (m.bytes == kBytes && pk.rate_hz == before.rate_hz && n >= 1 && std::abs(apart - n) < 0.2)
+    for (int p = 1; p + n <= hop; p++)
+      if ((pk.seed ^ before.seed) == (p ^ (p + n)) << 8) {
+        const uint16_t seed = static_cast<uint16_t>(before.seed ^ p << 8);
+        const auto had = std::find_if(links.begin(), links.end(), [&](const Link &l) { return l.seed == seed; });
+        if (had == links.end())
+          add({seed, 3, 1, 0, pk.t, pk.rate_hz, false});
+        else if (!had->sure)
+          had->sure = pk.t - had->t < 7, had->t = pk.t;
+      }
+}
+
+bool Scanner::Impl::named(Packet &pk, Packet &before) {
+  if (pk.type == kSync)
+    sync(pk);
+  else if (pk.type == kSticks)
+    wide(pk, before), before = pk;
+  for (const Link &l : links) // (its own seed first: another's "wide" packet could read so too)
+    if (l.sure && l.ota == 3 && l.seed == pk.seed)
+      return pk.ota = 3, true;
+  for (Link &l : links) {
+    const int d = pk.seed ^ l.seed;
+    if (l.ota == 3) {
+      if (!l.sure || !(pk.type == kSticks && mode_for(pk.rate_hz)->bytes == kBytes && !(d & 0xFF) && d >> 8 <= mode_for(pk.rate_hz)->hop_every)) // ("wide" switches)
+        continue;
+    } else if (pk.type != kSync) {
+      if (d > 0xFF || pk.rate_hz != l.rate_hz)
+        continue;
+      const int due = l.counter + static_cast<int>(std::lround((pk.t - l.t) * l.rate_hz)), off = static_cast<int8_t>(d - due);
+      if (std::abs(off) > 1) // (1: the clock may be some milliseconds off)
+        continue;
+      l.counter = d, l.t = pk.t;
+      // (the receiver answers in some of the even places, in version 4 with types 0, link statistics, and 1, data. How
+      // often is as old as the last sync packet: so only an odd place's are sure to be sticks)
+      if (d % 2 == 0)
+        pk.type = l.tlm > 1 && d % l.tlm == 0 && mode_for(pk.rate_hz)->bytes == kBytes ? kTelemetry : kData;
+    } else if (d) {
+      continue;
+    }
+    pk.seed = l.seed, pk.ota = l.ota;
+    return true;
+  }
+  return false;
+}
+
 void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
   const uint64_t nblk = c.last - c.first + 1;
   const double dur = static_cast<double>(nblk) * blk / fs;
@@ -685,6 +829,10 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
     const uint64_t s0 = c.first >= 4 ? (c.first - 4) * static_cast<uint64_t>(blk) : 0, s1 = (blocks + 1) * static_cast<uint64_t>(blk);
     if (fed - s0 > kRing)
       break;
+    if (m.sf == 5 && ++vain[mi] > 50 && vain[mi] % 4) { // (as short as many of Wi-Fi's: while there are only those, one in 4)
+      missed[mi]++;
+      return;
+    }
     const size_t len = static_cast<size_t>(s1 - s0), from = static_cast<size_t>(s0 % kRing);
     const std::complex<float> *x = &ring[from]; // where it lies in the ring, or a copy when it goes round the end
     const size_t up = fs < 5e6 ? 2 : 1; // 2.5 MS/s: a zero after each sample makes it 5 (the demodulator's filters take
@@ -694,40 +842,55 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
         burst[up * i] = ring[(from + i) % kRing];
       x = burst.data();
     }
+    // (the blocks before it, the preamble, the sync word and three symbols: the filters' and a late start)
+    const size_t head = static_cast<size_t>((m.preamble + 5) * m.symbol_s() * fs * static_cast<double>(up)) + 6 * static_cast<size_t>(blk) * up;
     Demod::Info info;
     Packet pk;
+    uint8_t raw[kFullBytes];
     const double p = c.sum / static_cast<double>((c.last - c.first) / kEvery + 1);
-    const bool ok = demod[mi]->run(x, up * len, c.off_hz, syms, &info) && bytes_from_symbols(syms.data(), m, pk.bytes);
+    const bool ok = demod[mi]->run(x, up * len, c.off_hz, syms, &info, head) && bytes_from_symbols(syms.data(), m, raw);
     done.push_back({c.first, c.last, p, mi, ok});
     if (!ok)
       return;
-    pk.seed = seed_of(pk.bytes);
+    vain[mi] = 0;
+    if (m.bytes == kFullBytes)
+      std::memcpy(pk.full, raw, kFullBytes), pk.seed = from_full(raw, pk.bytes);
+    else
+      std::memcpy(pk.bytes, raw, kBytes), pk.seed = seed_of(raw);
+    pk.type = packet_type(pk.bytes);
+    pk.rate_hz = m.rate_hz;
+    pk.mhz = c.mhz;
+    const uint64_t at = s0 + static_cast<uint64_t>(std::max(0.0, info.first_sample) / up);
+    const double back = static_cast<double>(fed - at) / fs;
+    pk.t = t_end - back, pk.t_utc = utc_end - back;
+    const bool known = named(pk, c.sticks);
     // a link from its third packet; after 7 s without one it starts again (a stray decode has a seed of its own; on 2 of
     // the 80 channels a 50 Hz link can be silent for some seconds)
-    const uint64_t at = s0 + static_cast<uint64_t>(std::max(0.0, info.first_sample) / up);
     Seen *sn = nullptr;
-    for (Seen &e : seen)
-      if (e.seed == pk.seed)
+    bool family = false; // stick packets of "links" that differ as one's do (see Scanner): its sync packet will tell
+    const bool sticks = pk.type == kSticks;
+    for (Seen &e : seen) {
+      const int d = e.seed ^ pk.seed;
+      if (!d)
         sn = &e;
+      else if (!known && sticks && e.sticks && e.n > 1 && (!(d & ~0x700) || !(d & ~0xFF)) && static_cast<double>(at - e.last) < 7 * fs)
+        family = true;
+    }
     if (!sn) {
       if (seen.size() >= 64)
         seen.erase(std::min_element(seen.begin(), seen.end(), [](const Seen &a, const Seen &b) { return a.last < b.last; }));
-      seen.push_back({pk.seed, 0, at});
+      seen.push_back({pk.seed, 0, at, sticks});
       sn = &seen.back();
     }
     if (static_cast<double>(at - sn->last) > 7 * fs)
       sn->n = 0;
     sn->n = std::min(sn->n + 1, 3);
-    sn->last = at;
-    if (sn->n < 3) {
+    sn->last = at, sn->sticks = sticks && !known;
+    if (sn->n < 3 || family) {
       missed[mi]++;
       return;
     }
-    const double back = static_cast<double>(fed - at) / fs;
-    pk.t = t_end - back, pk.t_utc = utc_end - back;
-    pk.mhz = c.mhz;
     pk.dur_us = dur * 1e6;
-    pk.rate_hz = m.rate_hz;
     pk.db = static_cast<float>(10 * std::log10(std::max(p / c.floor, 1e-9)));
     found.push_back(pk);
     return;

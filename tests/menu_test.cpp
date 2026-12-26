@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The menu by steps (src/menu.h, nav and key), drawn on nothing: what they do, and what changes under them meanwhile.
+#include <linux/input-event-codes.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+#include "../src/menu.h"
+
+using namespace fpv;
+
+namespace fpv { // (a painter that only measures)
+Painter::Painter() {}
+Painter::~Painter() {}
+float Painter::text(float x, float, const std::string &s, int px, Rgba, Face f) { return x + width(s, px, f); }
+float Painter::width(const std::string &s, int px, Face) { return 0.55f * static_cast<float>(px) * static_cast<float>(s.size()); }
+std::vector<std::string> Painter::wrap(const std::string &s, int, float, Face) { return {s}; }
+void Painter::rect(float, float, float, float, Rgba, float) {}
+void Painter::outline(float, float, float, float, Rgba, float, float) {}
+Painter::Mask Painter::drawing(const std::string &, const char *, int, float) { return {}; }
+void Painter::mask(const Mask &, float, float, Rgba, float, const Rounded *) {}
+void Painter::draw(int, int) {}
+} // namespace fpv
+
+static int g_fail = 0;
+#define CHECK(c)                                                 \
+  do {                                                           \
+    if (!(c)) {                                                  \
+      std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);   \
+      g_fail++;                                                  \
+    }                                                            \
+  } while (0)
+
+struct Bench {
+  Settings s;
+  Menu m{s};
+  Painter p;
+  MenuState st;
+  double t = 100;
+  std::string did;
+  Bench(bool digital, int tab) {
+    s.digital = digital;
+    MenuActions a;
+    a.tune = [this] { did += "tune " + std::to_string(s.channel_mhz) + ";"; };
+    a.scan = [this] { did += "scan;"; };
+    a.gain = [] {};
+    a.record = [this] { did += "record;"; };
+    a.transmitter = [this] { did += "tx " + s.tx_port + ";"; };
+    a.move = [this](int ch) { did += "move " + std::to_string(ch) + ";"; };
+    a.camera = [this](int id) { did += "camera " + std::to_string(id) + ";"; };
+    a.key = [this](const std::string &k) { did += "key '" + k + "';"; };
+    a.setting = [this](const std::string &k, const std::string &v) { did += k + "=" + v + ";"; };
+    m.tell(a);
+    m.show(tab);
+    draw();
+  }
+  void draw() { m.open ? static_cast<void>(m.draw(p, 1280, 800, st, t += 0.03)) : m.not_drawn(); }
+  // U D S B: a step each, by the keys (or the sticks), a draw after each
+  std::string go(const std::string &steps, bool sticks = false) {
+    did.clear();
+    for (const char c : steps) {
+      if (sticks)
+        m.nav(c == 'U' ? Nav::Up : c == 'D' ? Nav::Down : c == 'S' ? Nav::Select : Nav::Back, t, true);
+      else
+        m.key(c == 'U' ? KEY_UP : c == 'D' ? KEY_DOWN : c == 'S' ? KEY_RIGHT : KEY_LEFT, false, "", t);
+      draw();
+    }
+    return did;
+  }
+};
+
+int main() {
+  char dir[] = "/tmp/fpvnow-menu-test-XXXXXX";
+  if (!mkdtemp(dir))
+    return 1;
+  setenv("XDG_CONFIG_HOME", dir, 1);
+  { // in at the channel chosen; Scan stays marked while it scans, and a second Select does nothing
+    Bench b(false, 0);
+    CHECK(b.go("SDDDS") == "tune 5732;"); // (none chosen: from the bands on; R1, R2, R3 behind them)
+    b.go("DDDDD");
+    CHECK(b.go("DS") == "scan;");
+    b.st.scanning = true, b.draw();
+    CHECK(b.go("S").empty());
+    b.st.scanning = false, b.st.found = {{5806, 30}}, b.draw();
+    CHECK(b.go("S") == "scan;");
+    CHECK(b.go("DS") == "tune 5806;");
+    CHECK(b.go("BSDS") == "tune 5843;"); // (in at R5)
+    b.go("B");
+    CHECK(b.go("UUS") == "record;");
+    CHECK(b.m.open);
+    CHECK(b.go("BB").empty() && !b.m.open);
+  }
+  { // the camera's channel: in at its own, where Select does nothing; after a move the mark is still on the one taken
+    Bench b(true, 4);
+    b.st.commands = true, b.st.camera_channel = 60, b.draw();
+    CHECK(b.go("SSS").empty());
+    CHECK(b.go("DS") == "move 64;");
+    b.st.camera_channel = 64, b.draw();
+    CHECK(b.go("S").empty());
+  }
+  { // the choices change while one is marked: none is taken
+    Bench b(true, 3);
+    b.st.commands = true, b.st.quality = "8000";
+    b.st.settings = {{"txpwr_auto", "0"}, {"txpwr_qdb", "-48"}, {"fec", "auto"}, {"card", "1"}, {"rec", "0"}, {"rec_boot", "0"}};
+    b.draw();
+    CHECK(b.go("SDSDDS") == "txpwr_qdb=-12;");
+    CHECK(b.go("SDD").empty());
+    b.st.settings.erase("txpwr_auto"), b.draw();
+    CHECK(b.go("S").empty());
+  }
+  { // the link drops: what is left there is the key, and the next Select does not forget it
+    Bench b(true, 3);
+    b.st.has_key = b.st.commands = true, b.st.quality = "8000";
+    b.st.settings = {{"txpwr_auto", "0"}, {"txpwr_qdb", "-48"}, {"fec", "auto"}, {"card", "1"}, {"rec", "0"}, {"rec_boot", "0"}};
+    for (const char *to : {"S", "SD", "SDD", "SDDD"}) {
+      b.st.commands = true, b.draw(), b.go(std::string("BB").substr(1) + to);
+      b.m.open = true;
+      b.st.commands = false, b.draw();
+      CHECK(b.go("S").empty());
+    }
+  }
+  { // rows that change places: the mark goes with its own, and to the tabs when that is gone
+    Bench b(true, 0);
+    b.st.can_scan = true, b.st.cameras = {{1, "A", "", false}, {2, "B", "", false}}, b.draw();
+    b.go("SDD");
+    b.st.cameras = {{3, "C", "", false}, {1, "A", "", false}, {2, "B", "", false}}, b.draw();
+    CHECK(b.go("S") == "camera 2;");
+    b.st.cameras = {{3, "C", "", false}, {1, "A", "", false}, {4, "D", "", false}}, b.draw();
+    CHECK(b.go("S").empty());
+  }
+  { // a scan finds one more between those there: the mark stays on its own
+    Bench b(false, 0);
+    b.st.found = {{5658, 30}, {5800, 30}}, b.draw();
+    b.go("SDDDDDDDDDDDDDDDDDDDD");
+    b.st.found = {{5658, 30}, {5740, 30}, {5800, 30}}, b.draw();
+    CHECK(b.go("S") == "tune 5800;");
+  }
+  { // an adapter goes while its job is being chosen, and the card's row takes its place: nothing is chosen
+    Bench b(true, 2);
+    b.st.adapters = {{AdapterRow::Kind::Second, "Second adapter", "x"}, {AdapterRow::Kind::Card, "Card", "x", true}}, b.draw();
+    b.go("SDDDDDDDDU");
+    b.go("SD");
+    b.st.adapters.erase(b.st.adapters.begin()), b.draw();
+    b.go("S");
+    CHECK(b.s.card == Job::Off && b.s.rx2 == Job::Picture);
+  }
+  { // ... in a drop-down too
+    Bench b(true, 2);
+    b.st.tx_ports = {"1", "2", "3"}, b.st.tx_names = {"a", "b", "c"}, b.st.tx_port = "1", b.draw();
+    CHECK(b.go("SDDSDS") == "tx 2;");
+    CHECK(b.go("SDD").empty());
+    b.st.tx_ports.pop_back(), b.st.tx_names.pop_back(), b.draw();
+    CHECK(b.go("S").empty());
+  }
+  { // a slider keeps what it was set to, however it is left
+    Bench b(false, 3);
+    b.s.gain_auto = false, b.s.gain_db = 30, b.draw();
+    b.go("SDSUU");
+    CHECK(b.s.gain_db == 32 && Settings::load().gain_db == 32);
+  }
+  { // the sticks do not get to what is for a hand: the camera's key, the binding phrase, whose link it is
+    Bench b(true, 3);
+    b.st.has_key = true, b.draw();
+    CHECK(b.go("SS", true).empty());
+    CHECK(b.go("SDS") == "key '';"); // (the keys do)
+    Bench e(false, 4);
+    e.s.phrase = "abc", e.s.elrs_link = e.s.stick_link = 7, e.st.elrs_tab = true, e.st.elrs = {{7, "mine", "", true}, {8, "another", "", false}};
+    e.m.show(4), e.draw();
+    e.go("SDDDDDSU", true);
+    CHECK(e.s.phrase == "abc" && e.s.elrs_link == 7);
+    CHECK(e.s.stick_link == -1); // (the last they get to: their own switch)
+    e.go("SDDDDDS");
+    CHECK(e.s.elrs_link == 8);
+  }
+  { // the switch takes the link shown then; another shown later does not take over. With none: it stays off
+    Bench b(false, 4);
+    b.st.elrs_tab = true, b.st.elrs = {{7, "mine", "", true}, {8, "another", "", false}};
+    b.m.show(4), b.draw();
+    b.go("SDS");
+    CHECK(b.s.stick_link == -1);
+    b.s.elrs_link = 7;
+    b.go("S");
+    b.s.elrs_link = 8, b.draw();
+    CHECK(b.s.stick_link == 7 && Settings::load().stick_link == 7);
+  }
+  { // steps before the next draw: not on the page that was left
+    Bench b(false, 1);
+    const bool wide = b.s.wide;
+    for (const unsigned k : {KEY_DOWN, KEY_RIGHT, KEY_RIGHT})
+      b.m.key(k, false, "", b.t);
+    CHECK(b.s.wide == wide);
+  }
+  { // ... nor on what another run had drawn (a change of mode)
+    Bench b(false, 0);
+    b.m.tell({});
+    for (const unsigned k : {KEY_DOWN, KEY_UP, KEY_UP, KEY_RIGHT, KEY_RIGHT})
+      b.m.key(k, false, "", b.t);
+    b.draw();
+    CHECK(b.m.open);
+  }
+  { // under the last tab the preview: Select there closes the menu
+    Bench b(false, 3);
+    CHECK(b.go("DDU").empty() && b.m.open);
+    CHECK(b.go("DB").empty() && b.m.open);
+    CHECK(b.go("DS").empty() && !b.m.open);
+  }
+  { // opened by the sticks it closes by itself, by a hand it does not; a key makes it the hand's
+    Bench b(false, 0);
+    CHECK(!b.m.idle(b.t + 1000));
+    b.m.open = false, b.draw();
+    CHECK(b.m.nav(Nav::Open, b.t, true) && !b.m.nav(Nav::Open, b.t, true));
+    b.draw(), b.go("D", true);
+    CHECK(!b.m.idle(b.t + 14) && b.m.idle(b.t + 16) && !b.m.open);
+    b.draw(), b.m.nav(Nav::Open, b.t, true), b.draw(), b.go("D");
+    CHECK(!b.m.idle(b.t + 1000));
+    CHECK(b.m.nav(Nav::Close, b.t, true) && !b.m.open && !b.m.nav(Nav::Down, b.t, true));
+  }
+  if (std::system(("rm -r " + std::string(dir)).c_str()) != 0)
+    return 1;
+  return g_fail ? 1 : 0;
+}
