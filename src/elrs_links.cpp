@@ -36,8 +36,8 @@ void crsf(const std::vector<uint8_t> &f, size_t spare, ElrsLink &into) {
     into.most_volts = std::max(into.most_volts, into.volts);
     into.percent = d[7];
     into.gauged |= into.percent > 0;
-    into.amps = static_cast<float>(std::max<int>(static_cast<int16_t>((d[2] << 8) | d[3]), 0)) / 10.f; // (signed: a sensor a little off says less than 0)
-    into.mah = (d[4] << 16) | (d[5] << 8) | d[6];
+    into.amps = static_cast<float>(std::max<int>(static_cast<int16_t>((d[2] << 8) | d[3]), 0)) / 10.f; // (signed, as what is used: a sensor a little off says less than 0)
+    into.mah = d[4] & 0x80 ? 0 : (d[4] << 16) | (d[5] << 8) | d[6];
     into.metered |= into.amps > 0 || into.mah > 0;
   } else if (type == 0x21) {
     std::string m;

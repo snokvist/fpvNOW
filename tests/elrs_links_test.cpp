@@ -88,8 +88,8 @@ static void battery() {
   say(a, 140, 0, 0, 0); // (it has said a percentage: 0 is an empty battery)
   CHECK(a.link().gauged && a.link().percent == 0);
   Air b(250); // a sensor a little off, below 0; a percentage never known
-  say(b, 154, -1, 0, 0);
-  CHECK(b.link().battery && b.link().amps == 0 && !b.link().metered && !b.link().gauged);
+  say(b, 154, -1, -1, 0);
+  CHECK(b.link().battery && b.link().amps == 0 && b.link().mah == 0 && !b.link().metered && !b.link().gauged);
 }
 
 // The clock set back by an hour while a link is heard: its share of packets stays right, and it is lost when it goes, not an hour later
