@@ -292,7 +292,7 @@ struct Demod::Impl {
   int n, win, nfft, dec1;                // chips a symbol; samples a symbol at 2 a chip; the FFT; fs / 5 MS/s
   std::vector<float> h1, h2;             // the two low-passes (h2 for 13 phases)
   std::vector<std::complex<float>> up;   // one up-chirp of value 0, 2 samples a chip
-  std::vector<std::complex<float>> mix, y1, y, part; // (mix and y1 in rows, part a run's sums: decimate)
+  std::vector<std::complex<float>> mix, y1, y, part; // (mix and y1 in rows, part a run's sums: more)
   fftwf_complex *in = nullptr, *out = nullptr;
   fftwf_plan plan = nullptr;
 
@@ -306,27 +306,39 @@ struct Demod::Impl {
   // tap goes into all of them before the next tap does. No sum changes by that: each still adds its own terms in
   // the same order. The inputs of a run then have to lie in a row, so mix and y1 are kept as rows: sample i of mix
   // in row i % dec1 (the next output's inputs are dec1 on), sample i of y1 in row i % 40.
-  void decimate(const std::complex<float> *x, size_t nx, double f_off) {
-    const size_t d1 = static_cast<size_t>(dec1), q1 = nx / d1 + 1; // mix: d1 rows of q1
-    mix.resize(d1 * q1);
+  // In two calls where the burst's head is looked at first: begin(all of it), then more(as far as is wanted), which
+  // goes on from where the one before ended.
+  size_t q1 = 0, q2 = 0;                     // mix: dec1 rows of q1; y1: 40 rows of q2
+  size_t have_x = 0, have_y1 = 0, have_y = 0; // done so far: inputs, and outputs of the two filters
+  size_t outputs1(size_t nx) const { return nx >= h1.size() ? (nx - h1.size()) / static_cast<size_t>(dec1) + 1 : 0; }
+  void begin(size_t nx) {
+    const size_t d1 = static_cast<size_t>(dec1);
+    q1 = nx / d1 + 1, mix.resize(d1 * q1);
+    q2 = outputs1(nx) / 40 + 1, y1.resize(40 * q2);
+    have_x = have_y1 = have_y = 0;
+  }
+  void more(const std::complex<float> *x, size_t nx, double f_off) { // (x, f_off: the same in each call)
+    const size_t d1 = static_cast<size_t>(dec1);
     // (the carrier is taken out 256 columns at a time: its turn at the first one, times a table of the turns from there)
     const double step = -2 * kPi * f_off / fs;
     const auto turn = [&](size_t i) { return std::complex<float>(std::polar(1.0, step * static_cast<double>(i))); };
     std::complex<float> tab[256];
     for (size_t j = 0; j < 256; j++)
       tab[j] = turn(j * d1);
-    for (size_t row = 0; row < d1; row++)
-      for (size_t at = row; at < nx; at += 256 * d1) {
+    const size_t span = 256 * d1; // (all rows of it before the next: it stays in the cache. One begun is made again)
+    for (size_t base = have_x / span * span; base < nx; base += span)
+      for (size_t row = 0; row < d1 && base + row < nx; row++) {
+        const size_t at = base + row;
         const std::complex<float> w = turn(at);
         std::complex<float> *to = &mix[row * q1 + at / d1];
         const size_t cols = std::min<size_t>(256, (nx - at + d1 - 1) / d1);
         for (size_t j = 0; j < cols; j++)
           to[j] = x[at + j * d1] * (tab[j] * w);
       }
+    have_x = nx;
     // y1[i] = sum over k of mix[d1 * i + k] * h1[k]
-    const size_t l1 = h1.size(), n1 = nx >= l1 ? (nx - l1) / d1 + 1 : 0, q2 = n1 / 40 + 1; // y1: 40 rows of q2
-    y1.resize(40 * q2);
-    for (size_t i0 = 0; i0 < n1; i0 += kRun) {
+    const size_t l1 = h1.size(), n1 = outputs1(nx);
+    for (size_t i0 = have_y1; i0 < n1; i0 += kRun) {
       const size_t run = std::min(kRun, n1 - i0);
       part.assign(run, {});
       std::complex<float> *acc = part.data();
@@ -339,13 +351,14 @@ struct Demod::Impl {
       for (size_t u = 0; u < run; u++)
         y1[(i0 + u) % 40 * q2 + (i0 + u) / 40] = acc[u];
     }
+    have_y1 = n1;
     // y[j] = sum over q of h2[q] * (y1 with 12 zeros between its samples)[40 * j + last - q]: the outputs 13 apart
     // have the same taps, and their inputs are 40 apart
     const long last = 13L * kTaps2 - 1;
     const long reach = 13L * (static_cast<long>(n1) - 1) - last; // (under 0: not one output; the division would round to 0)
     const long count = n1 && reach >= 0 ? reach / 40 + 1 : 0;
     y.resize(count > 0 ? static_cast<size_t>(count) : 0);
-    for (size_t c = 0; c < 13 && c < y.size(); c++) {
+    for (size_t c = have_y; c < have_y + 13 && c < y.size(); c++) {
       const long t = 40L * static_cast<long>(c) + last, r = t % 13, i0 = t / 13;
       part.assign((y.size() - c + 12) / 13, {});
       std::complex<float> *acc = part.data();
@@ -359,6 +372,7 @@ struct Demod::Impl {
       for (size_t m = 0; m < part.size(); m++)
         y[c + 13 * m] = acc[m];
     }
+    have_y = y.size();
   }
   // The window of one symbol from y[at], undone with a down-chirp (or, down = true, with an up-chirp)
   bool symbol(long at, bool down, Peak &p) {
@@ -435,7 +449,7 @@ bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::ve
   Impl &d = *_d;
   const Mode &m = d.m;
   const bool part = head > 0 && head < n;
-  d.decimate(x, part ? head : n, f_off_hz);
+  d.begin(n), d.more(x, part ? head : n, f_off_hz);
   // 1. On any grid the preamble reads one steady value, and the sync word 8 and 16 above it, in the windows
   //    that hold more than half of each; on a grid half a symbol off both halves tie, so two grids are tried.
   long grid = 0, sync = -1;
@@ -460,7 +474,7 @@ bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::ve
   if (sync < 0)
     return false;
   if (part)
-    d.decimate(x, n, f_off_hz);
+    d.more(x, n, f_off_hz);
   const long coarse = grid + sync * d.win; // within half a symbol of the sync word's start
   // 2. How late that is: preamble value = offset + lateness, down-chirp value = offset - lateness (in chips).
   //    One of the two windows after the sync word lies wholly in the 2.25 down-chirps: the sharper one.

@@ -62,6 +62,21 @@ threads fell behind now and then: 8.2 and 8.4 % of strips over 5 ms from capture
 own and the two threads together on another: 0.0 %, and 2.6 % in a run with one stall of 0.5 s at about the time of a
 screenshot. No system setting is changed for it.
 
+**A bank wakes its reader, 2026-12-26** (`src/pci_feed.h`): the built-in card's banks were looked for every 100 us, which with the kernel's
+slack is every 150; now pci_rx wakes the reader (a futex). A stand-in for pci_rx writing a synthetic picture at 20 MS/s, from capture to decoded, median:
+Steam Deck 0.62 to 0.55 ms (clear signal) and 0.65 to 0.58 (weak), the 99th percentile 0.85 to 0.72 and 0.87 to 0.75; a PC 0.50 to 0.43. The real card on
+the Deck, two runs with 22 s of samples each: the reader's thread sleeps 2441 times a second, once for each bank, where it was 6357, none of 53,900 banks
+stale. It saves delay, not work: the reader takes 0.5 % of a core less, and pci_rx, which wakes it, 0.5 % more. There was no picture on the air in those runs. A pci_rx from before this, which wakes nobody:
+the picture comes about 0.6 ms later than it did, so the two programs go together, as in the package.
+
+**The OSD's shader, 2026-12-26** (`osd::boxes`): it ran over the whole screen for each draw; now over the boxes that have characters, 18 % of it
+with the usual figures. The graphics chip's time for a draw at 1280 x 800, median: Steam Deck 0.34 to 0.14 ms, Radeon 760M 0.43 to 0.18. The pictures are the
+same to the byte (36 on each: six window sizes, three moments, two sets of figures).
+
+**ExpressLRS decoding, 2026-12-26** (`third_party/wsdr-studio/elrs.cpp`): each burst's head was filtered twice, and the samples were gone through
+against the cache. Synthetic 250 Hz links, share of a core: at 80 MS/s one link 36 to 26 %, three 78 to 53 % on a Ryzen 5 7640HS, 69 to 51 % and
+157 to 110 % on the Steam Deck (so three are still too much for it at that rate, a MediaTek card's); at 40 MS/s on the Deck 21 to 17 % and 41 to 32 %. The same packets to the last digit.
+
 **Fine lines, 2026-12-24** (`src/fine_lines.h`): a field has every second line of the picture. Smooth lines makes the others up
 along one of five directions; Fine lines has a small neural network do it (NNEDI3's smallest, GPL-2.0-or-later,
 `third_party/nnedi3`), held against the picture before as Smooth lines is, so that a still OSD does not flicker, and at

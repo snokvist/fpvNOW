@@ -324,7 +324,7 @@ void Adapter::read_feed() {
     }
     const uint64_t put = _feed->put.load(std::memory_order_acquire);
     if (put == at) {
-      std::this_thread::sleep_for(std::chrono::microseconds(100));
+      feed_wait(*_feed, at);
       continue;
     }
     const PciFeed::Meta x = _feed->meta[at % PciFeed::kBanks];

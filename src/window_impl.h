@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "fine_lines.h"
 #include "gamepad.h"
@@ -66,6 +67,7 @@ struct Window::Impl {
   // The figures as OSD characters (osd.h): their grid, its layer, and the layer's texture (as far as it was taken)
   GLuint osd_prog = 0, osd_tex = 0;
   hdz::Osd osd_grid;
+  std::vector<osd::Box> osd_boxes; // (where it has characters)
   kp::OsdLayer osd_layer;
   std::shared_ptr<const kp::PictureLayer> osd_shown;
   uint64_t osd_seen = 0;

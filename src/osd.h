@@ -7,6 +7,7 @@
 // (hdz::Osd, from its data link) to the same painter.
 #pragma once
 #include <string>
+#include <vector>
 
 #include <fpvdroid/hdzero.h>
 #include "window.h"
@@ -19,6 +20,13 @@ std::string battery(int percent); // its gauge, full to empty (green to red); pe
 
 // The overlay's figures on the grid at moment t (s: the blinking)
 hdz::Osd grid(const Overlay &ov, double t);
+// Where a grid has characters on the painter's screen: boxes (x0, y0) up to (x1, y1) in its pixels, one more on each side
+// for the smoothing; none lies over another (what is blended there would be so twice). One for each run of rows, left
+// and right of the middle
+struct Box {
+  int x0, y0, x1, y1;
+};
+std::vector<Box> boxes(const hdz::Osd &g);
 // The painter, with the font (built into fpvnow)
 const kp::OsdPainter &painter();
 

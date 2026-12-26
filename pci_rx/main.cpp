@@ -162,6 +162,7 @@ int main(int argc, char **argv) {
             f->meta[p % PciFeed::kBanks] = {bi.seq, start + static_cast<double>(bi.seq) * kBank, centre(ch), gen};
             std::memcpy(f->data[p % PciFeed::kBanks], b, PciFeed::kBytes);
             f->put.store(p + 1, std::memory_order_release);
+            fpv::feed_wake(*f);
           }
           return ++banks % 64 != 0 || (!ends() && wanted() == ch); // (every 26 ms)
         },

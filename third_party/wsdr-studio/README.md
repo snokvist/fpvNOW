@@ -4,7 +4,8 @@ From [wsdr-studio](https://github.com/snokvist/wsdr-studio), commit `eb025d79a4c
 (2026-12-25), GPL-2.0-only as this project (LICENSE at the top). Copies: a fix made here or there is carried over by hand.
 
 - `elrs.cpp`, `elrs.h` (`src/`): the ExpressLRS decoder, **changed here** (2026-12-26, not yet carried over there): the links' own
-  seeds with "wide" switches and in ExpressLRS 4 (`Scanner::Impl::named`, `sync`, `wide`; the rates 100, 150, 333 and 500 Hz, `from_full`; `Packet::type`, `ota`; `seed_matches`). `dsp.h` is not a copy: the one declaration it needs.
+  seeds with "wide" switches and in ExpressLRS 4 (`Scanner::Impl::named`, `sync`, `wide`; the rates 100, 150, 333 and 500 Hz, `from_full`; `Packet::type`, `ota`; `seed_matches`), and the demodulator's
+  filters in two calls and in stretches that stay in the cache (`begin`, `more`: faster, the same to the bit). `dsp.h` is not a copy: the one declaration it needs.
 - `kp/` (`src/kp/`): each line's quality (`line_quality.*`, unchanged) and the merge of several adapters' pictures
   (`field_merge.*`, **changed here** (2026-12-26, not yet carried over there): `set_back`, for a clock that is set back), against fpvDROID's decoder (`third_party/fpvdroid`). How it was measured: `docs/ANALOG-MERGE.md` there.
   The `README.md` their first lines name is `src/kp/README.md` there.

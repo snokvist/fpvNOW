@@ -160,6 +160,13 @@ target_include_directories(analog_adapters_test PRIVATE ${WAYBEAM}/src ${WAYBEAM
 target_link_libraries(analog_adapters_test PRIVATE elrs kp fpvdroid_extra wsdrcore nlohmann_json::nlohmann_json PkgConfig::GST PkgConfig::FONTS Threads::Threads)
 target_compile_options(analog_adapters_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME analog_adapters COMMAND analog_adapters_test)
+add_executable(pci_feed_test tests/pci_feed_test.cpp)
+target_compile_options(pci_feed_test PRIVATE -O2 -Wall -Wextra)
+add_test(NAME pci_feed COMMAND pci_feed_test)
+add_executable(osd_boxes_test tests/osd_boxes_test.cpp src/osd.cpp)
+target_link_libraries(osd_boxes_test PRIVATE elrs kp fpvdroid_extra wsdrcore nlohmann_json::nlohmann_json PkgConfig::FONTS)
+target_compile_options(osd_boxes_test PRIVATE -O2 -Wall -Wextra)
+add_test(NAME osd_boxes COMMAND osd_boxes_test)
 set_tests_properties(fine_lines PROPERTIES SKIP_RETURN_CODE 77) # (no graphics without a window)
 
 # Measuring what is done to the picture (not built by default): fields out of the decoder, and Fine lines on them
