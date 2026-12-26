@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 // The font, built in (CMakeLists.txt: FPVNOW_OSD_FONT, the BMP's path)
@@ -87,6 +88,34 @@ hdz::Osd grid(const Overlay &ov, double t) {
   column(ov.right, kRows - 1, false, kCols - 2, true);
   column(ov.osd, 0, true, kCols - 2, true);
   return g;
+}
+
+std::vector<Box> boxes(const hdz::Osd &g) {
+  using P = kp::OsdPainter;
+  std::vector<Box> out;
+  const int left = g.cols == kCols ? 20 : P::kScreenW / 2 - g.cols * P::kGlyphW / 2; // (as OsdPainter::draw_row)
+  // two halves, but one where characters meet in the middle: the two boxes' edges would lie over each other
+  int middle = g.cols / 2;
+  for (int r = 0; r < g.rows; r++)
+    if (middle > 0 && g.cell[r][middle - 1])
+      middle = 0;
+  for (const auto &[from, to] : {std::pair(0, middle), std::pair(middle, g.cols)}) {
+    int lo = g.cols, hi = -1, top = 0; // (the run so far: its columns, its first row)
+    for (int r = 0; r <= g.rows; r++) {
+      int a = g.cols, b = -1;
+      for (int c = from; r < g.rows && c < to; c++)
+        if (g.cell[r][c])
+          a = std::min(a, c), b = c;
+      if (b >= 0) {
+        top = hi < 0 ? r : top;
+        lo = std::min(lo, a), hi = std::max(hi, b);
+      } else if (hi >= 0) {
+        out.push_back({left + lo * P::kGlyphW - 1, P::row_lines(g, top).first - 1, left + (hi + 1) * P::kGlyphW + 1, P::row_lines(g, r - 1).second + 1});
+        lo = g.cols, hi = -1;
+      }
+    }
+  }
+  return out;
 }
 
 const kp::OsdPainter &painter() {

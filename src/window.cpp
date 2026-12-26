@@ -383,8 +383,16 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
           layer->changes(p.osd_seen, [&](int lo, int hi, const uint8_t *px) {
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, lo, kW, hi - lo, GL_RGBA, GL_UNSIGNED_BYTE, px);
           });
-          quad(p.osd_prog, p.osd_tex, static_cast<float>(p.w - sw) / 2, static_cast<float>(p.h - sh) / 2, static_cast<float>(sw),
-               static_cast<float>(sh), true);
+          // (only where there are characters: the shader over all of it was over half of the graphics chip's time)
+          const float x = static_cast<float>(p.w - sw) / 2, y = static_cast<float>(p.h - sh) / 2;
+          const int left = static_cast<int>(x), foot = p.h - static_cast<int>(y + static_cast<float>(sh)), kH = kp::OsdPainter::kScreenH;
+          glEnable(GL_SCISSOR_TEST);
+          for (const osd::Box &b : p.osd_boxes) { // (its pixels: each one it touches)
+            const int x0 = b.x0 * sw / kW, x1 = (b.x1 * sw + kW - 1) / kW, y0 = b.y0 * sh / kH, y1 = (b.y1 * sh + kH - 1) / kH;
+            glScissor(left + x0, foot + sh - y1, x1 - x0, y1 - y0);
+            quad(p.osd_prog, p.osd_tex, x, y, static_cast<float>(sw), static_cast<float>(sh), true);
+          }
+          glDisable(GL_SCISSOR_TEST);
         }
       }
     }
@@ -457,7 +465,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         ov = std::move(o), dirty = true;
       const hdz::Osd g = osd::grid(ov, now);
       if (std::memcmp(g.cell, p.osd_grid.cell, sizeof g.cell) != 0) // (blinking too)
-        p.osd_grid = g, dirty = true;
+        p.osd_grid = g, p.osd_boxes = osd::boxes(g), dirty = true;
       if (ov.card != card_words) // (another channel: the card names it)
         card_words = ov.card, card = false, changed = now;
     }
