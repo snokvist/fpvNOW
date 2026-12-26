@@ -5,6 +5,7 @@
 #include <string>
 
 #include "card.h"
+#include "crsf_serial.h"
 #include "elrs_links.h"
 #include "settings.h"
 #include "stick_nav.h"
@@ -16,6 +17,7 @@ class ElrsView {
 public:
   ElrsLinks links; // (an Adapter's listen_elrs() feeds it)
   // Each overlay. listens: which adapter does, in the tab's words (rx2(), card()); "": none
+  static std::string deaf(const Settings &s); // the one on ELRS does not listen; "Off": none is
   void show(Overlay &o, Settings &s, const std::string &listens);
   static std::string rx2() { return "Listening to half of the band, so about half of each link's packets."; }
   static std::string card(const Card &c) { return "Listening to " + c.band + "."; }
@@ -24,6 +26,9 @@ public:
 
 private:
   StickNav _sticks;
+  CrsfSerial _uart;
+  double _looked = 0; // when for serial ports last
+  bool _ports = false;
   int _mine_was = -1; // the link the binding phrase gave last (a new one is put on the picture)
 };
 

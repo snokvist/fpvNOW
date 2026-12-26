@@ -18,8 +18,10 @@ class StickNav {
 public:
   // As often as the sticks are looked at (40 times a second); l: the link that steers, null: none. now: now_s
   std::optional<Nav> step(const ElrsLink *l, double now);
+  static constexpr int kHoldS = 1, kLandedS = 5; // the opening held; without the flight controller's word: the throttle low for so long first
 
 private:
+  double _asked = 0;              // the last step()
   std::optional<bool> _armed;     // as last known
   int _arm = -1;                  // channel 5, and when it last went off
   double _off_at = 0;

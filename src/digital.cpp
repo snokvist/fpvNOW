@@ -375,7 +375,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       const bool job = rx2_elrs() || card_elrs();
       elrs.show(o, s, !job || (!listener.on() && elrs.links.channels() == 0) ? "" : card_elrs() ? ElrsView::card(*card) : ElrsView::rx2());
       if (job && !listener.on())
-        m.elrs_note = std::string(card_elrs() ? "The built-in Wi-Fi" : "The second adapter") + " does not listen now: Signal says why";
+        m.elrs_note = ElrsView::deaf(s);
       m.has_key = has_link_key();
       m.commands = live.commands && live.moving_to == 0, m.quality = live.quality, m.camera_channel = s.camera_channel;
       if (live.moving_to > 0)

@@ -59,7 +59,7 @@ To take it back: `sudo rm /etc/sudoers.d/zz-fpvnow`.
 ```
 tar xzf fpvnow-linux-x86_64.tar.gz && cd fpvnow-*/
 ./install.sh              # to ~/.local/opt/fpvnow, with a menu entry
-./install.sh --system     # lets you open the USB adapters; asks for your password. Then plug the adapter in again
+./install.sh --system     # lets you open the USB adapters, and an ELRS receiver on a USB serial port; asks for your password. Then plug the adapter in again
 ./install.sh --check      # looks at everything, changes nothing
 ```
 
@@ -83,7 +83,8 @@ Start with `./install.sh --check` in fpvNOW's folder (Deck: `~/Applications/fpvN
 | What you see | Why, and what to do |
 |---|---|
 | No adapter found, or it "may not be opened" | The USB step was not done, or the adapter was not plugged in again after it. |
-| **It worked, and stopped after a SteamOS update** | An update resets `/etc`. The installer puts its files on SteamOS's keep list; run **USB adapters** again if they went anyway. |
+| **UART says: No permission to open ttyACM0** | Run **USB adapters and receivers** in the installer (`./install.sh --system`), then plug the receiver in again. |
+| **It worked, and stopped after a SteamOS update** | An update resets `/etc`. The installer puts its files on SteamOS's keep list; run **USB adapters and receivers** again if they went anyway. |
 | Analog: no picture, "USB 2" in the log | Analog needs USB 3. Use a USB 3 port and cable or hub: a USB 2 one works for digital only. |
 | Digital: "no H.265 decoder" | **Digital video**, below. |
 | Two 8812BUs, one is starved | Put them on USB ports of their own, not behind one hub. |

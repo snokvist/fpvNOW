@@ -70,6 +70,7 @@ system() {
     keep
   fi
   root udevadm control --reload && root udevadm trigger --subsystem-match=usb --action=add
+  root udevadm trigger --subsystem-match=tty --sysname-match='ttyACM*' --sysname-match='ttyUSB*' --action=add
   echo "Now unplug the adapter and plug it in again."
 }
 
@@ -116,6 +117,8 @@ check() {
     n=$((n + 1)); dev=$(printf '/dev/bus/usb/%03d/%03d' "$(cat "$d/busnum")" "$(cat "$d/devnum")")
     [ -w "$dev" ] && ok "adapter $id at $(basename "$d") ($t), $(cat "$d/speed") Mbit/s$([ "$(cat "$d/speed")" -lt 5000 ] && [ "${t#RTL8812BU}" != "$t" ] && echo ", USB 2 for now: fpvNOW switches it to USB 3 when it starts")" || bad "adapter $id at $(basename "$d") ($t) may not be opened: ./install.sh --system, then plug it in again"
   done
+  [ ! -e "$RULES" ] || cmp -s "$SRC/system/70-fpvnow.rules" "$RULES" || note "the access rules are another version's: ./install.sh --system"
+  for d in /dev/ttyACM* /dev/ttyUSB*; do [ ! -e "$d" ] || [ -r "$d" ] || note "$d may not be opened (only for an ELRS receiver there): ./install.sh --system, then plug it in again"; done
   [ $n = 0 ] && note "no USB adapter that fpvNOW knows is plugged in"
   [ -n "$STEAMOS" ] && { [ -e "$KEEP" ] && ok "fpvNOW's system files are kept over SteamOS updates" || note "a SteamOS update will take the system files away: ./install.sh --system adds them to the keep list"; }
   local c; if c=$(card); then
@@ -164,7 +167,7 @@ gui() { # (in a terminal of its own, which shows what is done)
   GUI=1
   local had="" opts=(); [ -x "$DIR/fpvnow" ] && had=1
   opts=(TRUE files "$([ -n "$had" ] && echo "Update fpvNOW to $(cat "$SRC/VERSION")" || echo "Install fpvNOW $(cat "$SRC/VERSION")")"
-        "$([ -e "$RULES" ] && echo FALSE || echo TRUE)" system "USB adapters: let fpvNOW open them (needs your sudo password)")
+        "$(cmp -s "$SRC/system/70-fpvnow.rules" "$RULES" && echo FALSE || echo TRUE)" system "USB adapters and receivers: let fpvNOW open them (needs your sudo password)")
   [ -n "$STEAMOS" ] && opts+=("$([ -n "$had" ] && echo FALSE || echo TRUE)" steam "Add fpvNOW to the Steam library")
   card >/dev/null && opts+=(FALSE card "Built-in Wi-Fi card (RTL8822CE) as a receiver too: optional, read what it asks")
   [ -n "$had" ] && opts+=(FALSE uninstall "Uninstall fpvNOW (your settings and videos stay)")

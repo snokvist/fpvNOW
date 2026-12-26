@@ -27,8 +27,8 @@ struct Found { // a signal a scan found (fpvDROID's Found)
 };
 
 struct AdapterRow { // an adapter in the Signal tab: its name, its figures, and the jobs it can be given
-  enum class Kind { First, Second, Card } kind; // the first 8812BU: Video; the second: Video or ELRS (digital: Off too); the
-                                              // computer's own card: Off (Wi-Fi), Video (digital: where it can) or ELRS
+  enum class Kind { First, Second, Card } kind; // the first 8812BU: Video; the second: digital: Off too; the
+                                              // computer's own card: Off (Wi-Fi) or Video (digital: where it can). ELRS: by the ELRS tab's Source
   std::string title, detail;
   bool video = false; // the card can carry the digital link
   bool operator==(const AdapterRow &) const = default;
@@ -57,7 +57,9 @@ struct MenuState {
   bool elrs_tab = false;      // an adapter can listen for ExpressLRS: the ELRS tab
   std::string elrs_note;      // ... its words over the links
   std::string phrase_note;    // ... and under the binding phrase
+  bool uart = false;      // a serial port is there, for a receiver
   std::string stick_note;     // ... and under Stick control
+  int stick_hold = 1;         // seconds the opening is held
   std::vector<LinkRow> elrs;  // ... the links heard
   // Digital video (Settings::digital: its own Channel, View, Signal and Camera in place of the analog tabs)
   std::string camera, camera_note; // the camera, how it is heard ("": none picked)
@@ -147,7 +149,8 @@ private:
   void page_picture(Painter &p, Rect c);
   void page_signal(Painter &p, Rect c, const MenuState &st);
   float adapter_rows(Painter &p, Rect c, float y, const MenuState &st); // a line, then each with its figures and its job; returns where they end
-  float stick_help(Painter &p, Rect c, float y); // returns its height
+  float elrs_source(Painter &p, Rect c, float y, const MenuState &st); // returns its height
+  float stick_help(Painter &p, Rect c, float y, int hold); // returns its height
   void page_elrs(Painter &p, Rect c, const MenuState &st);
   // the controls; each notes its hit
   void hit(Rect r, float radius, std::function<void()> act); // a button: a click or Select

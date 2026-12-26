@@ -2,7 +2,6 @@
 #include "elrs_links.h"
 
 #include <algorithm>
-#include <tuple>
 
 #include "decode.h" // now_s
 
@@ -20,24 +19,13 @@ namespace {
 
 constexpr double kLost = 2, kLostFew = 7, kGone = 60; // s without a packet: lost (under 10 channels heard: later), gone
 
-// CRSF's checksum of b[from..to): CRC-8, polynomial 0xD5
-uint8_t crc8(const std::vector<uint8_t> &b, size_t from, size_t to) {
-  uint8_t c = 0;
-  for (size_t i = from; i < to; i++) {
-    c ^= b[i];
-    for (int k = 0; k < 8; k++)
-      c = c & 0x80 ? static_cast<uint8_t>((c << 1) ^ 0xd5) : static_cast<uint8_t>(c << 1);
-  }
-  return c;
-}
-
 // A CRSF frame put together from its chunks: address, length (of what follows), type, payload, checksum; whole
 // numbers big-endian. One that would not need all the chunks that came (spare: the bytes it may leave over), or whose checksum is wrong, was put together from two frames (a chunk was missed): left out. Read: the battery (0x08) and the flight mode (0x21).
 void crsf(const std::vector<uint8_t> &f, size_t spare, ElrsLink &into) {
   if (f.size() < 2)
     return;
   const size_t len = f[1], end = len + 2;
-  if (!(len >= 2 && end <= f.size() && end + spare > f.size()) || crc8(f, 2, end - 1) != f[end - 1])
+  if (!(len >= 2 && end <= f.size() && end + spare > f.size()) || crsf_crc(f.data() + 2, end - 3) != f[end - 1])
     return;
   const uint8_t type = f[2];
   const uint8_t *d = f.data() + 3;
@@ -56,6 +44,28 @@ void crsf(const std::vector<uint8_t> &f, size_t spare, ElrsLink &into) {
 }
 
 } // namespace
+
+uint8_t crsf_crc(const uint8_t *b, size_t n) {
+  uint8_t c = 0;
+  for (size_t i = 0; i < n; i++) {
+    c ^= b[i];
+    for (int k = 0; k < 8; k++)
+      c = c & 0x80 ? static_cast<uint8_t>((c << 1) ^ 0xd5) : static_cast<uint8_t>(c << 1);
+  }
+  return c;
+}
+
+void Steady::add(ElrsLink &l) {
+  three.push_back({l.sticks[0], l.sticks[1], l.sticks[2], l.sticks[3], l.arm});
+  if (three.size() > 3)
+    three.pop_front();
+  if (three.size() < 3)
+    return;
+  const auto &a = three[0], &b = three[1], &c = three[2];
+  for (size_t i = 0; i < 4; i++)
+    l.steady[i] = std::max(std::min(a[i], b[i]), std::min(std::max(a[i], b[i]), c[i]));
+  l.steady_arm = a[4] == b[4] && b[4] == c[4] ? c[4] : -1;
+}
 
 // A telemetry packet's 6 bytes (bytes 1..6): a header (bits 1..0: 1 link statistics, 2 data; the rest: a data chunk's
 // index), then 5. Link statistics: -dBm in 7 bits, the same of antenna 2 and the model match, link quality in 7 bits,
@@ -124,17 +134,8 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
     if (type == studio::elrs::kSticks) {
       studio::elrs::sticks_of(p.bytes, l.out.sticks);
       l.out.arm = (p.bytes[6] & 0x80) != 0;
-      const int *s = l.out.sticks;
-      l.three.push_back({s[0], s[1], s[2], s[3], l.out.arm});
-      if (l.three.size() > 3)
-        l.three.pop_front();
       l.out.sticks_at = _fed_at;
-      if (l.three.size() == 3) {
-        const auto [a, b, c] = std::tie(l.three[0], l.three[1], l.three[2]);
-        for (size_t i = 0; i < 4; i++)
-          l.out.steady[i] = std::max(std::min(a[i], b[i]), std::min(std::max(a[i], b[i]), c[i]));
-        l.out.steady_arm = a[4] == b[4] && b[4] == c[4] ? c[4] : -1;
-      }
+      l.steady.add(l.out);
     } else if (type == studio::elrs::kTelemetry) {
       telemetry(l, p);
     }
