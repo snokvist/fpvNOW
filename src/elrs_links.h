@@ -3,6 +3,7 @@
 // sticks and what its receiver sends back: its link statistics, and the flight controller's battery and flight mode
 // (CRSF frames in chunks). The part of wsdr-studio's web/src/look/elrs.ts that one stream needs.
 #pragma once
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -26,6 +27,10 @@ struct ElrsLink {
   bool lost = false;
   int sticks[4] = {-1, -1, -1, -1}; // channels 1-4 (roll, pitch, throttle, yaw), 0..1023; -1: none yet
   int arm = -1;                     // channel 5: 1 armed, 0 not, -1 not seen yet
+  // ... to steer by: each stick's middle one of the last three packets, channel 5 where those agree (else -1), and when
+  // the last came in (now_s)
+  int steady[4] = {-1, -1, -1, -1}, steady_arm = -1;
+  double sticks_at = 0;
   // its receiver's (telemetry), the last of each
   bool heard = false; // the transmitter as the receiver hears it:
   int dbm = 0, lq = 0;
@@ -33,7 +38,8 @@ struct ElrsLink {
   bool battery = false;
   float volts = 0;
   int percent = 0;
-  std::string mode; // the flight controller's flight mode ("" none yet)
+  double mode_at = 0; // (now_s) the mode's last
+  std::string mode; // the flight controller's flight mode ("" none yet; not read in ExpressLRS 4)
 };
 
 class ElrsLinks {
@@ -54,6 +60,7 @@ private:
     ElrsLink out;
     double last = 0;
     std::deque<Recent> recent; // the last 2 s
+    std::deque<std::array<int, 5>> three; // the last three stick packets: the sticks, channel 5
     // the telemetry being read: the CRSF frame's chunks so far, the index due next, the last data packet, the last gaps
     std::vector<uint8_t> frame;
     int want = 1;

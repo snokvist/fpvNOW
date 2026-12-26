@@ -32,6 +32,7 @@ struct Settings {
   Job rx2 = Job::Picture, card = Job::Off;
   // ExpressLRS: the link whose figures are on the picture: its id (ElrsLink::id); -1: none chosen, the one heard best
   int elrs_link = -1;
+  bool stick_menu = false; // ... its sticks move through the menu while it is disarmed (stick_nav.h)
   // ... the binding phrase typed in the ELRS tab: marks the link it gives "yours" and puts it on the picture. Kept until
   // fpvNOW ends, never saved
   std::string phrase;

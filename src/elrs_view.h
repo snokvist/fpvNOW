@@ -7,6 +7,7 @@
 #include "card.h"
 #include "elrs_links.h"
 #include "settings.h"
+#include "stick_nav.h"
 #include "window.h"
 
 namespace fpv {
@@ -22,6 +23,7 @@ public:
   void log(double t);                                // the links, to stderr
 
 private:
+  StickNav _sticks;
   int _mine_was = -1; // the link the binding phrase gave last (a new one is put on the picture)
 };
 

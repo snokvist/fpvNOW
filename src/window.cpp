@@ -32,7 +32,7 @@ namespace fpv {
 
 void Window::Impl::key(uint32_t code, bool shift, const char *typed) {
   dirty = true;
-  if (menu->key(code, shift, typed)) { // (the menu's keys first, while it is open)
+  if (menu->key(code, shift, typed, now_s())) { // (the menu's keys first, while it is open)
     host->update_pointer();
     return;
   }
@@ -431,9 +431,15 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       p.dirty = false, dirty = true;
     if (now >= next_overlay) {
       // On a steady grid: the sticks 40 a second (packets come at up to 250 Hz), the figures every fourth tick
-      const double step = ov.sticks[0] >= 0 ? 0.025 : 0.1;
+      const double step = ov.sticks[0] >= 0 || ov.quick ? 0.025 : 0.1;
       next_overlay = next_overlay + step > now ? next_overlay + step : now + step;
       Overlay o = overlay();
+      const bool was = p.menu->open, stepped = o.nav && p.menu->nav(*o.nav, true, now);
+      if (stepped || p.menu->idle(now))
+        dirty = true;
+      if (p.menu->open != was)
+        p.host->update_pointer();
+      o.nav.reset();
       if (have_field && now - last_field > kFrozenS)
         o.status = "PICTURE FROZEN " + std::to_string(static_cast<int>(now - last_field)) + " s" + (o.status.empty() ? "" : ": " + o.status);
       if (now < next_figures - 0.005) { // (the figures: 10 a second, as a flight controller's OSD; in between only the sticks)

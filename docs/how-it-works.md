@@ -1,7 +1,7 @@
 # How it works
 
 - **Decoder:** fpvDROID's, both antennas of each adapter joined by its combiner; two adapters merged line by line
-  (wsdr-studio's `kp::FieldMerge`). Both are copies, unchanged: `third_party/fpvdroid` and `third_party/wsdr-studio` (its ELRS
+  (wsdr-studio's `kp::FieldMerge`). Both are copies, unchanged but for its ELRS decoder's own additions: `third_party/fpvdroid` and `third_party/wsdr-studio` (its ELRS
   decoder too); their READMEs have the commits and how to update. The radio code, wifi-sdr, is a pinned submodule. fpvDROID's
   OSD painter comes with the decoder; its NO SIGNAL card and scan plan are vendored unchanged in `third_party/fpvdroid-extra`, the HDZero
   goggles' Betaflight font (MIT) in `third_party/fpvdroid-osd`.
