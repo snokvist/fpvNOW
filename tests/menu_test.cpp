@@ -285,6 +285,15 @@ int main() {
     b.m.tell({}), b.draw();
     CHECK(b.go("U").empty() && b.m.open);
   }
+  for (const int code : {KEY_TAB, KEY_DOWN}) { // ... a key before that draw: from where it takes the mark, Select does not switch back
+    Bench b(false, 0);
+    b.go("US");
+    const bool is = b.s.digital;
+    b.m.tell({});
+    b.m.key(code, false, "", b.t), b.draw();
+    b.go("S");
+    CHECK(b.s.digital == is);
+  }
   { // opened by the sticks it closes by itself, by a hand it does not; a key makes it the hand's
     Bench b(false, 0);
     CHECK(!b.m.idle(b.t + 1000));

@@ -341,10 +341,6 @@ void Adapter::read_feed() {
 }
 
 void Adapter::push(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) {
-    if (m.stale) { // (sent before all of it was taken anew: older samples in it. The decoder bridges the hole)
-      _lost++;
-      return;
-    }
     std::unique_ptr<Bank> b;
     {
       std::lock_guard<std::mutex> l(_m);

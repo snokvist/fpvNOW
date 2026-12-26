@@ -51,7 +51,7 @@ std::vector<Dev> g_devs;
 std::map<std::string, const void *> g_held;
 std::set<std::string> g_others, g_shut; // (g_shut: there, and not to be opened: no access rule)
 std::map<std::string, int> g_opens; // how often each was opened
-std::map<const void *, wsdr::BankSink> g_streams; // receivers that run
+std::set<const void *> g_streams;   // receivers that run
 uint64_t g_drops = 0;               // the banks they say they dropped, since they were opened
 std::set<const void *> g_lost;      // ... whose adapter went away: until they are opened again
 
@@ -116,9 +116,9 @@ void Receiver::close() {
   std::erase_if(g_held, [this](const auto &h) { return h.second == this; });
   g_streams.erase(this), _open = false;
 }
-void Receiver::start(BankSink sink) {
+void Receiver::start(BankSink) {
   const std::lock_guard g(g_m);
-  g_streams[this] = std::move(sink);
+  g_streams.insert(this);
 }
 void Receiver::stop() {
   const std::lock_guard g(g_m);
@@ -319,28 +319,21 @@ void loose_beside_busy() { // the second stays another program's (tried ever mor
   CHECK(why.empty() && back > 0 && back - out < 2.5);
 }
 
-void banks_lost() { // one the chip sent too early and two the receiver dropped: both counted, also once the adapter was away
+void banks_lost() { // those the receiver dropped are counted, also once the adapter was away
   int step = 0;
   const std::string why = run("banks lost", {{2, 1}}, {}, 1, [&](double t, const fpv::Overlay &o) {
     const std::string &says = o.menu.adapters.at(0).detail;
+    const std::lock_guard g(g_m);
     if (step == 0 && t > 0.3) {
       CHECK(says.find("dropped") == std::string::npos);
-      std::vector<uint8_t> bank(8192 * 8);
-      wsdr::BankMeta m;
-      m.fs = 40e6, m.centre_hz = 5810e6, m.paths = 2, m.stale = true;
-      const std::lock_guard g(g_m);
-      CHECK(g_streams.size() == 1);
-      g_streams.begin()->second(bank.data(), bank.size(), m);
       g_drops = 2, step = 1;
     } else if (step == 1) {
-      CHECK(says.find("3 banks dropped") != std::string::npos);
-      const std::lock_guard g(g_m);
+      CHECK(says.find("2 banks dropped") != std::string::npos);
       g_devs.clear(), step = 2;
     } else if (step == 2 && has(o, "RX1 lost")) {
-      const std::lock_guard g(g_m);
       g_devs = {{2, 1}}, step = 3;
     } else if (step == 3 && has(o, "RX1 searching")) {
-      CHECK(says.find("3 banks dropped") != std::string::npos);
+      CHECK(says.find("2 banks dropped") != std::string::npos);
       step = 4;
     }
     return step == 4 || t > 6;

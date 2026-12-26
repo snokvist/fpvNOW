@@ -97,6 +97,7 @@ bool Menu::nav(Nav n, double now, bool sticks) {
   constexpr double kAlone = 15;
   if (open == (n == Nav::Open))
     return false;
+  _to_switch = false; // (the mark goes where this takes it)
   if (n == Nav::Open)
     return open = _stepping = true, _shut_at = now + kAlone, true;
   if (n == Nav::Close)
@@ -955,7 +956,7 @@ bool Menu::key(unsigned code, bool shift, const char *typed, double now) {
   if (code == KEY_ESC)
     open = false;
   else if (code == KEY_TAB)
-    go((_tab + (shift ? _tabs - 1 : 1)) % _tabs), _focus = kOnTabs;
+    go((_tab + (shift ? _tabs - 1 : 1)) % _tabs), _focus = kOnTabs, _to_switch = false;
   else
     return false;
   return true;
