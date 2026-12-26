@@ -9,6 +9,10 @@ cmake -S . -B build && cmake --build build -j
 Both `git` commands again after each pull: the first alone leaves devourer, the adapters' driver, at its old commit. (Not
 `--recursive`: that also fetches the vendor drivers devourer was written from, some 470 MB that are not built.)
 
+A clone from before 2026-12-26 has `external/wifi-sdr` and `external/mt-wifi-sdr`, which `external/waybeam-sdr` replaces. Git leaves both
+folders: delete them (`release/build.sh` refuses while they are there). With a MediaTek card, build its driver again in the new folder, and
+change a sudoers rule that names the old scripts.
+
 Needs libusb-1.0, FFTW 3 (float), wayland-client, wayland-egl, wayland-protocols, libX11, EGL, GLES 3, FreeType,
 fontconfig and GStreamer (base, good and bad).
 

@@ -47,7 +47,7 @@ echo "$V ($(git -C "$TOP" rev-parse --short HEAD))" > "$SRC/VERSION"
 
 in_root --ro-bind "$SRC" /src --bind "$C/build" /build -- bash -ec "
   cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
-    -DCMAKE_EXE_LINKER_FLAGS='-static-libstdc++ -static-libgcc' -DFPVNOW_MT_SDR=waybeam-sdr/mediatek
+    -DCMAKE_EXE_LINKER_FLAGS='-static-libstdc++ -static-libgcc' -DFPVNOW_MT_SDR:STRING=waybeam-sdr/mediatek
   nice cmake --build /build -j $(nproc)" > "$C/build.log" 2>&1 || { tail -30 "$C/build.log"; exit 1; }
 ctest --test-dir "$C/build" -j 4 > "$C/test.log" 2>&1 || { for t in sound_trap link_adapter fine_lines merge elrs; do "$C/build/${t}_test" > /dev/null 2>&1 || [ $? = 77 ] || { echo "test $t failed"; exit 1; }; done; }
 
