@@ -2,13 +2,13 @@
 
 - **Decoder:** fpvDROID's, both antennas of each adapter joined by its combiner; two adapters merged line by line
   (wsdr-studio's `kp::FieldMerge`). Both are copies, in `third_party/fpvdroid` and `third_party/wsdr-studio`; only wsdr-studio's ELRS decoder is changed here
-  ("wide" switches, ExpressLRS 4); their READMEs have the commits and how to update. The radio code, wifi-sdr, is a pinned submodule. fpvDROID's
+  ("wide" switches, ExpressLRS 4); their READMEs have the commits and how to update. The radio code, [waybeam-sdr](https://github.com/snokvist/waybeam-sdr), is a pinned submodule. fpvDROID's
   OSD painter comes with the decoder; its NO SIGNAL card and scan plan are vendored unchanged in `third_party/fpvdroid-extra`, the HDZero
   goggles' Betaflight font (MIT) in `third_party/fpvdroid-osd`.
 - **Adapters:** analog needs an RTL8812BU at USB 3, or the computer's own card. Digital also takes an RTL8812AU, 8812CU, 8812EU,
   8733BU or MT7612U, and USB 2 is enough (`now_link`'s own list; tried here: 8812BU and 8812CU).
 - **USB 3:** an 8812BU comes up at USB 2 when plugged in, where it gives a fraction of the samples (too few for
-  a picture). At start fpvNOW switches each one at USB 2 to USB 3 (wifi-sdr's `request_usb3`, as
+  a picture). At start fpvNOW switches each one at USB 2 to USB 3 (waybeam-sdr's `request_usb3`, as
   wsdr-studio and the kernel driver do) and waits for it to come back, up to 8 s; it stays at USB 3 until unplugged.
   A USB 2 port or cable brings it back at USB 2 (said on stderr): no picture from it. Steam Deck, T3U on its USB-C port: 610 sample
   blocks a second at USB 2, 4900 after the switch.

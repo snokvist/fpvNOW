@@ -34,7 +34,7 @@ struct PciFeed;
 
 double now_s(); // the system clock, s (the adapters' capture times are on it)
 
-// The calling thread to real-time priority (SCHED_FIFO 5: below wifi-sdr's USB stream thread, 10), where allowed (root,
+// The calling thread to real-time priority (SCHED_FIFO 5: below waybeam-sdr's USB stream thread, 10), where allowed (root,
 // CAP_SYS_NICE or an rtprio limit), else nice -10, else as it is. Returns what it got: "real-time", "nice -10" or
 // "normal". On a busy machine a decoder at normal priority wakes late and its share of a core shrinks.
 const char *raise_priority();
@@ -225,7 +225,7 @@ private:
   std::atomic<ElrsLinks *> _elrs{nullptr};
   std::vector<studio::elrs::Packet> _pk;
   // The step's banks: at its hardware centre (the chip's 5 MHz grid), and of its own retune (past the settings generation
-  // before it) unless the centre did not change (then wifi-sdr goes on streaming: the run is the step's)
+  // before it) unless the centre did not change (then waybeam-sdr goes on streaming: the run is the step's)
   uint32_t _scan_cfg = 0;
   double _scan_hw = 0;
   bool _scan_same = false;

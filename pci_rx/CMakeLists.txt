@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# pci_rx (main.cpp), in a tree of its own: its devourer is waybeam-now's vendored one (WAYBEAM), its stream wifi-sdr's
+# pci_rx (main.cpp), in a tree of its own: its devourer is waybeam-now's vendored one (WAYBEAM), its stream waybeam-sdr's
 # (WSDR, sources as they are; WSDR_FW: its on-chip programs, built there).
 cmake_minimum_required(VERSION 3.21)
 project(pci_rx C CXX)

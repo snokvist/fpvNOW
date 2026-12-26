@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// wifi-sdr's InOrderReader, for a PCIe card: the received packets in order, from the card's DMA ring.
+// waybeam-sdr's InOrderReader, for a PCIe card: the received packets in order, from the card's DMA ring.
 #pragma once
 #include <libusb.h>
 

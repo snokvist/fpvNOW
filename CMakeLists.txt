@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # fpvNOW: low-latency FPV viewer. Copies in third_party: fpvDROID's decoder, wsdr-studio's merge modules and ExpressLRS decoder.
-# Pinned submodules in external: the radio's wifi-sdr, waybeam-now, mt-wifi-sdr.
+# Pinned submodules in external: the radio's waybeam-sdr (with the MediaTek cards' driver), waybeam-now.
 cmake_minimum_required(VERSION 3.21)
 project(fpvnow C CXX)
 
@@ -12,15 +12,15 @@ endif()
 
 set(FPVDROID ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fpvdroid)
 set(STUDIO ${CMAKE_CURRENT_SOURCE_DIR}/third_party/wsdr-studio)
-set(WSDR ${CMAKE_CURRENT_SOURCE_DIR}/external/wifi-sdr)
+set(WSDR ${CMAKE_CURRENT_SOURCE_DIR}/external/waybeam-sdr)
 set(WAYBEAM ${CMAKE_CURRENT_SOURCE_DIR}/external/waybeam-now)
 foreach(f ${WSDR}/external/devourer/CMakeLists.txt ${WAYBEAM}/CMakeLists.txt)
   if(NOT EXISTS ${f})
-    message(FATAL_ERROR "submodules missing: git submodule update --init && git -C external/wifi-sdr submodule update --init external/devourer")
+    message(FATAL_ERROR "submodules missing: git submodule update --init && git -C external/waybeam-sdr submodule update --init external/devourer")
   endif()
 endforeach()
 set(DEVOURER_DIR ${WSDR}/external/devourer) # (over the one an older build folder has in its cache, which stays for older commits)
-add_subdirectory(${WSDR} wifi-sdr EXCLUDE_FROM_ALL)
+add_subdirectory(${WSDR} waybeam-sdr EXCLUDE_FROM_ALL)
 
 find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
@@ -61,7 +61,7 @@ target_link_libraries(elrs PUBLIC wsdrcore iqdsp PkgConfig::FFTW3F)
 target_compile_options(elrs PRIVATE -O3 -fcx-limited-range)
 
 # Digital video (src/h265.cpp): waybeam-now's RTP H.265 receiver, by itself (its tree has a devourer of its own, another
-# one than wifi-sdr's), and GStreamer around the graphics chip's decoder
+# one than waybeam-sdr's), and GStreamer around the graphics chip's decoder
 add_library(now_h265 STATIC ${WAYBEAM}/src/h265_depay.cpp)
 target_include_directories(now_h265 PRIVATE ${WAYBEAM}/include)
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0 gstreamer-allocators-1.0)
@@ -77,7 +77,7 @@ ExternalProject_Add(now_link BUILD_ALWAYS ON SOURCE_DIR ${WAYBEAM} BINARY_DIR ${
 # script it only runs under, devourer's. (After now_link: each builds with every core, both at once take over 9 GB)
 ExternalProject_Add(pci_rx BUILD_ALWAYS ON DEPENDS wsdr_fw now_link SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/pci_rx BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/pci_rx-build
                     CMAKE_ARGS -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER} "-DCMAKE_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
-                               -DWAYBEAM=${WAYBEAM} -DWSDR=${WSDR} -DWSDR_FW=${CMAKE_CURRENT_BINARY_DIR}/wifi-sdr/fw
+                               -DWAYBEAM=${WAYBEAM} -DWSDR=${WSDR} -DWSDR_FW=${CMAKE_CURRENT_BINARY_DIR}/waybeam-sdr/fw
                     BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target pci_rx --parallel
                     INSTALL_COMMAND ${CMAKE_COMMAND} -E copy_if_different <BINARY_DIR>/pci_rx ${WAYBEAM}/third_party/devourer/tests/pcie_direct_run.py ${CMAKE_CURRENT_BINARY_DIR})
 
@@ -90,8 +90,8 @@ target_include_directories(fpvnow PRIVATE ${PROTO_OUT})
 set_source_files_properties(src/usb_adapters.cpp src/link_process.cpp PROPERTIES INCLUDE_DIRECTORIES "${WAYBEAM}/src;${WAYBEAM}/include") # (its adapters: capabilities.h)
 target_link_libraries(fpvnow PRIVATE wsdrcore kp fpvdroid_extra elrs now_h265 PkgConfig::GST nlohmann_json::nlohmann_json PkgConfig::WLCURSOR PkgConfig::WAYLAND PkgConfig::X11 PkgConfig::LIBUSB PkgConfig::FONTS Threads::Threads)
 target_compile_options(fpvnow PRIVATE -Wall -Wextra)
-# mt-wifi-sdr (the MediaTek card's SDR driver and its up / down scripts; its driver built there: tools/build.sh)
-set(FPVNOW_MT_SDR "${CMAKE_CURRENT_SOURCE_DIR}/external/mt-wifi-sdr" CACHE PATH "mt-wifi-sdr checkout whose tools/ switch the card")
+# waybeam-sdr's mediatek/ (the MediaTek card's SDR driver and its up / down scripts; its driver built there: tools/build.sh)
+set(FPVNOW_MT_SDR "${CMAKE_CURRENT_SOURCE_DIR}/external/waybeam-sdr/mediatek" CACHE PATH "the mediatek folder whose tools/ switch the card")
 target_compile_definitions(fpvnow PRIVATE FPVNOW_MT_SDR="${FPVNOW_MT_SDR}")
 set_source_files_properties(src/fm_sound.cpp PROPERTIES COMPILE_OPTIONS "-O3;-fassociative-math;-fno-signed-zeros;-fno-trapping-math;-fno-math-errno") # (its filter, several samples at a time)
 # The OSD's font (the HDZero goggles' Betaflight font, third_party/fpvdroid-osd), built into fpvnow by src/osd.cpp
