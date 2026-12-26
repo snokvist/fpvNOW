@@ -364,8 +364,7 @@ void banks_lost() { // those the receiver dropped are counted, also once the ada
       g_devs.clear(), step = 2;
     } else if (step == 2 && has(o, "RX1 lost")) {
       g_devs = {{2, 1}}, step = 3;
-    } else if (step == 3 && has(o, "RX1 searching")) {
-      CHECK(says.find("2 banks dropped") != std::string::npos);
+    } else if (step == 3 && has(o, "RX1 searching") && says.find("2 banks dropped") != std::string::npos) { // (one look may fall into its opening)
       step = 4;
     }
     return step == 4 || t > 6;
