@@ -46,7 +46,7 @@ struct Dev {
 std::mutex g_m;
 std::vector<Dev> g_devs;
 std::map<std::string, const void *> g_held;
-std::set<std::string> g_others;
+std::set<std::string> g_others, g_shut; // (g_shut: there, and not to be opened: no access rule)
 std::map<std::string, int> g_opens; // how often each was opened
 std::set<const void *> g_streams;   // receivers that run
 std::set<const void *> g_lost;      // ... whose adapter went away: until they are opened again
@@ -76,7 +76,12 @@ uint8_t libusb_get_bus_number(libusb_device *d) { return reinterpret_cast<Dev *>
 uint8_t libusb_get_device_address(libusb_device *d) { return reinterpret_cast<Dev *>(d)->port; }
 int libusb_get_port_numbers(libusb_device *d, uint8_t *p, int) { return p[0] = reinterpret_cast<Dev *>(d)->port, 1; }
 int libusb_get_device_speed(libusb_device *) { return LIBUSB_SPEED_SUPER; }
-int libusb_open(libusb_device *d, libusb_device_handle **h) { return *h = reinterpret_cast<libusb_device_handle *>(d), 0; }
+int libusb_open(libusb_device *d, libusb_device_handle **h) {
+  const std::lock_guard g(g_m);
+  if (g_shut.count(reinterpret_cast<Dev *>(d)->place()))
+    return *h = nullptr, LIBUSB_ERROR_ACCESS;
+  return *h = reinterpret_cast<libusb_device_handle *>(d), 0;
+}
 void libusb_close(libusb_device_handle *) {}
 }
 
@@ -90,6 +95,8 @@ void Receiver::open(uint16_t pid, const RxSettings &rs, int bus, const std::stri
   for (const Dev &d : g_devs) {
     if ((bus >= 0 && d.bus != bus) || (!port.empty() && std::to_string(d.port) != port))
       continue;
+    if (g_shut.count(d.place()))
+      throw OpenError(OpenError::Permission, "permission denied");
     if (g_held.count(d.place()) || g_others.count(d.place()))
       throw OpenError(OpenError::Busy, "claim failed (adapter busy?)");
     g_held[d.place()] = this, g_opens[d.place()]++, g_lost.erase(this);
@@ -292,10 +299,49 @@ void loose_beside_busy() { // the second stays another program's (tried ever mor
   CHECK(why.empty() && back > 0 && back - out < 2.5);
 }
 
+// The first out for `gone` s beside one that does not open the whole time (another program's, or no access to it): back at once
+void out_beside(bool shut, double gone) {
+  double out = 0, in = 0, back = 0;
+  if (shut)
+    g_shut = {"2-2"};
+  const std::string why = run(shut ? "out beside a shut one" : "out beside a busy one", kOneBus, shut ? std::set<std::string>{} : std::set<std::string>{"2-2"}, 2, [&](double t, const fpv::Overlay &o) {
+    const std::lock_guard g(g_m);
+    if (out == 0 && t > 1.5)
+      out = t, g_devs = {{2, 2}};
+    else if (out > 0 && in == 0 && t > out + gone)
+      in = t, g_devs = kOneBus;
+    else if (in > 0 && g_opens["2-1"] == 2 && has(o, "RX1 searching"))
+      back = t;
+    return back > 0 || t > 1.5 + gone + 5;
+  });
+  CHECK(why.empty() && back > 0 && back - in < 2.5);
+}
+
+void both_lost() { // the first has gone to another program (tried ever more seldom); the second, out for a moment, does not wait for that
+  double first = 0, out = 0, in = 0, back = 0;
+  const std::string why = run("one taken, the other loose", kOneBus, {}, 2, [&](double t, const fpv::Overlay &o) {
+    const std::lock_guard g(g_m);
+    if (first == 0 && t > 0.5)
+      first = t, g_devs = {{2, 2}};
+    else if (first > 0 && g_others.empty() && has(o, "RX1 lost"))
+      g_devs = kOneBus, g_others = {"2-1"};
+    else if (first > 0 && out == 0 && t > 9.5) // (its tries by now: about 1, 3, 7 and 15 s after)
+      out = t, g_devs = {{2, 1}};
+    else if (out > 0 && in == 0 && has(o, "RX2 lost"))
+      in = t, g_devs = kOneBus;
+    else if (in > 0 && g_opens["2-2"] == 2 && has(o, "RX2 searching"))
+      back = t;
+    return back > 0 || t > 15;
+  });
+  CHECK(why.empty() && back > 0 && back - in < 2.5);
+}
+
 } // namespace
 
 int main() {
-  std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy};
+  std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost};
+  cases.push_back([] { out_beside(true, 1); });
+  cases.push_back([] { out_beside(false, 8); });
   for (const auto &d : {kOneBus, kTwoBuses}) {
     cases.push_back([d] { both_free(d); });
     cases.push_back([d] { one_busy(d[0], d[1], true); });
