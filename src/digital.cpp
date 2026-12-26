@@ -309,6 +309,35 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         std::snprintf(b, sizeof b, "Signal %4.0f dBm", *live.rssi);
         right.push_back({b, *live.rssi < -85 ? 2 : *live.rssi < -78 ? 1 : 0});
       }
+      { // the same for the HUD: how it is linked in its top line, the signal large
+        HudPanel &h = o.video;
+        if (s.info != Info::None) {
+          const bool full = s.info == Info::Full;
+          if (!right.empty() && (full || right[0].text == "One-way") && (right[0].text == "View only" || right[0].text == "One-way" || right[0].text == "Camera not reached"))
+            h.head = right[0].text == "Camera not reached" ? Figure{"NOT REACHED", 1} : right[0].level ? Figure{"ONE-WAY", 1} : Figure{"VIEW ONLY"};
+          std::vector<Figure> row{left[0]}, rest;
+          if (live.rssi) {
+            const int level = *live.rssi < -85 ? 2 : *live.rssi < -78 ? 1 : 0;
+            h.big = {std::to_string(std::lround(*live.rssi)), level}, h.unit = "dBm", h.bars[0] = {static_cast<float>(std::clamp((*live.rssi + 90) / 50, 0.0, 1.0)), level};
+          }
+          if (live.lost)
+            h.beside = {"Lost " + std::to_string(std::lround(*live.lost)) + "%", *live.lost > 5 ? 2 : *live.lost > 1 ? 1 : 0};
+          if (const double ms = timing.recent_ms(); full && picture && ms >= 0) {
+            std::snprintf(b, sizeof b, "%.1f ms", std::min(ms, 99.9));
+            row.push_back({b, ms > 50 ? 1 : 0});
+          }
+          if (full && picture) {
+            rest.push_back({hud_number(static_cast<int>(std::lround(rate.fps)), 2) + " fps"});
+            std::snprintf(b, sizeof b, "%.1f Mbit/s", rate.mbps);
+            rest.push_back({b});
+          }
+          if (full && live.repaired && *live.repaired >= 0.5) // (none: left out, for room)
+            rest.push_back({"Repaired " + std::to_string(std::lround(*live.repaired)) + "%", *live.repaired > 30 ? 2 : *live.repaired > 10 ? 1 : 0});
+          h.rows.push_back(row);
+          if (full)
+            h.rows.push_back(rest);
+        }
+      }
       if (link && !link->problem().empty())
         o.status = link->problem() + (link->adapters().empty() && can_carry && !card_video() ? ", or set the built-in Wi-Fi to Video (Signal)" : "");
       else if (s.retransmit && live.other_ground)

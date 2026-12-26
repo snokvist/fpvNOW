@@ -18,6 +18,48 @@ std::string ElrsView::deaf(const Settings &s) {
   return s.card != Job::Elrs && s.rx2 != Job::Elrs ? "Off" : std::string(s.card == Job::Elrs ? "The built-in Wi-Fi" : "The second adapter") + " does not listen now: Signal says why";
 }
 
+// The same figures for the HUD
+static HudPanel hud(const ElrsLink &l, bool wired) {
+  HudPanel h;
+  char b[48];
+  std::snprintf(b, sizeof b, wired ? "ELRS UART" : "ELRS %d Hz", l.rate);
+  const std::string link = b;
+  if (l.lost) {
+    h.head = {"ELRS LOST", 2}, h.rows = {{{link}}};
+    return h;
+  }
+  if (l.arm >= 0)
+    h.head = l.arm ? Figure{"ARMED", 1} : Figure{"DISARMED"};
+  const int level = !l.heard ? 0 : l.lq < 70 ? 2 : l.lq < 90 ? 1 : 0;
+  const HudPanel::Bar quality{static_cast<float>(l.heard ? l.lq : l.seen) / 100, level};
+  std::vector<Figure> row;
+  if (l.battery) {
+    std::snprintf(b, sizeof b, "%.1f", l.volts);
+    h.big = {b}, h.unit = "V", h.bars[1] = quality;
+    if (l.percent > 0) { // (0: the flight controller does not know)
+      const int low = l.percent <= 10 ? 2 : l.percent <= 20 ? 1 : 0;
+      h.beside = {std::to_string(l.percent) + "%", low}, h.bars[0] = {static_cast<float>(l.percent) / 100, low}, h.big.level = low;
+    }
+    row.push_back({(l.heard ? "LQ " + hud_number(l.lq, 3) : "Heard " + hud_number(l.seen, 3)) + "%", level});
+  } else {
+    h.big = {std::to_string(l.heard ? l.lq : l.seen), level}, h.unit = l.heard ? "% LQ" : "% heard", h.bars[0] = quality;
+  }
+  if (l.heard)
+    row.push_back({std::to_string(l.dbm) + " dBm"});
+  if (!l.mode.empty())
+    row.push_back({l.mode});
+  if (!row.empty())
+    h.rows.push_back(row);
+  std::vector<Figure> last{{link}};
+  if (l.battery && l.metered) { // (what changes its width goes last: it moves nothing)
+    last.push_back({std::to_string(l.mah) + " mAh"});
+    std::snprintf(b, sizeof b, "%.1f A", l.amps);
+    last.push_back({b});
+  }
+  h.rows.push_back(last);
+  return h;
+}
+
 void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   MenuState &m = o.menu;
   char b[96];
@@ -94,6 +136,9 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
     if (pick) {
       std::snprintf(b, sizeof b, wired ? "ELRS UART" : "ELRS %d Hz", pick->rate);
       o.osd.push_back(pick->lost ? Figure{"ELRS lost", 2} : Figure{b});
+      o.quad = hud(*pick, wired);
+      if (!pick->lost && s.hud && s.hud_moves) // (each one the middle of its last three: one read wrong moves nothing)
+        std::copy(pick->steady, pick->steady + 4, o.lean.begin());
       if (!pick->lost) {
         if (pick->heard) {
           std::snprintf(b, sizeof b, "%s%3d%% %s%4d dBm", osd::kLq.c_str(), pick->lq, osd::kRssi.c_str(), pick->dbm);
@@ -116,10 +161,11 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
     } else if (s.elrs_link >= 0) {
       std::snprintf(b, sizeof b, "ELRS %04X not heard", s.elrs_link);
       o.osd.push_back({b, 1});
+      o.quad.rows = {{{b, 1}}};
     }
   }
   if (!s.ground_osd)
-    o.osd.clear(), o.sticks = {-1, -1, -1, -1};
+    o.osd.clear(), o.quad = {}, o.sticks = {-1, -1, -1, -1};
 }
 
 void ElrsView::log(double t) {

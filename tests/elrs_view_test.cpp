@@ -82,6 +82,27 @@ int main() {
     CHECK(n.closes == 0 && n.others == 0);
     CHECK(show(*v, s, 1, true).closes == 1);
   }
+  { // the HUD: the same link's panel; the sticks it leans with only for a HUD that moves, also with the Ground OSD off
+    fpv::StickNav air;
+    fpv::ElrsView v(uart, air);
+    s.stick_link = -1;
+    show(v, s, 2, true);
+    const auto look = [&](bool hud, bool moves, bool ground) {
+      s.hud = hud, s.hud_moves = moves, s.ground_osd = ground;
+      fpv::Overlay o;
+      v.show(o, s, "Listening.");
+      return o;
+    };
+    fpv::Overlay o = look(true, true, true);
+    CHECK(o.quad.head == (fpv::Figure{"ARMED", 1}) && o.quad.unit == "% heard" && o.quad.rows.size() == 1 && o.lean[0] >= 0 && o.sticks[0] >= 0);
+    o = look(true, true, false);
+    CHECK(o.quad.empty() && o.sticks[0] < 0 && o.lean[0] >= 0);
+    CHECK(look(true, false, true).lean[0] < 0 && look(false, true, true).lean[0] < 0);
+    s.elrs_link = kSeed, g_now += 5; // (nothing more comes from the one chosen)
+    v.links.add({}, g_now, 80);
+    o = look(true, true, true);
+    CHECK(o.quad.head.level == 2 && o.quad.big.text.empty() && o.lean[0] < 0);
+  }
   std::printf(g_fail ? "%d failed\n" : "ok\n", g_fail);
   return g_fail ? 1 : 0;
 }

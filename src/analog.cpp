@@ -324,6 +324,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     const Channel *ch = mhz > 0 ? channel_at(static_cast<int>(std::lround(mhz)), s.band) : nullptr;
     o.card = ch ? ch->name() : "";
     std::vector<Figure> left, right;
+    std::vector<Figure> hud_rx; // (the HUD's: each receiver's, and its bar: empty without a picture)
+    std::vector<HudPanel::Bar> hud_bars;
     if (ch)
       left.push_back({ch->name()});
     if (mhz > 0) {
@@ -344,14 +346,14 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
                     st.acquiring ? "searching" : st.colour ? "colour" : "black and white", st.sync_snr, std::isnan(db) ? 0.f : db,
                     100 * st.lock_recent, a.lost_banks() ? (", " + std::to_string(a.lost_banks()) + " banks dropped").c_str() : "");
       if (slot < not_open.size() && !not_open[slot].empty()) {
-        right.push_back({name + " not open", 1});
+        right.push_back({name + " not open", 1}), hud_rx.push_back(right.back()), hud_bars.push_back({0, 1});
         return "It did not open, and is tried again: " + not_open[slot];
       }
       if (a.lost()) {
-        right.push_back({name + " lost", 2});
+        right.push_back({name + " lost", 2}), hud_rx.push_back(right.back()), hud_bars.push_back({0, 1});
         lost = name;
       } else if (st.acquiring || scanning || mhz <= 0) {
-        right.push_back({name + " searching", 1});
+        right.push_back({name + " searching", 1}), hud_rx.push_back(right.back()), hud_bars.push_back({0, 1});
       } else {
         if (st.lock_recent > lock)
           lock = st.lock_recent, pal = st.line_us > 63.8;
@@ -361,12 +363,15 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
           std::snprintf(f, sizeof f, "%s  - dB", name.c_str());
         else
           std::snprintf(f, sizeof f, "%s %2d dB", name.c_str(), std::clamp(static_cast<int>(std::lround(db)), 0, 99));
-        std::string fig = f;
+        std::string fig = f, hud = name + (std::isnan(db) ? " - dB" : " " + hud_number(std::clamp(static_cast<int>(std::lround(db)), 0, 99), 2) + " dB");
         if (merged && slot < shares.size()) {
-          std::snprintf(f, sizeof f, "  %3d%%", static_cast<int>(std::lround(100 * shares[slot])));
-          fig += f;
+          const int share = static_cast<int>(std::lround(100 * shares[slot]));
+          std::snprintf(f, sizeof f, "  %3d%%", share);
+          fig += f, hud += " " + hud_number(share, 2) + "%";
         }
         right.push_back({fig, std::isnan(db) ? 0 : db < 7 ? 2 : db < 10 ? 1 : 0});
+        hud_rx.push_back({hud, right.back().level});
+        hud_bars.push_back({std::isnan(db) ? 0 : std::clamp(db / 30, 0.f, 1.f), right.back().level});
       }
       return std::string(b);
     };
@@ -450,6 +455,38 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
                                       (latency.empty() ? "" : ", " + latency)
                 : mhz <= 0 && !adapters.empty() && !scanning ? "Pick a channel, or Scan"
                                 : o.status;
+    // the same for the HUD: the lock large, a bar for each of two receivers
+    if (s.info != Info::None && (mhz > 0 || !hud_rx.empty())) {
+      HudPanel &h = o.video;
+      const bool full = s.info == Info::Full;
+      const std::string channel = ch ? ch->name() : std::to_string(static_cast<int>(std::lround(mhz)));
+      if (full && lock >= 0)
+        h.big = {std::to_string(static_cast<int>(std::lround(100 * lock))), lock < 0.7f ? 2 : lock < 0.9f ? 1 : 0}, h.unit = "% lock", h.beside = {channel};
+      else if (mhz > 0)
+        h.big = {channel}, h.unit = ch ? "" : "MHz";
+      for (size_t i = 0; i < std::min<size_t>(hud_bars.size(), 2); i++)
+        h.bars[i] = hud_bars[i];
+      std::vector<Figure> row, last;
+      if (full && ch)
+        row.push_back({std::to_string(ch->mhz) + " MHz"});
+      if (full && lock >= 0) {
+        row.push_back({pal ? "PAL" : "NTSC"});
+        if (const double ms = timing.recent_ms(); ms >= 0) {
+          std::snprintf(b, sizeof b, "%.1f ms", std::min(ms, 99.9));
+          row.push_back({b, ms > 30 ? 1 : 0});
+        }
+      }
+      if (!row.empty())
+        h.rows.push_back(row);
+      if (hud_rx.size() > 2) // (a third one: beside the gain)
+        last.push_back(hud_rx.back()), hud_rx.pop_back();
+      if (!hud_rx.empty())
+        h.rows.push_back(hud_rx);
+      if (full && !right.empty() && right.back().text.rfind("Gain", 0) == 0)
+        last.push_back({last.empty() ? right.back().text : right.back().text.substr(right.back().text.find(' ') + 1)});
+      if (!last.empty())
+        h.rows.push_back(last);
+    }
     // the full-screen figures as View sets them: the receiver's all, the essentials, or none
     if (s.info == Info::Full) {
       o.left = std::move(left), o.right = std::move(right);

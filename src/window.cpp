@@ -201,6 +201,7 @@ Window::Window(Settings &s, bool fullscreen) : _p(new Impl) {
 Window::~Window() {
   Impl &p = *_p;
   p.paint.reset();
+  p.hud.reset();
   p.fine.reset();
   eglMakeCurrent(p.ed, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   eglDestroySurface(p.ed, p.es);
@@ -231,13 +232,13 @@ namespace {
 constexpr float kNoticePropDp = 52.5f, kNoticeDp = 15.5f;
 
 // The sticks, the notice and the strip over a window w wide and h high whose picture is at (px, py, pw, ph) (the figures:
-// OSD characters, osd.h)
-void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w, int h, int px, int py, int pw, int ph, float dp, double now) {
+// OSD characters, osd.h, or with the sticks the HUD's, hud.h)
+void lay_out(Painter &pt, const Overlay &ov, bool hud, const std::vector<float> *q, int w, int h, int px, int py, int pw, int ph, float dp, double now) {
   const int em_px = static_cast<int>(std::lround(12.5f * dp));
   const float em = static_cast<float>(em_px);
   const float m = std::round(em * 0.9f);
   const Rgba shade{skin::kPanel.r, skin::kPanel.g, skin::kPanel.b, 0.6f};
-  if (ov.sticks[0] >= 0) { // its sticks: two gimbals side by side at the picture's foot
+  if (!hud && ov.sticks[0] >= 0) { // its sticks: two gimbals side by side at the picture's foot
     const float g = std::round(em * 3.6f), gap = em, dot = std::round(em * 0.7f);
     const float y = static_cast<float>(py + ph) - m - g, x0 = static_cast<float>(px) + static_cast<float>(pw) / 2 - g - gap / 2;
     const auto gimbal = [&](float x, int across, int up) {
@@ -251,7 +252,7 @@ void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w,
   }
   // How far right a notice may go: clear of the link's figures (in the screen's 16:9 middle) and of the recording's clock
   const float osd_w = static_cast<float>(std::min(w, h * 16 / 9));
-  float free = ov.osd.empty() ? static_cast<float>(w) * 0.75f : (static_cast<float>(w) - osd_w) / 2 + osd_w * 0.6f;
+  float free = hud || ov.osd.empty() ? static_cast<float>(w) * 0.75f : (static_cast<float>(w) - osd_w) / 2 + osd_w * 0.6f;
   if (!ov.recording.empty()) {
     const float dot = std::round(em * 0.8f), tw = pt.width(ov.recording, em_px), all = dot + em * 0.5f + tw, x = std::round((static_cast<float>(w) - all) / 2), y = m + em;
     free = std::min(free, (static_cast<float>(w) - pt.width("00:00", em_px)) / 2 - em * 1.9f); // (as it grows, the lines stay)
@@ -371,9 +372,13 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph), 0);
       // fpvDROID's sizes by a dp that fits its 470 dp menu to the window
       const float dp = std::clamp(static_cast<float>(p.h) / 560.f, 0.8f, 3.f);
-      lay_out(*p.paint, ov, card || steady_s() - last_field > kFrozenS ? nullptr : &f.q, p.w, p.h, px, py, pw, ph, dp, steady_s());
+      lay_out(*p.paint, ov, p.s->hud, card || steady_s() - last_field > kFrozenS ? nullptr : &f.q, p.w, p.h, px, py, pw, ph, dp, steady_s());
       p.paint->draw(p.w, p.h);
-      { // the figures as OSD characters, over the screen's 16:9 middle (the goggles' screen), last: over the strip
+      if (p.s->hud) { // the figures as the HUD's panels
+        if (!p.hud)
+          p.hud = std::make_unique<Hud>();
+        p.hud->draw(ov, p.w, p.h, steady_s());
+      } else { // ... as OSD characters, over the screen's 16:9 middle (the goggles' screen), last: over the strip
         constexpr int kW = kp::OsdPainter::kScreenW; // (the layer: the goggles' screen, smoothed to this one by the shader)
         const int sw = std::min(p.w, p.h * 16 / 9), sh = sw * 9 / 16;
         if (auto layer = p.osd_layer.update(osd::painter(), p.osd_grid)) {
@@ -420,7 +425,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     const bool can_draw = !(p.vsync && p.waiting);
     // (the logo moves with the picture, a draw for each field; by itself only where none come. In the menu as it changes,
     // beside a notice all the time)
-    const auto moves = [&](double at) { return (p.menu->open ? p.menu->moving() : !ov.status.empty()) && at - last_field > kFrozenS; };
+    const auto moves = [&](double at) { return (p.menu->open ? p.menu->moving() : !ov.status.empty() || (p.s->hud && p.hud && p.hud->moving())) && at - last_field > kFrozenS; };
     double next = next_overlay;
     if (can_draw && moves(steady_s()))
       next = std::min(next, last_draw + move_s());
@@ -447,7 +452,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       p.dirty = false, dirty = true;
     if (now >= next_overlay) {
       // On a steady grid: the sticks 40 a second (packets come at up to 250 Hz), the figures every fourth tick
-      const double step = ov.sticks[0] >= 0 || p.s->stick_link >= 0 ? 0.025 : 0.1;
+      const double step = ov.sticks[0] >= 0 || ov.lean[0] >= 0 || p.s->stick_link >= 0 ? 0.025 : 0.1;
       next_overlay = next_overlay + step > now ? next_overlay + step : now + step;
       Overlay o = overlay();
       const std::optional<Nav> nav = std::exchange(o.nav, {});
@@ -456,8 +461,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       if (have_field && now - last_field > kFrozenS)
         o.status = "PICTURE FROZEN " + std::to_string(static_cast<int>(now - last_field)) + " s" + (o.status.empty() ? "" : ": " + o.status);
       if (now < next_figures - 0.005) { // (the figures: 10 a second, as a flight controller's OSD; in between only the sticks)
-        const auto sticks = o.sticks;
-        o = ov, o.sticks = sticks;
+        const auto sticks = o.sticks, lean = o.lean;
+        o = ov, o.sticks = sticks, o.lean = lean;
       } else {
         next_figures = next_figures + 0.1 > now ? next_figures + 0.1 : now + 0.1; // (on the same grid)
       }

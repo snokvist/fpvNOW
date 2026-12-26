@@ -13,6 +13,7 @@
 
 #include "fine_lines.h"
 #include "gamepad.h"
+#include "hud.h"
 #include "menu.h"
 #include "osd.h"
 #include "painter.h"
@@ -71,6 +72,7 @@ struct Window::Impl {
   kp::OsdLayer osd_layer;
   std::shared_ptr<const kp::PictureLayer> osd_shown;
   uint64_t osd_seen = 0;
+  std::unique_ptr<Hud> hud; // the figures as the HUD's panels instead (made when first asked for)
   std::unique_ptr<Painter> paint;
   const std::function<void(const Shown &)> *shown = nullptr;
   bool waiting = false; // vsync: the server has not taken the last present yet

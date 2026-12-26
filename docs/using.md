@@ -18,6 +18,12 @@ lock; the gain), the Ground OSD down the top right. A figure that is badly off b
 each line's quality (green good, yellow fair, red poor). With no picture for half a second, fpvDROID's NO SIGNAL card,
 with the channel's name.
 
+**The HUD** (**View**, Figure style) shows the same figures on two orange panels in the bottom corners instead, turned away
+from you as fpvOS's are: the quad's on the left (from the ExpressLRS link; none without one), the video's on the right,
+the sticks between them. A figure that is not quite right is yellow; one that is badly off is white on a red block, the battery's
+at 20 % and 10 %. Where the flight controller measures the current, the HUD also has the mAh used and the current now. The panels lean with your sticks (**HUD moves**), which needs an ExpressLRS link too. Figures and Ground OSD say what is
+shown, as for the characters. On an analog picture the panels cover what the quad's own OSD has in those corners.
+
 ## The menu
 
 **The menu** (a click on the picture, or M, Enter, Space; Esc, M or a click on the small picture closes it) is
@@ -42,7 +48,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   retunes through fpvDROID's plan (5645-5945 MHz, then the low band, about 30 steps, 15 s), finds the signals and
   checks each for a picture; then the channel watched before if it was seen, else the strongest. What it found is
   listed with signal bars (a click watches it); a strong VTX's copy beside it is left out.
-- **View:** aspect ratio (4:3, 16:9), the full-screen picture's figures (None, Minimal, Full), full screen.
+- **View:** aspect ratio (4:3, 16:9), the full-screen picture's figures (None, Minimal, Full) and their style (characters, or the HUD), full screen.
   **Sound** (on by default): the video transmitter's, from its carrier at 6.5 MHz (no other); silent where it has none or the signal is
   too weak for it. With two adapters, from the one that gives most of the picture.
 - **Picture:** comb filter, smooth lines, fine lines (off by default: cleaner edges in motion, by the graphics chip,

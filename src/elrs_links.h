@@ -38,6 +38,9 @@ struct ElrsLink {
   bool battery = false;
   float volts = 0;
   int percent = 0;
+  bool metered = false; // the flight controller measures the current (it has said more than 0 once):
+  float amps = 0;
+  int mah = 0; // used
   std::string mode; // the flight controller's flight mode ("" none yet; not read in ExpressLRS 4)
   double mode_at = 0; // when it last came (now_s)
 };
