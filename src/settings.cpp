@@ -109,8 +109,12 @@ void Settings::save() const {
   {
     std::ofstream out(tmp);
     out << j.dump(2) << "\n";
-    if (!out)
+    out.close(); // (what is still in its buffer is written only now)
+    if (!out) { // (a full disk: the file there is stays as it is)
+      std::fprintf(stderr, "settings: not saved, %s could not be written\n", tmp.c_str());
+      std::remove(tmp.c_str());
       return;
+    }
   }
   std::rename(tmp.c_str(), (d + "/settings.json").c_str());
 }
