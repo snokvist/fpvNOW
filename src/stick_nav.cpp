@@ -11,7 +11,7 @@ namespace {
 
 // Of the sticks' 0..1023 (988..2012 us, the middle 512)
 constexpr int kMiddle = 512, kLow = 100;  // the throttle is down (under 1088 us)
-constexpr int kCorner = 430;              // both down (under 1072 us): where they open it. INAV takes one of them above 1100 us for the middle
+constexpr int kCorner = 405;              // both down (under 1095 us; a stick in its corner may stop at 1065): where they open it. INAV takes one of them above 1100 us for the middle
 constexpr int kOut = 250, kAside = 150, kBack = 120; // a step's stick out, the other one then, and both in the middle again
 constexpr double kHoldS = 1, kStaleS = 0.5; // the opening held; without a packet for so long nothing goes on
 constexpr double kFirstS = 0.5, kRepeatS = 0.2; // up and down held

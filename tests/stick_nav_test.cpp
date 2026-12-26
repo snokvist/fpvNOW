@@ -58,6 +58,10 @@ int main() {
     CHECK(r.rest().empty() && r.hold(M + 200, M, L, M, 1).empty()); // not far enough
     CHECK(r.hold(H, H, L, M, 1).empty());                           // neither way
   }
+  { // a stick that does not get all the way into its corner (a real one: 76, 75)
+    Radio r;
+    CHECK(r.hold(100, 100, 12, M, 1.2) == "O");
+  }
   { // the throttle up, or yaw out: nothing
     Radio r;
     CHECK(r.hold(M, H, 200, M, 1).empty() && r.rest().empty());
