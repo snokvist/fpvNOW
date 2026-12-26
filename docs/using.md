@@ -65,8 +65,8 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   computer's own card (not while it carries the digital link; it goes back to Wi-Fi at Off); **RX2**, the second adapter, which then does not help the video; **UART**, an ELRS receiver of your own on a USB serial
   adapter, or on a board that passes its UART on (CRSF at 420000 baud, only read). With UART no adapter is needed for ELRS, and every kind of
   ExpressLRS works, 900 MHz and F1000 too. Bind it with your phrase and **turn its telemetry off**, or it answers together with the quad's
-  receiver. **It knows no battery and no flight mode**, so for stick control only channel 5 says that the quad is armed (off means right at its low end;
-  ExpressLRS 4 can say it on channel 14), and the throttle low for 5 s that it stands: make channel 5 your arm switch. A receiver it has found is kept until
+  receiver. **It knows no battery and no flight mode**, so for stick control only channel 5 says that the quad is armed (off means right at its low end: one
+  left in the middle counts as armed, and so does a channel 14 above it, where ExpressLRS 4 can say it), and the throttle low for 5 s that it stands: make channel 5 your arm switch. A receiver it has found is kept until
   it is unplugged; stick control goes for whichever is plugged in. While it is on UART, fpvNOW tries **every USB serial port** until it finds the receiver: do not
   use another serial device at the same time, and some boards restart when their port is opened. Your user must be allowed to open them: the
   installer sees to it ([install.md](install.md)). An adapter that cannot do 420000 baud is named (an older CP2102).
@@ -84,7 +84,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
 
   | Sticks | |
   |---|---|
-  | throttle, pitch and roll low, for 1 s | opens the menu |
+  | throttle, pitch and roll low, for 1 s (without telemetry, as with UART, 5 s) | opens the menu |
   | pitch | up and down |
   | roll right | goes in, or changes |
   | roll left | goes back; from the tabs it closes the menu |

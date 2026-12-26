@@ -59,6 +59,7 @@ struct MenuState {
   std::string phrase_note;    // ... and under the binding phrase
   bool uart = false;      // a serial port is there, for a receiver
   std::string stick_note;     // ... and under Stick control
+  int stick_hold = 1;         // seconds the opening is held
   std::vector<LinkRow> elrs;  // ... the links heard
   // Digital video (Settings::digital: its own Channel, View, Signal and Camera in place of the analog tabs)
   std::string camera, camera_note; // the camera, how it is heard ("": none picked)
@@ -149,7 +150,7 @@ private:
   void page_signal(Painter &p, Rect c, const MenuState &st);
   float adapter_rows(Painter &p, Rect c, float y, const MenuState &st); // a line, then each with its figures and its job; returns where they end
   float elrs_source(Painter &p, Rect c, float y, const MenuState &st); // returns its height
-  float stick_help(Painter &p, Rect c, float y); // returns its height
+  float stick_help(Painter &p, Rect c, float y, int hold); // returns its height
   void page_elrs(Painter &p, Rect c, const MenuState &st);
   // the controls; each notes its hit
   void hit(Rect r, float radius, std::function<void()> act); // a button: a click or Select

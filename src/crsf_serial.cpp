@@ -46,7 +46,7 @@ bool CrsfSerial::open(const std::string &port) {
 
 bool CrsfSerial::set() {
   const auto right = [](const termios2 &t) { // (the speed: what the adapter's chip made of it)
-    return !t.c_iflag && !t.c_lflag && (t.c_cflag & (CSIZE | PARENB | CSTOPB | CRTSCTS)) == CS8 && t.c_ospeed > kBaud * 0.97 && t.c_ospeed < kBaud * 1.03;
+    return !t.c_iflag && !t.c_lflag && t.c_cc[VMIN] == 1 && (t.c_cflag & (CSIZE | PARENB | CSTOPB | CRTSCTS)) == CS8 && t.c_ospeed > kBaud * 0.97 && t.c_ospeed < kBaud * 1.03;
   };
   termios2 t{};
   if (ioctl(_fd, TCGETS2, &t) == 0 && right(t))
@@ -100,7 +100,7 @@ const ElrsLink *CrsfSerial::read(double now) {
 }
 
 std::string CrsfSerial::words(double now) const {
-  if (!_found && _heard_at <= 0)
+  if (!_found)
     return !_problem.empty() ? _problem : "Looking for a receiver on USB. Is your radio on?";
   return _port + ": " + (now - _linked_at > kLinkedS ? "the receiver does not hear your radio" : "receiver " + std::to_string(_l.dbm) + " dBm, LQ " + std::to_string(_l.lq) + "%");
 }

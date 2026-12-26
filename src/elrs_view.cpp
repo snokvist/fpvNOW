@@ -62,6 +62,8 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
     if (s.elrs_link >= 0 ? l.id == s.elrs_link : !l.lost && (!pick || l.seen > pick->seen))
       pick = &l;
   }
+  if (s.uart || (steers && steers->mode.empty())) // (nothing says that the quad stands: stick_nav.h)
+    m.stick_hold = StickNav::kLandedS, m.stick_note += ", once the throttle was low for " + std::to_string(StickNav::kLandedS) + " s";
   o.nav = _sticks.step(steers, now);
   if (listening || wired) {
     for (const ElrsLink &l : ls) {

@@ -46,6 +46,11 @@ struct Radio {
 };
 
 int main() {
+  { // no word from the quad: the opening held for the 5 s that the throttle has to be low is enough; where it is low already, 1 s
+    Radio r("");
+    r.rest(8), r.hold(M, M, H, M, 1);
+    CHECK(r.open(4.9).empty() && r.open(0.3) == "O" && r.rest().empty() && r.open(0.9).empty() && r.open(0.3) == "O");
+  }
   { // not asked for a while (the window stood still): what it knew counts no more
     Radio r("");
     CHECK(r.hold(M, M, L, M, 6).empty() && r.hold(H, M, L, M, 0.3) == "S" && r.rest().empty());
@@ -53,6 +58,14 @@ int main() {
     CHECK(r.rest(1).empty() && r.hold(H, M, L, M, 3).empty() && r.rest(2).empty() && r.hold(H, M, L, M, 0.3) == "S");
     r.rest(), r.t -= 100; // (the clock was set back)
     CHECK(r.rest(1).empty() && r.hold(H, M, L, M, 3).empty());
+  }
+  { // ... but not that it flies (armed by its sticks, then nothing more from it), nor that it was not armed: arming closes the menu
+    Radio r("ACRO");
+    r.telemetry = true, r.rest(1), r.l.mode.clear(), r.t += 2;
+    CHECK(r.rest(8).empty() && r.hold(H, M, L, M, 1).empty());
+    Radio s;
+    s.rest(1), s.t += 2, s.l.steady_arm = 1;
+    CHECK(s.rest(0.1) == "C");
   }
   { // the opening, held a second, once; then the steps, each from the middle
     Radio r;

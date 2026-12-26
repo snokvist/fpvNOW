@@ -822,16 +822,17 @@ float Menu::elrs_source(Painter &p, Rect c, float y, const MenuState &st) {
 }
 
 // Where the sticks go for each step: two gimbals side by side, as on the picture (mode 2), and what it does
-float Menu::stick_help(Painter &p, Rect c, float y) {
+float Menu::stick_help(Painter &p, Rect c, float y, int hold) {
   struct Way {
-    const char *what, *more;
+    const char *what;
+    std::string more;
     float x, y; // the right stick, 0..1 from its top left
     bool both = false; // ... or the other end
   };
   const float g = dp(34), gap = dp(5), dot = dp(8), each = c.w / 4, mid = 0.5f;
   const int big = sp(13.5f), small = sp(12);
   float x = c.x;
-  for (const Way &w : {Way{"Open", "Hold 1 s", 0, 1}, Way{"Move", "", mid, 0, true}, Way{"Select", "", 1, mid}, Way{"Back", "", 0, mid}}) {
+  for (const Way &w : {Way{"Open", "Hold " + std::to_string(hold) + " s", 0, 1}, Way{"Move", "", mid, 0, true}, Way{"Select", "", 1, mid}, Way{"Back", "", 0, mid}}) {
     const auto gimbal = [&](float left) { p.rect(left, y, g, g, skin::kFill, dp(6)), p.outline(left, y, g, g, skin::kStroke, dp(6), std::max(1.f, dp(1))); };
     const auto at = [&](float left, float u, float v, Rgba colour) { p.rect(left + dp(2) + u * (g - dot - dp(4)), y + dp(2) + v * (g - dot - dp(4)), dot, dot, colour, dot / 2); };
     gimbal(x), gimbal(x + g + gap);
@@ -840,7 +841,7 @@ float Menu::stick_help(Painter &p, Rect c, float y) {
     if (w.both)
       at(x + g + gap, w.x, 1 - w.y, skin::kOrange);
     const float tx = x + 2 * g + gap + dp(9), ty = y + g / 2;
-    const bool two = *w.more;
+    const bool two = !w.more.empty();
     p.text(tx, ty + static_cast<float>(big) * 0.36f - (two ? dp(8) : 0), w.what, big, skin::kText);
     if (two)
       p.text(tx, ty + static_cast<float>(small) * 0.36f + dp(8), w.more, small, skin::kText2);
@@ -871,7 +872,7 @@ void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
     });
     y += h;
     if (_s.stick_link >= 0)
-      y += stick_help(p, c, y);
+      y += stick_help(p, c, y, st.stick_hold);
   }
   if (_s.uart) // (one receiver, one link)
     return;

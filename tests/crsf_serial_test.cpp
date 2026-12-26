@@ -95,6 +95,13 @@ int main() {
     wrong[8] ^= 4;
     p.in(wrong);
     CHECK(p.link().sticks[0] == 1023);
+    Bytes cut{0xC8, 0x18, 0x16, 1, 2, 3}; // (the start of one, then a whole one)
+    const Bytes whole = sticks(172, 992, 172, 992, false);
+    cut.insert(cut.end(), whole.begin(), whole.end());
+    p.in(cut), p.in(Bytes(30, 0));
+    CHECK(p.link().sticks[0] == 0);
+    p.in(frame(0x14, {40, 0, 0}));
+    CHECK(p.link().lq == 100); // (too short for link statistics)
   }
   { // sticks count only while the receiver says that it hears its transmitter: not its failsafe's, not a headtracker's put in for them
     Port p;
@@ -156,6 +163,21 @@ int main() {
     ioctl(a.slave, TCGETS2, &t);
     CHECK(t.c_lflag == flags && t.c_ospeed == speed && !(t.c_cflag & HUPCL)); // (HUPCL would reset some boards at the close)
   }
+  { // a port another program left raw at the right speed, but so that an empty read is as one unplugged
+    Pty a;
+    termios2 t{};
+    ioctl(a.slave, TCGETS2, &t);
+    t.c_iflag = t.c_oflag = t.c_lflag = 0, t.c_cflag = CS8 | CREAD | CLOCAL | BOTHER, t.c_ispeed = t.c_ospeed = 420000, t.c_cc[VMIN] = t.c_cc[VTIME] = 0;
+    ioctl(a.slave, TCSETS2, &t);
+    fpv::CrsfSerial c([&] { return std::vector<std::string>{a.name}; });
+    int found = 0;
+    for (int k = 0; k < 200; k++) {
+      if (k % 4 == 0)
+        a.say(linked(90));
+      found += c.read(100 + k * 0.025) != nullptr;
+    }
+    CHECK(found > 180);
+  }
   { // a receiver without its radio does not keep the next port from being tried
     Pty a, b;
     fpv::CrsfSerial c([&] { return std::vector<std::string>{a.name, b.name}; });
@@ -186,7 +208,10 @@ int main() {
       const fpv::ElrsLink *l = c.read(now);
       CHECK(l && l->sticks[0] < 0 && l->lost);
     }
-    CHECK(hold(992, 992, 1500, true, 2).empty());
+    a.say(linked(100)), a.say(sticks(992, 992, 1500, 992, true));
+    const fpv::ElrsLink *l = c.read(now += 0.025);
+    CHECK(l && l->sticks[0] == 511 && l->steady[0] < 0); // (three new ones first: none from before among them)
+    CHECK(hold(992, 992, 1500, true, 2) == "C"); // (armed meanwhile: the menu goes)
     CHECK(hold(992, 992, 172, false, 6).empty() && hold(1811, 992, 172, false, 0.3) == "S" && hold(992, 992, 172, false, 0.5).empty());
     hold(992, 992, 1500, false, 1, false); // (throttle up meanwhile: 5 s anew)
     CHECK(hold(992, 992, 172, false, 1).empty() && hold(1811, 992, 172, false, 3).empty());
