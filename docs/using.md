@@ -127,11 +127,11 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
   **Adapter power**, in dB under its full power. **TX adapter** (two or more, a built-in RTL8822CE too): which one transmits
   (two of a kind: by USB port), not one on ELRS. If it cannot be used, or the link on the RTL8822CE ends, another one does. The **Second adapter**, on USB: **Off** or **Video** (helps to
-  receive); or on ELRS by the ELRS tab (an 8812BU, on a USB port of its own as in analog: not two behind one hub). A change of either starts the link
+  receive: one that is unplugged and comes back, or is plugged in later, joins by itself within some seconds, and the picture goes on); or on ELRS by the ELRS tab (an 8812BU, on a USB port of its own as in analog: not two behind one hub). A change of either starts the link
   again: no picture for some seconds, so on the ground. The computer's own card has a row of its own:
   Off, or on ELRS. An RTL8822CE can
   also be on **Video** (the same setting as analog's; **Spare** while one is on USB): as the TX adapter, or with no USB adapter plugged in, it carries the
-  link and, with Retransmission on, transmits. The computer has no Wi-Fi meanwhile. One plugged in later is used after the next change of camera, key or Retransmission, or when fpvNOW starts
+  link and, with Retransmission on, transmits. The computer has no Wi-Fi meanwhile. A USB adapter plugged in later carries the link after the next change of camera, key or Retransmission, or when fpvNOW starts
   again. Changing the camera or the key takes a few seconds longer on this card. A link that ends there
   within 30 s of its start is not tried again before a setting is changed or an adapter on USB goes.
 - **Camera settings** (linked both ways, with the camera's key; else it says what is missing). The **Camera key**: its

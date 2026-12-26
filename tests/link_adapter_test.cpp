@@ -38,6 +38,18 @@ int main() {
   check("only one at USB 2", {at(1, "1", false)}, "", "1-1");
   check("none can be opened", {at(4, "1", true, false)}, "4-1", "none");
   check("none there", {}, "4-1", "none");
+  const auto helper = [](const char *what, const std::vector<fpv::Plugged> &there, const std::string &link, const std::string &want) {
+    const fpv::Plugged *p = fpv::helper_adapter(there, link);
+    const std::string got = p ? p->place() : "none";
+    std::printf("%s helper, %s: %s\n", got == want ? "ok  " : "FAIL", what, got.c_str());
+    bad += got != want;
+  };
+  helper("the other one", two, "4-1", "2-1.2");
+  helper("the link's alone", {at(4, "1", true)}, "4-1", "none");
+  helper("USB 3 first", {at(1, "1", false), at(4, "1", true), at(8, "1", true)}, "4-1", "8-1");
+  helper("at USB 2", mixed, "4-1", "1-1");
+  helper("not to be opened yet", {at(4, "1", true), at(8, "1", true, false)}, "4-1", "none");
+  helper("the link on the card", {at(4, "1", true)}, fpv::kCardPlace, "4-1");
   model(0x0bda, 0xb812, "RTL8812BU");
   model(0x0bda, 0xc812, "RTL8812CU");
   model(0x0e8d, 0x7612, "MT7612U");
