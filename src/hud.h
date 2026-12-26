@@ -2,7 +2,7 @@
 // The HUD: the figures on two panels in the screen's bottom corners instead of as OSD characters (osd.h); after fpvOS's
 // canopy HUD, in the logo's orange, drawn by code of our own. Each panel is hinged at its edge of the screen and turned
 // away from the viewer: in true perspective, largest at the edge, its figures a little in front of its ground. The quad's on the
-// left (the ExpressLRS link's), the video's on the right (Overlay::quad, video), the sticks between them. What is badly off
+// left (the ExpressLRS link's), the video's on the right (Overlay::quad, video). What is badly off
 // is white on a red block: its shape says so, not the red beside the orange. The panels lean with the sticks (hud_motion.h).
 #pragma once
 #include <GLES3/gl3.h>
@@ -49,11 +49,10 @@ private:
   float text(float x, float y, const std::string &s, int size, Weight w, Rgba c, float shrink = 1);
   float figure(float x, float y, const Figure &f, int size, Weight w, Rgba c, float shrink = 1); // by its level; x: its left
   float figure_width(const Figure &f, int size, Weight w) const;
-  void box(float x, float y, float w, float h, Rgba from, Rgba to, float slant = 0, float kind = 1); // from: its left's
+  void box(float x, float y, float w, float h, Rgba from, Rgba to, float slant = 0); // from: its left's
   void box(float x, float y, float w, float h, Rgba c, float slant = 0) { box(x, y, w, h, c, c, slant); }
   void bar(const HudPanel::Bar &b, float y, float h, int n, Rgba c, int side);
   void panel(const HudPanel &p, int side);
-  void gimbals(const std::array<int, 4> &s);
   void quad(const float (&at)[4][2], const float (&local)[4][2], const Rgba (&c)[4], float hw, float hh, float kind);
   Mat wing(int side, float w, float h) const; // a panel's units to the screen, as it leans now
 
@@ -65,11 +64,10 @@ private:
   struct Part {
     int first = 0, count = 0;
   };
-  std::array<Part, 3> _parts; // left, right, the sticks
+  std::array<Part, 2> _parts; // left, right
   float _z = 0;               // the layer being made
   // what the vertices are of
   HudPanel _quad, _video;
-  std::array<int, 4> _sticks{-1, -1, -1, -1};
   int _w = 0, _h = 0;
   float _scale = 0; // the atlas's
 };

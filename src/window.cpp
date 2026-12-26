@@ -232,13 +232,13 @@ namespace {
 constexpr float kNoticePropDp = 52.5f, kNoticeDp = 15.5f;
 
 // The sticks, the notice and the strip over a window w wide and h high whose picture is at (px, py, pw, ph) (the figures:
-// OSD characters, osd.h, or with the sticks the HUD's, hud.h)
+// OSD characters, osd.h, or the HUD's, hud.h)
 void lay_out(Painter &pt, const Overlay &ov, bool hud, const std::vector<float> *q, int w, int h, int px, int py, int pw, int ph, float dp, double now) {
   const int em_px = static_cast<int>(std::lround(12.5f * dp));
   const float em = static_cast<float>(em_px);
   const float m = std::round(em * 0.9f);
   const Rgba shade{skin::kPanel.r, skin::kPanel.g, skin::kPanel.b, 0.6f};
-  if (!hud && ov.sticks[0] >= 0) { // its sticks: two gimbals side by side at the picture's foot
+  if (ov.sticks[0] >= 0) { // its sticks: two gimbals side by side at the picture's foot
     const float g = std::round(em * 3.6f), gap = em, dot = std::round(em * 0.7f);
     const float y = static_cast<float>(py + ph) - m - g, x0 = static_cast<float>(px) + static_cast<float>(pw) / 2 - g - gap / 2;
     const auto gimbal = [&](float x, int across, int up) {

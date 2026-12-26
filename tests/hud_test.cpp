@@ -66,7 +66,6 @@ static Overlay flying() {
   o.video.big = {"-54"}, o.video.unit = "dBm", o.video.beside = {"Lost 0%"};
   o.video.bars[0] = {0.72f, 0};
   o.video.rows = {{{"Digital 36"}, {"38.4 ms"}}, {{"50 fps"}, {"12.0 Mbit/s"}}};
-  o.sticks = {512, 560, 430, 512};
   return o;
 }
 static Overlay trouble() {
@@ -107,7 +106,7 @@ int main(int argc, char **argv) {
       for (const auto &[name, o] : {std::pair("flying", flying()), std::pair("trouble", trouble()), std::pair("analog", analog()), std::pair("lost", lost())})
         s.draw(hud, o, t += 10), s.save(at + name + ".ppm");
       Overlay o = flying();
-      o.sticks = o.lean = {1000, 700, 430, 700};
+      o.lean = {1000, 700, 430, 700};
       for (int k = 0; k < 60; k++)
         s.draw(hud, o, t += 0.02);
       s.save(at + "leaning.ppm");

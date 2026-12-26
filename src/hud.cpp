@@ -60,7 +60,7 @@ unsigned next_cp(const std::string &s, size_t &i) {
 
 Hud::Hud() {
   // (kind 0) a glyph: its coverage and its outline's from the atlas; (1) a box, slanted or not, by the place in it; (2) the ground: a
-  // box that narrows to a point, clearer towards it; (3) a disc. Edges are smoothed over a pixel by how fast the place goes past there
+  // box that narrows to a point, clearer towards it. Edges are smoothed over a pixel by how fast the place goes past there
   const char *vs = "#version 300 es\n"
                    "layout(location = 0) in vec3 pos; layout(location = 1) in vec2 uv; layout(location = 2) in vec4 col; layout(location = 3) in vec3 shape;\n"
                    "uniform mat4 at; out vec2 l; out vec4 c; out vec3 s;\n"
@@ -76,8 +76,7 @@ Hud::Hud() {
                    "  if (s.z < 0.5) {\n"
                    "    float under = g.g * 0.55 * (1.0 - g.r), a = g.r + under;\n"
                    "    o = vec4(mix(vec3(0.086, 0.043, 0.024), k.rgb, g.r / max(a, 1e-3)), k.a * a);\n"
-                   "  } else if (s.z > 2.5) o = vec4(k.rgb, k.a * edge(s.x - length(l)));\n"
-                   "  else if (s.z < 1.5) o = vec4(k.rgb, k.a * x * y);\n"
+                   "  } else if (s.z < 1.5) o = vec4(k.rgb, k.a * x * y);\n"
                    "  else o = vec4(k.rgb, min(k.a, clamp(1.45 * (424.0 - l.x) / 424.0, 0.0, 1.0)) * y);\n"
                    "}\n";
   static_assert(kTip == 424 && kTip - kShoulder == 90); // (as in the shader)
@@ -232,7 +231,7 @@ float Hud::text(float x, float y, const std::string &s, int size, Weight w, Rgba
 }
 
 // slant: how much further right its top is than its foot
-void Hud::box(float x, float y, float w, float h, Rgba from, Rgba to, float slant, float kind) {
+void Hud::box(float x, float y, float w, float h, Rgba from, Rgba to, float slant) {
   const float hw = w / 2, hh = h / 2, pad = 2; // (round it, for the edge's soft half; the colour goes on as it does inside)
   const auto at = [&](float u, float v) { return x + hw + u - slant * v / h; };
   const auto mix = [&](float u) {
@@ -240,7 +239,7 @@ void Hud::box(float x, float y, float w, float h, Rgba from, Rgba to, float slan
     return Rgba{from.r + (to.r - from.r) * k, from.g + (to.g - from.g) * k, from.b + (to.b - from.b) * k, from.a + (to.a - from.a) * k};
   };
   const float l = -hw - pad, r = hw + pad, t = -hh - pad, b = hh + pad;
-  quad({{at(l, t), y + hh + t}, {at(r, t), y + hh + t}, {at(l, b), y + hh + b}, {at(r, b), y + hh + b}}, {{l, t}, {r, t}, {l, b}, {r, b}}, {mix(l), mix(r), mix(l), mix(r)}, hw, hh, kind);
+  quad({{at(l, t), y + hh + t}, {at(r, t), y + hh + t}, {at(l, b), y + hh + b}, {at(r, b), y + hh + b}}, {{l, t}, {r, t}, {l, b}, {r, b}}, {mix(l), mix(r), mix(l), mix(r)}, hw, hh, 1);
 }
 
 namespace {
@@ -351,37 +350,16 @@ void Hud::panel(const HudPanel &p, int side) {
   }
 }
 
-// Two gimbals at the foot's middle, mode 2; y from the foot, x from the middle
-void Hud::gimbals(const std::array<int, 4> &st) {
-  if (st[0] < 0)
-    return;
-  _z = 0;
-  const float g = 54, gap = 14, y = -16 - g, arm = g * 0.24f, line = 2, dot = 9;
-  const auto one = [&](float x, int across, int up) {
-    box(x, y, g, g, rgb(kGround, 0.5f));
-    for (const auto &[cx, cy] : {std::pair(0, 0), std::pair(1, 0), std::pair(0, 1), std::pair(1, 1)}) {
-      box(cx ? x + g - arm : x, cy ? y + g - line : y, arm, line, kLive);
-      box(cx ? x + g - line : x, cy ? y + g - arm : y + line, line, arm - line, kLive);
-    }
-    const Rgba c = rgb(0xd9c4b2, 0.7f);
-    box(x + g / 2 - 4, y + g / 2 - 0.5f, 8, 1, c), box(x + g / 2 - 0.5f, y + g / 2 - 4, 1, 8, c);
-    const float u = std::clamp(static_cast<float>(across) / 1023.f, 0.f, 1.f), v = std::clamp(static_cast<float>(up) / 1023.f, 0.f, 1.f);
-    box(x + 2 + u * (g - dot - 4), y + 2 + (1 - v) * (g - dot - 4), dot, dot, kText, kText, 0, 3);
-  };
-  one(-gap / 2 - g, st[3], st[2]);
-  one(gap / 2, st[0], st[1]);
-}
-
 // A panel's unit (x along it from its hinge, y down from the foot, z towards the viewer) turned about its hinge at the
-// screen's edge; both panels leaned about the screen's middle; then seen from kEye. side 0: flat on the screen, x from its middle
+// screen's edge; both panels leaned about the screen's middle; then seen from kEye.
 Hud::Mat Hud::wing(int side, float w, float h) const {
   const auto s = static_cast<float>(side);
-  const HudMotion::Pose p = side ? _motion.pose() : HudMotion::Pose{};
+  const HudMotion::Pose p = _motion.pose();
   const float ct = std::cos(kTurn * s), st = std::sin(kTurn * s);
   const float cr = std::cos(p.roll), sr = std::sin(p.roll), cy = std::cos(p.turn), sy = std::sin(p.turn);
   // each row: x, y, z of a point from the screen's middle, y down, as sums of the unit's (x, y, z, 1)
   using Row = std::array<float, 4>;
-  Row X{side ? ct : 1, 0, side ? st : 0, -s * w / 2}, Y{0, 1, 0, h / 2}, Z{side ? -st : 0, 0, side ? ct : 1, 0};
+  Row X{ct, 0, st, -s * w / 2}, Y{0, 1, 0, h / 2}, Z{-st, 0, ct, 0};
   const auto turn = [](Row &a, Row &b, float c, float s2) {
     for (size_t i = 0; i < 4; i++) {
       const float u = a[i], v = b[i];
@@ -402,10 +380,10 @@ Hud::Mat Hud::wing(int side, float w, float h) const {
 void Hud::draw(const Overlay &ov, int w, int h, double t) {
   _motion.step(ov.lean, t);
   const float scale = std::min(static_cast<float>(h) / 720.f, static_cast<float>(w) / kLeast);
-  if (w != _w || h != _h || !(ov.quad == _quad) || !(ov.video == _video) || ov.sticks != _sticks) {
+  if (w != _w || h != _h || !(ov.quad == _quad) || !(ov.video == _video)) {
     if (const float s = std::clamp(scale, 0.4f, 3.f); s != _scale)
       bake(s), _scale = s;
-    _w = w, _h = h, _quad = ov.quad, _video = ov.video, _sticks = ov.sticks;
+    _w = w, _h = h, _quad = ov.quad, _video = ov.video;
     _v.clear();
     const auto part = [&](size_t i, const auto &make) {
       const auto first = static_cast<int>(_v.size() / kFloats);
@@ -414,7 +392,6 @@ void Hud::draw(const Overlay &ov, int w, int h, double t) {
     };
     part(0, [&] { panel(_quad, 1); });
     part(1, [&] { panel(_video, -1); });
-    part(2, [&] { gimbals(_sticks); });
     glBindBuffer(GL_ARRAY_BUFFER, _vbo);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(_v.size() * sizeof(float)), _v.data(), GL_DYNAMIC_DRAW);
   }
@@ -427,9 +404,9 @@ void Hud::draw(const Overlay &ov, int w, int h, double t) {
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, _tex);
   glBindVertexArray(_vao);
-  for (size_t i = 0; i < 3; i++)
+  for (size_t i = 0; i < 2; i++)
     if (_parts[i].count > 0) {
-      const Mat m = wing(i == 0 ? 1 : i == 1 ? -1 : 0, static_cast<float>(w) / scale, static_cast<float>(h) / scale);
+      const Mat m = wing(i == 0 ? 1 : -1, static_cast<float>(w) / scale, static_cast<float>(h) / scale);
       glUniformMatrix4fv(_u_at, 1, GL_FALSE, m.data());
       glDrawArrays(GL_TRIANGLES, _parts[i].first, _parts[i].count);
     }
