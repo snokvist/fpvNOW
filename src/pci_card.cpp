@@ -168,7 +168,7 @@ std::string PciCard::words() const {
   if (_running)
     return _stopping ? "Giving it back to Wi-Fi ..." : "Taking it from Wi-Fi ...";
   if (_fault)
-    return "It wrote to memory it should not, and was stopped: restart the computer";
+    return "It was stopped for a memory fault: restart the computer";
   if (held())
     return "Another program has it, or it could not be given back to Wi-Fi: then restart the computer." + (_said.empty() ? "" : " (" + _said + ")");
   if (!_said.empty())

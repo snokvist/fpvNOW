@@ -11,7 +11,7 @@ BASE=ubuntu-base-24.04.5-base-amd64.tar.gz BASE_SUM=e77b6f10c2590cef872b33ee9f63
 VA=gst-plugin-va-1.28.5-2-x86_64.pkg.tar.zst VA_SUM=59c6ab7c52277714ba9ce005690ab43b74b6c883dded2f4514d47df8f752f457
 PACKAGES="g++-14 gcc-14 cmake make pkg-config libwayland-bin libwayland-dev wayland-protocols libegl-dev libgles-dev libusb-1.0-0-dev
  libfreetype-dev libfontconfig-dev libfftw3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev nlohmann-json3-dev
- libxkbcommon-dev libx11-dev binutils-mipsel-linux-gnu xxd patch python3"
+ libxkbcommon-dev libx11-dev binutils-mipsel-linux-gnu xxd python3"
 
 [ -z "$(git -C "$TOP" status --porcelain)" ] || { echo "there are changes that are not committed: a release is built from a commit" >&2; exit 1; }
 [[ $V =~ ^[0-9A-Za-z.+-]+$ ]] || { echo "a version like 0.1.0" >&2; exit 1; }

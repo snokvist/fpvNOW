@@ -73,13 +73,13 @@ ExternalProject_Add(now_link BUILD_ALWAYS ON SOURCE_DIR ${WAYBEAM} BINARY_DIR ${
                     BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target now_link --parallel
                     INSTALL_COMMAND ${CMAKE_COMMAND} -E copy_if_different <BINARY_DIR>/now_link ${CMAKE_CURRENT_BINARY_DIR}/now_link)
 
-# The RTL8822CE's receiver (pci_card.h), a program of its own that runs as root: its devourer is another one again. With it the
+# The RTL8822CE's receiver (pci_card.h), a program of its own that runs as root: its devourer is waybeam-now's, built for PCIe. With it the
 # script it only runs under, devourer's. (After now_link: each builds with every core, both at once take over 9 GB)
 ExternalProject_Add(pci_rx BUILD_ALWAYS ON DEPENDS wsdr_fw now_link SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/pci_rx BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/pci_rx-build
                     CMAKE_ARGS -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER} "-DCMAKE_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
                                -DWAYBEAM=${WAYBEAM} -DWSDR=${WSDR} -DWSDR_FW=${CMAKE_CURRENT_BINARY_DIR}/wifi-sdr/fw
                     BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target pci_rx --parallel
-                    INSTALL_COMMAND ${CMAKE_COMMAND} -E copy_if_different <BINARY_DIR>/pci_rx <BINARY_DIR>/devourer-src/tests/pcie_direct_run.py ${CMAKE_CURRENT_BINARY_DIR})
+                    INSTALL_COMMAND ${CMAKE_COMMAND} -E copy_if_different <BINARY_DIR>/pci_rx ${WAYBEAM}/third_party/devourer/tests/pcie_direct_run.py ${CMAKE_CURRENT_BINARY_DIR})
 
 find_package(nlohmann_json 3 REQUIRED)
 pkg_check_modules(WLCURSOR REQUIRED IMPORTED_TARGET wayland-cursor xkbcommon)
