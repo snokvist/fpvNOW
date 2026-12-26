@@ -225,9 +225,9 @@ namespace {
 
 constexpr float kNoticePropDp = 52.5f, kNoticeDp = 15.5f;
 
-// The sticks, the notice and the strip over a window w wide whose picture is at (px, py, pw, ph) (the figures:
+// The sticks, the notice and the strip over a window w wide and h high whose picture is at (px, py, pw, ph) (the figures:
 // OSD characters, osd.h)
-void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w, int px, int py, int pw, int ph, float dp, double now) {
+void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w, int h, int px, int py, int pw, int ph, float dp, double now) {
   const int em_px = static_cast<int>(std::lround(12.5f * dp));
   const float em = static_cast<float>(em_px);
   const float m = std::round(em * 0.9f);
@@ -244,10 +244,12 @@ void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w,
     gimbal(x0, ov.sticks[3], ov.sticks[2]);
     gimbal(x0 + g + gap, ov.sticks[0], ov.sticks[1]);
   }
-  float free = static_cast<float>(w) * (ov.osd.empty() ? 0.75f : 0.6f); // how far right a notice may go: clear of the link's figures
+  // How far right a notice may go: clear of the link's figures (in the screen's 16:9 middle) and of the recording's clock
+  const float osd_w = static_cast<float>(std::min(w, h * 16 / 9));
+  float free = ov.osd.empty() ? static_cast<float>(w) * 0.75f : (static_cast<float>(w) - osd_w) / 2 + osd_w * 0.6f;
   if (!ov.recording.empty()) {
     const float dot = std::round(em * 0.8f), tw = pt.width(ov.recording, em_px), all = dot + em * 0.5f + tw, x = std::round((static_cast<float>(w) - all) / 2), y = m + em;
-    free = std::min(free, x - em * 1.2f);
+    free = std::min(free, (static_cast<float>(w) - pt.width("00:00", em_px)) / 2 - em * 1.9f); // (as it grows, the lines stay)
     pt.rect(x - em * 0.6f, y - em * 1.1f, all + em * 1.2f, em * 1.55f, shade, em * 0.75f);
     pt.rect(x, y - em * 0.33f - dot / 2, dot, dot, skin::kRecord, dot / 2);
     pt.text(x + dot + em * 0.5f, y, ov.recording, em_px, skin::kText);
@@ -256,11 +258,13 @@ void lay_out(Painter &pt, const Overlay &ov, const std::vector<float> *q, int w,
     using Face = Painter::Face;
     const int prop = static_cast<int>(std::lround(kNoticePropDp * dp)), size = static_cast<int>(std::lround(kNoticeDp * dp));
     const float x = m + static_cast<float>(prop) + std::round(9 * dp), step = std::round(static_cast<float>(size) * 1.25f);
-    const std::vector<std::string> lines = pt.wrap(ov.status, size, std::max(free - x, 8.f * static_cast<float>(size)), Face::Bold);
+    const float least = 8 * static_cast<float>(size); // (a narrow window: under the clock)
+    const float top = !ov.recording.empty() && free - x < least ? m + em * 1.9f : m;
+    const std::vector<std::string> lines = pt.wrap(ov.status, size, std::max(free - x, least), Face::Bold);
     // (the lines about the prop's middle; more than it is high: from its top)
     const float over = static_cast<float>(prop) - step * static_cast<float>(lines.size());
-    const float y = m + std::max(0.f, over / 2) + step / 2 + static_cast<float>(size) * 0.36f;
-    spinning_prop(pt, m, m, prop, now);
+    const float y = top + std::max(0.f, over / 2) + step / 2 + static_cast<float>(size) * 0.36f;
+    spinning_prop(pt, m, top, prop, now);
     for (const auto &[face, colour] : {std::pair(Face::Edge, Rgba{0, 0, 0, 1}), std::pair(Face::Bold, Rgba{1, 1, 1, 1})})
       for (size_t i = 0; i < lines.size(); i++)
         pt.text(x, y + step * static_cast<float>(i), lines[i], size, colour, face);
@@ -295,12 +299,17 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   double last_field = 0, changed = 0, next_overlay = 0, next_figures = 0, last_draw = 0;
   std::vector<uint8_t> card_px;
   std::string card_words;
-  // The last picture stays this long after it, the status line saying so and for how long; then the no-signal card
+  // The last picture stays this long after it, the notice saying so and for how long; then the no-signal card
   constexpr double kHoldS = 30, kFrozenS = 0.5;
-  // What moves in the menu goes by itself where no fields come: this long between two draws. With vsync longer than a
-  // refresh (at 50 Hz too): a draw still waiting for the display when the picture comes would hold back every one after it
-  const auto move_s = [&p] { return p.vsync ? 0.021 : 0.012; };
-  double moved = 0; // (the last such draw)
+  // What moves goes by itself where no fields come: this long between two draws. With vsync longer than a refresh (at
+  // 50 Hz too): a draw still waiting for the display when the picture comes would hold back every one after it
+  const auto move_s = [&p] { return p.vsync || !p.menu->open ? 0.021 : 0.012; };
+  double moved = 0; // (the last draw where no fields came)
+  // So the first field after such a draw leaves its place to the next one; it is drawn itself where none comes in this
+  // time, longer than from one field to the next
+  constexpr double kNextFieldS = 0.025;
+  bool held = false; // (one is waiting so)
+  const auto steady_s = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
 
   // One frame: the picture (the field, or the card), the strip and the figures; with the field's record for shown()
   const auto draw = [&](bool field) {
@@ -344,7 +353,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE); // (the window stays opaque: blending keeps its alpha at 1)
     p.menu->fullscreen = p.is_fs;
     if (p.menu->open) { // the menu, the picture small in its preview
-      const Rect pv = p.menu->draw(*p.paint, p.w, p.h, ov.menu, std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+      const Rect pv = p.menu->draw(*p.paint, p.w, p.h, ov.menu, steady_s());
       p.paint->draw(p.w, p.h);
       if (have_field || card)
         picture(pv.x, pv.y, pv.w, pv.h, p.menu->preview_radius());
@@ -356,7 +365,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph), 0);
       // fpvDROID's sizes by a dp that fits its 470 dp menu to the window
       const float dp = std::clamp(static_cast<float>(p.h) / 560.f, 0.8f, 3.f);
-      lay_out(*p.paint, ov, card || now_s() - last_field > kFrozenS ? nullptr : &f.q, p.w, px, py, pw, ph, dp, now_s());
+      lay_out(*p.paint, ov, card || now_s() - last_field > kFrozenS ? nullptr : &f.q, p.w, p.h, px, py, pw, ph, dp, steady_s());
       p.paint->draw(p.w, p.h);
       { // the figures as OSD characters, over the screen's 16:9 middle (the goggles' screen), last: over the strip
         constexpr int kW = kp::OsdPainter::kScreenW; // (the layer: the goggles' screen, smoothed to this one by the shader)
@@ -375,7 +384,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     }
     const Shown rec{f.seq, f.t_first, f.t_last, f.t_decoded, 0, 0, false, false};
     const double t_swapped = p.host->swap(field ? &rec : nullptr);
-    last_draw = t_swapped, dirty = false;
+    last_draw = t_swapped, dirty = held = false;
     if (field) // (the swap's own record: t_presented -1; the compositor's comes later)
       shown(Shown{f.seq, f.t_first, f.t_last, f.t_decoded, t_swapped, -1, false, false});
   };
@@ -401,6 +410,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     double next = next_overlay;
     if (can_draw && moves(now_s()))
       next = std::min(next, last_draw + move_s());
+    if (can_draw && held)
+      next = std::min(next, last_field + kNextFieldS);
     const int wait_ms = static_cast<int>(std::clamp(std::ceil((next - now_s()) * 1e3), 0.0, 50.0)); // (the figures' tick too)
     const bool field_in = p.host->wait(field_fd, can_draw, wait_ms);
     if (p.closed)
@@ -466,8 +477,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         }
       }
       have_field = true, card = false, full_upload = false, last_field = now;
-      if (p.vsync && now - moved < move_s()) { // (the display still has the menu's: the next one, then, and none waits)
-        dirty = true;
+      if (p.vsync && now - moved < move_s()) { // (the display may still have that draw)
+        held = true;
         continue;
       }
       draw(true);
@@ -487,9 +498,9 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     // (new figures wait for the next field, unless none comes: a present between two fields would hold the next one
     // back by up to a refresh where the display's refresh follows the presents)
     const bool move = moves(now) && now - last_draw >= move_s();
-    if (can_draw && (move || (dirty && (card || input || now - last_draw > 0.1)))) {
-      draw(false);
-      if (move)
+    if (can_draw && (move || (held ? input || now - last_field >= kNextFieldS : dirty && (card || input || now - last_draw > 0.1)))) {
+      draw(held);
+      if (now - last_field > kFrozenS)
         moved = last_draw;
     }
   }

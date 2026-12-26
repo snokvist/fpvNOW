@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The logo: beside a notice over the picture, always turning (spinning_prop). And in the menu: the prop, which comes up behind the menu's rail as it opens, and the chosen tab's
-// mark: a pill, and in its left end a blade of a great prop beside the rail, which pushes the tab's words aside. They
-// move when the menu opens and when another tab is chosen, together, and are otherwise still.
+// The logo. Beside a notice over the picture: the prop, always turning (spinning_prop). In the menu: the prop, which comes
+// up behind the menu's rail as it opens, and the chosen tab's mark: a pill, and in its left end a blade of a great prop
+// beside the rail, which pushes the tab's words aside. They move when the menu opens and when another tab is chosen,
+// together, and are otherwise still.
 #pragma once
 #include <array>
 
