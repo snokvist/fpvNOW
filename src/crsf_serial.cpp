@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <fstream>
 
 namespace fpv {
 
@@ -17,13 +18,18 @@ constexpr double kTryS = 1, kLinkedS = 1; // a port tried for so long; the recei
 constexpr double kStoodS = 0.5, kDrainS = 0.3; // nobody read for so long: what waits is old, here and in the board, and gone after
 }
 
-std::vector<std::string> CrsfSerial::ports() {
+std::vector<std::string> CrsfSerial::ports(const std::string &dev, const std::string &sys) {
   std::vector<std::string> v;
   glob_t g{};
-  glob("/dev/ttyACM*", 0, nullptr, &g);
-  glob("/dev/ttyUSB*", GLOB_APPEND, nullptr, &g);
-  for (size_t i = 0; i < g.gl_pathc; i++)
-    v.push_back(g.gl_pathv[i]);
+  glob((dev + "ttyACM*").c_str(), 0, nullptr, &g);
+  glob((dev + "ttyUSB*").c_str(), GLOB_APPEND, nullptr, &g);
+  for (size_t i = 0; i < g.gl_pathc; i++) {
+    const std::string port = g.gl_pathv[i];
+    std::string vendor; // (of the USB device; its interface is what "device" points to)
+    std::ifstream(sys + port.substr(port.rfind('/') + 1) + "/device/../idVendor") >> vendor;
+    if (vendor != "28de") // (Valve)
+      v.push_back(port);
+  }
   globfree(&g);
   return v;
 }

@@ -1,5 +1,7 @@
 # fpvNOW: the person logged in at the screen may open these USB Wi-Fi adapters, and serial ports on USB (an ELRS receiver), without root.
 # (The number matters: it must come before 73-seat-late.rules, where "uaccess" is applied.)
+# (28de: the Steam Deck's own controller has such a port too: not that one)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="28de", GOTO="fpvnow_end"
 SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*|ttyUSB[0-9]*", SUBSYSTEMS=="usb", TAG+="uaccess"
 SUBSYSTEM!="usb", GOTO="fpvnow_end"
 ENV{DEVTYPE}!="usb_device", GOTO="fpvnow_end"

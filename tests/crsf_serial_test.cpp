@@ -6,7 +6,10 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <string>
+#include <utility>
 
 #include "../src/crsf_serial.h"
 #include "../src/decode.h"
@@ -247,6 +250,23 @@ int main() {
     };
     CHECK(hold(172, 172, false, 4).empty() && hold(992, 992, false, 2).empty() && hold(172, 172, false, 1.3) == "O");
     CHECK(hold(992, 992, true, 0.5) == "C" && hold(172, 172, true, 8).empty());
+  }
+  { // the ports: not the Steam Deck's own controller
+    namespace fs = std::filesystem;
+    std::string dir = (fs::temp_directory_path() / "crsf_serial_test.XXXXXX").string();
+    CHECK(mkdtemp(dir.data()));
+    fs::create_directories(dir + "/dev"), fs::create_directories(dir + "/sys");
+    for (const auto &[name, vendor] : {std::pair{"ttyACM0", "28de"}, {"ttyACM1", "303a"}, {"ttyUSB0", ""}, {"ttyS0", ""}}) {
+      const std::string usb = dir + "/usb-" + name; // (as in /sys: "device" points to the interface, below the device)
+      fs::create_directories(usb + "/if"), fs::create_directories(dir + "/sys/" + name);
+      fs::create_directory_symlink(usb + "/if", dir + "/sys/" + name + "/device");
+      std::ofstream(dir + "/dev/" + name).close();
+      if (*vendor)
+        std::ofstream(usb + "/idVendor") << vendor << "\n";
+    }
+    const auto v = fpv::CrsfSerial::ports(dir + "/dev/", dir + "/sys/");
+    CHECK(v.size() == 2 && v[0] == dir + "/dev/ttyACM1" && v[1] == dir + "/dev/ttyUSB0");
+    fs::remove_all(dir);
   }
   return g_fail ? 1 : 0;
 }

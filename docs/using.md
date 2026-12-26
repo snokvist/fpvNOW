@@ -71,7 +71,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   ExpressLRS works, 900 MHz and F1000 too. Bind it with your phrase and **turn its telemetry off**, or it answers together with the quad's
   receiver. **It knows no battery and no flight mode**, so for stick control only channel 5 says that the quad is armed (off means right at its low end: one
   left in the middle counts as armed, and so does a channel 14 above it, where ExpressLRS 4 can say it), and the throttle low for 5 s that it stands: make channel 5 your arm switch. A receiver it has found is kept until
-  it is unplugged; stick control goes for whichever is plugged in. While it is on UART, fpvNOW tries **every USB serial port** until it finds the receiver: do not
+  it is unplugged; stick control goes for whichever is plugged in. While it is on UART, fpvNOW tries **every USB serial port** (not the Steam Deck's own controller) until it finds the receiver: do not
   use another serial device at the same time, and some boards restart when their port is opened. Your user must be allowed to open them: the
   installer sees to it ([install.md](install.md)). An adapter that cannot do 420000 baud is named (an older CP2102).
   An adapter shows the ExpressLRS 2.4 GHz links it hears (wsdr-studio's ELRS decoder):
