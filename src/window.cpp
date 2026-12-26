@@ -426,6 +426,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       p.host->update_pointer();
       dirty = true;
     }
+    for (const unsigned k : p.pad.read(now, p.active))
+      p.key(k, false, "");
     const bool input = p.dirty; // (a click or a key: drawn at once)
     if (p.dirty)
       p.dirty = false, dirty = true;

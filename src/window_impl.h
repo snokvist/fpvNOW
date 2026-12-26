@@ -11,6 +11,7 @@
 #include <string>
 
 #include "fine_lines.h"
+#include "gamepad.h"
 #include "menu.h"
 #include "osd.h"
 #include "painter.h"
@@ -44,6 +45,8 @@ struct GpuFrame;
 struct Window::Impl {
   bool vsync, fullscreen; // fullscreen: as asked; is_fs: as the server has it
   bool is_fs = false;
+  bool active = false; // it has the keyboard (as the server says): then a gamepad is for it
+  Gamepad pad;
   std::unique_ptr<Host> host;
   EGLDisplay ed = EGL_NO_DISPLAY;
   EGLContext ctx = EGL_NO_CONTEXT;

@@ -43,15 +43,15 @@ runs the adapters without the kernel.
 |---|---|
 | ![The menu on Analog, Channel](docs/images/menu-analog.webp) | ![The menu on Digital, Signal](docs/images/menu-digital.webp) |
 
-| Action | Mouse or touch | Key |
-|---|---|---|
-| Open the menu | click the picture | `M`, `Enter`, `Space` |
-| Close the menu | click the small picture | `Esc` |
-| Next or previous tab | click it | `Tab`, `Shift+Tab` |
-| Move through the menu, change, go back | click it | `↑` `↓`, `→` or `Enter`, `←` |
-| Full screen on or off | double-click the picture | `F`, `F11` |
-| Start or stop a recording | **REC** | `R` |
-| Quit | **EXIT** | `Q` |
+| Action | Mouse or touch | Key | Gamepad |
+|---|---|---|---|
+| Open the menu | click the picture | `M`, `Enter`, `Space` | Start, A |
+| Close the menu | click the small picture | `Esc` | Start |
+| Next or previous tab | click it | `Tab`, `Shift+Tab` | |
+| Move through the menu, change, go back | click it | `↑` `↓`, `→` or `Enter`, `←` | D-pad, A, B |
+| Full screen on or off | double-click the picture | `F`, `F11` | |
+| Start or stop a recording | **REC** | `R` | |
+| Quit | **EXIT** | `Q` | |
 
 ## Features
 

@@ -161,9 +161,9 @@ const xdg_toplevel_listener kTop = {
     +[](void *d, xdg_toplevel *, int32_t w, int32_t h, wl_array *states) {
       auto *host = static_cast<Wayland *>(d);
       Impl *p = host->p;
-      p->is_fs = false;
+      p->is_fs = p->active = false;
       for (auto *s = static_cast<uint32_t *>(states->data); reinterpret_cast<char *>(s) < static_cast<char *>(states->data) + states->size; s++)
-        p->is_fs |= *s == XDG_TOPLEVEL_STATE_FULLSCREEN;
+        p->is_fs |= *s == XDG_TOPLEVEL_STATE_FULLSCREEN, p->active |= *s == XDG_TOPLEVEL_STATE_ACTIVATED;
       if (w > 0 && h > 0)
         p->pend_w = w, p->pend_h = h;
       else // (the compositor leaves the size to us: back to the window's own)

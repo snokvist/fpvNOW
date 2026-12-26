@@ -25,6 +25,9 @@ fpvDROID's: the tabs on a rail with the live picture at its foot, the tab's sett
 along the top with **REC** and **EXIT** at its right end; EXIT quits fpvNOW.
 The logo's prop at its top left and the blade that marks the chosen tab move when it opens and when the tab changes.
 
+**With a gamepad**, the Steam Deck's own controls too: the D-pad moves (up and down go on while held), A selects, B goes back, Start opens and
+closes the menu; as the arrow keys, Enter and M do. Only while fpvNOW is the active window. A radio plugged in as a USB joystick is not taken for one.
+
 **Recording:** REC (or the R key) starts and ends one; a red dot with its time is on the picture meanwhile. It goes to
 `Videos/fpvNOW`, one MKV file with H.265 video and without fpvNOW's own figures. Digital video and its sound are saved as
 they came (the camera's own OSD is in its picture); analog video is encoded on the graphics chip (`vah265enc`, about
