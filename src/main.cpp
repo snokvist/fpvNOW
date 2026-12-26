@@ -36,8 +36,8 @@ void hold(fpv::Window &win, const fpv::Settings &s, fpv::UartSticks &uart, const
   fpv::Overlay o;
   o.status = o.menu.detail = why, o.menu.headline = "No video";
   const bool digital = s.digital;
-  const double end = fpv::now_s() + 2;
-  win.run(actions, -1, [](fpv::Field &) { return false; }, [&] { return g_stop || s.digital != digital || fpv::now_s() > end; }, [](const fpv::Shown &) {}, [&] {
+  const double end = fpv::steady_s() + 2;
+  win.run(actions, -1, [](fpv::Field &) { return false; }, [&] { return g_stop || s.digital != digital || fpv::steady_s() > end; }, [](const fpv::Shown &) {}, [&] {
     uart.set(s.uart, s.stick_link == 0);
     const fpv::UartSticks::State u = uart.look(fpv::now_s());
     o.nav = u.nav, o.menu.stick_wait = u.wait;

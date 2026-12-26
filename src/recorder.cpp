@@ -93,13 +93,13 @@ Recorder::State Recorder::state() const {
   const int s = _began > 0 ? std::max(0, static_cast<int>(now - _began)) : 0;
   char clock[16];
   std::snprintf(clock, sizeof clock, "%d:%02d", s / 60, s % 60);
-  return {_on ? clock : "", now - _said_at < 6 ? _said : ""};
+  return {_on ? clock : "", steady_s() - _said_at < 6 ? _said : ""};
 }
 
 void Recorder::say(const std::string &what) {
   std::fprintf(stderr, "recording: %s\n", what.c_str());
   std::lock_guard l(_m);
-  _said = what, _said_at = now_s();
+  _said = what, _said_at = steady_s();
 }
 
 void Recorder::add(Item i) {

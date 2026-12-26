@@ -114,6 +114,9 @@ void ElrsLinks::telemetry(State &l, const studio::elrs::Packet &p) {
 
 void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, int channels) {
   std::lock_guard<std::mutex> g(_m);
+  if (t_utc < _scanned - 0.1) // (the clock was set back: what was before is not to come)
+    for (auto &[id, l] : _links)
+      l.recent.clear(), l.last = std::min(l.last, t_utc);
   _scanned = t_utc, _fed_at = now_s(), _channels = channels;
   for (const studio::elrs::Packet &p : pk) {
     auto [it, fresh] = _links.try_emplace(p.seed);
@@ -156,7 +159,7 @@ int ElrsLinks::channels() const {
 std::vector<ElrsLink> ElrsLinks::list() {
   std::lock_guard<std::mutex> g(_m);
   // the links' clock: how far the scanning has got, or with none for half a second (stopped), the system's
-  const double wall = now_s(), now = wall - _fed_at > 0.5 ? wall : _scanned;
+  const double wall = now_s(), now = std::abs(wall - _fed_at) > 0.5 ? wall : _scanned;
   const double lost = _channels >= 10 ? kLost : kLostFew; // (a 50 Hz link can be on unheard channels for seconds)
   std::vector<ElrsLink> v;
   for (auto o = _order.begin(); o != _order.end();) {

@@ -13,6 +13,7 @@ int g_fail = 0;
 } // namespace
 namespace fpv {
 double now_s() { return g_now; }
+double steady_s() { return g_now; }
 } // namespace fpv
 
 #define CHECK(c)                                                 \

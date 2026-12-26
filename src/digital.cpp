@@ -100,7 +100,7 @@ public:
   ~Listener() { close(); }
   // Often, while one is to listen: the card (on), or null: the 8812BU that is not on bus `not_on` (-1: any)
   void run(Card *card, int not_on, double gain_db) {
-    const double now = now_s();
+    const double now = steady_s();
     if (_opening.valid()) {
       if (_opening.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return;
@@ -254,9 +254,8 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     };
     const auto overlay = [&] {
       Overlay o;
-      const double now = now_s();
       const H265Video::Stats st = video.stats();
-      const bool picture = now - st.t_picture < 0.5;
+      const bool picture = std::abs(now_s() - st.t_picture) < 0.5; // (one of later than now: the clock was set back)
       const bool had_card = link && link->on_card();
       if (link)
         link->tick(picture, rate.fps > 15 && rate.damaged < 20);
@@ -273,7 +272,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       if (link && s.camera_id > 0 && link->channel() != s.camera_channel) // (moved)
         s.camera_channel = link->channel(), s.save();
       const LinkProcess::Scan scan = link ? link->scanned() : LinkProcess::Scan{};
-      rate.look(now, st);
+      rate.look(steady_s(), st);
       char b[96];
       std::vector<Figure> left{{"Digital" + (s.camera_id > 0 ? " " + std::to_string(s.camera_channel) : "")}}, right;
       const bool picked = s.camera_id > 0;
@@ -405,13 +404,13 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     };
     actions.jobs(); // (as they were left)
     std::fprintf(stderr, "digital video on %s; priority: %s\n", in.c_str(), raise_priority());
-    const double t0 = now_s();
+    const double t0 = steady_s();
     double next_status = t0 + 5;
     const bool presents = win.presentation_times();
     win.run(
         actions, video.fd(), [&](Field &f) { return video.take(f); },
         [&] {
-          const double now = now_s();
+          const double now = steady_s();
           if (link && now > next_status) {
             next_status = now + 5;
             const LinkProcess::Live l = link->live();
@@ -423,7 +422,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
           }
           return stop.load() || !s.digital || (seconds > 0 && now > t0 + seconds);
         },
-        [&](const Shown &f) { timing.shown(f, presents, t0 + 2); }, overlay);
+        [&](const Shown &f) { timing.shown(f, presents, t0 + 2 + now_s() - steady_s()); }, overlay);
     link.reset();
     const H265Video::Stats st = video.stats();
     timing.report("pictures " + std::to_string(st.pictures), "packet in");

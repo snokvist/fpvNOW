@@ -8,7 +8,6 @@
 #include <linux/input-event-codes.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -32,7 +31,7 @@ namespace fpv {
 
 void Window::Impl::key(uint32_t code, bool shift, const char *typed) {
   dirty = true;
-  if (menu->key(code, shift, typed, now_s())) { // (the menu's keys first, while it is open)
+  if (menu->key(code, shift, typed, steady_s())) { // (the menu's keys first, while it is open)
     host->update_pointer();
     return;
   }
@@ -52,7 +51,7 @@ void Window::Impl::key(uint32_t code, bool shift, const char *typed) {
 
 void Window::Impl::focus(bool on) {
   if (on)
-    pad.read(now_s(), false); // (what was pressed until now was for another window)
+    pad.read(steady_s(), false); // (what was pressed until now was for another window)
   active = on;
 }
 
@@ -69,7 +68,7 @@ void Window::Impl::press(const void *who, float x, float y, uint32_t ms) {
     set_fullscreen(!is_fs);
     clicked = nullptr, open_at = 0;
   } else {
-    clicked = who, click_ms = ms, open_at = now_s() + 0.4;
+    clicked = who, click_ms = ms, open_at = steady_s() + 0.4;
   }
 }
 
@@ -298,7 +297,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   actions.fullscreen = [&p] { p.set_fullscreen(!p.is_fs); };
   p.menu->tell(std::move(actions));
   if (std::exchange(p.last_digital, p.s->digital) != p.s->digital)
-    p.pad.read(now_s(), false); // (what was pressed during the switch: for a menu that has changed)
+    p.pad.read(steady_s(), false); // (what was pressed during the switch: for a menu that has changed)
   p.shown = &shown;
   p.gpu.reset(), p.gpu_before.reset(), p.fine.reset(); // (the last run's picture)
   Field f;
@@ -317,7 +316,6 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   // time, longer than from one field to the next
   constexpr double kNextFieldS = 0.025;
   bool held = false; // (one is waiting so)
-  const auto steady_s = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
 
   // One frame: the picture (the field, or the card), the strip and the figures; with the field's record for shown()
   const auto draw = [&](bool field) {
@@ -373,7 +371,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph), 0);
       // fpvDROID's sizes by a dp that fits its 470 dp menu to the window
       const float dp = std::clamp(static_cast<float>(p.h) / 560.f, 0.8f, 3.f);
-      lay_out(*p.paint, ov, card || now_s() - last_field > kFrozenS ? nullptr : &f.q, p.w, p.h, px, py, pw, ph, dp, steady_s());
+      lay_out(*p.paint, ov, card || steady_s() - last_field > kFrozenS ? nullptr : &f.q, p.w, p.h, px, py, pw, ph, dp, steady_s());
       p.paint->draw(p.w, p.h);
       { // the figures as OSD characters, over the screen's 16:9 middle (the goggles' screen), last: over the strip
         constexpr int kW = kp::OsdPainter::kScreenW; // (the layer: the goggles' screen, smoothed to this one by the shader)
@@ -392,7 +390,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     }
     const Shown rec{f.seq, f.t_first, f.t_last, f.t_decoded, 0, 0, false, false};
     const double t_swapped = p.host->swap(field ? &rec : nullptr);
-    last_draw = t_swapped, dirty = held = false;
+    last_draw = steady_s(), dirty = held = false; // (t_swapped: on the system clock, as the capture times)
     if (field) // (the swap's own record: t_presented -1; the compositor's comes later)
       shown(Shown{f.seq, f.t_first, f.t_last, f.t_decoded, t_swapped, -1, false, false});
   };
@@ -405,8 +403,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     if (p.s->digital == digital || !p.menu->open)
       return shown_by = 0, false;
     if (shown_by == 0)
-      shown_by = now_s() + 0.5;
-    return (dirty || p.menu->moving()) && now_s() < shown_by;
+      shown_by = steady_s() + 0.5;
+    return (dirty || p.menu->moving()) && steady_s() < shown_by;
   };
   while (!p.closed && (shows_switch() || !stop())) { // (asked each time: it forgets a switch taken back)
     // the server's events, or the decoders' fd (vsync: only once the server has taken the last present; their newest
@@ -416,15 +414,15 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     // beside a notice all the time)
     const auto moves = [&](double at) { return (p.menu->open ? p.menu->moving() : !ov.status.empty()) && at - last_field > kFrozenS; };
     double next = next_overlay;
-    if (can_draw && moves(now_s()))
+    if (can_draw && moves(steady_s()))
       next = std::min(next, last_draw + move_s());
     if (can_draw && held)
       next = std::min(next, last_field + kNextFieldS);
-    const int wait_ms = static_cast<int>(std::clamp(std::ceil((next - now_s()) * 1e3), 0.0, 50.0)); // (the figures' tick too)
+    const int wait_ms = static_cast<int>(std::clamp(std::ceil((next - steady_s()) * 1e3), 0.0, 50.0)); // (the figures' tick too)
     const bool field_in = p.host->wait(field_fd, can_draw, wait_ms);
     if (p.closed)
       break;
-    const double now = now_s();
+    const double now = steady_s();
     if (p.s->vsync != p.vsync) { // (the menu's Vsync switch)
       p.vsync = p.s->vsync, p.waiting = false;
       p.host->set_vsync(p.vsync);

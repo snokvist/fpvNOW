@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // A link's telemetry (src/elrs_links.h): the flight mode put together from its chunks, of 5 bytes, or at an 8-channel rate of
-// 10 and of 6 beside the link statistics; and nothing kept when the rate changes.
+// 10 and of 6 beside the link statistics; nothing kept when the rate changes; and a clock
+// that is set back.
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -11,7 +13,8 @@
 using namespace studio::elrs;
 
 namespace fpv {
-double now_s() { return 1000; }
+static double g_now = 1000;
+double now_s() { return g_now; }
 } // namespace fpv
 
 static int g_fail = 0;
@@ -64,7 +67,34 @@ static std::string mode_frame(const std::string &mode) {
   return f + static_cast<char>(c);
 }
 
+// The clock set back by an hour while a link is heard: its share of packets stays right, and it is lost when it goes, not an hour later
+static void clock_back() {
+  fpv::ElrsLinks links;
+  double t = 10000;
+  const auto run = [&](double seconds, bool heard) {
+    for (const double end = t + seconds; t < end; t += 0.004) {
+      studio::elrs::Packet p{};
+      p.t = p.t_utc = t, p.rate_hz = 250, p.seed = 0x1234, p.type = kSticks, p.ota = 3;
+      fpv::g_now = t;
+      links.add(heard ? std::vector{p} : std::vector<studio::elrs::Packet>{}, t, 80);
+    }
+  };
+  run(5, true);
+  CHECK(links.list().at(0).seen >= 99);
+  t -= 3600;
+  run(1, true);
+  CHECK(std::abs(links.list().at(0).seen - 50) <= 2); // (over 2 s, of which it has 1)
+  run(3, true);
+  CHECK(links.list().at(0).seen >= 99 && !links.list().at(0).lost);
+  run(5, false);
+  CHECK(links.list().at(0).lost && links.list().at(0).seen == 0);
+  run(61, false);
+  CHECK(links.list().empty());
+}
+
 int main() {
+  clock_back();
+  fpv::g_now = 1000;
   for (const int rate : {250, 333}) {
     const bool full = rate == 333;
     const size_t n = full ? 10 : 5;

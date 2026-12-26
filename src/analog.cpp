@@ -168,13 +168,13 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   std::future<bool> back; // (after what it uses: waited for before that goes)
   size_t back_i = 0;
   std::string back_error; // (the last try's, said once)
-  double back_tried = 0, back_wait = 1;
+  double back_tried = -1e9, back_wait = 1;
   const auto reconnect = [&] {
     if (back.valid()) {
       if (back.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return;
       const auto tried = [&] {
-        const double now = now_s();
+        const double now = steady_s();
         back_wait = now - back_tried < 60 ? std::min(30., 2 * back_wait) : 1;
         back_tried = now;
       };
@@ -192,7 +192,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       }
     }
     const auto gone = std::find_if(adapters.begin(), adapters.end(), [](const auto &a) { return a->lost(); });
-    if (gone == adapters.end() || now_s() < back_tried + back_wait)
+    if (gone == adapters.end() || steady_s() < back_tried + back_wait)
       return;
     back_i = static_cast<size_t>(gone - adapters.begin());
     std::vector<int> in_use;
@@ -432,13 +432,13 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     actions.jobs(); // (as they were left)
     // (the decoders' threads ask the same for themselves)
     std::fprintf(stderr, "priority: %s (decoders and window)\n", raise_priority());
-    const double t0 = now_s();
+    const double t0 = steady_s();
     double next_status = t0 + 1, next_gain = t0 + 1;
     const bool presents = win.presentation_times();
     win.run(
         actions, pic.fd(), [&](Field &f) { return pic.take(f); },
         [&] {
-          const double now = now_s();
+          const double now = steady_s();
           if (now > next_gain) {
             next_gain = now + 1;
             reconnect();
@@ -470,7 +470,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
           }
           return stop.load() || !why.empty() || s.digital || (seconds > 0 && now > t0 + seconds);
         },
-        [&](const Shown &f) { timing.shown(f, presents, t0 + 2); }, // (the first 2 s: the decoders find the picture)
+        [&](const Shown &f) { timing.shown(f, presents, t0 + 2 + now_s() - steady_s()); }, // (the first 2 s, by the capture times' clock as it is now: the decoders find the picture)
         overlay);
   } catch (const std::exception &e) {
     why = e.what();

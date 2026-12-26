@@ -28,7 +28,7 @@ public:
 private:
   StickNav &_sticks;
   UartSticks &_uart;
-  double _looked = 0; // when for serial ports last
+  double _looked = 0; // (steady_s) when for serial ports last
   bool _ports = false;
   int _mine_was = -1; // the link the binding phrase gave last (a new one is put on the picture)
 };

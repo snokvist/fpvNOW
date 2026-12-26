@@ -78,7 +78,7 @@ struct Window::Impl {
   const void *dragging = nullptr; // who (a seat) has the button down on the menu (its slider follows that pointer only)
   const void *clicked = nullptr;  // ... clicked on the picture last, when (ms), for a double click
   uint32_t click_ms = 0;
-  double open_at = 0; // a click on the picture opens the menu then, unless a second click (full screen) came first
+  double open_at = 0; // (steady_s) a click on the picture opens the menu then, unless a second click (full screen) came first
 
   // What input does (F / F11 / a double click full screen, Esc leaves it or the menu, Q quits; evdev key codes: the
   // keys' places, any layout; typed: what the key types, for a text field)
