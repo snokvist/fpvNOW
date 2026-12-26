@@ -158,6 +158,14 @@ static void test_elrs() {
     CHECK(bytes_from_symbols(rx.data(), *m, back) && same());
     CHECK(std::abs(info.cfo_hz - 55e3) < 7e3); // a quarter of a bin: 0.8 kHz at SF8, 6.3 kHz at SF5
     CHECK(std::abs(info.first_sample - 0.4e-3 * 40e6) < 60); // where the preamble begins: 1.5 us
+    for (const size_t head : {x.size() / 3, x.size() / 2, x.size() - 1}) { // the sync word looked for in the head first: the same to the bit
+      Demod::Info part;
+      std::vector<int> syms2;
+      if (dm.run(x.data(), x.size(), 7.4e6, syms2, &part, head)) // (or not found in so little)
+        CHECK(syms2 == rx && part.cfo_hz == info.cfo_hz && part.first_sample == info.first_sample && part.sharp == info.sharp);
+      else
+        CHECK(head < x.size() - 1);
+    }
     // wherever the burst begins against the buffer (a symbol in 64 steps), and with the carrier 140 kHz either way
     int good = 0;
     for (int k = 0; k < 64; k++) {
