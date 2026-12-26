@@ -77,10 +77,12 @@ std::vector<Plugged> usb3_8812bus(const std::vector<std::string> &in_use, const 
     return v;
   };
   std::vector<Plugged> now = left(false);
-  const size_t before = now.size();
+  size_t before = now.size();
   std::vector<Plugged> asked;
-  for (const Plugged &a : now)
-    if (!a.usb3) {
+  std::vector<std::string> tried; // (once each: it may come back at USB 2)
+  const auto ask = [&](const Plugged &a) {
+    if (!a.usb3 && std::count(tried.begin(), tried.end(), a.place()) == 0) {
+      tried.push_back(a.place());
       std::string why;
       const wsdr::Usb3Switch sw = wsdr::request_usb3(wsdr::kPid8812bu, a.bus, a.port, &why, true);
       std::fprintf(stderr, "8812BU on bus %d port %s at USB 2: switch to USB 3 %s%s%s\n", a.bus, a.port.c_str(),
@@ -88,10 +90,16 @@ std::vector<Plugged> usb3_8812bus(const std::vector<std::string> &in_use, const 
       if (sw == wsdr::Usb3Switch::Requested)
         asked.push_back(a);
     }
+  };
+  for (const Plugged &a : now)
+    ask(a);
   if (!asked.empty()) { // (back once each asked one is gone from where it was, as many as before, all openable: up to 8 s)
     for (int i = 0; i < 40 && !stop; i++) {
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
       now = left(true);
+      for (const Plugged &a : now) // (one that came meanwhile: two are seldom back at the same moment)
+        if (const size_t n = asked.size(); a.can_open)
+          ask(a), before += asked.size() - n;
       const bool gone = std::none_of(asked.begin(), asked.end(), [&](const Plugged &a) {
         return std::any_of(now.begin(), now.end(), [&](const Plugged &b) { return b.bus == a.bus && b.devnum == a.devnum; });
       });
