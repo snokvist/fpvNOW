@@ -51,7 +51,7 @@ std::vector<Dev> g_devs;
 std::map<std::string, const void *> g_held;
 std::set<std::string> g_others, g_shut; // (g_shut: there, and not to be opened: no access rule)
 std::map<std::string, int> g_opens; // how often each was opened
-int g_late = 0;                     // the port of one that comes back at USB 2 just after another was switched
+int g_late = 0;                     // the port of one that comes back at USB 2 just after another was switched; -1: those in g_shut can be opened then
 std::set<const void *> g_streams;   // receivers that run
 uint64_t g_drops = 0;               // the banks they say they dropped, since they were opened
 std::set<const void *> g_cards;     // receivers that have the card open
@@ -163,12 +163,18 @@ namespace wsdr {
 const char *usb3_switch_name(Usb3Switch) { return "requested"; }
 Usb3Switch request_usb3(uint16_t, int bus, const std::string &port, std::string *, bool) {
   const std::lock_guard g(g_m);
+  if (g_shut.count(std::to_string(bus) + "-" + port))
+    return Usb3Switch::Failed;
   std::erase_if(g_devs, [&](const Dev &d) { return d.bus == bus && std::to_string(d.port) == port; });
   std::thread([port, late = std::exchange(g_late, 0)] {
     usleep(100000);
-    if (late) {
+    if (late > 0) {
       const std::lock_guard g(g_m);
       g_devs.push_back({1, static_cast<uint8_t>(late)});
+    }
+    if (late < 0) {
+      const std::lock_guard g(g_m);
+      g_shut.clear();
     }
     usleep(900000);
     const std::lock_guard g(g_m);
@@ -374,14 +380,14 @@ void banks_lost() { // those the receiver dropped are counted, also once the ada
 
 // Both away (the ports' power off in sleep); back at USB 2: both (or one a moment after the other: at USB 3 in the end as well), or
 // only the second, which then gives the picture
-void slept(bool both, bool late = false) {
+void slept(bool both, bool late = false, bool shut = false) {
   double in = 0, first = 0, second = 0;
-  const std::string why = run(late ? "both back at USB 2, one later" : both ? "both back at USB 2" : "the second back at USB 2", kOneBus, {}, 2, [&](double t, const fpv::Overlay &o) {
+  const std::string why = run(late ? "both back at USB 2, one later" : shut ? "both back at USB 2, one not to be opened yet" : both ? "both back at USB 2" : "the second back at USB 2", kOneBus, {}, 2, [&](double t, const fpv::Overlay &o) {
     const std::lock_guard g(g_m);
     if (in == 0 && t > 0.5 && t < 2)
       g_devs = {};
     else if (in == 0 && t >= 2)
-      in = t, g_late = late ? 2 : 0, g_devs = late ? std::vector<Dev>{{1, 1}} : both ? std::vector<Dev>{{1, 1}, {1, 2}} : std::vector<Dev>{{1, 2}};
+      in = t, g_late = late ? 2 : shut ? -1 : 0, g_shut = shut ? std::set<std::string>{"1-1"} : std::set<std::string>{}, g_devs = late ? std::vector<Dev>{{1, 1}} : both ? std::vector<Dev>{{1, 1}, {1, 2}} : std::vector<Dev>{{1, 2}};
     else if (in > 0) {
       first = first == 0 && has(o, "RX1 searching") ? t : first;
       second = second == 0 && has(o, "RX2 searching") ? t : second;
@@ -566,6 +572,7 @@ int main() {
   cases.push_back([] { same_place(true); });
   cases.push_back([] { slept(true); });
   cases.push_back([] { slept(true, true); });
+  cases.push_back([] { slept(true, false, true); });
   cases.push_back([] { slept(false); });
   cases.push_back([] { out_beside(true, 1); });
   cases.push_back([] { out_beside(false, 8); });
