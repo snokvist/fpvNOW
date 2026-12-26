@@ -53,12 +53,26 @@ runs the adapters without the kernel.
 | Start or stop a recording | **REC** | `R` | |
 | Quit | **EXIT** | `Q` | |
 
+### With your radio's sticks
+
+<img alt="The menu's ELRS tab: the source, here a receiver on UART, and Stick control with a small drawing of the sticks for each step" src="docs/images/menu-elrs.webp" width="720">
+
+With the radio in your hands you need no mouse: its sticks open the menu and move through it (ExpressLRS). In the **ELRS** tab pick where fpvNOW
+hears the radio, then switch on **Stick control**:
+
+- **Built-in** or **RX2:** over the air, by the computer's own Wi-Fi card or a second adapter. The Steam Deck LCD's card works; on a PC a MediaTek MT7921
+  or MT7922 with [a driver built for it](docs/build.md).
+- **UART:** by an ExpressLRS receiver of your own on a USB serial adapter.
+
+It works only while the quad is disarmed and the throttle is low, and arming closes the menu. Try it with the props off first. [How it works, and its limits](docs/using.md#analog)
+
 ## Features
 
 - **[Analog](docs/using.md#analog):** all 48 channels, a scan, sound, weak signal recovery, and cleaner lines and colours.
 - **[Digital](docs/using.md#digital):** H.265 decoded by the graphics chip, lost video sent again, the camera's settings and channel from the menu.
 - **[Several receivers](docs/how-it-works.md):** two adapters, or one and the built-in card, make one picture.
-- **[ELRS](docs/using.md#analog):** a second adapter, or a receiver on USB, can show an ExpressLRS link's figures and sticks over the video, and your radio's sticks can control the menu.
+- **[ELRS](docs/using.md#analog):** an ExpressLRS link's figures and sticks over the video, heard over the air or from a receiver on USB.
+- **No mouse needed:** the menu also follows a keyboard, a gamepad, the Steam Deck's own controls, or your radio's sticks.
 - **[Recording](docs/using.md#the-menu):** to an MKV file, with sound.
 - **[Low latency](docs/measurements.md):** measured, with how it was measured.
 
