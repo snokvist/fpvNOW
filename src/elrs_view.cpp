@@ -22,8 +22,8 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   MenuState &m = o.menu;
   char b[96];
   const double now = now_s();
-  if (now - _looked > 1)
-    _looked = now, _ports = !CrsfSerial::ports().empty();
+  if (const double t = steady_s(); t - _looked > 1)
+    _looked = t, _ports = !CrsfSerial::ports().empty();
   m.uart = _ports || s.uart, m.elrs_tab = m.elrs_tab || m.uart;
   _uart.set(s.uart, s.stick_link == 0);
   const UartSticks::State uart = _uart.look(now);

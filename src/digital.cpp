@@ -98,9 +98,9 @@ class Listener {
 public:
   Listener(Sound &sound, Recorder &rec, ElrsLinks &links) : _none(1, false, rec, sound), _links(links) {}
   ~Listener() { close(); }
-  // Often, while one is to listen: the card (on), or null: the 8812BU that is not on bus `not_on` (-1: any)
-  void run(Card *card, int not_on, double gain_db) {
-    const double now = now_s();
+  // Often, while one is to listen: the card (on), or null: the 8812BU that is not at `not_on` (the link's: LinkProcess::port)
+  void run(Card *card, const std::string &not_on, double gain_db) {
+    const double now = steady_s();
     if (_opening.valid()) {
       if (_opening.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return;
@@ -129,10 +129,10 @@ public:
       if (card)
         return listens(card->open(0, gain_db, {}, _none));
       std::string why = "ELRS needs an RTL8812BU as the second adapter";
-      for (const int bus : adapter_buses({not_on}, _stop))
+      for (const Plugged &p : usb3_8812bus({not_on}, _stop))
         try {
           if (!_stop)
-            return listens(std::make_unique<Adapter>(0, wsdr::kPid8812bu, bus, 0, true, gain_db, kp::PictureOpts{}, _none));
+            return listens(std::make_unique<Adapter>(0, wsdr::kPid8812bu, &p, 0, true, gain_db, kp::PictureOpts{}, _none));
         } catch (const std::exception &e) {
           why = e.what();
         }
@@ -161,7 +161,7 @@ private:
 
 } // namespace
 
-std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &recorder, Card *card, UartSticks &uart, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
+std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &recorder, Card *card, UartSticks &uart, StickNav &air, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
   std::string why;
   try {
     const std::string in = video_in.empty() ? "@fpvnow-video-" + std::to_string(getpid()) : video_in;
@@ -189,7 +189,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     const auto rx2_elrs = [&] { return radio && adapters > 1 && s.rx2 == Job::Elrs && (two() || !card); };
     const auto card_elrs = [&] { return card && s.card == Job::Elrs && !card_tx() && link->looked(); };
     const auto card_video = [&] { return can_carry && (s.card == Job::Picture || card_tx()) ? card : nullptr; }; // (it may carry the link)
-    ElrsView elrs(uart);
+    ElrsView elrs(uart, air);
     Listener listener(sound, recorder, elrs.links);
     // (no camera picked yet: now_link's own first id and channel, only to scan from: nothing is sent)
     const auto config = [&] {
@@ -254,9 +254,8 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     };
     const auto overlay = [&] {
       Overlay o;
-      const double now = now_s();
       const H265Video::Stats st = video.stats();
-      const bool picture = now - st.t_picture < 0.5;
+      const bool picture = std::abs(now_s() - st.t_picture) < 0.5; // (one of later than now: the clock was set back)
       const bool had_card = link && link->on_card();
       if (link)
         link->tick(picture, rate.fps > 15 && rate.damaged < 20);
@@ -264,16 +263,16 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       if (card && !on_card && (had_card || card->settle() || card_elrs() != card_asked))
         card_job(); // (the link has let go of it; chosen anew meanwhile; or a second one on USB came or went)
       if (card_elrs() && card->on() && !on_card)
-        listener.run(card, -1, s.gain_db);
+        listener.run(card, "", s.gain_db);
       else if (rx2_elrs() && link->alone())
-        listener.run(nullptr, link->bus(), s.gain_db);
+        listener.run(nullptr, link->port(), s.gain_db);
       else
         listener.close(); // (the link starts again, perhaps on the only adapter left: it goes first)
       const LinkProcess::Live live = link ? link->live() : LinkProcess::Live{};
       if (link && s.camera_id > 0 && link->channel() != s.camera_channel) // (moved)
         s.camera_channel = link->channel(), s.save();
       const LinkProcess::Scan scan = link ? link->scanned() : LinkProcess::Scan{};
-      rate.look(now, st);
+      rate.look(steady_s(), st);
       char b[96];
       std::vector<Figure> left{{"Digital" + (s.camera_id > 0 ? " " + std::to_string(s.camera_channel) : "")}}, right;
       const bool picked = s.camera_id > 0;
@@ -405,13 +404,13 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     };
     actions.jobs(); // (as they were left)
     std::fprintf(stderr, "digital video on %s; priority: %s\n", in.c_str(), raise_priority());
-    const double t0 = now_s();
+    const double t0 = steady_s();
     double next_status = t0 + 5;
     const bool presents = win.presentation_times();
     win.run(
         actions, video.fd(), [&](Field &f) { return video.take(f); },
         [&] {
-          const double now = now_s();
+          const double now = steady_s();
           if (link && now > next_status) {
             next_status = now + 5;
             const LinkProcess::Live l = link->live();
@@ -423,7 +422,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
           }
           return stop.load() || !s.digital || (seconds > 0 && now > t0 + seconds);
         },
-        [&](const Shown &f) { timing.shown(f, presents, t0 + 2); }, overlay);
+        [&](const Shown &f) { timing.shown(f, presents, t0 + 2 + now_s() - steady_s()); }, overlay);
     link.reset();
     const H265Video::Stats st = video.stats();
     timing.report("pictures " + std::to_string(st.pictures), "packet in");

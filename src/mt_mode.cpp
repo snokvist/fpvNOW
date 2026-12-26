@@ -76,7 +76,7 @@ std::unique_ptr<Adapter> MtCard::open(int slot, double gain_db, const kp::Pictur
   const uint16_t pid = wsdr::mt_card_pid();
   if (!pid)
     throw std::runtime_error("it is not in SDR mode");
-  return std::make_unique<Adapter>(slot, pid, -1, 0, true, gain_db, opts, pic);
+  return std::make_unique<Adapter>(slot, pid, nullptr, 0, true, gain_db, opts, pic);
 }
 
 MtCard::~MtCard() {

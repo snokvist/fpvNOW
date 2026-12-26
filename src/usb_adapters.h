@@ -30,12 +30,12 @@ const char *digital_model(uint16_t vid, uint16_t pid); // "RTL8812CU"; "": not o
 // opened, else the first at USB 3 that can, else the first that can; null: none can
 const Plugged *link_adapter(const std::vector<Plugged> &there, const std::string &chosen);
 
-// The buses the 8812BUs are on (one adapter a bus here; waybeam-sdr's open picks it by bus). One at USB 2 (each comes up
+// The 8812BUs, by where they are (waybeam-sdr's open takes the bus and the port: two can be on one bus). One at USB 2 (each comes up
 // so when plugged in, and gives a fraction of the samples there: a picture with gaps, no colour) is switched to USB 3
 // first, as wsdr-studio and the kernel driver do: it re-enumerates on the SuperSpeed side of its port, and stays so
 // until it is unplugged. A port or cable without USB 3 brings it back at USB 2. Switched
 // even if its chip says it has tried (one that kept its power and fell back to USB 2 says so, and would go to USB 3 in
-// the middle of the open). in_use: buses left alone, not listed; stop: ends the wait.
-std::vector<int> adapter_buses(const std::vector<int> &in_use, const std::atomic<bool> &stop);
+// the middle of the open). in_use: the places (Plugged::place) of those left alone, not listed; stop: ends the wait.
+std::vector<Plugged> usb3_8812bus(const std::vector<std::string> &in_use, const std::atomic<bool> &stop);
 
 } // namespace fpv

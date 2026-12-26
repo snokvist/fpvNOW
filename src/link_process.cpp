@@ -98,13 +98,13 @@ LinkProcess::~LinkProcess() {
   if (_on)
     _on->want(false);
   // (its second adapter is free for analog only then; a card that hangs on its way back is not waited for)
-  for (const double end = now_s() + 5; _on && _on->linking() && now_s() < end;)
+  for (const double end = steady_s() + 5; _on && _on->linking() && steady_s() < end;)
     usleep(10000);
   if (_pid > 0) {
     kill(_pid, SIGTERM);
-    const double t = now_s();
+    const double t = steady_s();
     while (waitpid(_pid, nullptr, WNOHANG) == 0) {
-      if (now_s() > t + kEndS)
+      if (steady_s() > t + kEndS)
         kill(_pid, SIGKILL);
       usleep(10000);
     }
@@ -175,7 +175,7 @@ void LinkProcess::setting(const std::string &name, const std::string &value) {
     const auto i = _live.settings.find(k);
     return i == _live.settings.end() || std::atoi(value.c_str()) < std::atoi(i->second.c_str());
   };
-  _ask = {n, name, value}, _ask.at = now_s();
+  _ask = {n, name, value}, _ask.at = steady_s();
   _ask.lower = value != "0" && (below("txpwr_qdb") || below("txpwr_saved")); // (the first can be on trial itself; full power is never lower)
 }
 
@@ -183,7 +183,7 @@ void LinkProcess::setting(const std::string &name, const std::string &value) {
 void LinkProcess::follow_setting(bool picture, bool clean) {
   if (!busy())
     return;
-  const double now = now_s();
+  const double now = steady_s();
   const Live l = live();
   const auto says = [&](const char *k) {
     const auto i = l.settings.find(k);
@@ -238,7 +238,7 @@ void LinkProcess::tick(bool picture, bool clean) {
     _want.channel = _runs.channel = _live.channel; // (a move that held)
   if (_scan.running)
     read_scan();
-  const double now = now_s();
+  const double now = steady_s();
   if (_pid > 0) {
     int status = 0;
     if (waitpid(_pid, &status, WNOHANG) == _pid) {
@@ -282,7 +282,7 @@ void LinkProcess::tick(bool picture, bool clean) {
     // At USB 3 where the port and cable give it. The video fits in USB 2 as well, so one that stays there is used so
     _finding = std::async(std::launch::async, [this, tried = _usb2] {
       if (!tried)
-        adapter_buses({}, _stop); // (nothing to do with each at USB 3)
+        usb3_8812bus({}, _stop); // (nothing to do with each at USB 3)
       return plugged_digital(true);
     });
   }
@@ -294,7 +294,7 @@ void LinkProcess::ended(const std::string &why) {
   _ask = {};
   if (_asked)
     return; // (started again at once)
-  _next = now_s() + 2; // by itself: again, in a moment
+  _next = steady_s() + 2; // by itself: again, in a moment
   _problem = why;
   std::fprintf(stderr, "now_link: %s\n", why.c_str());
 }
@@ -305,16 +305,16 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   std::error_code ec;
   const std::string program = (std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / "now_link").string();
   // The card, where it is chosen: another where it cannot be had, or its link ended soon after its start
-  Card *card = _want.card && (there.empty() || (_want.tx_port == kCardPlace && now_s() >= _card_from && _want.card->can_link())) ? _want.card : nullptr;
+  Card *card = _want.card && (there.empty() || (_want.tx_port == kCardPlace && steady_s() >= _card_from && _want.card->can_link())) ? _want.card : nullptr;
   const Plugged *a = card ? nullptr : link_adapter(there, _want.tx_port);
-  _bus = a ? a->bus : -1, _on_port = card ? kCardPlace : a ? a->place() : "";
+  _on_port = card ? kCardPlace : a ? a->place() : "";
   if ((!a && !card) || access(program.c_str(), X_OK) != 0) {
     _problem = a || card ? program + " is missing" : there.empty() ? "No adapter found: plug one in" : "The adapter cannot be opened";
-    _next = now_s() + 1;
+    _next = steady_s() + 1;
     return;
   }
-  if (card && now_s() < _card_from) { // (_problem says why)
-    _next = now_s() + 1;
+  if (card && steady_s() < _card_from) { // (_problem says why)
+    _next = steady_s() + 1;
     return;
   }
   const auto second = std::find_if(there.begin(), there.end(), [&](const Plugged &p) { return p.can_open && &p != a; });
@@ -337,7 +337,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   if (!_want.retransmit)
     args.push_back("--mute");
   const auto started = [&](const std::string &on) {
-    _runs = _want, _asked = false, _started = now_s();
+    _runs = _want, _asked = false, _started = steady_s();
     _problem.clear();
     std::fprintf(stderr, "now_link: %s%s%s, camera %s on channel %d, %s\n", on.c_str(), ear.empty() ? "" : ", helped by ", ear.c_str(), id, _want.channel,
                  _want.retransmit ? "retransmission on (transmits)" : "receives only");
@@ -346,7 +346,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
     if (card->link(args))
       _on = card, started(adapter);
     else
-      _problem = card->name + ": " + card->words(), _next = now_s() + 0.5; // (it is on its way back from another job, or cannot)
+      _problem = card->name + ": " + card->words(), _next = steady_s() + 0.5; // (it is on its way back from another job, or cannot)
     return;
   }
   std::vector<char *> argv;
@@ -375,7 +375,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
     if (fd >= 0)
       close(fd);
   if (pid < 0) {
-    _problem = "The link could not be started", _next = now_s() + 1;
+    _problem = "The link could not be started", _next = steady_s() + 1;
     return;
   }
   _pid = pid, _first = false, started(adapter + " at USB " + (a->usb3 ? "3" : "2"));
@@ -405,7 +405,7 @@ void LinkProcess::read_live() {
         l.settings[k] = v.get<std::string>();
   l.second = j.contains("ea") && j["ea"] == 1;
   l.key = text("km") == "unknown" ? "" : text("km");
-  l.other_ground = text("view_only_why") == "other_ground" && now_s() > _started + 10; // (before: it can mean our own last run)
+  l.other_ground = text("view_only_why") == "other_ground" && steady_s() > _started + 10; // (before: it can mean our own last run)
   if (const auto r = j.find("per_s"); r != j.end() && r->is_object()) {
     const auto figure = [&](const char *k) -> std::optional<double> {
       const auto v = r->find(k);
@@ -414,11 +414,11 @@ void LinkProcess::read_live() {
     l.received = figure("received"), l.lost = figure("lost_pct"), l.repaired = figure("fec_pct"), l.rssi = figure("rssi_dbm");
   }
   if (j.contains("blind") && j["blind"] == true)
-    _one_way_at = now_s();
-  l.one_way = l.received.value_or(0) > 0 && now_s() < _one_way_at + 3; // (held: it comes and goes where the link just fails)
-  _live = l, _live_at = now_s();
+    _one_way_at = steady_s();
+  l.one_way = l.received.value_or(0) > 0 && steady_s() < _one_way_at + 3; // (held: it comes and goes where the link just fails)
+  _live = l, _live_at = steady_s();
 }
 
-LinkProcess::Live LinkProcess::live() const { return now_s() - _live_at < 0.5 ? _live : Live{}; }
+LinkProcess::Live LinkProcess::live() const { return steady_s() - _live_at < 0.5 ? _live : Live{}; }
 
 } // namespace fpv

@@ -56,8 +56,8 @@ std::optional<Nav> StickNav::step(const ElrsLink *l, double now) {
     _low = 0;
   else if (_low == 0)
     _low = now;
-  const bool down = low && ((says && l->mode_at >= _low) || now - _low >= kLandedS); // (said since the throttle is low)
-  if (low && !down && (l->mode.empty() || now - l->mode_at >= kLandedS)) // (its word comes about once a second: not worth a number)
+  const bool down = low && ((says && l->mode_at >= _low && l->mode_at <= now) || now - _low >= kLandedS); // (said since the throttle is low; later than now: before the clock was set back)
+  if (low && !down && (l->mode.empty() || std::abs(now - l->mode_at) >= kLandedS)) // (its word comes about once a second: not worth a number)
     _wait = static_cast<int>(std::ceil(kLandedS - (now - _low)));
   const int roll = l->steady[0] - kMiddle, pitch = l->steady[1] - kMiddle, yaw = l->steady[3] - kMiddle;
   const bool corner = low && std::abs(yaw) <= kOut && roll < -kCorner && pitch < -kCorner;

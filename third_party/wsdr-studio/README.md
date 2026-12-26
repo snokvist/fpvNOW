@@ -5,11 +5,11 @@ From [wsdr-studio](https://github.com/snokvist/wsdr-studio), commit `eb025d79a4c
 
 - `elrs.cpp`, `elrs.h` (`src/`): the ExpressLRS decoder, **changed here** (2026-12-26, not yet carried over there): the links' own
   seeds with "wide" switches and in ExpressLRS 4 (`Scanner::Impl::named`, `sync`, `wide`; the rates 100, 150, 333 and 500 Hz, `from_full`; `Packet::type`, `ota`; `seed_matches`). `dsp.h` is not a copy: the one declaration it needs.
-- `kp/` (`src/kp/`), unchanged: each line's quality (`line_quality.*`) and the merge of several adapters' pictures
-  (`field_merge.*`), against fpvDROID's decoder (`third_party/fpvdroid`). How it was measured: `docs/ANALOG-MERGE.md` there.
+- `kp/` (`src/kp/`): each line's quality (`line_quality.*`, unchanged) and the merge of several adapters' pictures
+  (`field_merge.*`, **changed here** (2026-12-26, not yet carried over there): `set_back`, for a clock that is set back), against fpvDROID's decoder (`third_party/fpvdroid`). How it was measured: `docs/ANALOG-MERGE.md` there.
   The `README.md` their first lines name is `src/kp/README.md` there.
 - `tests/elrs_test.cpp` and `tests/merge_test.cpp` at the top of this project: its tests of these (`tests/test_core.cpp`),
-  and here `test_elrs_family` for the change.
+  and here `test_elrs_family` and `test_field_merge_clock_back` for the changes.
 
 What changed there since:
 

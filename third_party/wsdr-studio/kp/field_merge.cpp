@@ -10,12 +10,15 @@ namespace kp {
 namespace {
 // An adapter whose last field is this much older than the newest field of any is not waited for (s): five fields.
 constexpr double kAlive = 0.1;
+// An adapter's own times only go on, but for a few ms: one this much (s) before its last is by a clock that was set back.
+constexpr double kSetBack = 0.1;
+constexpr int kRefused = 15;  // (0.3 s of fields: more than a decoder is ever behind)
 // At most so many moments wait (beyond them the oldest goes out as it is)
 constexpr size_t kMostPending = 8;
 }  // namespace
 
 FieldMerge::FieldMerge(int sources, FrameSink sink)
-    : _sink(std::move(sink)), _n(std::max(1, sources)), _last(_n, 0), _began(_n, 0), _shares(_n, 0), _w(_n, 0),
+    : _sink(std::move(sink)), _n(std::max(1, sources)), _last(_n, 0), _began(_n, 0), _refused(_n, 0), _shares(_n, 0), _w(_n, 0),
       _taken(_n, 0), _wq(_n, 0) {}
 
 bool FieldMerge::ready(const Pending &p) const {
@@ -52,9 +55,24 @@ FieldMerge::Pending &FieldMerge::moment(double t, double t_last, int width, int 
                           std::move(p));
 }
 
+// Adapter `source` gives a time: after a step of the clock back, all that was before it is later than what comes now, and
+// would hold it back for as long as the step. (By the adapter's own times: one that is late behind the others is no step.
+// Another whose times step only later gives one more field by the old clock, and then does this again. If it gives none
+// after that, what it gave holds the others back: many of one's fields refused and none gone out meanwhile is a step, too.)
+void FieldMerge::set_back(int source, double t) {
+  if (t > _last[source] - kSetBack && _refused[source] < kRefused) return;
+  for (Pending &p : _pending) _spare.push_back(std::move(p));
+  _pending.clear();
+  std::fill(_last.begin(), _last.end(), 0.0);
+  std::fill(_began.begin(), _began.end(), 0.0);
+  std::fill(_refused.begin(), _refused.end(), 0);
+  _sent = 0;
+}
+
 void FieldMerge::field(int source, const Frame &f, std::span<const float> q, float weight) {
   if (source < 0 || source >= _n || !f.finished() || f.times.t_first <= 0) return;
   const double t = f.times.t_first;
+  set_back(source, t);
   _last[source] = std::max(_last[source], t);
   if (t > _sent + kMatch) {  // (else its moment has gone out: too late for it)
     Pending &p = moment(t, f.times.t_last, f.width, f.height);
@@ -68,6 +86,8 @@ void FieldMerge::field(int source, const Frame &f, std::span<const float> q, flo
       part.rows = f.height;
       part.t0 = t, part.t1 = f.times.t_last;
     }
+  } else {
+    _refused[source]++;
   }
   flush();
 }
@@ -77,6 +97,7 @@ void FieldMerge::strip(int source, const Frame &f, std::span<const float> q, flo
   if (!_strips)  // (the first strip: times none() gave before it are not rows; whoever is searching is not waited for)
     _strips = true, std::fill(_last.begin(), _last.end(), 0.0);
   const double t_last = f.times.t_last > 0 ? f.times.t_last : f.times.t_first;
+  set_back(source, t_last);
   _last[source] = std::max(_last[source], t_last);
   // Its moment's entry: a field's first strip finds or makes it (not for a moment gone out, nor one before a moment
   // part gone out: rows go out in order), and the rest of the field's strips go to it. A field not in hand (too late,
@@ -85,8 +106,9 @@ void FieldMerge::strip(int source, const Frame &f, std::span<const float> q, flo
   if (f.y0 == 0) {
     const double t = f.times.t_first;
     _began[source] = 0;
-    p = find(t);
-    if (!p && t > _sent + kMatch && (_pending.empty() || _pending.front().out == 0 || t > _pending.front().t))
+    p = t <= t_last ? find(t) : nullptr;  // (the clock was set back within it: its beginning is by the old one)
+    if (t <= _sent + kMatch) _refused[source]++;
+    if (!p && t <= t_last && t > _sent + kMatch && (_pending.empty() || _pending.front().out == 0 || t > _pending.front().t))
       p = &moment(t, t_last, f.width, f.height);
     if (p && (f.width != p->width || f.height != p->height || p->parts[source].rows != 0)) p = nullptr;
     if (p) _began[source] = t;
@@ -131,6 +153,7 @@ void FieldMerge::leave(int source) {
 // The front moment has gone out whole: its storage to use again
 void FieldMerge::done() {
   _sent = _pending.front().t;
+  std::fill(_refused.begin(), _refused.end(), 0);
   _spare.push_back(std::move(_pending.front()));
   _pending.erase(_pending.begin());
 }

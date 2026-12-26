@@ -404,7 +404,10 @@ double Wayland::swap(const Shown *field) {
 bool Wayland::wait(int field_fd, bool want_field, int ms) {
   // Wayland's events, then the decoders' fd: wait for either
   while (wl_display_prepare_read(dpy) != 0)
-    wl_display_dispatch_pending(dpy);
+    if (wl_display_dispatch_pending(dpy) < 0) { // (the compositor is gone, seen in a swap: what is left is never dispatched)
+      p->closed = true;
+      return false;
+    }
   wl_display_flush(dpy);
   pollfd fds[2] = {{wl_display_get_fd(dpy), POLLIN, 0}, {field_fd, POLLIN, 0}};
   if (poll(fds, want_field ? 2 : 1, ms) > 0 && (fds[0].revents & POLLIN))

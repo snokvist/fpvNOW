@@ -88,6 +88,7 @@ Start with `./install.sh --check` in fpvNOW's folder (Deck: `~/Applications/fpvN
 | Analog: no picture, "USB 2" in the log | Analog needs USB 3. Use a USB 3 port and cable or hub: a USB 2 one works for digital only. |
 | Digital: "no H.265 decoder" | **Digital video**, below. |
 | Two 8812BUs, one is starved | Put them on USB ports of their own, not behind one hub. |
+| Two 8812BUs, "RX2 not open" | Another program has it, or it did not start: Signal says which. The other one goes on alone, and fpvNOW tries it again by itself, at least every 30 s. |
 | Camera found, but "One-way" | The camera does not hear you: check that this adapter transmits (Signal, Retransmission, TX adapter). |
 | Built-in card: "no huge page below 4 GiB found" | Memory is too full or broken up: close games, or restart the Deck. |
 | Built-in card: "could not be given back" | Restart the Deck. |

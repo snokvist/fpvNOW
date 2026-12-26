@@ -43,8 +43,8 @@ std::vector<Pt> join(std::initializer_list<std::vector<Pt>> parts) {
   return out;
 }
 
-// What the card can say, in a plain geometric sans: the letters of NO SIGNAL, of the bands (A B E F L R) and of
-// HDZERO, and the digits. Cap height 1, y down, the strokes' centre lines.
+// What the card can say, in a plain geometric sans: the letters of NO SIGNAL, of the bands (A B E F L R), of
+// HDZERO and of CH (fpvNOW's: a camera's channel), and the digits. Cap height 1, y down, the strokes' centre lines.
 Glyph glyph(char c) {
   switch (c) {
     case 'R':
@@ -98,6 +98,8 @@ Glyph glyph(char c) {
       g.push_back({w * 0.56f, 0.5f});
       return {w, {g}};
     }
+    case 'C':
+      return {0.66f, {arc(0.36f, 0.5f, 0.36f, 0.5f, 318, 42)}};
     case 'A':
       return {0.7f, {{{0, 1}, {0.35f, 0}, {0.7f, 1}}, {{0.7f * 0.17f, 0.66f}, {0.7f * 0.83f, 0.66f}}}};
     case 'L':

@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdio>
 #include <thread>
+#include <tuple>
 
 #include "capabilities.h" // (waybeam-now's)
 #include "session.h"
@@ -69,17 +70,19 @@ const Plugged *link_adapter(const std::vector<Plugged> &there, const std::string
   return best;
 }
 
-std::vector<int> adapter_buses(const std::vector<int> &in_use, const std::atomic<bool> &stop) {
+std::vector<Plugged> usb3_8812bus(const std::vector<std::string> &in_use, const std::atomic<bool> &stop) {
   const auto left = [&](bool check_open) {
     std::vector<Plugged> v = plugged_8812bus(check_open);
-    std::erase_if(v, [&](const Plugged &a) { return std::count(in_use.begin(), in_use.end(), a.bus) > 0; });
+    std::erase_if(v, [&](const Plugged &a) { return std::count(in_use.begin(), in_use.end(), a.place()) > 0; });
     return v;
   };
-  std::vector<Plugged> now = left(false);
-  const size_t before = now.size();
+  std::vector<Plugged> now = left(true);
+  size_t before = static_cast<size_t>(std::count_if(now.begin(), now.end(), [](const Plugged &a) { return a.can_open; }));
   std::vector<Plugged> asked;
-  for (const Plugged &a : now)
-    if (!a.usb3) {
+  std::vector<std::string> tried; // (once each: it may come back at USB 2)
+  const auto ask = [&](const Plugged &a) {
+    if (!a.usb3 && std::count(tried.begin(), tried.end(), a.place()) == 0) {
+      tried.push_back(a.place());
       std::string why;
       const wsdr::Usb3Switch sw = wsdr::request_usb3(wsdr::kPid8812bu, a.bus, a.port, &why, true);
       std::fprintf(stderr, "8812BU on bus %d port %s at USB 2: switch to USB 3 %s%s%s\n", a.bus, a.port.c_str(),
@@ -87,10 +90,17 @@ std::vector<int> adapter_buses(const std::vector<int> &in_use, const std::atomic
       if (sw == wsdr::Usb3Switch::Requested)
         asked.push_back(a);
     }
+  };
+  for (const Plugged &a : now)
+    if (a.can_open) // (one just plugged in may not be yet: below)
+      ask(a);
   if (!asked.empty()) { // (back once each asked one is gone from where it was, as many as before, all openable: up to 8 s)
     for (int i = 0; i < 40 && !stop; i++) {
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
       now = left(true);
+      for (const Plugged &a : now) // (one that came, or can be opened, meanwhile: two are seldom back at the same moment)
+        if (const size_t n = asked.size(); a.can_open)
+          ask(a), before += asked.size() - n;
       const bool gone = std::none_of(asked.begin(), asked.end(), [&](const Plugged &a) {
         return std::any_of(now.begin(), now.end(), [&](const Plugged &b) { return b.bus == a.bus && b.devnum == a.devnum; });
       });
@@ -101,11 +111,8 @@ std::vector<int> adapter_buses(const std::vector<int> &in_use, const std::atomic
       std::fprintf(stderr, "8812BU on bus %d port %s: %s\n", b.bus, b.port.c_str(),
                    b.usb3 ? "USB 3" : "USB 2 (a USB 2 port or cable? too slow for analog: no picture)");
   }
-  std::vector<int> buses;
-  for (const Plugged &b : now)
-    buses.push_back(b.bus);
-  std::sort(buses.begin(), buses.end());
-  return buses;
+  std::sort(now.begin(), now.end(), [](const Plugged &a, const Plugged &b) { return std::tie(a.bus, a.port) < std::tie(b.bus, b.port); });
+  return now;
 }
 
 } // namespace fpv

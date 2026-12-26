@@ -90,9 +90,8 @@ public:
   // Often, on the thread that made it (the child ends with that thread). There is a picture now; most of it is undamaged
   void tick(bool picture, bool clean);
   Live live() const;
-  // It runs, on all it was to use (Config::adapters 1: another USB adapter is free). bus(): that of the one it runs on; -1: the card
+  // It runs, on all it was to use (Config::adapters 1: another USB adapter is free)
   bool alone() const { return _runs.adapters == 1 && !port().empty(); }
-  int bus() const { return _bus; }
   bool on_card() const { return _on; } // it runs on the computer's own card, which is its until this is false again
   bool for_card() const { return _on_port == kCardPlace; } // the card was the one to use when it last started or tried to
   // The USB adapters there were when it last started or tried to (looked: it has), and the port of the one it runs on
@@ -119,7 +118,6 @@ private:
   pid_t _pid = -1;
   Card *_on = nullptr;       // in place of the child: the card has it
   double _card_from = 0;     // not on the card before this
-  int _bus = -1;
   std::vector<Plugged> _there;
   bool _looked = false;
   std::string _on_port; // of the last start, or try (port(): while it runs)

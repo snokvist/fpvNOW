@@ -1,0 +1,504 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The analog viewer (src/analog.cpp) with 8812BUs that are not there: libusb's list, the receiver, the window, sound and the
+// recorder are made up here. Two on one USB bus are both opened; one that does not open takes nothing from the other, and
+// joins it once it can be opened; one that was unplugged comes back.
+#include <libusb.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "../src/analog.h"
+#include "../src/card.h"
+#include "../src/decode.h"
+#include "../src/recorder.h"
+#include "../src/sound.h"
+#include "../src/stick_nav.h"
+#include "session.h"
+#include "usbmode.h"
+
+namespace {
+
+int g_fail = 0;
+#define CHECK(c)                                                            \
+  do {                                                                      \
+    if (!(c)) {                                                             \
+      std::printf("FAIL %s, %s:%d: %s\n", g_case, __FILE__, __LINE__, #c);  \
+      g_fail++;                                                             \
+    }                                                                       \
+  } while (0)
+const char *g_case = "";
+
+// The adapters plugged in, in libusb's order; who has each: a Receiver, or another program (g_others)
+struct Dev {
+  uint8_t bus, port;
+  std::string place() const { return std::to_string(bus) + "-" + std::to_string(port); }
+};
+std::mutex g_m;
+std::vector<Dev> g_devs;
+std::map<std::string, const void *> g_held;
+std::set<std::string> g_others, g_shut; // (g_shut: there, and not to be opened: no access rule)
+std::map<std::string, int> g_opens; // how often each was opened
+int g_late = 0;                     // the port of one that comes back at USB 2 just after another was switched; -1: those in g_shut can be opened then
+std::set<const void *> g_streams;   // receivers that run
+std::set<const void *> g_lost;      // ... whose adapter went away: until they are opened again
+
+} // namespace
+
+extern "C" {
+int libusb_init(libusb_context **c) { return *c = nullptr, 0; }
+void libusb_exit(libusb_context *) {}
+ssize_t libusb_get_device_list(libusb_context *, libusb_device ***l) {
+  const std::lock_guard g(g_m);
+  auto **v = new libusb_device *[g_devs.size() + 1]();
+  for (size_t i = 0; i < g_devs.size(); i++)
+    v[i] = reinterpret_cast<libusb_device *>(new Dev(g_devs[i]));
+  return *l = v, static_cast<ssize_t>(g_devs.size());
+}
+void libusb_free_device_list(libusb_device **l, int) {
+  for (auto **p = l; *p; p++)
+    delete reinterpret_cast<Dev *>(*p);
+  delete[] l;
+}
+int libusb_get_device_descriptor(libusb_device *, libusb_device_descriptor *d) {
+  std::memset(d, 0, sizeof *d);
+  return d->idVendor = 0x0bda, d->idProduct = 0xb812, 0;
+}
+uint8_t libusb_get_bus_number(libusb_device *d) { return reinterpret_cast<Dev *>(d)->bus; }
+uint8_t libusb_get_device_address(libusb_device *d) { return reinterpret_cast<Dev *>(d)->port; }
+int libusb_get_port_numbers(libusb_device *d, uint8_t *p, int) { return p[0] = reinterpret_cast<Dev *>(d)->port, 1; }
+int libusb_get_device_speed(libusb_device *d) { return reinterpret_cast<Dev *>(d)->bus == 1 ? LIBUSB_SPEED_HIGH : LIBUSB_SPEED_SUPER; }
+int libusb_open(libusb_device *d, libusb_device_handle **h) {
+  const std::lock_guard g(g_m);
+  if (g_shut.count(reinterpret_cast<Dev *>(d)->place()))
+    return *h = nullptr, LIBUSB_ERROR_ACCESS;
+  return *h = reinterpret_cast<libusb_device_handle *>(d), 0;
+}
+void libusb_close(libusb_device_handle *) {}
+}
+
+// The receiver: it opens the first adapter on the bus (and the port, where one is given), as Session::open does
+namespace wsdr {
+Receiver::Receiver(Logger_t log) : _log(std::move(log)) {}
+Receiver::~Receiver() { close(); }
+void Receiver::open(uint16_t pid, const RxSettings &rs, int bus, const std::string &port, int) {
+  close();
+  const std::lock_guard g(g_m);
+  for (const Dev &d : g_devs) {
+    if ((bus >= 0 && d.bus != bus) || (!port.empty() && std::to_string(d.port) != port))
+      continue;
+    if (g_shut.count(d.place()))
+      throw OpenError(OpenError::Permission, "permission denied");
+    if (g_held.count(d.place()) || g_others.count(d.place()))
+      throw OpenError(OpenError::Busy, "claim failed (adapter busy?)");
+    g_held[d.place()] = this, g_opens[d.place()]++, g_lost.erase(this);
+    _open = true, _set = rs, _st = {}, _caps = {};
+    _caps.pid = pid, _caps.superspeed = true, _caps.min_rate_sel = 1, _caps.paths = 2, _caps.gain_max = 49, _caps.chip = "RTL8822B";
+    _caps.mac = "00:00:00:00:0" + std::to_string(d.bus) + ":0" + std::to_string(d.port);
+    return;
+  }
+  throw OpenError(OpenError::NotFound, "adapter not found");
+}
+void Receiver::close() {
+  const std::lock_guard g(g_m);
+  std::erase_if(g_held, [this](const auto &h) { return h.second == this; });
+  g_streams.erase(this), _open = false;
+}
+void Receiver::start(BankSink) {
+  const std::lock_guard g(g_m);
+  g_streams.insert(this);
+}
+void Receiver::stop() {
+  const std::lock_guard g(g_m);
+  g_streams.erase(this);
+}
+void Receiver::set(const RxSettings &s) { _set = s; }
+int Receiver::igi_for(double, bool) { return 0; }
+RxStatus Receiver::status() const {
+  const std::lock_guard g(g_m);
+  RxStatus s;
+  if (!g_streams.count(this))
+    return s;
+  if (std::none_of(g_devs.begin(), g_devs.end(), [this](const Dev &d) {
+        const auto h = g_held.find(d.place());
+        return h != g_held.end() && h->second == this;
+      }))
+    g_lost.insert(this);
+  s.state = g_lost.count(this) ? RxState::Lost : RxState::Streaming;
+  return s;
+}
+} // namespace wsdr
+
+// Bus 1 is the USB 2 side of bus 2's ports: switched, an adapter is there a second later
+namespace wsdr {
+const char *usb3_switch_name(Usb3Switch) { return "requested"; }
+Usb3Switch request_usb3(uint16_t, int bus, const std::string &port, std::string *, bool) {
+  const std::lock_guard g(g_m);
+  if (g_shut.count(std::to_string(bus) + "-" + port))
+    return Usb3Switch::Failed;
+  std::erase_if(g_devs, [&](const Dev &d) { return d.bus == bus && std::to_string(d.port) == port; });
+  std::thread([port, late = std::exchange(g_late, 0)] {
+    usleep(100000);
+    if (late > 0) {
+      const std::lock_guard g(g_m);
+      g_devs.push_back({1, static_cast<uint8_t>(late)});
+    }
+    if (late < 0) {
+      const std::lock_guard g(g_m);
+      g_shut.clear();
+    }
+    usleep(900000);
+    const std::lock_guard g(g_m);
+    g_devs.push_back({2, static_cast<uint8_t>(std::stoi(port))});
+  }).detach();
+  return Usb3Switch::Requested;
+}
+} // namespace wsdr
+
+namespace fpv {
+struct Window::Impl {};
+Window::Window(Settings &, bool) : _p(nullptr) {}
+Window::~Window() = default;
+bool Window::presentation_times() const { return true; }
+std::function<bool(double, const Overlay &)> g_look; // (seconds, the figures): true ends the run
+void Window::run(MenuActions, int, const std::function<bool(Field &)> &, const std::function<bool()> &stop, const std::function<void(const Shown &)> &,
+                 const std::function<Overlay()> &overlay) {
+  const auto t0 = std::chrono::steady_clock::now();
+  while (!stop() && !g_look(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), overlay()))
+    usleep(20000);
+}
+Recorder::Recorder() = default;
+Recorder::~Recorder() = default;
+void Recorder::toggle(bool) {}
+void Recorder::end() {}
+bool Recorder::on() const { return false; }
+Recorder::State Recorder::state() const { return {}; }
+void Recorder::samples(const int16_t *, size_t, double) {}
+void Recorder::picture(std::vector<uint8_t>, int, int, double) {}
+void show_recording(Overlay &, const Recorder::State &) {}
+Sound::Sound() = default;
+Sound::~Sound() = default;
+void Sound::samples(const int16_t *, size_t, bool) {}
+} // namespace fpv
+
+namespace {
+
+struct NoCard : fpv::Card { // the computer's own card, on Wi-Fi all the time
+  NoCard() : Card("TEST", "CARD", "none") {}
+  bool on() const override { return false; }
+  std::unique_ptr<fpv::Adapter> open(int, double, const kp::PictureOpts &, fpv::Picture &) override { throw std::runtime_error("no"); }
+  void want(bool) override {}
+  bool settle() override { return false; }
+  std::string words() const override { return "Off"; }
+};
+
+// run_analog until look() has had enough; what it returned
+std::string run(const char *name, const std::vector<Dev> &devs, const std::set<std::string> &others, int adapters, std::function<bool(double, const fpv::Overlay &)> look,
+                fpv::Card *card = nullptr, fpv::Job rx2 = fpv::Job::Picture, const std::vector<std::string> &replay = {}) {
+  g_case = name;
+  {
+    const std::lock_guard g(g_m);
+    g_devs = devs, g_others = others, g_opens.clear();
+  }
+  fpv::Settings s;
+  s.channel_mhz = 5806, s.rx2 = rx2, s.card = fpv::Job::Off;
+  fpv::Window win(s, false);
+  fpv::Sound sound;
+  fpv::Recorder rec;
+  fpv::UartSticks uart([] { return std::vector<std::string>{}; }, false);
+  fpv::StickNav air;
+  fpv::AnalogOptions o;
+  o.adapters = adapters, o.replay = replay;
+  std::atomic<bool> stop{false};
+  bool looked = false;
+  fpv::g_look = [&](double t, const fpv::Overlay &v) { return looked = look(t, v); };
+  const std::string why = fpv::run_analog(win, s, sound, rec, card, uart, air, o, 0, "", stop);
+  CHECK(looked || !why.empty());
+  const std::lock_guard g(g_m);
+  CHECK(g_held.empty()); // (all given back)
+  return why;
+}
+
+int opens(const std::string &place) {
+  const std::lock_guard g(g_m);
+  return g_opens[place];
+}
+bool has(const fpv::Overlay &o, const std::string &figure) {
+  return std::any_of(o.right.begin(), o.right.end(), [&](const fpv::Figure &f) { return f.text.rfind(figure, 0) == 0; });
+}
+
+void both_free(const std::vector<Dev> &devs) {
+  const std::string why = run("both free", devs, {}, 2, [&](double t, const fpv::Overlay &o) {
+    if (t < 1.5)
+      return false;
+    CHECK(o.menu.adapters.size() == 2 && has(o, "RX1 searching") && has(o, "RX2 searching") && opens(devs[0].place()) == 1 && opens(devs[1].place()) == 1);
+    return true;
+  });
+  CHECK(why.empty());
+}
+
+// One is another program's: the other goes on as RX1, and it joins once it is free
+void one_busy(const Dev &busy, const Dev &other, bool busy_first) {
+  bool freed = false;
+  double joined = 0;
+  const std::string why = run("one busy", busy_first ? std::vector{busy, other} : std::vector{other, busy}, {busy.place()}, 2, [&](double t, const fpv::Overlay &o) {
+    CHECK(has(o, "RX1 searching"));
+    if (!freed) {
+      CHECK(has(o, "RX2 not open") && o.menu.adapters.size() == 2 && o.menu.adapters[1].detail.find("busy") != std::string::npos);
+      CHECK(o.status.find("cable") == std::string::npos);
+      if (t > 1.5) {
+        const std::lock_guard g(g_m);
+        g_others.clear(), freed = true;
+      }
+    } else if (has(o, "RX2 searching")) {
+      joined = t;
+      CHECK(o.menu.adapters[1].detail.find("not open") == std::string::npos);
+      return true;
+    }
+    return t > 6;
+  });
+  CHECK(why.empty() && joined > 0 && opens(other.place()) == 1 && opens(busy.place()) == 1);
+}
+
+const std::vector<Dev> kOneBus{{2, 1}, {2, 2}}, kTwoBuses{{4, 1}, {2, 1}};
+
+void one_wanted() { // and the first is taken: the second
+  const std::string why = run("one wanted", kOneBus, {"2-1"}, 1, [](double t, const fpv::Overlay &o) {
+    CHECK(o.menu.adapters.size() == 1 && has(o, "RX1 searching"));
+    return t > 0.2;
+  });
+  CHECK(why.empty());
+}
+
+void all_busy() { // said at once, for main to try again
+  CHECK(run("all busy", kOneBus, {"2-1", "2-2"}, 2, [](double, const fpv::Overlay &) { return true; }).find("did not open") != std::string::npos);
+}
+
+void all_busy_card() { // with a card in the computer it runs on, and does not start over by itself
+  NoCard card;
+  CHECK(run("all busy, a card", kOneBus, {"2-1", "2-2"}, 2, [](double t, const fpv::Overlay &) { return t > 2.5; }, &card).empty());
+}
+
+void elrs_busy() { // ExpressLRS is the second one's job, and it is not open: said so
+  const std::string why = run("ExpressLRS on the busy one", kOneBus, {"2-2"}, 2, [](double t, const fpv::Overlay &o) {
+    CHECK(has(o, "RX1 searching") && o.menu.adapters[1].detail.find("busy") != std::string::npos && o.menu.elrs_note.find("Listening") == std::string::npos);
+    return t > 0.2;
+  }, nullptr, fpv::Job::Elrs);
+  CHECK(why.empty());
+}
+
+void unplugged() { // and back in another port of the same bus: opened again, the other left alone
+  bool out = false, in = false;
+  const std::string why = run("unplugged and back", kOneBus, {}, 2, [&](double t, const fpv::Overlay &o) {
+    const std::lock_guard g(g_m);
+    if (!out && t > 0.3)
+      out = true, g_devs = {{2, 1}};
+    else if (out && !in && has(o, "RX2 lost"))
+      in = true, g_devs = {{2, 1}, {2, 3}};
+    else if (in && has(o, "RX2 searching"))
+      return true;
+    return t > 6;
+  });
+  CHECK(why.empty() && in && opens("2-1") == 1 && opens("2-3") == 1);
+}
+
+void loose_beside_busy() { // the second stays another program's (tried ever more seldom); the first, out for a moment, is back as soon as ever
+  double out = 0, back = 0;
+  const std::string why = run("loose beside a busy one", kOneBus, {"2-2"}, 2, [&](double t, const fpv::Overlay &o) {
+    const std::lock_guard g(g_m);
+    if (out == 0 && t > 7.5)
+      out = t, g_devs = {{2, 2}};
+    else if (out > 0 && has(o, "RX1 lost"))
+      g_devs = kOneBus;
+    else if (out > 0 && g_opens["2-1"] == 2 && has(o, "RX1 searching"))
+      back = t;
+    return back > 0 || t > 12;
+  });
+  CHECK(why.empty() && back > 0 && back - out < 2.5);
+}
+
+// Both away (the ports' power off in sleep); back at USB 2: both (or one a moment after the other: at USB 3 in the end as well), or
+// only the second, which then gives the picture
+void slept(bool both, bool late = false, bool shut = false) {
+  double in = 0, first = 0, second = 0;
+  const std::string why = run(late ? "both back at USB 2, one later" : shut ? "both back at USB 2, one not to be opened yet" : both ? "both back at USB 2" : "the second back at USB 2", kOneBus, {}, 2, [&](double t, const fpv::Overlay &o) {
+    const std::lock_guard g(g_m);
+    if (in == 0 && t > 0.5 && t < 2)
+      g_devs = {};
+    else if (in == 0 && t >= 2)
+      in = t, g_late = late ? 2 : shut ? -1 : 0, g_shut = shut ? std::set<std::string>{"1-1"} : std::set<std::string>{}, g_devs = late ? std::vector<Dev>{{1, 1}} : both ? std::vector<Dev>{{1, 1}, {1, 2}} : std::vector<Dev>{{1, 2}};
+    else if (in > 0) {
+      first = first == 0 && has(o, "RX1 searching") ? t : first;
+      second = second == 0 && has(o, "RX2 searching") ? t : second;
+    }
+    return (first > 0 && (second > 0 || !both)) || t > 12;
+  });
+  CHECK(why.empty() && first > 0 && first - in < 4 && (!both || (second > 0 && second - in < 5)));
+  CHECK(g_opens.count("1-1") + g_opens.count("1-2") == 0);
+}
+
+void moved() { // the second, which was to hear ExpressLRS, is gone, and the first is plugged in there: it goes on with the picture
+  double back = 0;
+  const std::string why = run("moved to the other's port", kOneBus, {}, 2, [&](double t, const fpv::Overlay &o) {
+    const std::lock_guard g(g_m);
+    g_devs = t < 0.5 ? kOneBus : t < 2 ? std::vector<Dev>{{2, 1}} : t < 4 ? std::vector<Dev>{} : std::vector<Dev>{{2, 2}};
+    if (t > 4.1 && has(o, "RX1 searching"))
+      back = t;
+    return back > 0 || t > 9;
+  }, nullptr, fpv::Job::Elrs);
+  CHECK(why.empty() && back > 0);
+}
+
+void loose() { // the second, for ExpressLRS, is gone for good, and the first's cable is loose: it stays the first's
+  double up = 0, away = 0;
+  int drops = 0;
+  const std::string why = run("loose, the other gone", kOneBus, {}, 2, [&](double t, const fpv::Overlay &o) {
+    const std::lock_guard g(g_m);
+    if (away > 0) {
+      if (t > away + 0.1)
+        away = 0, g_devs = {{1, 1}}; // (as when plugged in)
+    } else if (t > 0.5 && (drops == 0 || (up > 0 && t > up + 0.2))) {
+      g_devs = {}, away = t, up = 0, drops++;
+    } else if (up == 0 && has(o, "RX1 searching")) {
+      up = t;
+    }
+    return drops == 4 || t > 30; // (taken by the second, it does not come back)
+  }, nullptr, fpv::Job::Elrs);
+  CHECK(why.empty() && drops == 4);
+}
+
+// The second, for ExpressLRS, never opened and is gone; the first, moved there, goes on in that place: also when it is out for a
+// moment, and when another program had it meanwhile
+void same_place(bool busy) {
+  int step = 0;
+  double at = 0;
+  const std::string why = run(busy ? "in the other's place, busy" : "in the other's place", kOneBus, {"2-2"}, 2, [&](double t, const fpv::Overlay &o) {
+    const std::lock_guard g(g_m);
+    if (step == 0 && t > 1.5)
+      step = 1, at = t, g_devs = {}, g_others = {};
+    else if (step == 1 && t > at + 1.5)
+      step = 2, g_devs = {{1, 2}};
+    else if (step == 2 && has(o, "RX1 searching"))
+      step = 3, at = t, g_devs = {}, g_others = busy ? std::set<std::string>{"2-2"} : std::set<std::string>{};
+    else if (step == 3 && t > at + 1.5)
+      step = 4, at = t, g_devs = {{static_cast<uint8_t>(busy ? 1 : 2), 2}};
+    else if (step == 4 && t > at + (busy ? 5 : 0))
+      step = 5, g_others = {};
+    else if (step == 5 && has(o, "RX1 searching"))
+      step = 6;
+    return step == 6 || t > 35;
+  }, nullptr, fpv::Job::Elrs);
+  CHECK(why.empty() && step == 6);
+}
+
+void recordings() { // two played: no adapter is opened, and none looked for again
+  char dir[] = "/tmp/fpvnow-adapters-XXXXXX";
+  CHECK(mkdtemp(dir) != nullptr);
+  const std::string at = std::string(dir) + "/a";
+  {
+    std::ofstream samples(at + ".u64", std::ios::binary), banks(at + ".banks", std::ios::binary);
+    const std::vector<char> bank(8192 * 8);
+    for (uint64_t i = 0; i < 100; i++) {
+      const struct {
+        uint64_t seq;
+        double t;
+        uint32_t gen;
+        float gain;
+        uint32_t flags, more;
+      } b{i, 1000 + static_cast<double>(i) * 8192 / 40e6, 1, 0, 0, 0};
+      samples.write(bank.data(), static_cast<std::streamsize>(bank.size())), banks.write(reinterpret_cast<const char *>(&b), sizeof b);
+    }
+  }
+  const std::string why = run("recordings", kOneBus, {}, 2, [](double t, const fpv::Overlay &o) {
+    CHECK(has(o, "RX1 searching") && has(o, "RX2 searching"));
+    return t > 2.5;
+  }, nullptr, fpv::Job::Picture, {at, at});
+  CHECK(why.empty() && opens("2-1") == 0 && opens("2-2") == 0);
+  std::filesystem::remove_all(dir);
+}
+
+// The first out for `gone` s beside one that does not open the whole time (another program's, or no access to it): back at once
+void out_beside(bool shut, double gone) {
+  double out = 0, in = 0, back = 0;
+  if (shut)
+    g_shut = {"2-2"};
+  const std::string why = run(shut ? "out beside a shut one" : "out beside a busy one", kOneBus, shut ? std::set<std::string>{} : std::set<std::string>{"2-2"}, 2, [&](double t, const fpv::Overlay &o) {
+    const std::lock_guard g(g_m);
+    if (out == 0 && t > 1.5)
+      out = t, g_devs = {{2, 2}};
+    else if (out > 0 && in == 0 && t > out + gone)
+      in = t, g_devs = kOneBus;
+    else if (in > 0 && g_opens["2-1"] == 2 && has(o, "RX1 searching"))
+      back = t;
+    return back > 0 || t > 1.5 + gone + 5;
+  });
+  CHECK(why.empty() && back > 0 && back - in < 2.5);
+}
+
+void both_lost() { // the first has gone to another program (tried ever more seldom); the second, out for a moment, does not wait for that
+  double first = 0, out = 0, in = 0, back = 0;
+  const std::string why = run("one taken, the other loose", kOneBus, {}, 2, [&](double t, const fpv::Overlay &o) {
+    const std::lock_guard g(g_m);
+    if (first == 0 && t > 0.5)
+      first = t, g_devs = {{2, 2}};
+    else if (first > 0 && g_others.empty() && has(o, "RX1 lost"))
+      g_devs = kOneBus, g_others = {"2-1"};
+    else if (first > 0 && out == 0 && t > 9.5) // (its tries by now: about 1, 3, 7 and 15 s after)
+      out = t, g_devs = {{2, 1}};
+    else if (out > 0 && in == 0 && has(o, "RX2 lost"))
+      in = t, g_devs = kOneBus;
+    else if (in > 0 && g_opens["2-2"] == 2 && has(o, "RX2 searching"))
+      back = t;
+    return back > 0 || t > 15;
+  });
+  CHECK(why.empty() && back > 0 && back - in < 2.5);
+}
+
+} // namespace
+
+int main() {
+  std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost, recordings, moved, loose};
+  cases.push_back([] { same_place(false); });
+  cases.push_back([] { same_place(true); });
+  cases.push_back([] { slept(true); });
+  cases.push_back([] { slept(true, true); });
+  cases.push_back([] { slept(true, false, true); });
+  cases.push_back([] { slept(false); });
+  cases.push_back([] { out_beside(true, 1); });
+  cases.push_back([] { out_beside(false, 8); });
+  for (const auto &d : {kOneBus, kTwoBuses}) {
+    cases.push_back([d] { both_free(d); });
+    cases.push_back([d] { one_busy(d[0], d[1], true); });
+    cases.push_back([d] { one_busy(d[1], d[0], false); });
+  }
+  // Each in a process of its own, all at once: they only wait
+  std::vector<pid_t> all;
+  for (const auto &c : cases)
+    if (const pid_t p = fork(); p == 0) {
+      c();
+      std::fflush(stdout);
+      _exit(g_fail ? 1 : 0);
+    } else {
+      all.push_back(p);
+    }
+  int bad = 0;
+  for (const pid_t p : all) {
+    int status = 0;
+    waitpid(p, &status, 0);
+    bad += status != 0;
+  }
+  std::printf("%d of %zu cases failed\n", bad, all.size());
+  return bad ? 1 : 0;
+}

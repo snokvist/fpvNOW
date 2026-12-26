@@ -89,6 +89,7 @@ private:
   double row_time(const Pending &p, int r) const;
   void emit(Pending &p, int lo, int hi);
   bool ready(const Pending &p) const;
+  void set_back(int source, double t);
   void flush();
   void flush_strips();
   void done();
@@ -99,6 +100,7 @@ private:
   std::vector<Pending> _spare;    // merged ones, their storage to use again
   std::vector<double> _last;      // the capture time of each adapter's last field, strips: newest row (0: none yet)
   std::vector<double> _began;     // strips: of the first line of the field it is giving (0: none in hand)
+  std::vector<int> _refused;      // each adapter's fields that came too late since a moment last went out
   bool _strips = false;           // strip() is used (none() and leave() send strips out)
   double _sent = 0;               // ... and of the last moment that went out
   std::vector<uint8_t> _out;

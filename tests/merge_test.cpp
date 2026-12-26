@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The merge of several adapters' pictures and the line quality it goes by (third_party/wsdr-studio/kp): wsdr-studio's own
-// tests of them (tests/test_core.cpp there), unchanged.
+// tests of them (tests/test_core.cpp there), unchanged; and test_field_merge_clock_back for the change here.
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -275,9 +275,123 @@ static void test_line_quality() {
     std::printf("  (line quality: N/S %.3f for 0.1, %d rows high over the burst, %d wrong)\n", r, high, wrong);
 }
 
+// The clock the capture times are on set back (NTP, by hand): the picture goes on at once, with one adapter and with two whose
+// times step one after the other, also in the middle of a field; an adapter that is only late changes nothing. (fpvNOW's own)
+static void test_field_merge_clock_back() {
+  const int w = 4, h = 4;
+  const std::vector<uint8_t> px(w * h * 4, 100);
+  for (const bool strips : {false, true})
+    for (const int n : {1, 2})
+      for (const double back : {0.15, 0.6, 3.0, 3600.0})
+        for (const int half : {0, 1}) { // (1: the step comes within a field)
+          double sent = 0;
+          int out = 0;
+          kp::FieldMerge m(n, [&](const kp::Frame &f) { sent = f.y0 == 0 ? f.times.t_first : sent, out += f.y1 == h; });
+          const float q[4] = {1, 1, 1, 1};
+          const auto give = [&](int s, double t, double t_half) {
+            if (!strips)
+              return m.field(s, kp::Frame{px.data(), w, h, 0, h, kp::LineTimes{t, t_half + 0.015}}, q);
+            m.strip(s, kp::Frame{px.data(), w, h, 0, 2, kp::LineTimes{t, t + 0.007}}, q);
+            m.strip(s, kp::Frame{px.data(), w, h, 2, h, kp::LineTimes{t, t_half + 0.015}}, q);
+          };
+          double t = 5000;
+          for (int k = 0; k < 20; k++, t += 0.02)
+            for (int s = 0; s < n; s++)
+              give(s, t + 1e-5 * s, t + 1e-5 * s);
+          const int before = out;
+          CHECK(before >= 19);
+          for (int s = 0; s < n; s++) // (the first adapter's clock steps a field before the second's)
+            give(s, s == 0 && !half ? t - back : t, s == 0 ? t - back : t);
+          t += 0.02 - back;
+          for (int k = 0; k < 10; k++, t += 0.02)
+            for (int s = 0; s < n; s++)
+              give(s, t + 1e-5 * s, t + 1e-5 * s);
+          CHECK(out >= before + 9 && std::abs(sent - (t - 0.02)) < 1e-3);
+        }
+  // The step within a field's first strip (its first line by the old clock, its last by the new): that field alone is lost
+  for (const int n : {1, 2}) {
+    double sent = 0;
+    int out = 0;
+    kp::FieldMerge m(n, [&](const kp::Frame &f) { sent = f.y0 == 0 ? f.times.t_first : sent, out += f.y1 == h; });
+    const float q[4] = {1, 1, 1, 1};
+    double t = 5000;
+    const auto give = [&](double back) {
+      for (int s = 0; s < n; s++) {
+        m.strip(s, kp::Frame{px.data(), w, h, 0, 2, kp::LineTimes{t, t + 0.007 - back}}, q);
+        m.strip(s, kp::Frame{px.data(), w, h, 2, h, kp::LineTimes{t - back, t + 0.015 - back}}, q);
+      }
+      t += 0.02 - back;
+    };
+    for (int k = 0; k < 20; k++)
+      give(0);
+    const int before = out;
+    give(3);
+    for (int k = 0; k < 10; k++)
+      give(0);
+    CHECK(out >= before + 9 && std::abs(sent - (t - 0.02)) < 1e-3);
+  }
+  // Two adapters: the second gives one more field by the old clock, and then none (searching, or gone): the first's go on in 0.3 s
+  for (const bool strips : {false, true})
+    for (const bool gone : {false, true}) {
+      double sent = 0;
+      kp::FieldMerge m(2, [&](const kp::Frame &f) { sent = f.y0 == 0 ? f.times.t_first : sent; });
+      const float q[4] = {1, 1, 1, 1};
+      const auto give = [&](int s, double t) {
+        const kp::Frame f{px.data(), w, h, 0, h, kp::LineTimes{t, t + 0.015}};
+        strips ? m.strip(s, f, q) : m.field(s, f, q);
+      };
+      double t = 5000;
+      for (int k = 0; k < 20; k++, t += 0.02)
+        give(0, t), give(1, t + 1e-5);
+      give(0, t - 3), give(1, t + 1e-5);
+      gone ? m.leave(1) : m.none(1, t - 3 + 0.02);
+      t += 0.02 - 3;
+      for (int k = 0; k < 18; k++, t += 0.02) {
+        give(0, t);
+        if (!gone)
+          m.none(1, t);
+      }
+      CHECK(std::abs(sent - (t - 0.02)) < 1e-3);
+    }
+  // ... its last field by the old clock cut off, or the rest of one in hand, and it is gone (leave): the same
+  for (const bool begun : {false, true}) {
+    double sent = 0;
+    kp::FieldMerge m(2, [&](const kp::Frame &f) { sent = f.y0 == 0 ? f.times.t_first : sent; });
+    const float q[4] = {1, 1, 1, 1};
+    const auto half = [&](int s, double t, int y) { m.strip(s, kp::Frame{px.data(), w, h, y, y + 2, kp::LineTimes{t + 0.003 * y, t + 0.003 * y + 0.005}}, q); };
+    double t = 5000;
+    for (int k = 0; k < 20; k++, t += 0.02)
+      for (const int y : {0, 2})
+        half(0, t, y), half(1, t + 1e-5, y);
+    half(0, t, 0), half(1, t + 1e-5, 0), half(0, t - 3, 2), half(1, t + 1e-5, 2);
+    if (begun)
+      half(1, t + 0.02, 0);
+    t += 0.02 - 3;
+    for (int k = 0; k < 25; k++, t += 0.02) {
+      half(0, t, 0), half(0, t, 2);
+      if (k == 5)
+        m.leave(1);
+    }
+    CHECK(std::abs(sent - (t - 0.02)) < 1e-3);
+  }
+  // Late by less than that: left out as ever, and nothing goes out twice or out of order
+  std::vector<double> got;
+  kp::FieldMerge m(2, [&](const kp::Frame &f) { got.push_back(f.times.t_first); });
+  const float q[4] = {1, 1, 1, 1};
+  for (int k = 0; k < 100; k++) {
+    m.field(0, kp::Frame{px.data(), w, h, 0, h, kp::LineTimes{10 + 0.02 * k, 10.015 + 0.02 * k}}, q);
+    if (k >= 20 && k % 3 == 0) // (0.4 s behind the other one: past kAlive)
+      m.field(1, kp::Frame{px.data(), w, h, 0, h, kp::LineTimes{9.6 + 0.02 * k, 9.615 + 0.02 * k}}, q);
+  }
+  CHECK(got.size() == 100);
+  for (size_t i = 1; i < got.size(); i++)
+    CHECK(got[i] > got[i - 1]);
+}
+
 int main() {
   test_field_merge();
   test_field_merge_strips();
+  test_field_merge_clock_back();
   test_line_quality();
   return g_fail ? 1 : 0;
 }

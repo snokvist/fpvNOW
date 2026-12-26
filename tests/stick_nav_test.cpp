@@ -184,5 +184,11 @@ int main() {
     Radio s("");
     CHECK(s.rest(6).empty() && !s.nav.step(nullptr, s.t) && s.hold(M, M, L, M, 0.3).empty() && s.nav.wait() == 5 && s.hold(H, M, L, M, 1).empty());
   }
+  { // the clock set back after the quad's last word (its telemetry is gone): that was not said since the throttle is low
+    Radio r;
+    r.rest(1), r.telemetry = false, r.hold(M, M, H, M, 1);
+    r.t -= 30;
+    CHECK(r.open(4.9).empty() && r.open(0.4) == "O");
+  }
   return g_fail ? 1 : 0;
 }

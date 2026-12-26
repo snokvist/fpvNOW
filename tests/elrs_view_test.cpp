@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The sticks heard over the air, over a switch between Analog and Digital (src/elrs_view.h): each has an ElrsView of its own,
+// what the sticks were last known to do is kept between them. So a quad armed meanwhile closes the menu.
+#include <cstdio>
+#include <optional>
+
+#include "../src/decode.h"
+#include "../src/elrs_view.h"
+
+namespace {
+double g_now = 1000;
+int g_fail = 0;
+} // namespace
+namespace fpv {
+double now_s() { return g_now; }
+double steady_s() { return g_now; }
+} // namespace fpv
+
+#define CHECK(c)                                                 \
+  do {                                                           \
+    if (!(c)) {                                                  \
+      std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);   \
+      g_fail++;                                                  \
+    }                                                            \
+  } while (0)
+
+namespace {
+
+constexpr int kSeed = 0x1234;
+
+// The view shown for `seconds`, 40 times a second, with the link's stick packets or none: how often the menu was to close, and
+// all its other steps
+struct Steps {
+  int closes = 0, others = 0;
+};
+Steps show(fpv::ElrsView &v, fpv::Settings &s, double seconds, std::optional<bool> armed) {
+  Steps n;
+  for (const double end = g_now + seconds; g_now < end; g_now += 0.025) {
+    if (armed) {
+      studio::elrs::Packet p{};
+      p.t = p.t_utc = g_now, p.rate_hz = 250, p.seed = kSeed, p.type = studio::elrs::kSticks, p.ota = 3;
+      p.bytes[6] = *armed ? 0x80 : 0;
+      v.links.add({p}, g_now, 80);
+    }
+    fpv::Overlay o;
+    v.show(o, s, armed ? "Listening." : "");
+    if (o.nav)
+      (*o.nav == fpv::Nav::Close ? n.closes : n.others)++;
+  }
+  return n;
+}
+
+} // namespace
+
+int main() {
+  fpv::UartSticks uart([] { return std::vector<std::string>{}; }, false);
+  fpv::Settings s;
+  s.stick_link = kSeed;
+  for (const bool kept : {true, false}) {
+    fpv::StickNav air;
+    {
+      fpv::ElrsView before(uart, air);
+      const Steps n = show(before, s, 2, false);
+      CHECK(n.closes == 0 && n.others == 0);
+    }
+    g_now += 3; // (the adapters open)
+    if (!kept)
+      air = {};
+    fpv::ElrsView after(uart, air);
+    show(after, s, 1, {}); // (nothing heard yet)
+    const Steps n = show(after, s, 3, true);
+    CHECK(n.closes == (kept ? 1 : 0) && n.others == 0); // (once; and not where nobody knows that it was disarmed: a menu opened over an armed quad stays)
+  }
+  { // still disarmed after the switch: nothing happens by itself, and arming then closes it as ever
+    fpv::StickNav air;
+    std::optional<fpv::ElrsView> v(std::in_place, uart, air);
+    show(*v, s, 2, false);
+    v.emplace(uart, air), g_now += 3;
+    Steps n = show(*v, s, 1, {});
+    CHECK(n.closes == 0 && n.others == 0);
+    n = show(*v, s, 2, false);
+    CHECK(n.closes == 0 && n.others == 0);
+    CHECK(show(*v, s, 1, true).closes == 1);
+  }
+  std::printf(g_fail ? "%d failed\n" : "ok\n", g_fail);
+  return g_fail ? 1 : 0;
+}
