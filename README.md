@@ -58,7 +58,7 @@ runs the adapters without the kernel.
 - **[Analog](docs/using.md#analog):** all 48 channels, a scan, sound, weak signal recovery, and cleaner lines and colours.
 - **[Digital](docs/using.md#digital):** H.265 decoded by the graphics chip, lost video sent again, the camera's settings and channel from the menu.
 - **[Several receivers](docs/how-it-works.md):** two adapters, or one and the built-in card, make one picture.
-- **[ELRS](docs/using.md#analog):** a second adapter can show an ExpressLRS link's figures and sticks over the video, and your radio's sticks can control the menu.
+- **[ELRS](docs/using.md#analog):** a second adapter, or a receiver on USB, can show an ExpressLRS link's figures and sticks over the video, and your radio's sticks can control the menu.
 - **[Recording](docs/using.md#the-menu):** to an MKV file, with sound.
 - **[Low latency](docs/measurements.md):** measured, with how it was measured.
 

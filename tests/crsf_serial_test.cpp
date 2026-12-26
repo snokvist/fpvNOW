@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // A receiver on a serial port (src/crsf_serial.h), by its bytes: its frames, and when its sticks count.
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 #include "../src/crsf_serial.h"
@@ -40,6 +45,27 @@ static Bytes sticks(int roll, int pitch, int throttle, int yaw, bool arm) {
 }
 
 static Bytes linked(uint8_t lq) { return frame(0x14, {40, 0, lq, 12, 0, 5, 2, 0, 0, 0}); }
+
+struct Pty {
+  int master = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK), slave = -1;
+  std::string name;
+  Pty() {
+    grantpt(master), unlockpt(master), name = ptsname(master), slave = open(name.c_str(), O_RDWR | O_NOCTTY);
+    termios2 t{}; // (a pseudo-terminal answers by itself before it is opened, too: not a serial port)
+    ioctl(slave, TCGETS2, &t), t.c_lflag &= ~static_cast<tcflag_t>(ECHO), ioctl(slave, TCSETS2, &t);
+  }
+  ~Pty() { hang_up(), close(slave); }
+  void hang_up() {
+    if (master >= 0)
+      close(master);
+    master = -1;
+  }
+  void say(const Bytes &b) { CHECK(write(master, b.data(), b.size()) == static_cast<ssize_t>(b.size())); }
+  bool nothing() {
+    char c;
+    return read(master, &c, 1) < 0;
+  }
+};
 
 struct Port {
   fpv::CrsfSerial c;
@@ -81,6 +107,52 @@ int main() {
     p.t += 1.5;
     p.in(sticks(172, 172, 172, 992, false));
     CHECK(p.link().sticks[0] == 511 && p.link().sticks_at == 1000);
+  }
+  { // lost: at once, not a second later
+    Port p;
+    p.in(linked(100)), p.in(sticks(992, 992, 172, 992, false));
+    p.t += 0.1;
+    p.in(linked(0)), p.in(sticks(1811, 992, 172, 992, false));
+    CHECK(p.link().sticks[0] == 511 && !p.link().heard);
+  }
+  { // on ports of its own (two pairs of pseudo-terminals): found, lost, kept while silent, given up when gone, left as they were
+    Pty a, b;
+    std::vector<std::string> there{a.name, b.name};
+    termios2 t{};
+    ioctl(b.slave, TCGETS2, &t);
+    const auto flags = t.c_lflag;
+    const auto speed = t.c_ospeed;
+    double now = 100;
+    {
+      fpv::CrsfSerial c([&] { return there; });
+      const auto run = [&](double s, bool talks) {
+        const fpv::ElrsLink *l = nullptr;
+        for (const double end = now + s; now < end; now += 0.05) {
+          if (talks)
+            b.say(linked(100)), b.say(sticks(992, 992, 172, 992, false));
+          l = c.read(now);
+        }
+        return l;
+      };
+      const fpv::ElrsLink *l = run(4, true);
+      CHECK(l && !l->lost && l->sticks[0] == 511 && c.words(now).find("LQ 100%") != std::string::npos);
+      CHECK(a.nothing() && b.nothing()); // (nothing written)
+      l = run(1.5, false);
+      CHECK(l && l->lost && !run(2.5, false));
+      l = run(0.5, true); // (its port is still the one that is open)
+      CHECK(l && !l->lost && l->sticks[0] == 511);
+      there = {a.name}, b.hang_up();
+      CHECK(!run(0.2, false));
+      a.say(linked(80)), run(1.5, false), a.say(linked(80)), l = run(0.1, false);
+      CHECK(l && l->lq == 80);
+    }
+    ioctl(a.slave, TCGETS2, &t);
+    CHECK(t.c_lflag == flags && t.c_ospeed == speed);
+  }
+  { // one that may not be opened is named
+    fpv::CrsfSerial c([] { return std::vector<std::string>{"/dev/mem"}; });
+    c.read(100);
+    CHECK(geteuid() == 0 || c.words(100) == "No permission to open mem");
   }
   { // through the rules of stick control: throttle low for 5 s first (it has no flight mode), and nothing while armed
     Port p;

@@ -752,11 +752,11 @@ void Menu::page_signal(Painter &p, Rect c, const MenuState &st) {
 }
 
 float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
-  // (which one is on ELRS: the ELRS tab's Source; digital video has none for a card that cannot carry its link)
+  // (which one is on ELRS: the ELRS tab's Source; the second one's Off is digital's only; digital video has none for a card that cannot carry its link)
   for (const AdapterRow &r : st.adapters) {
     p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
     const bool card = r.kind == AdapterRow::Kind::Card, tx = card && r.video && _s.tx_port == kCardPlace;
-    const Job job = r.kind == AdapterRow::Kind::First ? Job::Picture : !card ? _s.rx2 : tx ? Job::Picture : _s.card;
+    const Job job = r.kind == AdapterRow::Kind::First ? Job::Picture : !card ? (_s.digital || _s.rx2 == Job::Elrs ? _s.rx2 : Job::Picture) : tx ? Job::Picture : _s.card;
     const std::string video = card && !st.tx_ports.empty() ? "Spare" : "Video"; // (Spare: beside one on USB)
     const bool choice = job != Job::Elrs && (card ? !_s.digital || r.video : _s.digital && r.kind == AdapterRow::Kind::Second);
     const std::string words = job == Job::Elrs ? "ELRS" : job == Job::Off || (card && !choice) ? "Off" : video;
@@ -790,16 +790,21 @@ float Menu::elrs_source(Painter &p, Rect c, float y, const MenuState &st) {
     if (there || now == what)
       of.push_back(what), words.push_back(word);
   };
-  const auto has = [&](AdapterRow::Kind k) { return std::any_of(st.adapters.begin(), st.adapters.end(), [&](const AdapterRow &r) { return r.kind == k; }); };
-  offer(kCard, "Built-in", has(AdapterRow::Kind::Card));
-  offer(kRx2, "RX2", has(AdapterRow::Kind::Second));
+  bool card = false, rx2 = false;
+  for (const AdapterRow &r : st.adapters) {
+    rx2 |= r.kind == AdapterRow::Kind::Second;
+    // (not while it carries the digital link: that would be gone)
+    card |= r.kind == AdapterRow::Kind::Card && !(_s.digital && r.video && (_s.tx_port == kCardPlace || (_s.card == Job::Picture && st.tx_ports.empty())));
+  }
+  offer(kCard, "Built-in", card);
+  offer(kRx2, "RX2", rx2);
   offer(kUart, "UART", st.uart);
-  const float cw = dp(74) * static_cast<float>(of.size()), h = setting_row(p, c, y, "Source", st.elrs_note, cw);
+  const float cw = dp(74) * static_cast<float>(of.size()), h = setting_row(p, c, y, "Source", st.elrs_note + (_s.digital && rx2 ? "\nOn the ground: RX2 on or off can stop the picture for about 10 s" : ""), cw);
   const int at = static_cast<int>(std::find(of.begin(), of.end(), now) - of.begin());
   segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, words, at, [this, of](int i) {
     const Of to = of[static_cast<size_t>(i)];
-    if (_s.uart && to != kUart && _s.stick_link == 0)
-      _s.stick_link = -1; // (it was the receiver's)
+    if (_s.uart != (to == kUart))
+      _s.stick_link = -1; // (it was for the other's sticks)
     _s.uart = to == kUart;
     if (to == kRx2 || _s.rx2 == Job::Elrs)
       _s.rx2 = to == kRx2 ? Job::Elrs : Job::Picture;
@@ -810,6 +815,9 @@ float Menu::elrs_source(Painter &p, Rect c, float y, const MenuState &st) {
     _s.save();
     _a.jobs();
   });
+  _items.back().id = 0x10000; // (above the links' ids; what is there, too: when that changes, the mark goes)
+  for (const Of o : of)
+    _items.back().id |= 1 << o;
   return h;
 }
 

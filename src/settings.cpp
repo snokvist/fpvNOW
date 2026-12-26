@@ -80,6 +80,8 @@ Settings Settings::load() {
       s.uart = false;
     get(j, "elrs_link", s.elrs_link);
     get(j, "stick_link", s.stick_link);
+    if (s.uart != (s.stick_link == 0))
+      s.stick_link = -1; // (another source's)
     get(j, "camera_id", s.camera_id);
     get(j, "camera_channel", s.camera_channel);
     get(j, "retransmit", s.retransmit);

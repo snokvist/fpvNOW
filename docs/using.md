@@ -61,12 +61,13 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   sudo. **Nothing limits which memory the card writes to.** If its row says that it could not be given back, restart the computer.
 - **With no 8812BU** the card alone gives the picture: give it the job, and pick the channel. An 8812BU plugged in later is
   used once the card is Off, or at the next start.
-- **ELRS** (with a second adapter, the computer's own card or a receiver on USB). **Source**, of these what is there: **Off**; **Built-in**, the
-  computer's own card; **RX2**, the second adapter, which then does not help the video; **UART**, an ELRS receiver of your own on a USB serial
+- **ELRS** (with a second adapter, the computer's own card or a receiver on USB). **Source** offers what is there: **Off**; **Built-in**, the
+  computer's own card (not while it carries the digital link); **RX2**, the second adapter, which then does not help the video; **UART**, an ELRS receiver of your own on a USB serial
   adapter, or on a board that passes its UART on (CRSF at 420000 baud, only read). With UART no adapter is needed for ELRS, and every kind of
   ExpressLRS works, 900 MHz and F1000 too. Bind it with your phrase and **turn its telemetry off**, or it answers together with the quad's
-  receiver. It knows no battery and no flight mode. On Linux your user must be allowed to open serial ports: fpvNOW's access rules
-  (INSTALL.md) see to it, or the group `dialout` (`uucp` on Arch).
+  receiver. It knows no battery and no flight mode. While it is on UART, fpvNOW tries **every USB serial port** until it finds the receiver: do not
+  use another serial device at the same time, and some boards restart when their port is opened. Your user must be allowed to open them: the
+  installer sees to it ([install.md](install.md)). An adapter that cannot do 420000 baud is named (an older CP2102).
   An adapter shows the ExpressLRS 2.4 GHz links it hears (wsdr-studio's ELRS decoder):
   a MediaTek card at 80 MS/s hears the whole band, an RTL8822CE a quarter, RX2 at 40 MS/s the middle half (about half of each link's packets). A
   click puts a link on the picture, with the **Ground OSD** on (its default; an analog quad's own OSD is in the video) (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,

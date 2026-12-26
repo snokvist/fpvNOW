@@ -33,7 +33,7 @@ struct Settings {
   bool uart = false; // ExpressLRS from a receiver on a serial port (crsf_serial.h): then no adapter is on Elrs
   // ExpressLRS: the link whose figures are on the picture: its id (ElrsLink::id); -1: none chosen, the one heard best
   int elrs_link = -1;
-  int stick_link = -1; // the one whose sticks move through the menu while it is disarmed (stick_nav.h); -1: none
+  int stick_link = -1; // (0: the receiver on a serial port) the one whose sticks move through the menu while it is disarmed (stick_nav.h); -1: none
   // ... the binding phrase typed in the ELRS tab: marks the link it gives "yours" and puts it on the picture. Kept until
   // fpvNOW ends, never saved
   std::string phrase;

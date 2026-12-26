@@ -14,6 +14,10 @@ std::string ElrsView::adapter_words(uint64_t dropped) const {
   return "Listens to " + std::to_string(links.channels()) + " of the 80 channels" + (dropped ? ", " + std::to_string(dropped) + " banks dropped" : "");
 }
 
+std::string ElrsView::deaf(const Settings &s) {
+  return s.card != Job::Elrs && s.rx2 != Job::Elrs ? "Off" : std::string(s.card == Job::Elrs ? "The built-in Wi-Fi" : "The second adapter") + " does not listen now: Signal says why";
+}
+
 void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   MenuState &m = o.menu;
   char b[96];
@@ -23,7 +27,7 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   m.uart = _ports || s.uart, m.elrs_tab = m.elrs_tab || m.uart;
   const ElrsLink *wired = s.uart ? _uart.read(now) : (_uart.close(), nullptr);
   const bool listening = !listens.empty() && !s.uart;
-  m.elrs_note = s.uart ? _uart.words(now) : listening ? listens : "Off";
+  m.elrs_note = s.uart ? _uart.words(now) : listening ? listens : deaf(s);
   const std::vector<ElrsLink> ls = listening ? links.list() : std::vector<ElrsLink>{};
   if (listening)
     m.elrs_note += ls.empty() ? " Looking for links ..."
@@ -51,7 +55,7 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
     std::snprintf(b, sizeof b, "The receiver moves");
   m.stick_note = !s.uart && s.stick_link < 0 && s.elrs_link < 0 ? "First pick your link below"
                                                       : (s.stick_link < 0 ? std::string("Your radio moves") : b) + " this menu while disarmed";
-  const ElrsLink *pick = wired, *steers = s.stick_link >= 0 ? wired : nullptr;
+  const ElrsLink *pick = wired, *steers = s.stick_link == 0 ? wired : nullptr;
   for (const ElrsLink &l : ls) {
     if (l.id == s.stick_link)
       steers = &l;

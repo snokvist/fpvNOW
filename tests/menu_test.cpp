@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "../src/link_process.h"
 #include "../src/menu.h"
 
 using namespace fpv;
@@ -150,7 +151,7 @@ int main() {
     b.go("SS"); // (of two the other one)
     CHECK(b.s.card == Job::Elrs && !b.s.uart);
     b.st.uart = true, b.st.adapters.insert(b.st.adapters.begin() + 1, {AdapterRow::Kind::Second, "b", ""}), b.draw();
-    b.go("SDS");
+    b.go("SSDS"); // (another source came: the mark went back to the tabs)
     CHECK(b.s.rx2 == Job::Elrs && b.s.card == Job::Off && !b.s.uart);
     b.go("SDS");
     CHECK(b.s.uart && b.s.rx2 == Job::Picture && b.s.card == Job::Off && Settings::load().uart);
@@ -158,6 +159,38 @@ int main() {
     CHECK(b.s.stick_link == 0);
     b.go("UUSUS");
     CHECK(!b.s.uart && b.s.rx2 == Job::Elrs && b.s.stick_link == -1); // (not another's after that)
+    b.s.stick_link = 1234, b.draw();
+    b.go("SDS");
+    CHECK(b.s.uart && b.s.stick_link == -1); // (nor a link's the receiver's)
+    b.s.stick_link = 1234, b.s.save();
+    CHECK(Settings::load().stick_link == -1);
+    b.s.stick_link = 0, b.s.save();
+    CHECK(Settings::load().stick_link == 0);
+    b.s.uart = false, b.s.save();
+    CHECK(Settings::load().stick_link == -1);
+  }
+  { // sources go while the mark is on them: the next step chooses nothing
+    Bench b(false, 4);
+    b.st.elrs_tab = b.st.uart = true, b.st.adapters = {{AdapterRow::Kind::Second, "b", ""}, {AdapterRow::Kind::Card, "Card", ""}}, b.m.show(4), b.draw();
+    b.go("SSD");
+    b.st.uart = false, b.st.adapters.erase(b.st.adapters.begin()), b.draw();
+    b.go("SS"); // (into the page, and only then the other of two)
+    CHECK(b.s.card == Job::Elrs);
+    Bench c(false, 4);
+    c.st.elrs_tab = c.st.uart = true, c.st.adapters = b.st.adapters, c.m.show(4), c.draw();
+    c.go("SSD");
+    c.st.uart = false, c.draw();
+    c.go("S");
+    CHECK(c.s.card == Job::Off && !c.s.uart);
+  }
+  { // the card that carries the digital link is not offered
+    Bench b(true, 5);
+    b.st.elrs_tab = true, b.st.adapters = {{AdapterRow::Kind::Card, "Card", "", true}}, b.s.card = Job::Picture, b.m.show(5), b.draw();
+    b.go("SS");
+    CHECK(b.s.card == Job::Picture);
+    b.st.tx_ports = {"1", kCardPlace}, b.st.tx_names = {"a", "b"}, b.draw(); // (one on USB does)
+    b.go("SS");
+    CHECK(b.s.card == Job::Elrs);
   }
   { // ... in a drop-down too
     Bench b(true, 2);
