@@ -3,6 +3,7 @@
 // each one to a CSV file (--log)
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <deque>
@@ -13,16 +14,29 @@
 
 namespace fpv {
 
+// Counted by tenths of a ms, as they are said, up to a second (what is longer counts as that; the longest is exact): a
+// session of hours keeps no more than a short one
 struct Spread {
-  std::vector<double> v;
-  void add(double x) { v.push_back(x); }
-  std::string ms() {
-    if (v.empty())
+  std::vector<uint64_t> count = std::vector<uint64_t>(10001);
+  uint64_t n = 0;
+  double most = 0;
+  void add(double x) {
+    count[static_cast<size_t>(std::lround(std::clamp(x, 0.0, 1.0) * 1e4))]++; // (under 0: the clock was set)
+    most = n++ ? std::max(most, x) : x;
+  }
+  std::string ms() const {
+    if (!n)
       return "-";
-    std::sort(v.begin(), v.end());
-    const auto at = [&](double q) { return 1e3 * v[std::min(v.size() - 1, static_cast<size_t>(q * v.size()))]; };
+    const auto at = [&](double q) {
+      const uint64_t nth = std::min(n - 1, static_cast<uint64_t>(q * static_cast<double>(n)));
+      uint64_t below = 0;
+      size_t i = 0;
+      while ((below += count[i]) <= nth)
+        i++;
+      return 0.1 * static_cast<double>(i);
+    };
     char b[96];
-    std::snprintf(b, sizeof b, "median %5.1f, 90 %% %5.1f, max %5.1f ms", at(0.5), at(0.9), 1e3 * v.back());
+    std::snprintf(b, sizeof b, "median %5.1f, 90 %% %5.1f, max %5.1f ms", at(0.5), at(0.9), 1e3 * most);
     return b;
   }
 };
