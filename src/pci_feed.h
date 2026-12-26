@@ -3,10 +3,14 @@
 // fpvNOW stays an ordinary user's program. Shared memory fpvNOW makes (a memfd: no file, gone with the two): one
 // writer of the banks (pci_rx), one of the wishes (fpvNOW).
 #pragma once
+#include <linux/futex.h>
 #include <sched.h>
+#include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <atomic>
+#include <bit>
 #include <cstdint>
 #include <fstream>
 #include <string>
@@ -32,6 +36,17 @@ struct PciFeed {
   alignas(4096) uint8_t data[kBanks][kBytes]; // both antennas in a word, as the 8812BU's (LA dma_type 4)
 };
 static_assert(std::atomic<double>::is_always_lock_free && std::atomic<uint64_t>::is_always_lock_free);
+
+// A bank is in (pci_rx, after each change of put), and until one is (fpvNOW, which has seen put at `at`): the kernel wakes
+// the reader, a futex on put's low half, between two processes (std::atomic's own wait() is for one). The wait ends by itself
+// after a moment, for the end of the program and for a pci_rx that wakes nobody. MEASURED against looking every 100 us:
+// docs/measurements.md
+static_assert(std::endian::native == std::endian::little);
+inline void feed_wake(PciFeed &f) { syscall(SYS_futex, reinterpret_cast<uint32_t *>(&f.put), FUTEX_WAKE, 1, nullptr, nullptr, 0); }
+inline void feed_wait(PciFeed &f, uint64_t at, long timeout_us = 1000) {
+  const timespec t{timeout_us / 1000000, timeout_us % 1000000 * 1000};
+  syscall(SYS_futex, reinterpret_cast<uint32_t *>(&f.put), FUTEX_WAIT, static_cast<uint32_t>(at), &t, nullptr, 0);
+}
 
 // The processor's last core, both its threads, is pci_rx's while it runs; the card's two decoder threads have the one before
 // it together. pci_rx has real-time priority and wakes every 20 us or so, and put anywhere, the decoder threads fell behind
