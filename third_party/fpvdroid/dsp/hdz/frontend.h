@@ -8,6 +8,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "channel.h"
@@ -201,7 +202,9 @@ class FrontEnd {
   bool lost_cells(int k, int ph, const Equalized &e);
   Rows end_short();
   // (frames.cpp from here to mode_changed)
-  void start_frame(uint64_t s, bool header_ends);  // a frame begins, at its header or on schedule
+  void start_frame(uint64_t s, bool header_ends, bool exact);        // a frame begins, at its header or on schedule
+  std::optional<uint64_t> due() const;                               // where the next one starts on schedule ...
+  std::optional<uint64_t> start_at_header(uint64_t at, bool exact);  // ... and the one of a header that has it at `at`
   uint64_t own_span() const;                   // symbols after the frame's start within which a header is its own
   bool told_by_status();                       // the VTX's status packets name its mode
   void mode_changed();                         // the frames go by another mode (vtx_mode_'s) from now on
@@ -280,14 +283,13 @@ class FrontEnd {
   unsigned cycle_ = 0x7f;   // the places in the cycle of the mode's long_every frames this frame can have, a bit each
   static constexpr unsigned any_cycle(const Mode &m) { return (1u << m.long_every) - 1; }  // ... nothing known: any
   int fly_ = 0;              // frames in a row started on schedule, their header not seen
-  // frame_start_ is on the frames' rhythm: whole frames after the start before it (or after a header off the rhythm
-  // that the next one agreed with). Only then is a header off it passed over (start_frame): a lock's first header is
-  // often seen a symbol or more late (a real VTX's header runs on past the 13 that find it), and the frames after it
-  // must not be judged by it.
+  // frame_start_ is on the frames' rhythm: a frame began before it since the lock, and it is whole frames after that one
+  // (or after a header off the rhythm that the next one agreed with), or its header was told by its sync. Only then is a
+  // header told by how it lies judged by it (start_at_header): a lock's first is often seen a symbol or more late (a real
+  // VTX's header runs on past the 13 that find it).
   bool rhythm_ = false;
-  bool have_odd_ = false;    // a header was seen off the frames' rhythm, and passed over ...
-  uint64_t odd_start_ = 0;   // ... where its frame would have started (start_frame)
-  bool frame_sched_ = false;             // this frame was started on schedule, and its header has not shown since
+  std::optional<uint64_t> odd_;  // where the last header has its frame start, if it was off the rhythm (start_at_header)
+  bool frame_sched_ = false;     // this frame was started on schedule, its header not seen
   int frame_syms_ = 0, frame_bad_ = 0;  // its picture symbols so far, and those that are noise ...
   int frame_noise_ = 0;                  // ... and those that are noise alone (SymbolKinds::noise_alone)
   uint64_t told_packets_ = 0;           // the data link's packets when the VTX's status was last looked at

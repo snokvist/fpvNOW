@@ -80,6 +80,7 @@ class SymbolKinds {
     bool picture;      // a picture symbol (a lost one passes for one), not of the header's kind
     bool lost;         // not heard, and neither of the known symbols: nothing of it is to be judged
     bool header_ends;  // the last of a header's 13 symbols
+    bool exact;        // ... by its sync, so it is one and ends here (by how they lie: perhaps noise's, or seen late)
   };
   // Every symbol, equalized, in order. sent: which of the known symbols it is; heard: it was received at all.
   Told tell(uint64_t s, const Shares &c, Sequence sent, bool heard) {
@@ -87,8 +88,8 @@ class SymbolKinds {
     known_ = by_sequence_ && sent != Sequence::None;
     const bool lost = !heard && !known_, lies_as_picture = lost || picture(s, c);
     header_run_ = lies_as_picture ? 0 : header_run_ + 1;
-    if (by_sequence_) return {!known_, lost, sync_ && s == *sync_ + 12};
-    return {lies_as_picture, lost, header_run_ == 13};
+    if (by_sequence_) return {!known_, lost, sync_ && s == *sync_ + 12, true};
+    return {lies_as_picture, lost, header_run_ == 13, false};
   }
   // Whether that symbol, told just now and not lost, brings picture cells where it is in its frame (own: picture_cells),
   // and whether what was said of it (`taken`) is in doubt, so that the frame's count of symbols passed over may yet move

@@ -44,12 +44,13 @@ public:
     cf a{0.5f, 0}, b{0.5f, 0};
   };
 
-  // A block has so many samples or more: that many are looked at (antenna_look.h). (With the paths' DC: the bins it reaches
-  // are not used.)
+  // A block has so many samples or more: that many are looked at (antenna_look.h). (With the adapter's lines in the paths:
+  // the bins those reach are not used.)
   static constexpr size_t kLeast = antenna_look::kPoints * antenna_look::kStretches;
 
-  // fs: the stream's sample rate; carrier_hz: where in it the carrier is, from its middle
-  AntennaWeights(double fs, double carrier_hz);
+  // fs: the stream's sample rate; carrier_hz, clock_hz: where in it the carrier is, and the line of the adapter's clock
+  // (adapter_lines.h), from its middle
+  AntennaWeights(double fs, double carrier_hz, double clock_hz = 0);
 
   // The weights at the end of the next block of n samples: path A's at a, path B's at b. Together they are of one size, and
   // turned to be as near the last ones as they can be: the stream's size and phase do not step from block to block.
