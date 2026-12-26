@@ -49,8 +49,8 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   to about -12 dBFS when above -7 dBFS (where the 8812BU starts to saturate: S/N 104 at 0 dB gain, 64 at 18 dB with
   a VTX on the desk) or below -22 dBFS; scans and ExpressLRS at the slider's gain; not the chip's own control, which
   pulls the gain down at every line's sync and streaks the picture; Manual: a slider; the 8812BUs'), and each adapter with its figures and its
-  job: RX1 the video; RX2 **Video** or **ELRS**; the built-in Wi-Fi, a MediaTek card (MT7922 or MT7921), **Off**, **Video** or
-  **ELRS** (its own gain control). One adapter at most on ELRS: given to one, the other goes back to the picture. The
+  job: RX1 the video; RX2 too; the built-in Wi-Fi, a MediaTek card (MT7922 or MT7921), **Off** or **Video** (its own gain control);
+  or **ELRS**, which is chosen in the ELRS tab. The
   card's jobs need SDR mode: given one, the card is switched to it, and back to Wi-Fi when its job is Off again or
   fpvNOW ends (if fpvNOW switched it). The switch is mt-wifi-sdr's own `tools/sdr-up.sh` and `sdr-down.sh` from the
   submodule, run directly as root or by `sudo -n` (passwordless sudo; it never prompts). In SDR mode the PC has no
@@ -61,7 +61,13 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   sudo. **Nothing limits which memory the card writes to.** If its row says that it could not be given back, restart the computer.
 - **With no 8812BU** the card alone gives the picture: give it the job, and pick the channel. An 8812BU plugged in later is
   used once the card is Off, or at the next start.
-- **ELRS** (with a second adapter or the computer's own card): the ExpressLRS 2.4 GHz links the ELRS adapter hears (wsdr-studio's ELRS decoder):
+- **ELRS** (with a second adapter, the computer's own card or a receiver on USB). **Source**, of these what is there: **Off**; **Built-in**, the
+  computer's own card; **RX2**, the second adapter, which then does not help the video; **UART**, an ELRS receiver of your own on a USB serial
+  adapter, or on a board that passes its UART on (CRSF at 420000 baud, only read). With UART no adapter is needed for ELRS, and every kind of
+  ExpressLRS works, 900 MHz and F1000 too. Bind it with your phrase and **turn its telemetry off**, or it answers together with the quad's
+  receiver. It knows no battery and no flight mode. On Linux your user must be allowed to open serial ports: fpvNOW's access rules
+  (INSTALL.md) see to it, or the group `dialout` (`uucp` on Arch).
+  An adapter shows the ExpressLRS 2.4 GHz links it hears (wsdr-studio's ELRS decoder):
   a MediaTek card at 80 MS/s hears the whole band, an RTL8822CE a quarter, RX2 at 40 MS/s the middle half (about half of each link's packets). A
   click puts a link on the picture, with the **Ground OSD** on (its default; an analog quad's own OSD is in the video) (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
@@ -70,8 +76,8 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   It reads ExpressLRS 3 at 50, 100, 150, 250, 333 and 500 Hz (not F500, F1000, D250 and D500, nor the dual-band ones), with any switch mode. ExpressLRS 4
   at the same rates shows after some seconds, without battery and flight mode; at 100 and 333 Hz also without LQ and dBm, and with 12 or 16 channels its
   sticks can be missing (written from its source, not tried on a real link).
-- **Stick control** (ELRS tab, off by default): your radio's sticks move the menu, in Digital too. Pick your link, then switch it on: it is for that
-  link, also when you look at another one later.
+- **Stick control** (ELRS tab, off by default): your radio's sticks move the menu, in Digital too. Pick your link (with UART there is only one), then switch it
+  on: it is for that link, also when you look at another one later.
 
   | Sticks | |
   |---|---|
@@ -98,10 +104,10 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
 - **Signal:** **Retransmission** (on by default): the camera sends lost video again and adapts its bitrate. For that
   **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
   **Adapter power**, in dB under its full power. **TX adapter** (two or more, a built-in RTL8822CE too): which one transmits
-  (two of a kind: by USB port), not one on ELRS. If it cannot be used, or the link on the RTL8822CE ends, another one does. The **Second adapter**, on USB: **Off**, **Video** (helps to
-  receive) or **ELRS** (an 8812BU, on a USB bus of its own as in analog: not two behind one hub). A change of either starts the link
+  (two of a kind: by USB port), not one on ELRS. If it cannot be used, or the link on the RTL8822CE ends, another one does. The **Second adapter**, on USB: **Off** or **Video** (helps to
+  receive); or on ELRS by the ELRS tab (an 8812BU, on a USB bus of its own as in analog: not two behind one hub). A change of either starts the link
   again: no picture for some seconds, so on the ground. The computer's own card has a row of its own:
-  **Off** or **ELRS** (as analog's Signal tab, with the same setting; one adapter at a time is on ELRS). An RTL8822CE can
+  Off, or on ELRS. An RTL8822CE can
   also be on **Video** (the same setting as analog's; **Spare** while one is on USB): as the TX adapter, or with no USB adapter plugged in, it carries the
   link and, with Retransmission on, transmits. The computer has no Wi-Fi meanwhile. One plugged in later is used after the next change of camera, key or Retransmission, or when fpvNOW starts
   again. Changing the camera or the key takes a few seconds longer on this card. A link that ends there
@@ -115,7 +121,7 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   **Auto**, where the camera has it, turns the power down while the signal is strong and up when it gets weak, with no trial.
 - **Camera channel** (the same conditions): a move takes both ends along and goes back by itself where the link does not
   hold. On the ground, not in flight.
-- **ELRS** (with a second 8812BU or the computer's own card): as analog's.
+- **ELRS** (with a second 8812BU, the computer's own card or a receiver on USB): as analog's.
 
 **One-way** in the figures: video comes, but the camera hears nothing back, so it sends each packet once. It stays 3 s longer,
 so also after a start. If it stays on with a strong signal, look first at whether this adapter transmits. **Camera not

@@ -69,7 +69,7 @@ system() {
     echo "blacklist rtw88_8822bu" | root tee "$BLACKLIST" >/dev/null && echo "installed $BLACKLIST"
     keep
   fi
-  root udevadm control --reload && root udevadm trigger --subsystem-match=usb --action=add
+  root udevadm control --reload && root udevadm trigger --subsystem-match=usb --subsystem-match=tty --action=add
   echo "Now unplug the adapter and plug it in again."
 }
 

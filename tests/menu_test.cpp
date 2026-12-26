@@ -136,14 +136,28 @@ int main() {
     b.st.found = {{5658, 30}, {5740, 30}, {5800, 30}}, b.draw();
     CHECK(b.go("S") == "tune 5800;");
   }
-  { // an adapter goes while its job is being chosen, and the card's row takes its place: nothing is chosen
+  { // an adapter goes while the mark is on its job, and the card's row takes its place: nothing is chosen
     Bench b(true, 2);
     b.st.adapters = {{AdapterRow::Kind::Second, "Second adapter", "x"}, {AdapterRow::Kind::Card, "Card", "x", true}}, b.draw();
     b.go("SDDDDDDDDU");
-    b.go("SD");
     b.st.adapters.erase(b.st.adapters.begin()), b.draw();
     b.go("S");
     CHECK(b.s.card == Job::Off && b.s.rx2 == Job::Picture);
+  }
+  { // where ExpressLRS comes from: one at a time, and only what is there
+    Bench b(false, 4);
+    b.st.elrs_tab = true, b.st.adapters = {{AdapterRow::Kind::First, "a", ""}, {AdapterRow::Kind::Card, "Card", ""}}, b.m.show(4), b.draw();
+    b.go("SS"); // (of two the other one)
+    CHECK(b.s.card == Job::Elrs && !b.s.uart);
+    b.st.uart = true, b.st.adapters.insert(b.st.adapters.begin() + 1, {AdapterRow::Kind::Second, "b", ""}), b.draw();
+    b.go("SDS");
+    CHECK(b.s.rx2 == Job::Elrs && b.s.card == Job::Off && !b.s.uart);
+    b.go("SDS");
+    CHECK(b.s.uart && b.s.rx2 == Job::Picture && b.s.card == Job::Off && Settings::load().uart);
+    b.go("DDS"); // its sticks: with no link to pick
+    CHECK(b.s.stick_link == 0);
+    b.go("UUSUS");
+    CHECK(!b.s.uart && b.s.rx2 == Job::Elrs && b.s.stick_link == -1); // (not another's after that)
   }
   { // ... in a drop-down too
     Bench b(true, 2);
@@ -177,7 +191,7 @@ int main() {
     Bench b(false, 4);
     b.st.elrs_tab = true, b.st.elrs = {{7, "mine", "", true}, {8, "another", "", false}};
     b.m.show(4), b.draw();
-    b.go("SDS");
+    b.go("SDDS");
     CHECK(b.s.stick_link == -1);
     b.s.elrs_link = 7;
     b.go("S");

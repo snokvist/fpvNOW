@@ -57,6 +57,7 @@ struct MenuState {
   bool elrs_tab = false;      // an adapter can listen for ExpressLRS: the ELRS tab
   std::string elrs_note;      // ... its words over the links
   std::string phrase_note;    // ... and under the binding phrase
+  bool uart = false;      // a serial port is there, for a receiver
   std::string stick_note;     // ... and under Stick control
   std::vector<LinkRow> elrs;  // ... the links heard
   // Digital video (Settings::digital: its own Channel, View, Signal and Camera in place of the analog tabs)
@@ -147,6 +148,7 @@ private:
   void page_picture(Painter &p, Rect c);
   void page_signal(Painter &p, Rect c, const MenuState &st);
   float adapter_rows(Painter &p, Rect c, float y, const MenuState &st); // a line, then each with its figures and its job; returns where they end
+  float elrs_source(Painter &p, Rect c, float y, const MenuState &st); // returns its height
   float stick_help(Painter &p, Rect c, float y); // returns its height
   void page_elrs(Painter &p, Rect c, const MenuState &st);
   // the controls; each notes its hit

@@ -42,6 +42,14 @@ struct ElrsLink {
   double mode_at = 0; // when it last came (now_s)
 };
 
+// ... from its last three stick packets
+struct Steady {
+  std::deque<std::array<int, 5>> three; // the sticks, channel 5
+  void add(ElrsLink &l);                // (its sticks and arm are new)
+};
+
+uint8_t crsf_crc(const uint8_t *b, size_t n); // CRSF's checksum: CRC-8, polynomial 0xD5
+
 class ElrsLinks {
 public:
   // (the adapter's thread) the packets in samples scanned up to t_utc; channels: of the 80, those in its span
@@ -60,7 +68,7 @@ private:
     ElrsLink out;
     double last = 0;
     std::deque<Recent> recent; // the last 2 s
-    std::deque<std::array<int, 5>> three; // the last three stick packets: the sticks, channel 5
+    Steady steady;
     // the telemetry being read: the CRSF frame's chunks so far, the index due next, the last data packet, the last gaps
     int other = 0; // packets in a row at another rate
     std::vector<uint8_t> frame;

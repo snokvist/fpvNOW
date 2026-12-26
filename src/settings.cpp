@@ -75,6 +75,9 @@ Settings Settings::load() {
     s.card = job_of(card);
     if (s.rx2 == Job::Elrs && s.card == Job::Elrs)
       s.card = Job::Picture;
+    get(j, "elrs_uart", s.uart);
+    if (s.rx2 == Job::Elrs || s.card == Job::Elrs)
+      s.uart = false;
     get(j, "elrs_link", s.elrs_link);
     get(j, "stick_link", s.stick_link);
     get(j, "camera_id", s.camera_id);
@@ -97,7 +100,7 @@ void Settings::save() const {
   const nlohmann::json j = {{"digital", digital}, {"channel_mhz", channel_mhz}, {"band", std::string(1, band)}, {"wide", wide}, {"info", info_name(info)}, {"ground_osd", ground_osd},
                             {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_torn", hold_torn},
                             {"weak_recovery", weak_recovery}, {"noise_filter", noise_filter}, {"fine_lines", fine_lines}, {"sound_trap", sound_trap}, {"auto_levels", auto_levels}, {"vsync", vsync},
-                            {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(rx2)}, {"mt", job_name(card)},
+                            {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(rx2)}, {"mt", job_name(card)}, {"elrs_uart", uart},
                             {"elrs_link", elrs_link}, {"stick_link", stick_link}, {"camera_id", camera_id}, {"camera_channel", camera_channel},
                             {"retransmit", retransmit}, {"tx_qdb", tx_qdb}, {"tx_port", tx_port}, {"sound", sound}};
   const std::string tmp = d + "/settings.json.tmp";

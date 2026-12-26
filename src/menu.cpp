@@ -752,56 +752,65 @@ void Menu::page_signal(Painter &p, Rect c, const MenuState &st) {
 }
 
 float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
-  // (at most one on ELRS: given to one, the other's goes back to the picture; digital video has none for a card that cannot carry its link)
+  // (which one is on ELRS: the ELRS tab's Source; digital video has none for a card that cannot carry its link)
   for (const AdapterRow &r : st.adapters) {
     p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
-    const bool three = r.kind == AdapterRow::Kind::Card ? !_s.digital || r.video : _s.digital;
-    const float cw = r.kind == AdapterRow::Kind::First ? p.width("Video", sp(13.5f)) : dp(80) * (three ? 3 : 2);
+    const bool card = r.kind == AdapterRow::Kind::Card, tx = card && r.video && _s.tx_port == kCardPlace;
+    const Job job = r.kind == AdapterRow::Kind::First ? Job::Picture : !card ? _s.rx2 : tx ? Job::Picture : _s.card;
+    const std::string video = card && !st.tx_ports.empty() ? "Spare" : "Video"; // (Spare: beside one on USB)
+    const bool choice = job != Job::Elrs && (card ? !_s.digital || r.video : _s.digital && r.kind == AdapterRow::Kind::Second);
+    const std::string words = job == Job::Elrs ? "ELRS" : job == Job::Off || (card && !choice) ? "Off" : video;
+    const float cw = choice ? dp(80) * 2 : p.width(words, sp(13.5f));
     const float rh = setting_row(p, c, y, r.title, r.detail, cw);
     const Rect at{c.x + c.w - cw, y + (rh - dp(kRowDp)) / 2, cw, dp(kRowDp)};
-    switch (r.kind) {
-    case AdapterRow::Kind::First:
-      p.text(at.x, at.y + at.h / 2 + dp(4.5f), "Video", sp(13.5f), skin::kText2);
-      break;
-    case AdapterRow::Kind::Second:
-      if (_s.digital) {
-        segmented(p, at, {"Off", "Video", "ELRS"}, static_cast<int>(_s.rx2), [this](int i) {
-          _s.rx2 = static_cast<Job>(i);
-          if (_s.rx2 == Job::Elrs && _s.card == Job::Elrs)
-            _s.card = Job::Off;
-          _s.save();
-          _a.jobs();
-        });
-        break;
-      }
-      segmented(p, at, {"Video", "ELRS"}, _s.rx2 == Job::Elrs ? 1 : 0, [this](int i) {
-        _s.rx2 = i == 1 ? Job::Elrs : Job::Picture;
-        if (_s.rx2 == Job::Elrs && _s.card == Job::Elrs)
-          _s.card = Job::Picture;
+    if (!choice) {
+      p.text(at.x, at.y + at.h / 2 + dp(4.5f), words, sp(13.5f), skin::kText2);
+    } else {
+      segmented(p, at, {"Off", video}, job == Job::Picture ? 1 : 0, [this, card, tx](int i) {
+        (card ? _s.card : _s.rx2) = i == 1 ? Job::Picture : Job::Off;
+        if (tx && i == 0)
+          _s.tx_port.clear(); // (it has no job now: not the one that transmits)
         _s.save();
         _a.jobs();
       });
-      break;
-    case AdapterRow::Kind::Card: {
-      const bool tx = r.video && _s.tx_port == kCardPlace;
-      segmented(p, at, three ? std::vector<std::string>{"Off", st.tx_ports.empty() ? "Video" : "Spare", "ELRS"} : std::vector<std::string>{"Off", "ELRS"}, // (Spare: beside one on USB)
-                three ? static_cast<int>(tx ? Job::Picture : _s.card) : _s.card == Job::Elrs, [this, three, tx](int i) {
-        _s.card = !three && i == 1 ? Job::Elrs : static_cast<Job>(i);
-        if (_s.tx_port == kCardPlace && (_s.card == Job::Elrs || (tx && _s.card == Job::Off)))
-          _s.tx_port.clear(); // (it has another job now; ELRS in analog too: never the one that transmits)
-        if (_s.card == Job::Elrs && _s.rx2 == Job::Elrs)
-          _s.rx2 = Job::Picture;
-        _s.save();
-        _a.jobs();
-      });
-      break;
-    }
-    }
-    if (r.kind != AdapterRow::Kind::First)
       _items.back().id = static_cast<int>(r.kind); // (one can go, and the next take its place)
+    }
     y += rh;
   }
   return y;
+}
+
+// Where ExpressLRS comes from: off, the computer's own card, the second adapter, a receiver on a serial port; of these what is there
+float Menu::elrs_source(Painter &p, Rect c, float y, const MenuState &st) {
+  enum Of { kOff, kCard, kRx2, kUart };
+  const Of now = _s.uart ? kUart : _s.rx2 == Job::Elrs ? kRx2 : _s.card == Job::Elrs ? kCard : kOff;
+  std::vector<Of> of{kOff};
+  std::vector<std::string> words{"Off"};
+  const auto offer = [&](Of what, const char *word, bool there) {
+    if (there || now == what)
+      of.push_back(what), words.push_back(word);
+  };
+  const auto has = [&](AdapterRow::Kind k) { return std::any_of(st.adapters.begin(), st.adapters.end(), [&](const AdapterRow &r) { return r.kind == k; }); };
+  offer(kCard, "Built-in", has(AdapterRow::Kind::Card));
+  offer(kRx2, "RX2", has(AdapterRow::Kind::Second));
+  offer(kUart, "UART", st.uart);
+  const float cw = dp(74) * static_cast<float>(of.size()), h = setting_row(p, c, y, "Source", st.elrs_note, cw);
+  const int at = static_cast<int>(std::find(of.begin(), of.end(), now) - of.begin());
+  segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, words, at, [this, of](int i) {
+    const Of to = of[static_cast<size_t>(i)];
+    if (_s.uart && to != kUart && _s.stick_link == 0)
+      _s.stick_link = -1; // (it was the receiver's)
+    _s.uart = to == kUart;
+    if (to == kRx2 || _s.rx2 == Job::Elrs)
+      _s.rx2 = to == kRx2 ? Job::Elrs : Job::Picture;
+    if (to == kCard || _s.card == Job::Elrs)
+      _s.card = to == kCard ? Job::Elrs : Job::Off;
+    if (to == kCard && _s.tx_port == kCardPlace)
+      _s.tx_port.clear(); // (never the one that transmits)
+    _s.save();
+    _a.jobs();
+  });
+  return h;
 }
 
 // Where the sticks go for each step: two gimbals side by side, as on the picture (mode 2), and what it does
@@ -835,6 +844,8 @@ float Menu::stick_help(Painter &p, Rect c, float y) {
 void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
   const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
+  y += elrs_source(p, c, y, st);
+  divider();
   {
     const float h = setting_row(p, c, y, "Ground OSD", "The ELRS link's figures and sticks on the picture", dp(50));
     toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.ground_osd, [this](bool on) {
@@ -847,17 +858,17 @@ void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
   {
     const float h = setting_row(p, c, y, "Stick control", st.stick_note, dp(50));
     toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.stick_link >= 0, [this](bool on) {
-      _s.stick_link = on ? _s.elrs_link : -1; // (another link shown later does not take over)
+      _s.stick_link = !on ? -1 : _s.uart ? 0 : _s.elrs_link; // (another link shown later does not take over; a receiver on a serial port has no id)
       _s.save();
     });
     y += h;
     if (_s.stick_link >= 0)
       y += stick_help(p, c, y);
   }
+  if (_s.uart) // (one receiver, one link)
+    return;
   divider();
   y += text_row(p, c, y, "Your binding phrase", st.phrase_note, _s.phrase, "optional", _s.phrase.empty() ? std::function<void()>() : [this] { _s.phrase.clear(); });
-  divider();
-  y += setting_row(p, c, y, "Links", st.elrs_note, 0);
   // (a click puts it on the picture)
   const size_t rows = _items.size();
   link_rows(p, c, y, st.elrs, [this](int id) {

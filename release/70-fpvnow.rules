@@ -1,5 +1,6 @@
-# fpvNOW: the person logged in at the screen may open these USB Wi-Fi adapters without root.
+# fpvNOW: the person logged in at the screen may open these USB Wi-Fi adapters, and serial ports on USB (an ELRS receiver), without root.
 # (The number matters: it must come before 73-seat-late.rules, where "uaccess" is applied.)
+SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*|ttyUSB[0-9]*", SUBSYSTEMS=="usb", TAG+="uaccess"
 SUBSYSTEM!="usb", GOTO="fpvnow_end"
 ENV{DEVTYPE}!="usb_device", GOTO="fpvnow_end"
 # RTL8812AU, 8812BU, 8812CU, 8812EU, 8733BU
