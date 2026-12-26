@@ -52,6 +52,7 @@ std::map<std::string, const void *> g_held;
 std::set<std::string> g_others, g_shut; // (g_shut: there, and not to be opened: no access rule)
 std::map<std::string, int> g_opens; // how often each was opened
 std::set<const void *> g_streams;   // receivers that run
+uint64_t g_drops = 0;               // the banks they say they dropped, since they were opened
 std::set<const void *> g_lost;      // ... whose adapter went away: until they are opened again
 
 } // namespace
@@ -102,7 +103,7 @@ void Receiver::open(uint16_t pid, const RxSettings &rs, int bus, const std::stri
       throw OpenError(OpenError::Permission, "permission denied");
     if (g_held.count(d.place()) || g_others.count(d.place()))
       throw OpenError(OpenError::Busy, "claim failed (adapter busy?)");
-    g_held[d.place()] = this, g_opens[d.place()]++, g_lost.erase(this);
+    g_held[d.place()] = this, g_opens[d.place()]++, g_lost.erase(this), g_drops = 0;
     _open = true, _set = rs, _st = {}, _caps = {};
     _caps.pid = pid, _caps.superspeed = true, _caps.min_rate_sel = 1, _caps.paths = 2, _caps.gain_max = 49, _caps.chip = "RTL8822B";
     _caps.mac = "00:00:00:00:0" + std::to_string(d.bus) + ":0" + std::to_string(d.port);
@@ -128,6 +129,7 @@ int Receiver::igi_for(double, bool) { return 0; }
 RxStatus Receiver::status() const {
   const std::lock_guard g(g_m);
   RxStatus s;
+  s.drops = g_drops;
   if (!g_streams.count(this))
     return s;
   if (std::none_of(g_devs.begin(), g_devs.end(), [this](const Dev &d) {
@@ -317,6 +319,28 @@ void loose_beside_busy() { // the second stays another program's (tried ever mor
   CHECK(why.empty() && back > 0 && back - out < 2.5);
 }
 
+void banks_lost() { // those the receiver dropped are counted, also once the adapter was away
+  int step = 0;
+  const std::string why = run("banks lost", {{2, 1}}, {}, 1, [&](double t, const fpv::Overlay &o) {
+    const std::string &says = o.menu.adapters.at(0).detail;
+    const std::lock_guard g(g_m);
+    if (step == 0 && t > 0.3) {
+      CHECK(says.find("dropped") == std::string::npos);
+      g_drops = 2, step = 1;
+    } else if (step == 1) {
+      CHECK(says.find("2 banks dropped") != std::string::npos);
+      g_devs.clear(), step = 2;
+    } else if (step == 2 && has(o, "RX1 lost")) {
+      g_devs = {{2, 1}}, step = 3;
+    } else if (step == 3 && has(o, "RX1 searching")) {
+      CHECK(says.find("2 banks dropped") != std::string::npos);
+      step = 4;
+    }
+    return step == 4 || t > 6;
+  });
+  CHECK(why.empty() && step == 4);
+}
+
 // Both away (the ports' power off in sleep); back at USB 2: both, or only the second, which then gives the picture
 void slept(bool both) {
   double in = 0, first = 0, second = 0;
@@ -455,7 +479,7 @@ void both_lost() { // the first has gone to another program (tried ever more sel
 } // namespace
 
 int main() {
-  std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost, recordings, moved, loose};
+  std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost, recordings, banks_lost, moved, loose};
   cases.push_back([] { same_place(false); });
   cases.push_back([] { same_place(true); });
   cases.push_back([] { slept(true); });

@@ -414,6 +414,8 @@ void Adapter::note_picture() {
   _picture_db = -10.f * std::log10(_sorted[_sorted.size() / 2]);
 }
 
+uint64_t Adapter::lost_banks() const { return _lost + _rx.status().drops; }
+
 bool Adapter::lost() const {
   const wsdr::RxStatus s = _rx.status(); // (never opened, for a recording or a feed: fine. Error without gave_up: a retune it tries again by itself)
   return _away || s.state == wsdr::RxState::Lost || s.gave_up != wsdr::RxGaveUp::None;
@@ -430,6 +432,7 @@ void Adapter::let_go() {
 // (its threads idle meanwhile: no banks; the new stream is a new run, so the decoder is made anew)
 void Adapter::reopen(const Plugged &at) {
   let_go();
+  _lost += _rx.status().drops; // (open() counts anew)
   wsdr::RxSettings rs;
   {
     std::lock_guard<std::mutex> l(_set_m);

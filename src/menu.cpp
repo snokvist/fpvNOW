@@ -97,6 +97,7 @@ bool Menu::nav(Nav n, double now, bool sticks) {
   constexpr double kAlone = 15;
   if (open == (n == Nav::Open))
     return false;
+  _to_switch = false; // (the mark goes where this takes it)
   if (n == Nav::Open)
     return open = _stepping = true, _shut_at = now + kAlone, true;
   if (n == Nav::Close)
@@ -322,6 +323,8 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   const Rect c{card.x + dp(kPagePadDp), card.y + dp(kPagePadDp), card.w - 2 * dp(kPagePadDp), card.h - 2 * dp(kPagePadDp)};
   const size_t rail_hits = _hits.size();
   _page = _start = static_cast<int>(_items.size());
+  if (std::exchange(_to_switch, false) && _focus == kOnTabs)
+    _focus = _page - 1; // (the rail's last)
   if (_tab == elrs_tab())
     page_elrs(p, c, st);
   else switch (_tab) {
@@ -972,7 +975,7 @@ bool Menu::key(unsigned code, bool shift, const char *typed, double now) {
   if (code == KEY_ESC)
     open = false;
   else if (code == KEY_TAB)
-    go((_tab + (shift ? _tabs - 1 : 1)) % _tabs), _focus = kOnTabs;
+    go((_tab + (shift ? _tabs - 1 : 1)) % _tabs), _focus = kOnTabs, _to_switch = false;
   else
     return false;
   return true;

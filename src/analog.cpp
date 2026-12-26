@@ -572,7 +572,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   timing.report((strips_now() ? "strips " : "fields ") + std::to_string(pic.fields()), "line captured");
   for (size_t i = 0; i < adapters.size(); i++) {
     const kp::DecoderStats st = adapters[i]->stats();
-    std::fprintf(stderr, "adapter %zu: %s, %s, %.0f %% of lines locked, banks dropped by us %llu\n", i,
+    std::fprintf(stderr, "adapter %zu: %s, %s, %.0f %% of lines locked, banks dropped %llu\n", i,
                  adapters[i]->lost() ? "gone" : st.acquiring ? "searching" : "locked", st.colour ? "colour" : "no colour", 100 * st.lock_recent,
                  static_cast<unsigned long long>(adapters[i]->lost_banks()));
   }

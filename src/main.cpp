@@ -12,6 +12,8 @@
 #include <exception>
 #include <string>
 
+#include <sys/prctl.h>
+
 #include "analog.h"
 #include "card.h"
 #include "decode.h"
@@ -49,6 +51,7 @@ void hold(fpv::Window &win, const fpv::Settings &s, fpv::UartSticks &uart, const
 } // namespace
 
 int main(int argc, char **argv) {
+  prctl(PR_SET_NAME, "fpvnow"); // (fpvnow-v3 too, release/fpvnow.sh: the installer looks for a running one by this name)
   // The settings as the menu left them; the options below change them for this run (and they are kept if the menu
   // then sets anything)
   fpv::Settings s = fpv::Settings::load();

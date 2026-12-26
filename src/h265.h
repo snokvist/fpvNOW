@@ -72,10 +72,11 @@ private:
   std::string _decode; // the decoder's part of the pipeline
   GstElement *_pipe = nullptr, *_src = nullptr;
   now::AccessUnit _params;   // the newest frame with the stream's parameters: a decoder opened anew needs one
-  double _retry_at = 0;      // the decoder, failed: not before
+  double _retry_at = 0;      // the decoder, failed: not before (this and what follows by steady_s())
   std::string _error;        // ... and why
   double _waiting_since = 0; // frames that can be decoded go in since, and none has come out
   mutable std::mutex _m;     // what follows
+  double _out_at = 0;        // the last picture came out
   uint64_t _pushed = 0;
   Times _times[64]; // of the frames pushed, by number (carried through as the buffer's time stamp)
   std::shared_ptr<GpuFrame> _newest;

@@ -237,7 +237,7 @@ void H265Video::receive() {
     const ssize_t n = recv(_sock, buf.data(), buf.size(), 0);
     if (n <= 0)
       continue;
-    if (first == 0)
+    if (first == 0 && !(n > 1 && (buf[1] & 0x7F) == now::H265Depay::kAudioPt)) // (sound comes between two frames, too)
       first = now_s();
     depay.push(buf.data(), static_cast<size_t>(n));
     std::lock_guard l(_m);
@@ -253,9 +253,10 @@ void H265Video::push(const now::AccessUnit &au, Times t) {
   close();
   if (!why.empty())
     _error = why;
-  if (t.last < _retry_at)
+  const double now = steady_s(); // (not the frames' times: the system clock can be set)
+  if (now < _retry_at)
     return;
-  _retry_at = t.last + 1; // (an error shows only at the next frame: this bounds those that opened well too)
+  _retry_at = now + 1; // (an error shows only at the next frame: this bounds those that opened well too)
   const bool ok = open(why) && (!au.sps.empty() || _params.data.empty() || push_one(_params, t, why)) && push_one(au, t, why);
   if (!ok)
     close(), _error = why;
@@ -268,17 +269,18 @@ bool H265Video::push_one(const now::AccessUnit &au, Times t, std::string &why) {
   if (why = bus_error(_pipe); !why.empty())
     return false;
   uint64_t n;
+  const double now = steady_s();
   {
     std::lock_guard l(_m);
-    if (_st.t_picture > _waiting_since)
+    if (_out_at > _waiting_since)
       _waiting_since = 0;
-    if (_waiting_since > 0 && t.last - _waiting_since > kStallS)
+    if (_waiting_since > 0 && now - _waiting_since > kStallS)
       return why = "no picture for 3 s while video came in", false;
     n = _pushed++;
     _times[n % std::size(_times)] = t;
   }
   if (_waiting_since == 0 && !au.sps.empty()) // (before its parameters nothing can come)
-    _waiting_since = t.last;
+    _waiting_since = now;
   GstBuffer *b = gst_buffer_new_memdup(au.data.data(), au.data.size());
   GST_BUFFER_PTS(b) = GST_BUFFER_DTS(b) = n * GST_MSECOND;
   if (gst_app_src_push_buffer(GST_APP_SRC(_src), b) != GST_FLOW_OK)
@@ -314,7 +316,7 @@ void H265Video::picture(GstAppSink *sink) {
     _newest = std::move(f);
     _new = true;
     _st.pictures++;
-    _st.t_picture = now_s();
+    _st.t_picture = now_s(), _out_at = steady_s();
   }
   const uint64_t one = 1;
   (void)!write(_efd, &one, sizeof one);

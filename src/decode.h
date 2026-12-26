@@ -139,7 +139,7 @@ public:
   static double last_time(const std::string &replay);  // ... and its last sample's
   ~Adapter();
   std::string describe() const;
-  uint64_t lost_banks() const { return _lost; }
+  uint64_t lost_banks() const; // the receiver's (the computer collected them too late) and ours
   kp::DecoderStats stats() const;
   std::string status() const; // the receiver's state, banks so far, the level of path A (dBFS), the hardware centre
   bool lost() const;          // the adapter is gone or has given up (for good), or is being opened again
