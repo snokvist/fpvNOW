@@ -4,12 +4,15 @@
 #include <fontconfig/fontconfig.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_GLYPH_H
 #include FT_OUTLINE_H
+#include FT_STROKER_H
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <sstream>
 #include <stdexcept>
 
 namespace fpv {
@@ -17,24 +20,6 @@ namespace fpv {
 namespace {
 
 constexpr int kFloats = 14; // a vertex
-
-std::string sans_serif() {
-  std::string file;
-  if (!FcInit())
-    return file;
-  FcPattern *p = FcNameParse(reinterpret_cast<const FcChar8 *>("sans-serif:weight=medium"));
-  FcConfigSubstitute(nullptr, p, FcMatchPattern);
-  FcDefaultSubstitute(p);
-  FcResult r;
-  if (FcPattern *m = FcFontMatch(nullptr, p, &r)) {
-    FcChar8 *f = nullptr;
-    if (FcPatternGetString(m, FC_FILE, 0, &f) == FcResultMatch)
-      file = reinterpret_cast<const char *>(f);
-    FcPatternDestroy(m);
-  }
-  FcPatternDestroy(p);
-  return file;
-}
 
 // The next code point of UTF-8 text (Latin-1 is all that is drawn; anything else comes out as '?')
 uint32_t next_cp(const std::string &s, size_t &i) {
@@ -49,6 +34,28 @@ uint32_t next_cp(const std::string &s, size_t &i) {
 }
 
 } // namespace
+
+Painter::File Painter::sans_serif(bool bold) {
+  File file;
+  if (!FcInit())
+    return file;
+  FcPattern *p = FcNameParse(reinterpret_cast<const FcChar8 *>(bold ? "sans-serif:weight=bold" : "sans-serif:weight=medium"));
+  FcConfigSubstitute(nullptr, p, FcMatchPattern);
+  FcDefaultSubstitute(p);
+  FcResult r;
+  if (FcPattern *m = FcFontMatch(nullptr, p, &r)) {
+    FcChar8 *f = nullptr;
+    FcBool embolden = FcFalse;
+    if (FcPatternGetString(m, FC_FILE, 0, &f) == FcResultMatch)
+      file.name = reinterpret_cast<const char *>(f);
+    if (FcPatternGetInteger(m, FC_INDEX, 0, &file.index) != FcResultMatch)
+      file.index = 0;
+    file.embolden = FcPatternGetBool(m, FC_EMBOLDEN, 0, &embolden) == FcResultMatch && embolden;
+    FcPatternDestroy(m);
+  }
+  FcPatternDestroy(p);
+  return file;
+}
 
 GLuint compile_shader(GLenum kind, const char *src) {
   GLuint s = glCreateShader(kind);
@@ -79,10 +86,10 @@ GLuint link_program(const char *vs, const char *fs) {
   return g;
 }
 
-Painter::Painter() : _file(sans_serif()) {
-  if (_file.empty())
+Painter::Painter() : _regular(sans_serif(false)), _bold(sans_serif(true)) {
+  if (_regular.name.empty() || _bold.name.empty())
     throw std::runtime_error("no sans-serif font (fontconfig)");
-  // A glyph (shape.z < 0) takes its coverage from the atlas; a shape, from its rounded box's distance at the pixel
+  // A glyph or a drawing (shape.z < 0) takes its coverage from its texture, inside its frame if it has one; a shape, from its rounded box's distance at the pixel
   // (an outline: the distance from the box's edge band, `line` wide)
   const char *vs = "#version 300 es\n"
                    "layout(location = 0) in vec2 pos; layout(location = 1) in vec2 uv; layout(location = 2) in vec4 col;\n"
@@ -93,12 +100,14 @@ Painter::Painter() : _file(sans_serif()) {
   const char *fs = "#version 300 es\n"
                    "precision mediump float;\n"
                    "in vec2 t; in vec4 c; in vec2 l; in vec4 s; uniform sampler2D atlas; out vec4 o;\n"
+                   "float box(float r) { vec2 q = abs(l) - s.xy + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }\n"
                    "void main() {\n"
                    "  float a;\n"
-                   "  if (s.z < 0.0) a = texture(atlas, t).r;\n"
-                   "  else {\n"
-                   "    vec2 q = abs(l) - s.xy + s.z;\n"
-                   "    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - s.z;\n"
+                   "  if (s.z < 0.0) {\n"
+                   "    a = texture(atlas, t).r;\n"
+                   "    if (s.w > 0.0) a *= clamp(0.5 - box(s.w), 0.0, 1.0);\n"
+                   "  } else {\n"
+                   "    float d = box(s.z);\n"
                    "    if (s.w > 0.0) d = abs(d + s.w * 0.5) - s.w * 0.5;\n"
                    "    a = clamp(0.5 - d, 0.0, 1.0);\n"
                    "  }\n"
@@ -128,7 +137,7 @@ Painter::Painter() : _file(sans_serif()) {
 }
 
 Painter::~Painter() {
-  for (auto &[px, f] : _fonts)
+  for (auto &[key, f] : _fonts)
     glDeleteTextures(1, &f->tex);
   for (auto &[name, m] : _masks)
     glDeleteTextures(1, &m.tex);
@@ -138,22 +147,29 @@ Painter::~Painter() {
   glDeleteProgram(_prog);
 }
 
-Painter::Font &Painter::font(int px) {
+Painter::Font &Painter::font(int px, Face face) {
   px = std::clamp(px, 6, 160);
-  auto &f = _fonts[px];
+  auto &f = _fonts[{px, face}];
   if (!f) {
     f = std::make_unique<Font>();
-    bake(*f, px);
+    bake(*f, px, face);
   }
   return *f;
 }
 
-void Painter::bake(Font &f, int px) {
+void Painter::bake(Font &f, int px, Face kind) {
+  const File &file = kind == Face::Regular ? _regular : _bold;
   FT_Library lib;
   FT_Face face;
-  if (FT_Init_FreeType(&lib) || FT_New_Face(lib, _file.c_str(), 0, &face))
-    throw std::runtime_error("FreeType: cannot open " + _file);
+  if (FT_Init_FreeType(&lib) || FT_New_Face(lib, file.name.c_str(), file.index, &face))
+    throw std::runtime_error("FreeType: cannot open " + file.name);
   FT_Set_Pixel_Sizes(face, 0, static_cast<FT_UInt>(px));
+  FT_Stroker grow = nullptr;
+  if (kind == Face::Edge) {
+    if (FT_Stroker_New(lib, &grow))
+      throw std::runtime_error("FreeType makes no outlines");
+    FT_Stroker_Set(grow, std::max(96L, std::lround(px * 64 * 0.11)), FT_STROKER_LINECAP_ROUND, FT_STROKER_LINEJOIN_ROUND, 0);
+  }
   // Glyphs on shelves in an atlas 1024 wide
   const int aw = 1024;
   std::vector<uint8_t> atlas(static_cast<size_t>(aw) * 1024, 0);
@@ -161,17 +177,30 @@ void Painter::bake(Font &f, int px) {
   f.g.assign(256, Glyph{});
   std::vector<std::pair<int, int>> at(256, {0, 0});
   for (uint32_t cp = 32; cp < 256; cp++) {
-    if ((cp >= 127 && cp < 160) || FT_Load_Char(face, cp, FT_LOAD_RENDER))
+    if ((cp >= 127 && cp < 160) || FT_Load_Char(face, cp, kind == Face::Regular ? FT_LOAD_DEFAULT : FT_LOAD_NO_BITMAP))
       continue;
-    const FT_Bitmap &b = face->glyph->bitmap;
+    if (kind != Face::Regular && file.embolden && face->glyph->format == FT_GLYPH_FORMAT_OUTLINE)
+      FT_Outline_Embolden(&face->glyph->outline, px * 64 / 24);
+    FT_Glyph drawn;
+    if (FT_Get_Glyph(face->glyph, &drawn))
+      continue;
+    if ((grow && FT_Glyph_StrokeBorder(&drawn, grow, false, true)) || FT_Glyph_To_Bitmap(&drawn, FT_RENDER_MODE_NORMAL, nullptr, true)) {
+      FT_Done_Glyph(drawn);
+      continue;
+    }
+    const auto *const made = reinterpret_cast<FT_BitmapGlyph>(drawn);
+    const FT_Bitmap &b = made->bitmap;
     Glyph &g = f.g[cp];
     g.w = static_cast<int>(b.width), g.h = static_cast<int>(b.rows);
-    g.left = face->glyph->bitmap_left, g.top = face->glyph->bitmap_top;
+    g.left = made->left, g.top = made->top;
     g.advance = static_cast<float>(face->glyph->advance.x) / 64.f;
     if (x + g.w + 1 > aw)
       x = 0, y += shelf + 1, shelf = 0;
-    if (y + g.h > 1024)
+    if (y + g.h > 1024) {
+      g = Glyph{};
+      FT_Done_Glyph(drawn);
       break;
+    }
     for (int r = 0; r < g.h; r++)
       for (int c = 0; c < g.w; c++)
         atlas[(y + r) * aw + x + c] = b.buffer[r * b.pitch + c];
@@ -179,7 +208,9 @@ void Painter::bake(Font &f, int px) {
     x += g.w + 1;
     shelf = std::max(shelf, g.h);
     ah = std::max(ah, y + g.h);
+    FT_Done_Glyph(drawn);
   }
+  FT_Stroker_Done(grow);
   FT_Done_Face(face);
   FT_Done_FreeType(lib);
   for (uint32_t cp = 0; cp < 256; cp++) {
@@ -207,20 +238,48 @@ void Painter::push(GLuint tex, const float *v, size_t floats) {
     _runs.push_back({tex, first, floats / kFloats});
 }
 
-float Painter::width(const std::string &t, int px, float spacing) {
-  const Font &f = font(px);
+float Painter::width(const std::string &t, int px, Face face) {
+  const Font &f = font(px, face);
   float w = 0;
   for (size_t i = 0; i < t.size();) {
     uint32_t cp = next_cp(t, i);
     if (cp >= 256 || f.g[cp].advance <= 0)
       cp = '?';
-    w += f.g[cp].advance + spacing;
+    w += f.g[cp].advance;
   }
-  return w > 0 ? w - spacing : 0;
+  return w;
 }
 
-float Painter::text(float x, float y, const std::string &t, int px, Rgba c, float spacing) {
-  const Font &f = font(px);
+std::vector<std::string> Painter::wrap(const std::string &text, int px, float width, Face face) {
+  std::vector<std::string> lines;
+  std::istringstream paras(text);
+  std::string para;
+  while (std::getline(paras, para)) {
+    std::istringstream words(para);
+    std::string word, line;
+    while (words >> word) {
+      const std::string next = line.empty() ? word : line + " " + word;
+      if (!line.empty() && this->width(next, px, face) > width) {
+        lines.push_back(line);
+        line = word;
+      } else {
+        line = next;
+      }
+      while (line.size() > 1 && this->width(line, px, face) > width) { // (a word too long for a line, as a file's path: broken)
+        size_t n = line.size() - 1;
+        while (n > 1 && ((line[n] & 0xC0) == 0x80 || this->width(line.substr(0, n), px, face) > width)) // (a UTF-8 character stays whole)
+          n--;
+        lines.push_back(line.substr(0, n));
+        line.erase(0, n);
+      }
+    }
+    lines.push_back(line);
+  }
+  return lines;
+}
+
+float Painter::text(float x, float y, const std::string &t, int px, Rgba c, Face face) {
+  const Font &f = font(px, face);
   x = std::round(x), y = std::round(y);
   for (size_t i = 0; i < t.size();) {
     uint32_t cp = next_cp(t, i);
@@ -239,7 +298,7 @@ float Painter::text(float x, float y, const std::string &t, int px, Rgba c, floa
       }
       push(f.tex, v, sizeof v / sizeof(float));
     }
-    x += g.advance + spacing;
+    x += g.advance;
   }
   return x;
 }
@@ -261,15 +320,16 @@ void Painter::shape(float x, float y, float w, float h, Rgba c, float r, float l
   push(_runs.empty() ? _none : _runs.back().tex, v, sizeof v / sizeof(float));
 }
 
-Painter::Mask Painter::drawing(const std::string &name, const char *path, int w, int h, const std::function<float(float)> &across, float box_h, bool upside_down) {
+Painter::Mask Painter::drawing(const std::string &name, const char *path, int px, float box) {
   Mask &m = _masks[name];
-  if (m.tex && m.w == w && m.h == h)
+  if (m.tex && m.px == px)
     return m;
   std::vector<FT_Vector> at;
   std::vector<char> tag;
   std::vector<short> ends; // (each contour's last point)
   char is = 0;
   int numbers = 0;
+  const float k = static_cast<float>(px) / box;
   float x = 0;
   for (const char *s = path, *const last = path + std::strlen(path); s < last;) {
     if (*s == 'Z') {
@@ -285,11 +345,10 @@ Painter::Mask Painter::drawing(const std::string &name, const char *path, int w,
         throw std::runtime_error("a drawing's path: " + name);
       s = next;
       if (numbers++ % 2 == 0) {
-        x = across(v);
+        x = v * k;
         continue;
       }
-      const float y = v / box_h * static_cast<float>(h); // (FreeType's y goes up)
-      at.push_back({std::lround(x * 64), std::lround((upside_down ? y : static_cast<float>(h) - y) * 64)});
+      at.push_back({std::lround(x * 64), std::lround((static_cast<float>(px) - v * k) * 64)}); // (FreeType's y goes up)
       tag.push_back(is == 'C' && numbers % 6 != 0 ? FT_CURVE_TAG_CUBIC : FT_CURVE_TAG_ON);
     }
   }
@@ -300,9 +359,9 @@ Painter::Mask Painter::drawing(const std::string &name, const char *path, int w,
   o.n_points = static_cast<short>(at.size()), o.n_contours = static_cast<short>(ends.size());
   o.points = at.data(), o.tags = reinterpret_cast<decltype(o.tags)>(tag.data()), o.contours = reinterpret_cast<decltype(o.contours)>(ends.data());
   o.flags = FT_OUTLINE_EVEN_ODD_FILL;
-  std::vector<uint8_t> px(static_cast<size_t>(w) * h, 0);
+  std::vector<uint8_t> bits(static_cast<size_t>(px) * px, 0);
   FT_Bitmap b{};
-  b.rows = static_cast<unsigned>(h), b.width = static_cast<unsigned>(w), b.pitch = w, b.buffer = px.data();
+  b.rows = b.width = static_cast<unsigned>(px), b.pitch = px, b.buffer = bits.data();
   b.num_grays = 256, b.pixel_mode = FT_PIXEL_MODE_GRAY;
   const FT_Error e = FT_Outline_Get_Bitmap(lib, &o, &b);
   FT_Done_FreeType(lib);
@@ -310,10 +369,10 @@ Painter::Mask Painter::drawing(const std::string &name, const char *path, int w,
     throw std::runtime_error("FreeType does not draw " + name);
   if (!m.tex)
     glGenTextures(1, &m.tex);
-  m.w = w, m.h = h;
+  m.px = px;
   glBindTexture(GL_TEXTURE_2D, m.tex);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, px.data());
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, px, px, 0, GL_RED, GL_UNSIGNED_BYTE, bits.data());
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); // (one to one but for while it moves)
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -322,13 +381,14 @@ Painter::Mask Painter::drawing(const std::string &name, const char *path, int w,
   return m;
 }
 
-void Painter::mask(const Mask &m, float x, float y, float w, Rgba c, float from, float to, float turn) {
-  const float hw = w / 2, hh = static_cast<float>(m.h) / 2, co = std::cos(turn), si = std::sin(turn);
+void Painter::mask(const Mask &m, float x, float y, Rgba c, float turn, const Rounded *inside) {
+  const float half = static_cast<float>(m.px) / 2, co = std::cos(turn), si = std::sin(turn);
+  const Rounded in = inside ? *inside : Rounded{};
   constexpr float q[6][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, -1}, {1, 1}, {-1, 1}};
   float v[6 * kFloats];
   for (int k = 0; k < 6; k++) {
-    const float a = q[k][0] * hw, b = q[k][1] * hh;
-    const float vv[kFloats] = {x + hw + a * co - b * si, y + hh + a * si + b * co, q[k][0] < 0 ? from : to, q[k][1] < 0 ? 0.f : 1.f, c.r, c.g, c.b, c.a, 0, 0, 0, 0, -1, 0};
+    const float a = q[k][0] * half, b = q[k][1] * half, px = x + half + a * co - b * si, py = y + half + a * si + b * co;
+    const float vv[kFloats] = {px, py, q[k][0] < 0 ? 0.f : 1.f, q[k][1] < 0 ? 0.f : 1.f, c.r, c.g, c.b, c.a, px - in.x - in.w / 2, py - in.y - in.h / 2, in.w / 2, in.h / 2, -1, in.r};
     std::copy(vv, vv + kFloats, v + k * kFloats);
   }
   push(m.tex, v, sizeof v / sizeof(float));

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The screen: a plain Wayland window, EGL + OpenGL ES 3, laid out as fpvDROID lays out its picture with the menu
-// closed: the picture at 4:3 (or 16:9) filling the height, the status line along the top while it has something to
+// closed: the picture at 4:3 (or 16:9) filling the height, a notice at the top left while there is something to
 // say, and the figures as OSD characters (osd.h: the channel's up the bottom left, the link's up the bottom right, the
 // ExpressLRS link's down the top right). Beside the picture's right edge, each line's quality (green good, yellow
 // fair, red poor, grey unknown); with no picture for 30 s, fpvDROID's NO SIGNAL card. With ExpressLRS on, its

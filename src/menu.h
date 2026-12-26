@@ -102,7 +102,7 @@ struct Rect {
 class Menu {
 public:
   explicit Menu(Settings &s) : _s(s) {}
-  void tell(MenuActions a) { release(), _a = std::move(a), _hits.clear(); } // (what was drawn before: another's)
+  void tell(MenuActions a) { release(), _a = std::move(a), _hits.clear(), _digital = _s.digital; } // (what was drawn before: another's)
   bool open = false;
   void show(int tab) { open = true, _tab = tab, _typing = nullptr, _dropped = false; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel, 5 ELRS)
   bool fullscreen = false; // (the window's, for the switch)
@@ -156,12 +156,12 @@ private:
                  std::function<void()> forget);
   float setting_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float control_w, float pad = 9);
   void bars(Painter &p, float right, float bottom, float unit, int n, Rgba lit, Rgba dim);
-  std::vector<std::string> wrap(Painter &p, const std::string &text, int px, float width);
   float dp(float v) const { return v * _dp; }
   int sp(float v) const { return static_cast<int>(v * _dp + 0.5f); }
 
   Settings &_s;
   MenuActions _a;
+  bool starting() const { return _s.digital != _digital; }
   int elrs_tab() const { return _s.digital ? 5 : 4; }
   int _tab = 0, _tabs = 4; // (_tabs: as last drawn)
   std::string *_typing = nullptr; // the text field that takes the keys: the binding phrase's or the key's
@@ -169,6 +169,7 @@ private:
   float _dp = 1;
   PropWash _wash;
   bool _moving = false;
+  bool _digital = false; // (whose actions _a are; the settings say the other one: that one is about to start)
   int _drawn_tab = -1; // (as last drawn, the digital ones from 10 on; -1: not open)
   Rect _preview;
   std::vector<Hit> _hits;

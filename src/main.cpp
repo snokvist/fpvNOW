@@ -122,7 +122,7 @@ int main(int argc, char **argv) {
       said = why;
       if (g_stop || win.closed() || (s.digital == digital && (trial || why.empty())))
         return why.empty() ? 0 : 1;
-      if (!why.empty())
+      if (!why.empty() && s.digital == digital) // (switched meanwhile: the other one starts at once)
         hold(win, s, why);
       if (g_stop || win.closed())
         return 1;
