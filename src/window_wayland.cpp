@@ -161,9 +161,9 @@ const xdg_toplevel_listener kTop = {
     +[](void *d, xdg_toplevel *, int32_t w, int32_t h, wl_array *states) {
       auto *host = static_cast<Wayland *>(d);
       Impl *p = host->p;
-      p->is_fs = p->active = false;
+      p->is_fs = false;
       for (auto *s = static_cast<uint32_t *>(states->data); reinterpret_cast<char *>(s) < static_cast<char *>(states->data) + states->size; s++)
-        p->is_fs |= *s == XDG_TOPLEVEL_STATE_FULLSCREEN, p->active |= *s == XDG_TOPLEVEL_STATE_ACTIVATED;
+        p->is_fs |= *s == XDG_TOPLEVEL_STATE_FULLSCREEN;
       if (w > 0 && h > 0)
         p->pend_w = w, p->pend_h = h;
       else // (the compositor leaves the size to us: back to the window's own)
@@ -228,8 +228,8 @@ const wl_keyboard_listener kKeyboard = {
       xkb_state_unref(s->xkb), xkb_keymap_unref(s->keymap);
       s->keymap = km, s->xkb = xkb_state_new(km);
     },
-    +[](void *, wl_keyboard *, uint32_t, wl_surface *, wl_array *) {},
-    +[](void *, wl_keyboard *, uint32_t, wl_surface *) {},
+    +[](void *d, wl_keyboard *, uint32_t, wl_surface *, wl_array *) { static_cast<Seat *>(d)->h->p->active = true; },
+    +[](void *d, wl_keyboard *, uint32_t, wl_surface *) { static_cast<Seat *>(d)->h->p->active = false; },
     +[](void *d, wl_keyboard *, uint32_t, uint32_t, uint32_t key, uint32_t state) {
       auto *s = static_cast<Seat *>(d);
       if (state != WL_KEYBOARD_KEY_STATE_PRESSED)
@@ -286,6 +286,7 @@ const wl_seat_listener kSeat = {
         s->keyboard = wl_seat_get_keyboard(seat);
         wl_keyboard_add_listener(s->keyboard, &kKeyboard, s);
       } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD)) { // (unplugged: a new one when it is back)
+        s->h->p->active = false;
         s->drop_keyboard();
       }
       if ((caps & WL_SEAT_CAPABILITY_POINTER) && !s->pointer) {

@@ -4,6 +4,7 @@
 #pragma once
 #include <linux/input.h>
 
+#include <string>
 #include <vector>
 
 namespace fpv {
@@ -13,16 +14,19 @@ class PadKeys {
 public:
   void event(const input_event &e, double now, std::vector<unsigned> &keys); // keys: evdev codes, added as they are pressed
   void held(double now, std::vector<unsigned> &keys);                        // ... up or down again while it is held
-  void let_go() { _held = 0; }
 
 private:
-  unsigned _held = 0; // up or down, and when it counts once more
+  void dpad(double now, std::vector<unsigned> &keys);
+  int _x = 0, _y = 0;            // the D-pad: -1, 0, 1
+  bool _out = false;             // it has had its step (or none: a corner), and has not been let go since
+  unsigned _step = 0, _held = 0; // that step; up or down, while it counts again, and when
   double _again = 0;
 };
 
 class Gamepad {
 public:
-  Gamepad();
+  // (other folders: the tests)
+  explicit Gamepad(std::string dev = "/dev/input/", std::string sys = "/sys/class/input/");
   ~Gamepad();
   Gamepad(const Gamepad &) = delete;
   Gamepad &operator=(const Gamepad &) = delete;
@@ -31,13 +35,15 @@ public:
 
 private:
   struct Pad {
+    std::string name;
     int fd;
-    dev_t dev; // which one
     bool steam; // the one Steam makes of the controls it handles
     PadKeys keys;
   };
   void look();
-  int _news = -1; // inotify: /dev/input changed
+  std::string _dev, _sys;
+  int _news = -1;    // inotify: something new in _dev
+  bool _was = false; // active, the last time
   std::vector<Pad> _pads;
 };
 

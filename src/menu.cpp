@@ -899,10 +899,11 @@ bool Menu::key(unsigned code, bool shift, const char *typed, double now) {
   if (_typing && (_tab == elrs_tab() || _typing == &_key)) { // a text field: every key
     std::string &t = *_typing;
     const bool key = _typing == &_key;
-    if (code == KEY_ENTER || code == KEY_KPENTER || code == KEY_ESC) {
+    const bool enter = code == KEY_ENTER || code == KEY_KPENTER;
+    if (enter || code == KEY_ESC || code == KEY_LEFT || code == KEY_UP || code == KEY_DOWN) { // (the arrows: a gamepad has no Esc)
       _typing = nullptr;
-      if (key) { // (Esc: left as it was)
-        if (code != KEY_ESC && !t.empty())
+      if (key) { // (Enter; else left as it was)
+        if (enter && !t.empty())
           _a.key(t);
         t.clear();
       }

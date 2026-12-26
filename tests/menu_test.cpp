@@ -205,6 +205,16 @@ int main() {
     CHECK(b.go("DB").empty() && b.m.open);
     CHECK(b.go("DS").empty() && !b.m.open);
   }
+  { // a text field: Back leaves it too (a gamepad has no Esc), and only then the page
+    Bench b(false, 4);
+    b.st.elrs_tab = true, b.m.show(4), b.draw();
+    b.go("SDDS"), b.m.key(KEY_X, false, "x", b.t), b.draw();
+    CHECK(b.s.phrase == "x");
+    b.go("B"), b.m.key(KEY_X, false, "x", b.t), b.draw();
+    CHECK(b.s.phrase == "x" && b.m.open);
+    b.go("BB");
+    CHECK(!b.m.open);
+  }
   { // opened by the sticks it closes by itself, by a hand it does not; a key makes it the hand's
     Bench b(false, 0);
     CHECK(!b.m.idle(b.t + 1000));
