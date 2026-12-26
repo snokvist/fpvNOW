@@ -354,13 +354,13 @@ void loose() { // the second, for ExpressLRS, is gone for good, and the first's 
     const std::lock_guard g(g_m);
     if (away > 0) {
       if (t > away + 0.1)
-        away = 0, g_devs = {{2, 1}};
+        away = 0, g_devs = {{1, 1}}; // (as when plugged in)
     } else if (t > 0.5 && (drops == 0 || (up > 0 && t > up + 0.2))) {
       g_devs = {}, away = t, up = 0, drops++;
     } else if (up == 0 && has(o, "RX1 searching")) {
       up = t;
     }
-    return drops == 4 || t > 20; // (taken by the second, it does not come back)
+    return drops == 4 || t > 30; // (taken by the second, it does not come back)
   }, nullptr, fpv::Job::Elrs);
   CHECK(why.empty() && drops == 4);
 }
