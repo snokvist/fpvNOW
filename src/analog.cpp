@@ -194,6 +194,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   };
   std::vector<Tried> tries(adapters.size());
   const auto reconnect = [&] {
+    if (!replay.empty()) // (recordings: nowhere on USB, and never lost)
+      return;
     if (back.valid()) {
       if (back.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return;
