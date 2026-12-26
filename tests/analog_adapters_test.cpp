@@ -54,7 +54,7 @@ std::map<std::string, int> g_opens; // how often each was opened
 std::set<const void *> g_streams;   // receivers that run
 uint64_t g_drops = 0;               // the banks they say they dropped, since they were opened
 std::set<const void *> g_cards;     // receivers that have the card open
-bool g_hung = false, g_card_shut = false; // its stream has given up; it cannot be opened
+bool g_hung = false, g_card_shut = false, g_dead = false; // its stream has given up; it cannot be opened; it hangs: gives up each time, slow to close
 std::set<const void *> g_lost;      // ... whose adapter went away: until they are opened again
 
 } // namespace
@@ -101,7 +101,7 @@ void Receiver::open(uint16_t pid, const RxSettings &rs, int bus, const std::stri
   if (mt_pid(pid)) { // the card: one reader at a time
     if (g_card_shut || !g_cards.empty())
       throw OpenError(OpenError::Busy, "it is busy");
-    g_cards.insert(this), g_opens["card"]++, g_hung = false;
+    g_cards.insert(this), g_opens["card"]++, g_hung = g_dead;
     _open = true, _set = rs, _st = {}, _caps = {}, _caps.pid = pid, _caps.min_rate_sel = 1, _caps.paths = 2, _caps.gain_max = 60, _caps.chip = "MT7922";
     return;
   }
@@ -121,6 +121,8 @@ void Receiver::open(uint16_t pid, const RxSettings &rs, int bus, const std::stri
   throw OpenError(OpenError::NotFound, "adapter not found");
 }
 void Receiver::close() {
+  if (std::unique_lock g(g_m); g_dead && g_cards.count(this))
+    g.unlock(), usleep(1500000);
   const std::lock_guard g(g_m);
   std::erase_if(g_held, [this](const auto &h) { return h.second == this; });
   g_streams.erase(this), g_cards.erase(this), _open = false;
@@ -142,7 +144,7 @@ RxStatus Receiver::status() const {
   if (!g_streams.count(this))
     return s;
   if (g_cards.count(this)) {
-    s.state = g_hung ? RxState::Error : RxState::Streaming, s.gave_up = g_hung ? RxGaveUp::StreamFailing : RxGaveUp::None;
+    s.state = g_hung ? RxState::Error : RxState::Streaming, s.gave_up = g_hung ? RxGaveUp::StreamFailing : RxGaveUp::None, s.banks = !g_dead;
     return s;
   }
   if (std::none_of(g_devs.begin(), g_devs.end(), [this](const Dev &d) {
@@ -450,13 +452,13 @@ void card_stops(fpv::Job job) {
     if (step == 0 && t > 0.3) {
       CHECK(runs && g_opens["card"] == 1);
       g_hung = true, step = 1;
-    } else if (step == 1 && !runs) {
+    } else if (step == 1 && (!runs || g_opens["card"] == 2)) {
       step = 2;
-      CHECK(says == "It stopped, and is started again");
+      CHECK(runs || says == "It stopped, and is started again");
     } else if (step == 2 && runs) {
       CHECK(g_opens["card"] == 2);
       g_hung = g_card_shut = true, step = 3;
-    } else if (step == 3 && says.find("it is busy. Tried again") != std::string::npos) {
+    } else if (step == 3 && says == "It stopped, and does not open: it is busy") {
       g_card_shut = false, step = 4;
     } else if (step == 4 && runs) {
       step = 5;
@@ -465,6 +467,23 @@ void card_stops(fpv::Job job) {
     return step == 5 || t > 20;
   }, &card, fpv::Job::Picture, {}, job);
   CHECK(why.empty() && step == 5);
+}
+
+// A card that hangs for good: it takes long to close and gives up each time. The window is never held up by it, and in the end the
+// menu says what may help; then Off
+void card_hangs() {
+  SdrCard card;
+  double last = 0, longest = 0;
+  bool told = false;
+  const std::string why = run("the card hangs", {{2, 1}}, {}, 1, [&](double t, const fpv::Overlay &o) {
+    longest = std::max(longest, t - last), last = t;
+    const std::lock_guard g(g_m);
+    if (t > 0.3)
+      g_hung = g_dead = true;
+    told = told || o.menu.adapters.back().detail.find("set it to Off") != std::string::npos;
+    return told || t > 25;
+  }, &card, fpv::Job::Picture, {}, fpv::Job::Picture);
+  CHECK(why.empty() && told && g_opens["card"] >= 3 && longest < 1);
 }
 
 void recordings() { // two played: no adapter is opened, and none looked for again
@@ -533,7 +552,7 @@ void both_lost() { // the first has gone to another program (tried ever more sel
 } // namespace
 
 int main() {
-  std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost, recordings, banks_lost, moved, loose};
+  std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost, recordings, banks_lost, moved, loose, card_hangs};
   cases.push_back([] { card_stops(fpv::Job::Picture); });
   cases.push_back([] { card_stops(fpv::Job::Elrs); });
   cases.push_back([] { same_place(false); });

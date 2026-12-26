@@ -145,6 +145,8 @@ public:
   bool lost() const;          // the adapter is gone or has given up (for good), or is being opened again
   void let_go();              // a lost one's old connection closed: it holds its USB port's lock, whichever adapter is there next
   void reopen(const Plugged &at); // a lost 8812BU, back (or another): opened again as it was set; throws (then still lost)
+  void reopen();                  // the same for a MediaTek card (one that hangs: seconds)
+  uint64_t banks() const { return _rx.status().banks; } // since it was opened
   float picture_db() const { return _picture_db; } // its last picture's lines' median S/N (dB; NaN: none yet)
   int gain_max() const;
   int gain_now() const; // the receiver's gain as set now (dB; Auto: as steered), or -1: its chip's own (a MediaTek card)
@@ -168,6 +170,7 @@ public:
   ScanState scan_state() const;
 
 private:
+  void reopen(uint16_t pid, int bus, const std::string &port);
   struct Bank {
     std::vector<uint8_t> data;
     size_t bytes = 0;
