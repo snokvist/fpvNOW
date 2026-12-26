@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdio>
 #include <thread>
+#include <tuple>
 
 #include "capabilities.h" // (waybeam-now's)
 #include "session.h"
@@ -69,10 +70,10 @@ const Plugged *link_adapter(const std::vector<Plugged> &there, const std::string
   return best;
 }
 
-std::vector<int> adapter_buses(const std::vector<int> &in_use, const std::atomic<bool> &stop) {
+std::vector<Plugged> usb3_8812bus(const std::vector<std::string> &in_use, const std::atomic<bool> &stop) {
   const auto left = [&](bool check_open) {
     std::vector<Plugged> v = plugged_8812bus(check_open);
-    std::erase_if(v, [&](const Plugged &a) { return std::count(in_use.begin(), in_use.end(), a.bus) > 0; });
+    std::erase_if(v, [&](const Plugged &a) { return std::count(in_use.begin(), in_use.end(), a.place()) > 0; });
     return v;
   };
   std::vector<Plugged> now = left(false);
@@ -101,11 +102,8 @@ std::vector<int> adapter_buses(const std::vector<int> &in_use, const std::atomic
       std::fprintf(stderr, "8812BU on bus %d port %s: %s\n", b.bus, b.port.c_str(),
                    b.usb3 ? "USB 3" : "USB 2 (a USB 2 port or cable? too slow for analog: no picture)");
   }
-  std::vector<int> buses;
-  for (const Plugged &b : now)
-    buses.push_back(b.bus);
-  std::sort(buses.begin(), buses.end());
-  return buses;
+  std::sort(now.begin(), now.end(), [](const Plugged &a, const Plugged &b) { return std::tie(a.bus, a.port) < std::tie(b.bus, b.port); });
+  return now;
 }
 
 } // namespace fpv

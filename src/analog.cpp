@@ -29,13 +29,12 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   // job, and given back when its job is Off again (card.h)
   if (!replay.empty())
     card = nullptr;
-  std::vector<int> buses = replay.empty() ? adapter_buses({}, stop) : std::vector<int>(want, -1);
-  if (buses.empty() && !card) {
+  const std::vector<Plugged> there = replay.empty() ? usb3_8812bus({}, stop) : std::vector<Plugged>{};
+  if (replay.empty() && there.empty() && !card) {
     return "No RTL8812BU found: plug one in";
   }
-  if (static_cast<int>(buses.size()) < want) // (fewer than asked for: those there are)
-    want = static_cast<int>(buses.size());
-  buses.resize(want);
+  if (replay.empty()) // (fewer than asked for: those there are)
+    want = std::min(want, static_cast<int>(there.size()));
   const int card_slot = want;
   // (the picture and the links before the adapters that feed them: those go first)
   Picture pic(want + (card ? 1 : 0), !s.vsync, recorder, sound);
@@ -71,24 +70,41 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     end = std::min(end, Adapter::last_time(r));
   }
   const double start = now_s() + 0.2;
-  std::string unopened;
-  try {
-    for (int i = 0; i < want; i++) {
-      if (!replay.empty()) {
-        adapters.push_back(std::make_unique<Adapter>(i, replay[i], mhz * 1e6, picture_opts(), pic, start, base, end - base));
-        std::fprintf(stderr, "adapter %d: %s, played\n", i, replay[i].c_str());
-        continue;
+  for (int i = 0; i < static_cast<int>(replay.size()); i++) {
+    adapters.push_back(std::make_unique<Adapter>(i, replay[i], mhz * 1e6, picture_opts(), pic, start, base, end - base));
+    std::fprintf(stderr, "adapter %d: %s, played\n", i, replay[i].c_str());
+  }
+  // The 8812BUs, as many of those there as wanted. One that does not open (another program has it) takes nothing from the
+  // others: they go first, and it comes after them, lost until reconnect() has it
+  std::vector<Plugged> places;       // each one's (without any: of all there were)
+  std::vector<std::string> not_open; // why each did not; "": it did, once
+  std::string unopened;              // ... and none of them did
+  {
+    std::vector<Plugged> failed;
+    std::vector<std::string> whys;
+    for (const Plugged &p : there) {
+      const int i = static_cast<int>(adapters.size());
+      if (i == want)
+        break;
+      try {
+        adapters.push_back(std::make_unique<Adapter>(i, wsdr::kPid8812bu, &p, mhz * 1e6, s.gain_auto, s.gain_db, picture_opts(), pic));
+        places.push_back(p), not_open.emplace_back();
+        std::fprintf(stderr, "adapter %d: USB %s, %s\n", i, p.place().c_str(), adapters.back()->describe().c_str());
+      } catch (const std::exception &e) {
+        failed.push_back(p), whys.push_back(e.what());
+        std::fprintf(stderr, "The RTL8812BU at USB %s did not open: %s\n", p.place().c_str(), e.what());
       }
-      adapters.push_back(std::make_unique<Adapter>(i, wsdr::kPid8812bu, buses[i], mhz * 1e6, s.gain_auto, s.gain_db, picture_opts(), pic));
-      std::fprintf(stderr, "adapter %d: bus %d, %s\n", i, buses[i], adapters.back()->describe().c_str());
     }
-  } catch (const std::exception &e) {
-    unopened = std::string("The RTL8812BU did not open: ") + e.what();
-    if (!card)
-      return unopened;
-    std::fprintf(stderr, "%s\n", unopened.c_str());
-    for (int i = static_cast<int>(adapters.size()); i < want; i++)
-      pic.leave(i); // (not waited for)
+    if (adapters.empty() && !failed.empty()) {
+      unopened = "The RTL8812BU did not open: " + whys.front();
+      if (!card)
+        return unopened;
+      places = failed;
+    }
+    for (size_t k = 0; k < failed.size() && !adapters.empty() && static_cast<int>(adapters.size()) < want; k++) {
+      adapters.push_back(std::make_unique<Adapter>(static_cast<int>(adapters.size()), mhz * 1e6, s.gain_db, picture_opts(), pic));
+      places.push_back(failed[k]), not_open.push_back(whys[k]);
+    }
   }
 
   Timing timing(log);
@@ -163,59 +179,69 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   // An 8812BU that went away (unplugged, or its port off while the PC slept), opened again once it is back, on whatever
   // bus, with the channel, gain and job it had: looked for once a second, on a thread of its own (the switch to USB 3 and
   // the open take seconds; another adapter's picture goes on). One that keeps failing or going away: each try within a
-  // minute of the last doubles the wait for the next, 30 s at most
+  // minute of its last doubles its wait for the next, 30 s at most
   std::atomic<bool> ending{false}; // (its waits end)
   std::future<bool> back; // (after what it uses: waited for before that goes)
   size_t back_i = 0;
   std::string back_error; // (the last try's, said once)
-  double back_tried = -1e9, back_wait = 1;
+  struct Tried {
+    double at = -1e9, wait = 1;
+  };
+  std::vector<Tried> tries(adapters.size());
   const auto reconnect = [&] {
     if (back.valid()) {
       if (back.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return;
       const auto tried = [&] {
         const double now = steady_s();
-        back_wait = now - back_tried < 60 ? std::min(30., 2 * back_wait) : 1;
-        back_tried = now;
+        Tried &t = tries[back_i];
+        t.wait = now - t.at < 60 ? std::min(30., 2 * t.wait) : 1;
+        t.at = now;
       };
       try {
         if (back.get()) {
           tried();
-          std::fprintf(stderr, "adapter %zu: back, bus %d, %s\n", back_i, buses[back_i], adapters[back_i]->describe().c_str());
+          std::fprintf(stderr, "adapter %zu: back, USB %s, %s\n", back_i, places[back_i].place().c_str(), adapters[back_i]->describe().c_str());
           back_error.clear();
+          not_open[back_i].clear();
         }
       } catch (const std::exception &e) {
         tried();
         if (back_error != e.what())
           std::fprintf(stderr, "adapter %zu: not open again yet: %s\n", back_i, e.what());
         back_error = e.what();
+        if (!not_open[back_i].empty())
+          not_open[back_i] = back_error;
       }
     }
     const auto gone = std::find_if(adapters.begin(), adapters.end(), [](const auto &a) { return a->lost(); });
-    if (gone == adapters.end() || steady_s() < back_tried + back_wait)
+    if (gone == adapters.end())
       return;
-    back_i = static_cast<size_t>(gone - adapters.begin());
-    std::vector<int> in_use;
+    const auto i_gone = static_cast<size_t>(gone - adapters.begin());
+    if (steady_s() < tries[i_gone].at + tries[i_gone].wait)
+      return;
+    back_i = i_gone;
+    std::vector<std::string> in_use;
     std::vector<Adapter *> lost;
     for (size_t i = 0; i < adapters.size(); i++)
       if (adapters[i]->lost())
         lost.push_back(adapters[i].get());
       else
-        in_use.push_back(buses[i]);
-    back = std::async(std::launch::async, [a = gone->get(), &bus = buses[back_i], &ending, in_use, lost] {
+        in_use.push_back(places[i].place());
+    back = std::async(std::launch::async, [a = gone->get(), &place = places[back_i], &ending, in_use, lost] {
       std::vector<Plugged> now = plugged_8812bus(true);
-      std::erase_if(now, [&](const Plugged &p) { return std::count(in_use.begin(), in_use.end(), p.bus) > 0; });
+      std::erase_if(now, [&](const Plugged &p) { return std::count(in_use.begin(), in_use.end(), p.place()) > 0; });
       if (now.empty() || std::any_of(now.begin(), now.end(), [](const Plugged &p) { return !p.can_open; })) // (just plugged in)
         return false;
       for (Adapter *l : lost) // (all: the one that is back may be another's)
         l->let_go();
       std::string why = "it did not come back from the switch to USB 3";
-      for (const int b : adapter_buses(in_use, ending)) { // (one may be another program's)
+      for (const Plugged &p : usb3_8812bus(in_use, ending)) { // (one may be another program's)
         if (ending)
           return false;
         try {
-          a->reopen(b);
-          bus = b;
+          a->reopen(p);
+          place = p;
           return true;
         } catch (const std::exception &e) {
           why = e.what();
@@ -303,13 +329,18 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     bool pal = true;
     std::string lost;
     // Each adapter: its row in the Signal tab (its figures, its job) and its figure on the picture's right
-    const bool merged = watching().size() > 1;
+    const std::vector<Adapter *> on_picture = watching();
+    const bool merged = std::count_if(on_picture.begin(), on_picture.end(), [](const Adapter *a) { return !a->lost(); }) > 1;
     const auto video = [&](Adapter &a, const std::string &name, size_t slot) {
       const kp::DecoderStats st = a.stats();
       const float db = a.picture_db();
       std::snprintf(b, sizeof b, "%s, sync S/N %.0f dB, lines %.0f dB, %.0f%% locked%s",
                     st.acquiring ? "searching" : st.colour ? "colour" : "black and white", st.sync_snr, std::isnan(db) ? 0.f : db,
                     100 * st.lock_recent, a.lost_banks() ? (", " + std::to_string(a.lost_banks()) + " banks dropped").c_str() : "");
+      if (slot < not_open.size() && !not_open[slot].empty()) {
+        right.push_back({name + " not open", 1});
+        return "It did not open, and is tried again: " + not_open[slot];
+      }
       if (a.lost()) {
         right.push_back({name + " lost", 2});
         lost = name;
@@ -336,8 +367,9 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     using Kind = AdapterRow::Kind;
     for (size_t i = 0; i < adapters.size(); i++) {
       const std::string name = "RX" + std::to_string(i + 1);
-      m.adapters.push_back({i == 1 ? Kind::Second : Kind::First, name + " \xc2\xb7 " + adapters[i]->describe(),
-                            takes(i) ? elrs.adapter_words(adapters[i]->lost_banks()) : video(*adapters[i], name, i)});
+      const bool closed = i < not_open.size() && !not_open[i].empty();
+      m.adapters.push_back({i == 1 ? Kind::Second : Kind::First, name + " \xc2\xb7 " + (closed ? "RTL8812BU" : adapters[i]->describe()),
+                            takes(i) && !closed ? elrs.adapter_words(adapters[i]->lost_banks()) : video(*adapters[i], name, i)});
     }
     if (card) { // the card: its job, or its mode
       if (card->settle()) { // (failed: tried again when the job is set again)
@@ -358,7 +390,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       m.gain_max = std::max(1, (adapters.empty() ? card_rx : adapters[0])->gain_max());
     m.can_scan = !adapters.empty();
     m.elrs_tab = replay.empty() && (adapters.size() >= 2 || card);
-    elrs.show(o, s, rx2_elrs ? ElrsView::rx2() : card_job == Job::Elrs ? ElrsView::card(*card) : "");
+    elrs.show(o, s, rx2_elrs && not_open[1].empty() ? ElrsView::rx2() : card_job == Job::Elrs ? ElrsView::card(*card) : "");
     std::string latency;
     if (lock >= 0) {
       left.push_back({pal ? "PAL" : "NTSC"});
@@ -396,7 +428,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       if (s.gain_auto) { // (with each 8812BU's on the picture as steered now: "Gain auto 15 dB", "Gain auto 15/30 dB")
         std::string figs;
         for (Adapter *a : watching())
-          if (const int g = a->gain_now(); g >= 0) {
+          if (const int g = a->gain_now(); g >= 0 && !a->lost()) {
             std::snprintf(b, sizeof b, "%s%2d", figs.empty() ? " " : "/", g);
             figs += b;
           }
@@ -443,9 +475,9 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
             next_gain = now + 1;
             reconnect();
             if (adapters.empty() && card_job == Job::Off && seconds <= 0) { // (one plugged in now, or again; one that did not open: every 30 s)
-              const std::vector<Plugged> there = plugged_8812bus(true);
-              std::erase_if(buses, [&](int b) { return std::none_of(there.begin(), there.end(), [b](const Plugged &p) { return p.bus == b; }); });
-              if (std::any_of(there.begin(), there.end(), [&](const Plugged &p) { return p.can_open && std::count(buses.begin(), buses.end(), p.bus) == 0; }))
+              const std::vector<Plugged> now_there = plugged_8812bus(true);
+              std::erase_if(places, [&](const Plugged &b) { return std::none_of(now_there.begin(), now_there.end(), [&](const Plugged &p) { return p.place() == b.place(); }); });
+              if (std::any_of(now_there.begin(), now_there.end(), [&](const Plugged &p) { return p.can_open && std::none_of(places.begin(), places.end(), [&](const Plugged &b) { return b.place() == p.place(); }); }))
                 why = "An RTL8812BU was plugged in: starting it";
               else if (!unopened.empty() && s.card == Job::Off && now > t0 + 30) // (not when the card failed: it would be started again)
                 why = unopened;

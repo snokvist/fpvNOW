@@ -98,8 +98,8 @@ class Listener {
 public:
   Listener(Sound &sound, Recorder &rec, ElrsLinks &links) : _none(1, false, rec, sound), _links(links) {}
   ~Listener() { close(); }
-  // Often, while one is to listen: the card (on), or null: the 8812BU that is not on bus `not_on` (-1: any)
-  void run(Card *card, int not_on, double gain_db) {
+  // Often, while one is to listen: the card (on), or null: the 8812BU that is not at `not_on` (the link's: LinkProcess::port)
+  void run(Card *card, const std::string &not_on, double gain_db) {
     const double now = steady_s();
     if (_opening.valid()) {
       if (_opening.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
@@ -129,10 +129,10 @@ public:
       if (card)
         return listens(card->open(0, gain_db, {}, _none));
       std::string why = "ELRS needs an RTL8812BU as the second adapter";
-      for (const int bus : adapter_buses({not_on}, _stop))
+      for (const Plugged &p : usb3_8812bus({not_on}, _stop))
         try {
           if (!_stop)
-            return listens(std::make_unique<Adapter>(0, wsdr::kPid8812bu, bus, 0, true, gain_db, kp::PictureOpts{}, _none));
+            return listens(std::make_unique<Adapter>(0, wsdr::kPid8812bu, &p, 0, true, gain_db, kp::PictureOpts{}, _none));
         } catch (const std::exception &e) {
           why = e.what();
         }
@@ -263,9 +263,9 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       if (card && !on_card && (had_card || card->settle() || card_elrs() != card_asked))
         card_job(); // (the link has let go of it; chosen anew meanwhile; or a second one on USB came or went)
       if (card_elrs() && card->on() && !on_card)
-        listener.run(card, -1, s.gain_db);
+        listener.run(card, "", s.gain_db);
       else if (rx2_elrs() && link->alone())
-        listener.run(nullptr, link->bus(), s.gain_db);
+        listener.run(nullptr, link->port(), s.gain_db);
       else
         listener.close(); // (the link starts again, perhaps on the only adapter left: it goes first)
       const LinkProcess::Live live = link ? link->live() : LinkProcess::Live{};

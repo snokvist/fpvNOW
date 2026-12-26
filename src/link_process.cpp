@@ -282,7 +282,7 @@ void LinkProcess::tick(bool picture, bool clean) {
     // At USB 3 where the port and cable give it. The video fits in USB 2 as well, so one that stays there is used so
     _finding = std::async(std::launch::async, [this, tried = _usb2] {
       if (!tried)
-        adapter_buses({}, _stop); // (nothing to do with each at USB 3)
+        usb3_8812bus({}, _stop); // (nothing to do with each at USB 3)
       return plugged_digital(true);
     });
   }
@@ -307,7 +307,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   // The card, where it is chosen: another where it cannot be had, or its link ended soon after its start
   Card *card = _want.card && (there.empty() || (_want.tx_port == kCardPlace && steady_s() >= _card_from && _want.card->can_link())) ? _want.card : nullptr;
   const Plugged *a = card ? nullptr : link_adapter(there, _want.tx_port);
-  _bus = a ? a->bus : -1, _on_port = card ? kCardPlace : a ? a->place() : "";
+  _on_port = card ? kCardPlace : a ? a->place() : "";
   if ((!a && !card) || access(program.c_str(), X_OK) != 0) {
     _problem = a || card ? program + " is missing" : there.empty() ? "No adapter found: plug one in" : "The adapter cannot be opened";
     _next = steady_s() + 1;

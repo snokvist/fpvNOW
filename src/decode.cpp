@@ -25,6 +25,7 @@
 #include "sound.h"
 #include "stream88xx.h"
 #include "stream_cu.h"
+#include "usb_adapters.h"
 
 namespace fpv {
 
@@ -157,7 +158,7 @@ bool Picture::take(Field &into) {
   return true;
 }
 
-Adapter::Adapter(int index, uint16_t pid, int bus, double freq_hz, bool agc, double gain_db, const kp::PictureOpts &opts,
+Adapter::Adapter(int index, uint16_t pid, const Plugged *at, double freq_hz, bool agc, double gain_db, const kp::PictureOpts &opts,
                  Picture &pic)
     : _i(index), _freq(freq_hz), _pic(pic), _rx(std::make_shared<Logger>()) {
   _opts = opts;
@@ -169,12 +170,29 @@ Adapter::Adapter(int index, uint16_t pid, int bus, double freq_hz, bool agc, dou
   _rs.gain_db = _gain = gain_db;
   if (freq_hz <= 0)
     _mode = Mode::Park;
-  _rx.open(pid, _rs, bus);
+  if (at)
+    _rx.open(pid, _rs, at->bus, at->port);
+  else
+    _rx.open(pid, _rs);
   _caps = _rx.caps();
   apply();
   _thread = std::thread([this] { run(); });
   _decoder_thread = std::thread([this] { decoder(); });
   _rx.start([this](const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) { push(bank, bytes, m); });
+}
+
+Adapter::Adapter(int index, double freq_hz, double gain_db, const kp::PictureOpts &opts, Picture &pic)
+    : _i(index), _freq(freq_hz), _pic(pic), _rx(std::make_shared<Logger>()) {
+  _opts = opts;
+  _bu = _away = true;
+  _caps.gain_max = wsdr::Receiver::gain_max(false), _caps.min_rate_sel = 1; // (an 8812BU's, at USB 3)
+  _rs.freq = freq_hz > 0 ? freq_hz : 5806e6;
+  _rs.rate_sel = 1, _rs.wide = true, _rs.agc = false; // (as above)
+  _rs.gain_db = _gain = gain_db;
+  if (freq_hz <= 0)
+    _mode = Mode::Park;
+  _thread = std::thread([this] { run(); });
+  _decoder_thread = std::thread([this] { decoder(); });
 }
 
 Adapter::Adapter(int index, const std::string &path, double freq_hz, const kp::PictureOpts &opts, Picture &pic, double start,
@@ -410,14 +428,14 @@ void Adapter::let_go() {
 }
 
 // (its threads idle meanwhile: no banks; the new stream is a new run, so the decoder is made anew)
-void Adapter::reopen(int bus) {
+void Adapter::reopen(const Plugged &at) {
   let_go();
   wsdr::RxSettings rs;
   {
     std::lock_guard<std::mutex> l(_set_m);
     rs = _rs;
   }
-  _rx.open(wsdr::kPid8812bu, rs, bus);
+  _rx.open(wsdr::kPid8812bu, rs, at.bus, at.port);
   std::lock_guard<std::mutex> l(_set_m);
   _caps = _rx.caps();
   _rx.set(for_chip()); // (as set meanwhile)

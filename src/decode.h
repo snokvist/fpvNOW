@@ -31,6 +31,7 @@ struct GpuFrame;
 class Recorder;
 class Sound;
 struct PciFeed;
+struct Plugged;
 
 double now_s(); // the system clock, s (the adapters' capture times are on it)
 double steady_s(); // a clock that is never set, s: for what is to happen in a while, or happened a while ago
@@ -119,11 +120,13 @@ private:
 // its thread is the USB one).
 class Adapter {
 public:
-  // pid: wsdr::kPid8812bu (on bus), or the MediaTek card's (wsdr::mt_card_pid). 40 MS/s, both antennas; for ExpressLRS
+  // pid: wsdr::kPid8812bu (the one `at`), or the MediaTek card's (wsdr::mt_card_pid). 40 MS/s, both antennas; for ExpressLRS
   // a MediaTek card 80 MS/s, one chain. freq_hz 0: none yet (parked until tune()); agc: automatic gain (an 8812BU:
   // steer_gain() from gain_db, as its chip's own control streaks analog video; a MediaTek card: its chip's), else
   // gain_db; opts: the decoder's
-  Adapter(int index, uint16_t pid, int bus, double freq_hz, bool agc, double gain_db, const kp::PictureOpts &opts, Picture &pic);
+  Adapter(int index, uint16_t pid, const Plugged *at, double freq_hz, bool agc, double gain_db, const kp::PictureOpts &opts, Picture &pic);
+  // Or an 8812BU that did not open: lost(), until reopen()
+  Adapter(int index, double freq_hz, double gain_db, const kp::PictureOpts &opts, Picture &pic);
   // Or a recording instead of an adapter (wsdr-studio's two-antenna recordings: PREFIX.u64, the LA words, 40 MS/s,
   // centre from PREFIX.json, else 5805 MHz, PREFIX.banks: each bank's capture time), played at its own pace from `start`
   // on: a bank's capture time there plus (the time now at the start - base), so recordings made together stay together
@@ -141,7 +144,7 @@ public:
   std::string status() const; // the receiver's state, banks so far, the level of path A (dBFS), the hardware centre
   bool lost() const;          // the adapter is gone or has given up (for good), or is being opened again
   void let_go();              // a lost one's old connection closed: it holds its USB port's lock, whichever adapter is there next
-  void reopen(int bus);       // a lost 8812BU, back (or another): opened again as it was set; throws (then still lost)
+  void reopen(const Plugged &at); // a lost 8812BU, back (or another): opened again as it was set; throws (then still lost)
   float picture_db() const { return _picture_db; } // its last picture's lines' median S/N (dB; NaN: none yet)
   int gain_max() const;
   int gain_now() const; // the receiver's gain as set now (dB; Auto: as steered), or -1: its chip's own (a MediaTek card)

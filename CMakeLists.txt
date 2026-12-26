@@ -155,6 +155,11 @@ add_executable(elrs_view_test tests/elrs_view_test.cpp src/elrs_view.cpp src/uar
 target_link_libraries(elrs_view_test PRIVATE elrs kp fpvdroid_extra wsdrcore nlohmann_json::nlohmann_json PkgConfig::FONTS)
 target_compile_options(elrs_view_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME elrs_view COMMAND elrs_view_test)
+add_executable(analog_adapters_test tests/analog_adapters_test.cpp src/analog.cpp src/usb_adapters.cpp src/decode.cpp src/fm_sound.cpp src/scan.cpp src/elrs_view.cpp src/uart_sticks.cpp src/crsf_serial.cpp src/elrs_links.cpp src/stick_nav.cpp src/settings.cpp src/osd.cpp)
+target_include_directories(analog_adapters_test PRIVATE ${WAYBEAM}/src ${WAYBEAM}/include)
+target_link_libraries(analog_adapters_test PRIVATE elrs kp fpvdroid_extra wsdrcore nlohmann_json::nlohmann_json PkgConfig::GST PkgConfig::FONTS Threads::Threads)
+target_compile_options(analog_adapters_test PRIVATE -O2 -Wall -Wextra)
+add_test(NAME analog_adapters COMMAND analog_adapters_test)
 set_tests_properties(fine_lines PROPERTIES SKIP_RETURN_CODE 77) # (no graphics without a window)
 
 # Measuring what is done to the picture (not built by default): fields out of the decoder, and Fine lines on them
