@@ -330,9 +330,11 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     std::vector<HudPanel::Bar> hud_bars;
     if (ch)
       left.push_back({ch->name()});
+    std::string tuned; // MHz
     if (mhz > 0) {
-      std::snprintf(b, sizeof b, mhz == std::floor(mhz) ? "%.0f MHz" : "%.1f MHz", mhz);
-      left.push_back({b});
+      std::snprintf(b, sizeof b, mhz == std::floor(mhz) ? "%.0f" : "%.1f", mhz);
+      tuned = b;
+      left.push_back({tuned + " MHz"});
     }
     const std::vector<float> shares = pic.shares();
     float lock = -1;
@@ -341,6 +343,9 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     // Each adapter: its row in the Signal tab (its figures, its job) and its figure on the picture's right
     const std::vector<Adapter *> on_picture = watching();
     const bool merged = std::count_if(on_picture.begin(), on_picture.end(), [](const Adapter *a) { return !a->lost(); }) > 1;
+    const auto without = [&](const std::string &text, int level) { // (a receiver with no picture)
+      right.push_back({text, level}), hud_rx.push_back({text, level}), hud_bars.push_back({0, 1});
+    };
     const auto video = [&](Adapter &a, const std::string &name, size_t slot) {
       const kp::DecoderStats st = a.stats();
       const float db = a.picture_db();
@@ -348,14 +353,14 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
                     st.acquiring ? "searching" : st.colour ? "colour" : "black and white", st.sync_snr, std::isnan(db) ? 0.f : db,
                     100 * st.lock_recent, a.lost_banks() ? (", " + std::to_string(a.lost_banks()) + " banks dropped").c_str() : "");
       if (slot < not_open.size() && !not_open[slot].empty()) {
-        right.push_back({name + " not open", 1}), hud_rx.push_back(right.back()), hud_bars.push_back({0, 1});
+        without(name + " not open", 1);
         return "It did not open, and is tried again: " + not_open[slot];
       }
       if (a.lost()) {
-        right.push_back({name + " lost", 2}), hud_rx.push_back(right.back()), hud_bars.push_back({0, 1});
+        without(name + " lost", 2);
         lost = name;
       } else if (st.acquiring || scanning || mhz <= 0) {
-        right.push_back({name + " searching", 1}), hud_rx.push_back(right.back()), hud_bars.push_back({0, 1});
+        without(name + " searching", 1);
       } else {
         if (st.lock_recent > lock)
           lock = st.lock_recent, pal = st.line_us > 63.8;
@@ -461,16 +466,15 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     if (s.info != Info::None && (mhz > 0 || !hud_rx.empty())) {
       HudPanel &h = o.video;
       const bool full = s.info == Info::Full;
-      const std::string channel = ch ? ch->name() : std::to_string(static_cast<int>(std::lround(mhz)));
       if (full && lock >= 0)
-        h.big = {std::to_string(static_cast<int>(std::lround(100 * lock))), lock < 0.7f ? 2 : lock < 0.9f ? 1 : 0}, h.unit = "% lock", h.beside = {channel};
+        h.big = {std::to_string(static_cast<int>(std::lround(100 * lock))), lock < 0.7f ? 2 : lock < 0.9f ? 1 : 0}, h.unit = "% lock", h.beside = {ch ? ch->name() : tuned + " MHz"};
       else if (mhz > 0)
-        h.big = {channel}, h.unit = ch ? "" : "MHz";
+        h.big = {ch ? ch->name() : tuned}, h.unit = ch ? "" : "MHz";
       for (size_t i = 0; i < std::min<size_t>(hud_bars.size(), 2); i++)
         h.bars[i] = hud_bars[i];
       std::vector<Figure> row, last;
       if (full && ch)
-        row.push_back({std::to_string(ch->mhz) + " MHz"});
+        row.push_back({tuned + " MHz"});
       if (full && lock >= 0) {
         row.push_back({pal ? "PAL" : "NTSC"});
         if (const double ms = timing.recent_ms(); ms >= 0) {

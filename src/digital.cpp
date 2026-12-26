@@ -277,12 +277,14 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       std::vector<Figure> left{{"Digital" + (s.camera_id > 0 ? " " + std::to_string(s.camera_channel) : "")}}, right;
       const bool picked = s.camera_id > 0;
       // how it is linked: first, so on top, where its coming and going moves no figure
+      Figure linked; // (the HUD's)
       if (picked && live.known && !s.retransmit)
-        right.push_back({"View only"});
+        right.push_back({"View only"}), linked = {"VIEW ONLY"};
       else if (picked && live.one_way)
-        right.push_back({"One-way", 1});
+        right.push_back({"One-way", 1}), linked = {"ONE-WAY", 1};
       else if (picked && live.known && !live.up)
-        right.push_back({"Camera not reached", 1});
+        right.push_back({"Camera not reached", 1}), linked = {"NOT REACHED", 1};
+      const auto level = [](double v, double fair, double poor) { return v > poor ? 2 : v > fair ? 1 : 0; };
       if (picture) {
         const double ms = timing.recent_ms();
         if (ms >= 0) {
@@ -301,27 +303,27 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         if (!v)
           return;
         std::snprintf(b, sizeof b, form, *v);
-        right.push_back({b, *v > poor ? 2 : *v > fair ? 1 : 0});
+        right.push_back({b, level(*v, fair, poor)});
       };
       figure("Repaired %3.0f%%", live.repaired, 10, 30);
       figure("Lost %3.0f%%", live.lost, 1, 5);
       if (live.rssi) {
         std::snprintf(b, sizeof b, "Signal %4.0f dBm", *live.rssi);
-        right.push_back({b, *live.rssi < -85 ? 2 : *live.rssi < -78 ? 1 : 0});
+        right.push_back({b, level(-*live.rssi, 78, 85)});
       }
       { // the same for the HUD: how it is linked in its top line, the signal large
         HudPanel &h = o.video;
         if (s.info != Info::None) {
           const bool full = s.info == Info::Full;
-          if (!right.empty() && (full || right[0].text == "One-way") && (right[0].text == "View only" || right[0].text == "One-way" || right[0].text == "Camera not reached"))
-            h.head = right[0].text == "Camera not reached" ? Figure{"NOT REACHED", 1} : right[0].level ? Figure{"ONE-WAY", 1} : Figure{"VIEW ONLY"};
+          if (full || linked.text == "ONE-WAY")
+            h.head = linked;
           std::vector<Figure> row{left[0]}, rest;
           if (live.rssi) {
-            const int level = *live.rssi < -85 ? 2 : *live.rssi < -78 ? 1 : 0;
-            h.big = {std::to_string(std::lround(*live.rssi)), level}, h.unit = "dBm", h.bars[0] = {static_cast<float>(std::clamp((*live.rssi + 90) / 50, 0.0, 1.0)), level};
+            h.big = {std::to_string(std::lround(*live.rssi)), level(-*live.rssi, 78, 85)}, h.unit = "dBm";
+            h.bars[0] = {static_cast<float>(std::clamp((*live.rssi + 90) / 50, 0.0, 1.0)), h.big.level};
           }
           if (live.lost)
-            h.beside = {"Lost " + std::to_string(std::lround(*live.lost)) + "%", *live.lost > 5 ? 2 : *live.lost > 1 ? 1 : 0};
+            h.beside = {"Lost " + std::to_string(std::lround(*live.lost)) + "%", level(*live.lost, 1, 5)};
           if (const double ms = timing.recent_ms(); full && picture && ms >= 0) {
             std::snprintf(b, sizeof b, "%.1f ms", std::min(ms, 99.9));
             row.push_back({b, ms > 50 ? 1 : 0});
@@ -332,7 +334,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
             rest.push_back({b});
           }
           if (full && live.repaired && *live.repaired >= 0.5) // (none: left out, for room)
-            rest.push_back({"Repaired " + std::to_string(std::lround(*live.repaired)) + "%", *live.repaired > 30 ? 2 : *live.repaired > 10 ? 1 : 0});
+            rest.push_back({"Repaired " + std::to_string(std::lround(*live.repaired)) + "%", level(*live.repaired, 10, 30)});
           h.rows.push_back(row);
           if (full)
             h.rows.push_back(rest);

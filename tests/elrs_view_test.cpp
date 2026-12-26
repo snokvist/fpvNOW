@@ -98,6 +98,30 @@ int main() {
     o = look(true, true, false);
     CHECK(o.quad.empty() && o.sticks[0] < 0 && o.lean[0] >= 0);
     CHECK(look(true, false, true).lean[0] < 0 && look(false, true, true).lean[0] < 0);
+    // the battery's warning stays as it runs empty; a flight controller that never knew the percentage shows none
+    const auto battery = [&](int percent) {
+      uint8_t f[12] = {0xc8, 10, 0x08, 0, 140, 0, 0, 0, 0, 0, static_cast<uint8_t>(percent), 0};
+      for (int i = 2; i < 11; i++) {
+        f[11] ^= f[i];
+        for (int n = 0; n < 8; n++)
+          f[11] = static_cast<uint8_t>(f[11] & 0x80 ? (f[11] << 1) ^ 0xd5 : f[11] << 1);
+      }
+      for (int c = 0; c < 3; c++) { // (in chunks of 5 bytes; the last one is chunk 0)
+        studio::elrs::Packet p{};
+        p.t = p.t_utc = g_now += 0.03, p.rate_hz = 250, p.seed = kSeed, p.type = studio::elrs::kTelemetry, p.ota = 3;
+        p.bytes[0] = studio::elrs::kTelemetry, p.bytes[1] = static_cast<uint8_t>((c + 1) % 3 << 2 | 2);
+        for (int i = 0; i < 5 && c * 5 + i < 12; i++)
+          p.bytes[2 + i] = f[c * 5 + i];
+        v.links.add({p}, g_now, 80);
+      }
+      return look(true, true, true).quad;
+    };
+    fpv::HudPanel q = battery(0);
+    CHECK(q.big == (fpv::Figure{"14.0"}) && q.beside.text.empty() && q.bars[0].full < 0);
+    q = battery(5);
+    CHECK(q.big.level == 2 && q.beside == (fpv::Figure{"5%", 2}));
+    q = battery(0);
+    CHECK(q.big.level == 2 && q.beside == (fpv::Figure{"0%", 2}) && q.bars[0].full == 0 && q.bars[0].level == 2);
     s.elrs_link = kSeed, g_now += 5; // (nothing more comes from the one chosen)
     v.links.add({}, g_now, 80);
     o = look(true, true, true);

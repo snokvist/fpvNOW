@@ -36,7 +36,7 @@ static HudPanel hud(const ElrsLink &l, bool wired) {
   if (l.battery) {
     std::snprintf(b, sizeof b, "%.1f", l.volts);
     h.big = {b}, h.unit = "V", h.bars[1] = quality;
-    if (l.percent > 0) { // (0: the flight controller does not know)
+    if (l.gauged) { // (else the flight controller does not know, and says 0)
       const int low = l.percent <= 10 ? 2 : l.percent <= 20 ? 1 : 0;
       h.beside = {std::to_string(l.percent) + "%", low}, h.bars[0] = {static_cast<float>(l.percent) / 100, low}, h.big.level = low;
     }
