@@ -46,6 +46,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   std::unique_ptr<Adapter> card_rx; // (open while it has a job)
   Job card_job = Job::Off;
   std::string card_error;
+  std::string card_failed;            // it stopped, and why it did not open again
+  std::future<std::string> card_back; // ... it is being opened again: why that failed, "" if it did not (restart_card)
   std::vector<std::unique_ptr<Adapter>> adapters; // the 8812BUs (none: the card alone)
   const auto takes = [&](size_t i) { return rx2_elrs && i == 1; }; // (8812BU i: on ExpressLRS)
   const auto watching = [&] { // the adapters on the picture
@@ -159,7 +161,9 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     if (own != card_job) {
       card_error.clear();
       if (own == Job::Off) {
-        card_rx.reset();
+        if (card_back.valid())
+          card_back.wait(); // (a hung one: seconds)
+        card_rx.reset(), card_failed.clear();
         pic.leave(card_slot); // (not waited for)
       } else if (!card_rx) {
         try {
@@ -176,12 +180,48 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     if (card)
       card->want(s.card != Job::Off);
   };
+  // The card's stream has given up though the card is there (it hung): opened again as well, on a thread of its own, as to
+  // close a hung one takes seconds, and so does each of its tries. Found lost again without a sample: ever later
+  double card_lost = 0, card_wait = 1; // since when; how long it is left then
+  int card_vain = 0;                   // so often in a row it was opened again and gave nothing
+  const auto restart_card = [&] {
+    if (card_back.valid()) {
+      if (card_back.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
+      const std::string failed = card_back.get();
+      if (failed != card_failed || (failed.empty() && card_vain < 3)) // (said once, then the menu does)
+        std::fprintf(stderr, "%s: it had stopped, and %s%s\n", card->name.c_str(), failed.empty() ? "is opened again" : "does not open: ", failed.c_str());
+      card_failed = failed, card_lost = 0;
+    }
+    if (!card_rx || !card_rx->lost() || !card->on()) {
+      card_lost = 0;
+      return;
+    }
+    pic.leave(card_slot);
+    const double now = steady_s();
+    if (card_lost == 0) {
+      const bool ran = card_failed.empty() && card_rx->banks() > 0;
+      card_vain = ran ? 0 : card_vain + 1;
+      card_wait = ran ? 1 : std::min(30., 2 * card_wait);
+      card_lost = now;
+    }
+    if (now >= card_lost + card_wait)
+      card_back = std::async(std::launch::async, [a = card_rx.get()]() -> std::string {
+        try {
+          a->reopen();
+          return "";
+        } catch (const std::exception &e) {
+          return e.what();
+        }
+      });
+  };
   // An 8812BU that went away (unplugged, or its port off while the PC slept), opened again once it is back, on whatever
   // bus, with the channel, gain and job it had: looked for once a second, on a thread of its own (the switch to USB 3 and
   // the open take seconds; another adapter's picture goes on). One that keeps failing or going away: each try within a
   // minute of its last doubles its wait for the next, 30 s at most. Each lost one in turn, its own
   // place first; what is at another one's place, and did not open for that or waits for its next try, is left to it: another
-  // program's, or not to be opened, or that one's own with a loose cable, and no try of this one's
+  // program's, or not to be opened, or that one's own with a loose cable, and no try of this one's. What is anywhere else
+  // goes to the first lost one: the picture comes before ExpressLRS
   std::atomic<bool> ending{false}; // (its waits end)
   struct Try {
     int i = -1; // whose it was; -1: there was nothing to try
@@ -243,6 +283,10 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         for (size_t k = 0; k < slots.size(); k++)
           if (k != i && (!slots[k].lost || ((slots[k].failed || !slots[k].due) && std::any_of(now.begin(), now.end(), [&](const Plugged &p) { return p.place() == slots[k].place; }))))
             left.push_back(slots[k].place);
+        if (std::any_of(slots.begin(), slots.begin() + static_cast<std::ptrdiff_t>(i), [](const Slot &x) { return x.lost; })) // (one before it is gone: only its own place)
+          for (const Plugged &p : now)
+            if (p.place() != slots[i].place)
+              left.push_back(p.place());
         if (std::none_of(now.begin(), now.end(), [&](const Plugged &p) { return p.can_open && std::count(left.begin(), left.end(), p.place()) == 0; })) // (or just plugged in, and not to be opened yet)
           continue;
         for (const Slot &x : slots) // (all lost ones: the one that is back may be another's)
@@ -354,6 +398,11 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     const auto without = [&](const std::string &text, int level) { // (a receiver with no picture)
       right.push_back({text, level}), hud_rx.push_back({text, level}), hud_bars.push_back({0, 1});
     };
+    const auto stopped = [&]() -> std::string { // the card
+      return !card_failed.empty() ? "It stopped, and does not open: " + card_failed
+             : card_vain > 2      ? "It stops each time it is started again: set it to Off, then on again"
+                                  : "It stopped, and is started again";
+    };
     const auto video = [&](Adapter &a, const std::string &name, size_t slot) {
       const kp::DecoderStats st = a.stats();
       const float db = a.picture_db();
@@ -366,7 +415,11 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       }
       if (a.lost()) {
         without(name + " lost", 2);
-        lost = name;
+        lost = name + " is gone: check its cable";
+        if (card && slot == static_cast<size_t>(card_slot)) {
+          lost = card->name + ": " + stopped();
+          return stopped();
+        }
       } else if (st.acquiring || scanning || mhz <= 0) {
         without(name + " searching", 1);
       } else {
@@ -408,7 +461,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       if (words.empty())
         words = !card_error.empty() ? "It did not open: " + card_error
                 : !card_rx               ? card->idle_words()
-                : card_job == Job::Elrs ? elrs.adapter_words(card_rx->lost_banks())
+                : card_job == Job::Elrs ? card_rx->lost() ? stopped() : elrs.adapter_words(card_rx->lost_banks())
                                       : video(*card_rx, card->tag, static_cast<size_t>(card_slot));
       m.adapters.push_back({Kind::Card, card->title(), words});
     }
@@ -467,7 +520,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       }
     }
     if (!lost.empty())
-      o.status = lost + " is gone: check its cable";
+      o.status = lost;
     m.detail = o.status.empty() ? "Watching " + (ch ? ch->name() + ", " : std::string()) + std::to_string(static_cast<int>(std::lround(mhz))) + " MHz" +
                                       (latency.empty() ? "" : ", " + latency)
                 : mhz <= 0 && !adapters.empty() && !scanning ? "Pick a channel, or Scan"
@@ -533,6 +586,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
           if (now > next_gain) {
             next_gain = now + 1;
             reconnect();
+            restart_card();
             if (adapters.empty() && card_job == Job::Off && seconds <= 0) { // (one plugged in now, or again; one that did not open: every 30 s)
               const std::vector<Plugged> now_there = plugged_8812bus(true);
               std::erase_if(places, [&](const Plugged &b) { return std::none_of(now_there.begin(), now_there.end(), [&](const Plugged &p) { return p.place() == b.place(); }); });
@@ -569,6 +623,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   ending = true;
   if (back.valid())
     back.wait();
+  if (card_back.valid())
+    card_back.wait();
   timing.report((strips_now() ? "strips " : "fields ") + std::to_string(pic.fields()), "line captured");
   for (size_t i = 0; i < adapters.size(); i++) {
     const kp::DecoderStats st = adapters[i]->stats();

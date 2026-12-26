@@ -51,8 +51,11 @@ std::vector<Dev> g_devs;
 std::map<std::string, const void *> g_held;
 std::set<std::string> g_others, g_shut; // (g_shut: there, and not to be opened: no access rule)
 std::map<std::string, int> g_opens; // how often each was opened
+int g_late = 0;                     // the port of one that comes back at USB 2 just after another was switched
 std::set<const void *> g_streams;   // receivers that run
 uint64_t g_drops = 0;               // the banks they say they dropped, since they were opened
+std::set<const void *> g_cards;     // receivers that have the card open
+bool g_hung = false, g_card_shut = false, g_dead = false; // its stream has given up; it cannot be opened; it hangs: gives up each time, slow to close
 std::set<const void *> g_lost;      // ... whose adapter went away: until they are opened again
 
 } // namespace
@@ -96,6 +99,13 @@ Receiver::~Receiver() { close(); }
 void Receiver::open(uint16_t pid, const RxSettings &rs, int bus, const std::string &port, int) {
   close();
   const std::lock_guard g(g_m);
+  if (mt_pid(pid)) { // the card: one reader at a time
+    if (g_card_shut || !g_cards.empty())
+      throw OpenError(OpenError::Busy, "it is busy");
+    g_cards.insert(this), g_opens["card"]++, g_hung = g_dead;
+    _open = true, _set = rs, _st = {}, _caps = {}, _caps.pid = pid, _caps.min_rate_sel = 1, _caps.paths = 2, _caps.gain_max = 60, _caps.chip = "MT7922";
+    return;
+  }
   for (const Dev &d : g_devs) {
     if ((bus >= 0 && d.bus != bus) || (!port.empty() && std::to_string(d.port) != port))
       continue;
@@ -112,9 +122,11 @@ void Receiver::open(uint16_t pid, const RxSettings &rs, int bus, const std::stri
   throw OpenError(OpenError::NotFound, "adapter not found");
 }
 void Receiver::close() {
+  if (std::unique_lock g(g_m); g_dead && g_cards.count(this))
+    g.unlock(), usleep(1500000);
   const std::lock_guard g(g_m);
   std::erase_if(g_held, [this](const auto &h) { return h.second == this; });
-  g_streams.erase(this), _open = false;
+  g_streams.erase(this), g_cards.erase(this), _open = false;
 }
 void Receiver::start(BankSink) {
   const std::lock_guard g(g_m);
@@ -132,6 +144,10 @@ RxStatus Receiver::status() const {
   s.drops = g_drops;
   if (!g_streams.count(this))
     return s;
+  if (g_cards.count(this)) {
+    s.state = g_hung ? RxState::Error : RxState::Streaming, s.gave_up = g_hung ? RxGaveUp::StreamFailing : RxGaveUp::None, s.banks = !g_dead;
+    return s;
+  }
   if (std::none_of(g_devs.begin(), g_devs.end(), [this](const Dev &d) {
         const auto h = g_held.find(d.place());
         return h != g_held.end() && h->second == this;
@@ -148,8 +164,13 @@ const char *usb3_switch_name(Usb3Switch) { return "requested"; }
 Usb3Switch request_usb3(uint16_t, int bus, const std::string &port, std::string *, bool) {
   const std::lock_guard g(g_m);
   std::erase_if(g_devs, [&](const Dev &d) { return d.bus == bus && std::to_string(d.port) == port; });
-  std::thread([port] {
-    sleep(1);
+  std::thread([port, late = std::exchange(g_late, 0)] {
+    usleep(100000);
+    if (late) {
+      const std::lock_guard g(g_m);
+      g_devs.push_back({1, static_cast<uint8_t>(late)});
+    }
+    usleep(900000);
     const std::lock_guard g(g_m);
     g_devs.push_back({2, static_cast<uint8_t>(std::stoi(port))});
   }).detach();
@@ -194,16 +215,27 @@ struct NoCard : fpv::Card { // the computer's own card, on Wi-Fi all the time
   std::string words() const override { return "Off"; }
 };
 
+struct SdrCard : fpv::Card { // ... or ours all the time
+  SdrCard() : Card("MT7922", "MT7922", "all") {}
+  bool on() const override { return true; }
+  std::unique_ptr<fpv::Adapter> open(int slot, double gain_db, const kp::PictureOpts &opts, fpv::Picture &pic) override {
+    return std::make_unique<fpv::Adapter>(slot, 0x0616, nullptr, 0, true, gain_db, opts, pic);
+  }
+  void want(bool) override {}
+  bool settle() override { return false; }
+  std::string words() const override { return ""; }
+};
+
 // run_analog until look() has had enough; what it returned
 std::string run(const char *name, const std::vector<Dev> &devs, const std::set<std::string> &others, int adapters, std::function<bool(double, const fpv::Overlay &)> look,
-                fpv::Card *card = nullptr, fpv::Job rx2 = fpv::Job::Picture, const std::vector<std::string> &replay = {}) {
+                fpv::Card *card = nullptr, fpv::Job rx2 = fpv::Job::Picture, const std::vector<std::string> &replay = {}, fpv::Job own = fpv::Job::Off) {
   g_case = name;
   {
     const std::lock_guard g(g_m);
     g_devs = devs, g_others = others, g_opens.clear();
   }
   fpv::Settings s;
-  s.channel_mhz = 5806, s.rx2 = rx2, s.card = fpv::Job::Off;
+  s.channel_mhz = 5806, s.rx2 = rx2, s.card = own;
   fpv::Window win(s, false);
   fpv::Sound sound;
   fpv::Recorder rec;
@@ -332,8 +364,7 @@ void banks_lost() { // those the receiver dropped are counted, also once the ada
       g_devs.clear(), step = 2;
     } else if (step == 2 && has(o, "RX1 lost")) {
       g_devs = {{2, 1}}, step = 3;
-    } else if (step == 3 && has(o, "RX1 searching")) {
-      CHECK(says.find("2 banks dropped") != std::string::npos);
+    } else if (step == 3 && has(o, "RX1 searching") && says.find("2 banks dropped") != std::string::npos) { // (one look may fall into its opening)
       step = 4;
     }
     return step == 4 || t > 6;
@@ -341,15 +372,16 @@ void banks_lost() { // those the receiver dropped are counted, also once the ada
   CHECK(why.empty() && step == 4);
 }
 
-// Both away (the ports' power off in sleep); back at USB 2: both, or only the second, which then gives the picture
-void slept(bool both) {
+// Both away (the ports' power off in sleep); back at USB 2: both (or one a moment after the other: at USB 3 in the end as well), or
+// only the second, which then gives the picture
+void slept(bool both, bool late = false) {
   double in = 0, first = 0, second = 0;
-  const std::string why = run(both ? "both back at USB 2" : "the second back at USB 2", kOneBus, {}, 2, [&](double t, const fpv::Overlay &o) {
+  const std::string why = run(late ? "both back at USB 2, one later" : both ? "both back at USB 2" : "the second back at USB 2", kOneBus, {}, 2, [&](double t, const fpv::Overlay &o) {
     const std::lock_guard g(g_m);
     if (in == 0 && t > 0.5 && t < 2)
       g_devs = {};
     else if (in == 0 && t >= 2)
-      in = t, g_devs = both ? std::vector<Dev>{{1, 1}, {1, 2}} : std::vector<Dev>{{1, 2}};
+      in = t, g_late = late ? 2 : 0, g_devs = late ? std::vector<Dev>{{1, 1}} : both ? std::vector<Dev>{{1, 1}, {1, 2}} : std::vector<Dev>{{1, 2}};
     else if (in > 0) {
       first = first == 0 && has(o, "RX1 searching") ? t : first;
       second = second == 0 && has(o, "RX2 searching") ? t : second;
@@ -357,6 +389,7 @@ void slept(bool both) {
     return (first > 0 && (second > 0 || !both)) || t > 12;
   });
   CHECK(why.empty() && first > 0 && first - in < 4 && (!both || (second > 0 && second - in < 5)));
+  CHECK(g_opens.count("1-1") + g_opens.count("1-2") == 0);
 }
 
 void moved() { // the second, which was to hear ExpressLRS, is gone, and the first is plugged in there: it goes on with the picture
@@ -378,13 +411,13 @@ void loose() { // the second, for ExpressLRS, is gone for good, and the first's 
     const std::lock_guard g(g_m);
     if (away > 0) {
       if (t > away + 0.1)
-        away = 0, g_devs = {{2, 1}};
+        away = 0, g_devs = {{1, 1}}; // (as when plugged in)
     } else if (t > 0.5 && (drops == 0 || (up > 0 && t > up + 0.2))) {
       g_devs = {}, away = t, up = 0, drops++;
     } else if (up == 0 && has(o, "RX1 searching")) {
       up = t;
     }
-    return drops == 4 || t > 20; // (taken by the second, it does not come back)
+    return drops == 4 || t > 30; // (taken by the second, it does not come back)
   }, nullptr, fpv::Job::Elrs);
   CHECK(why.empty() && drops == 4);
 }
@@ -411,6 +444,53 @@ void same_place(bool busy) {
     return step == 6 || t > 35;
   }, nullptr, fpv::Job::Elrs);
   CHECK(why.empty() && step == 6);
+}
+
+// The card's stream gives up, twice, the second time with the card not to be opened for a while: each time it is started again,
+// with its job, and says so; the 8812BU beside it goes on
+void card_stops(fpv::Job job) {
+  SdrCard card;
+  int step = 0;
+  const std::string why = run(job == fpv::Job::Elrs ? "the card stops, ExpressLRS" : "the card stops", {{2, 1}}, {}, 1, [&](double t, const fpv::Overlay &o) {
+    const std::string &says = o.menu.adapters.back().detail;
+    const std::lock_guard g(g_m);
+    CHECK(has(o, "RX1 searching") && says.find("cable") == std::string::npos && o.status.find("cable") == std::string::npos);
+    const bool runs = job == fpv::Job::Elrs ? says.rfind("Listens to", 0) == 0 : has(o, "MT7922 searching");
+    if (step == 0 && t > 0.3) {
+      CHECK(runs && g_opens["card"] == 1);
+      g_hung = true, step = 1;
+    } else if (step == 1 && (!runs || g_opens["card"] == 2)) {
+      step = 2;
+      CHECK(runs || says == "It stopped, and is started again");
+    } else if (step == 2 && runs) {
+      CHECK(g_opens["card"] == 2);
+      g_hung = g_card_shut = true, step = 3;
+    } else if (step == 3 && says == "It stopped, and does not open: it is busy") {
+      g_card_shut = false, step = 4;
+    } else if (step == 4 && runs) {
+      step = 5;
+      CHECK(g_opens["card"] == 3 && g_opens["2-1"] == 1);
+    }
+    return step == 5 || t > 20;
+  }, &card, fpv::Job::Picture, {}, job);
+  CHECK(why.empty() && step == 5);
+}
+
+// A card that hangs for good: it takes long to close and gives up each time. The window is never held up by it, and in the end the
+// menu says what may help; then Off
+void card_hangs() {
+  SdrCard card;
+  double last = 0, longest = 0;
+  bool told = false;
+  const std::string why = run("the card hangs", {{2, 1}}, {}, 1, [&](double t, const fpv::Overlay &o) {
+    longest = std::max(longest, t - last), last = t;
+    const std::lock_guard g(g_m);
+    if (t > 0.3)
+      g_hung = g_dead = true;
+    told = told || o.menu.adapters.back().detail.find("set it to Off") != std::string::npos;
+    return told || t > 25;
+  }, &card, fpv::Job::Picture, {}, fpv::Job::Picture);
+  CHECK(why.empty() && told && g_opens["card"] >= 3 && longest < 1);
 }
 
 void recordings() { // two played: no adapter is opened, and none looked for again
@@ -479,10 +559,13 @@ void both_lost() { // the first has gone to another program (tried ever more sel
 } // namespace
 
 int main() {
-  std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost, recordings, banks_lost, moved, loose};
+  std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost, recordings, banks_lost, moved, loose, card_hangs};
+  cases.push_back([] { card_stops(fpv::Job::Picture); });
+  cases.push_back([] { card_stops(fpv::Job::Elrs); });
   cases.push_back([] { same_place(false); });
   cases.push_back([] { same_place(true); });
   cases.push_back([] { slept(true); });
+  cases.push_back([] { slept(true, true); });
   cases.push_back([] { slept(false); });
   cases.push_back([] { out_beside(true, 1); });
   cases.push_back([] { out_beside(false, 8); });

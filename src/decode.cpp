@@ -430,7 +430,10 @@ void Adapter::let_go() {
 }
 
 // (its threads idle meanwhile: no banks; the new stream is a new run, so the decoder is made anew)
-void Adapter::reopen(const Plugged &at) {
+void Adapter::reopen(const Plugged &at) { reopen(wsdr::kPid8812bu, at.bus, at.port); }
+void Adapter::reopen() { reopen(_caps.pid, -1, ""); }
+
+void Adapter::reopen(uint16_t pid, int bus, const std::string &port) {
   let_go();
   _lost += _rx.status().drops; // (open() counts anew)
   wsdr::RxSettings rs;
@@ -438,7 +441,7 @@ void Adapter::reopen(const Plugged &at) {
     std::lock_guard<std::mutex> l(_set_m);
     rs = _rs;
   }
-  _rx.open(wsdr::kPid8812bu, rs, at.bus, at.port);
+  _rx.open(pid, rs, bus, port);
   std::lock_guard<std::mutex> l(_set_m);
   _caps = _rx.caps();
   _rx.set(for_chip()); // (as set meanwhile)
