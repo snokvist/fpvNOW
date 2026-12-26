@@ -38,7 +38,7 @@ if [ "$(cat "$C/packages" 2>/dev/null)" != "$BASE $PACKAGES" ]; then
 fi
 
 # The committed files, this repository's and its submodules' (not the vendor drivers under devourer, which are not built)
-rm -rf "$C/src" "$C/build" "$C/pack"; mkdir -p "$C/src/$NAME-source" "$C/build" "$C/pack/$NAME"/{gst,system,licenses,art} "$OUT"
+rm -rf "$C/src" "$C/build" "$C/build-v3" "$C/pack"; mkdir -p "$C/src/$NAME-source" "$C/build" "$C/build-v3" "$C/pack/$NAME"/{gst,system,licenses,art} "$OUT"
 export_tree() { mkdir -p "$C/src/$NAME-source/$2"; git -C "$TOP/$1" archive HEAD | tar x -C "$C/src/$NAME-source/$2"; }
 export_tree . .
 for m in external/waybeam-sdr external/waybeam-sdr/external/devourer external/waybeam-now; do export_tree $m $m; done
@@ -49,10 +49,18 @@ in_root --ro-bind "$SRC" /src --bind "$C/build" /build -- bash -ec "
   cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
     -DCMAKE_EXE_LINKER_FLAGS='-static-libstdc++ -static-libgcc' -DFPVNOW_MT_SDR:STRING=waybeam-sdr/mediatek
   nice cmake --build /build -j $(nproc)" > "$C/build.log" 2>&1 || { tail -30 "$C/build.log"; exit 1; }
-ctest --test-dir "$C/build" -j 4 > "$C/test.log" 2>&1 || { for t in sound_trap link_adapter fine_lines merge elrs; do "$C/build/${t}_test" > /dev/null 2>&1 || [ $? = 77 ] || { echo "test $t failed"; exit 1; }; done; }
+# fpvnow once more for processors with AVX2 and FMA (fpvnow.sh takes the one or the other), with the tests: they are compiled the same way
+in_root --ro-bind "$SRC" /src --bind "$C/build-v3" /build -- bash -ec "
+  cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_C_FLAGS=-march=x86-64-v3 -DCMAKE_CXX_FLAGS=-march=x86-64-v3 \
+    -DCMAKE_EXE_LINKER_FLAGS='-static-libstdc++ -static-libgcc' -DFPVNOW_MT_SDR:STRING=waybeam-sdr/mediatek
+  nice cmake --build /build -j $(nproc) --target fpvnow \$(cd /src/tests && for t in *_test.cpp; do echo \${t%.cpp}; done)" > "$C/build-v3.log" 2>&1 || { tail -30 "$C/build-v3.log"; exit 1; }
+for b in build build-v3; do # (77: skipped)
+  for t in "$C/$b"/*_test; do "$t" > "$C/test.log" 2>&1 || [ $? = 77 ] || { tail -5 "$C/test.log"; echo "test ${t##*/} failed ($b)"; exit 1; }; done
+done
 
 P=$C/pack/$NAME
 for f in fpvnow now_link pci_rx; do strip -o "$P/$f" "$C/build/$f"; done
+strip -o "$P/fpvnow-v3" "$C/build-v3/fpvnow"
 cp "$C/build/pcie_direct_run.py" "$SRC/VERSION" "$SRC"/release/{install.sh,fpvnow.sh} "$P/"
 cp "$SRC/docs/install.md" "$P/INSTALL.md"; cp "$SRC/docs/deploy-ai.md" "$P/DEPLOY-AI.md"; cp "$SRC"/art/*.png "$P/art/"
 cp "$SRC/release/70-fpvnow.rules" "$P/system/"
@@ -61,13 +69,13 @@ cp "$SRC/LICENSE" "$P/licenses/fpvNOW-GPL-2.0.txt"; cp "$SRC/third_party/fpvdroi
 cp "$SRC/external/waybeam-sdr/external/devourer/LICENSE" "$P/licenses/devourer.txt"; cp "$SRC/third_party/fpvdroid-osd/README.md" "$P/licenses/HDZero-font.md"
 cp "$SRC/release/licenses-README.md" "$P/licenses/README.md"
 cp "$SRC/release/Install fpvNOW.desktop" "$P/"
-chmod 755 "$P/Install fpvNOW.desktop" "$P"/{fpvnow,now_link,pci_rx,pcie_direct_run.py,install.sh,fpvnow.sh}
+chmod 755 "$P/Install fpvNOW.desktop" "$P"/{fpvnow,fpvnow-v3,now_link,pci_rx,pcie_direct_run.py,install.sh,fpvnow.sh}
 
 # Each adapter the program knows is in the rule that opens it
 for id in $(grep -oE '\{0x[0-9a-f]{4}, 0x[0-9a-f]{4}, (")' "$SRC/external/waybeam-now/src/capabilities.h" | grep -oE '0x[0-9a-f]{4}' | paste -d: - - | tr -d ' '); do
   grep -E "idVendor}==\"${id:2:4}\"" "$P/system/70-fpvnow.rules" | grep -q "${id: -4}" || { echo "not in 70-fpvnow.rules: $id"; exit 1; }
 done
-for f in fpvnow now_link pci_rx; do
+for f in fpvnow fpvnow-v3 now_link pci_rx; do
   need=$(objdump -T "$P/$f" | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1); echo "$f needs $need"
   [ "$(printf '%s\n' GLIBC_2.39 "$need" | sort -V | tail -1)" = GLIBC_2.39 ] || { echo "$f would not run on Ubuntu 24.04"; exit 1; }
 done

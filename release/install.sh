@@ -20,7 +20,7 @@ RULES=/etc/udev/rules.d/70-fpvnow.rules
 BLACKLIST=/etc/modprobe.d/fpvnow-8822bu.conf
 KEEP=/etc/atomic-update.conf.d/fpvnow.conf
 SUDOERS=/etc/sudoers.d/zz-fpvnow
-PROGRAMS="fpvnow now_link pci_rx pcie_direct_run.py fpvnow.sh install.sh VERSION"
+PROGRAMS="fpvnow fpvnow-v3 now_link pci_rx pcie_direct_run.py fpvnow.sh install.sh VERSION"
 
 ok() { echo "OK    $*"; }
 note() { echo "NOTE  $*"; }
@@ -99,7 +99,7 @@ check() {
   local here=$DIR; [ -x "$here/fpvnow" ] || here=$SRC
   echo "fpvNOW $(cat "$here/VERSION" 2>/dev/null) in $here; $(. /etc/os-release; echo "$PRETTY_NAME ${VERSION_ID:-}"); ${PRODUCT:-unknown computer}"
   [ "$here" = "$DIR" ] || note "not installed yet: ./install.sh"
-  local miss; miss=$(for f in fpvnow now_link pci_rx; do ldd "$here/$f" 2>&1; done | grep -E 'not found' | sort -u)
+  local miss; miss=$(for f in fpvnow fpvnow-v3 now_link pci_rx; do ldd "$here/$f" 2>&1; done | grep -E 'not found' | sort -u)
   [ -z "$miss" ] && ok "every library is there" || bad "libraries missing (INSTALL.md, Libraries):"$'\n'"$miss"
   if command -v gst-inspect-1.0 >/dev/null; then
     if gst-inspect-1.0 vah265dec >/dev/null 2>&1; then ok "H.265 is decoded by the graphics chip (the system's plugin)"
