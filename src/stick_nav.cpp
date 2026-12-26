@@ -40,9 +40,11 @@ std::optional<Nav> StickNav::step(const ElrsLink *l, double now) {
     return {};
   }
   if (std::exchange(_arm, l->steady_arm) == 1 && _arm == 0)
-    _off_at = now; // (what it said before that counts no more: its battery may be out by now)
-  const bool says = !l->mode.empty() && l->mode_at > _off_at, flying = says && flies(l->mode);
-  const bool armed = _arm == 1 || flying, was = _armed.value_or(true), low = l->steady[2] < kLow && !armed;
+    _off_at = now, _flies = false; // (what it said before that counts no more: its battery may be out by now)
+  const bool says = !l->mode.empty() && l->mode_at > _off_at;
+  if (says)
+    _flies = flies(l->mode);
+  const bool armed = _arm == 1 || _flies, was = _armed.value_or(true), low = l->steady[2] < kLow && !armed;
   _armed = armed;
   if (!low)
     _low = 0;

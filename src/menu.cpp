@@ -507,6 +507,7 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
       _s.watch(mhz);
       _a.tune();
     });
+    _items.back().id = static_cast<int>(std::lround(f.mhz)); // (a scan still on adds more between them)
     x += chip.w + dp(8);
   }
 }
@@ -796,6 +797,8 @@ float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
       break;
     }
     }
+    if (r.kind != AdapterRow::Kind::First)
+      _items.back().id = static_cast<int>(r.kind); // (one can go, and the next take its place)
     y += rh;
   }
   return y;

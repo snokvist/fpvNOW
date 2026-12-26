@@ -129,6 +129,22 @@ int main() {
     b.st.cameras = {{3, "C", "", false}, {1, "A", "", false}, {4, "D", "", false}}, b.draw();
     CHECK(b.go("S").empty());
   }
+  { // a scan finds one more between those there: the mark stays on its own
+    Bench b(false, 0);
+    b.st.found = {{5658, 30}, {5800, 30}}, b.draw();
+    b.go("SDDDDDDDDDDDDDDDDDDDD");
+    b.st.found = {{5658, 30}, {5740, 30}, {5800, 30}}, b.draw();
+    CHECK(b.go("S") == "tune 5800;");
+  }
+  { // an adapter goes while its job is being chosen, and the card's row takes its place: nothing is chosen
+    Bench b(true, 2);
+    b.st.adapters = {{AdapterRow::Kind::Second, "Second adapter", "x"}, {AdapterRow::Kind::Card, "Card", "x", true}}, b.draw();
+    b.go("SDDDDDDDDU");
+    b.go("SD");
+    b.st.adapters.erase(b.st.adapters.begin()), b.draw();
+    b.go("S");
+    CHECK(b.s.card == Job::Off && b.s.rx2 == Job::Picture);
+  }
   { // ... in a drop-down too
     Bench b(true, 2);
     b.st.tx_ports = {"1", "2", "3"}, b.st.tx_names = {"a", "b", "c"}, b.st.tx_port = "1", b.draw();

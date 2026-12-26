@@ -204,7 +204,7 @@ private:
     int n = 1, selected = 0;       // of so many the one selected (1: a button, 0: a slider)
     std::function<void(int)> pick; // (a slider: so many steps on)
     bool list = false;             // a drop-down
-    int id = -1;                   // a link's or a camera's: its row can move
+    int id = -1;                   // a link's, a camera's, a signal's found, an adapter's row: they can move
     bool hand = false;             // not by sticks: a text field, what forgets one, whose link it is
   };
   static constexpr int kOnTabs = -1, kOnPreview = -2;

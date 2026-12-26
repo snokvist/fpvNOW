@@ -98,6 +98,8 @@ int main() {
     CHECK(r.rest() == "C" && r.open(3).empty());
     r.telemetry = false;
     CHECK(r.rest(60).empty() && r.open(3).empty());
+    r.l.mode.clear(); // (what the link says is cleared: another packet rate)
+    CHECK(r.rest(10).empty() && r.open(3).empty());
     Radio already(m); // (the first time it is looked at: nothing has just been armed)
     CHECK(already.rest().empty() && already.open(3).empty());
   }

@@ -99,8 +99,8 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   **Adapter power**, in dB under its full power. **TX adapter** (two or more, a built-in RTL8822CE too): which one transmits
   (two of a kind: by USB port), not one on ELRS. If it cannot be used, or the link on the RTL8822CE ends, another one does. The **Second adapter**, on USB: **Off**, **Video** (helps to
   receive) or **ELRS** (an 8812BU, on a USB bus of its own as in analog: not two behind one hub). A change of either starts the link
-  again: no picture for some seconds, so on the ground. With no USB adapter left over the row is the computer's own card's:
-  **Off** or **ELRS** (as analog's Signal tab, with the same setting). An RTL8822CE can
+  again: no picture for some seconds, so on the ground. The computer's own card has a row of its own:
+  **Off** or **ELRS** (as analog's Signal tab, with the same setting; one adapter at a time is on ELRS). An RTL8822CE can
   also be on **Video** (the same setting as analog's; **Spare** while one is on USB): as the TX adapter, or with no USB adapter plugged in, it carries the
   link and, with Retransmission on, transmits. The computer has no Wi-Fi meanwhile. One plugged in later is used after the next change of camera, key or Retransmission, or when fpvNOW starts
   again. Changing the camera or the key takes a few seconds longer on this card. A link that ends there

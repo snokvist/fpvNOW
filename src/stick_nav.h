@@ -23,6 +23,7 @@ private:
   std::optional<bool> _armed;     // as last known
   int _arm = -1;                  // channel 5, and when it last went off
   double _off_at = 0;
+  bool _flies = false;            // what the flight controller said last, also when that is long ago or gone (a new packet rate)
   double _low = 0;                // since when the throttle is low (0: it is not)
   double _corner = 0;             // since when the sticks are where they open it (0: they are not)
   std::optional<Nav> _held = Nav::Close; // the step the stick is still out for (Close, Open: they must come back first)
