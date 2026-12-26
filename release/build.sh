@@ -67,6 +67,7 @@ cp "$SRC/release/70-fpvnow.rules" "$P/system/"
 tar --zstd -xOf "$C/dl/$VA" usr/lib/gstreamer-1.0/libgstva.so > "$P/gst/libgstva.so"
 cp "$SRC/LICENSE" "$P/licenses/fpvNOW-GPL-2.0.txt"; cp "$SRC/third_party/fpvdroid/LICENSE" "$P/licenses/fpvDROID.txt"
 cp "$SRC/external/waybeam-sdr/external/devourer/LICENSE" "$P/licenses/devourer.txt"; cp "$SRC/third_party/fpvdroid-osd/README.md" "$P/licenses/HDZero-font.md"
+cp "$SRC/third_party/chakra-petch/OFL.txt" "$P/licenses/ChakraPetch-OFL.txt"
 cp "$SRC/release/licenses-README.md" "$P/licenses/README.md"
 cp "$SRC/release/Install fpvNOW.desktop" "$P/"
 chmod 755 "$P/Install fpvNOW.desktop" "$P"/{fpvnow,fpvnow-v3,now_link,pci_rx,pcie_direct_run.py,install.sh,fpvnow.sh}

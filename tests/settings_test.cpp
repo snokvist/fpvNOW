@@ -24,9 +24,12 @@ int main() {
     return 1;
   setenv("XDG_CONFIG_HOME", dir, 1);
   fpv::Settings s;
+  CHECK(s.hud && s.hud_moves); // (the HUD, until the characters are chosen)
+  s.hud = false, s.hud_moves = false;
   s.channel_mhz = 5806, s.camera_id = 0x5742, s.stick_link = 77;
   s.save();
   CHECK(fpv::Settings::load().channel_mhz == 5806);
+  CHECK(!fpv::Settings::load().hud && !fpv::Settings::load().hud_moves);
   // No file may grow: every write fails, but opening and renaming do not
   std::signal(SIGXFSZ, SIG_IGN);
   rlimit was{}, none{};

@@ -33,7 +33,12 @@ void crsf(const std::vector<uint8_t> &f, size_t spare, ElrsLink &into) {
   if (type == 0x08 && n >= 8) {
     into.battery = true;
     into.volts = static_cast<float>((d[0] << 8) | d[1]) / 10.f;
+    into.most_volts = std::max(into.most_volts, into.volts);
     into.percent = d[7];
+    into.gauged |= into.percent > 0;
+    into.amps = static_cast<float>(std::max<int>(static_cast<int16_t>((d[2] << 8) | d[3]), 0)) / 10.f; // (signed, as what is used: a sensor a little off says less than 0)
+    into.mah = d[4] & 0x80 ? 0 : (d[4] << 16) | (d[5] << 8) | d[6];
+    into.metered |= into.amps > 0 || into.mah > 0;
   } else if (type == 0x21) {
     std::string m;
     for (size_t i = 0; i < n && d[i]; i++)
@@ -130,7 +135,7 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
     else if (!fresh && ++l.other < 3) // (a wrong decode)
       continue;
     else // (set anew at the transmitter: nothing said before counts)
-      l.other = 0, l.out.rate = p.rate_hz, l.out.mode.clear(), l.out.battery = l.out.heard = false, l.frame.clear(), l.want = 1, l.gaps.clear();
+      l.other = 0, l.out.rate = p.rate_hz, l.out.mode.clear(), l.out.battery = l.out.gauged = l.out.metered = l.out.heard = false, l.out.most_volts = 0, l.frame.clear(), l.want = 1, l.gaps.clear();
     l.last = std::max(l.last, p.t_utc);
     const int type = p.type;
     l.recent.push_back({p.t_utc, type, p.db});

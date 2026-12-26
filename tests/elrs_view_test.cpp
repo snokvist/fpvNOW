@@ -82,6 +82,52 @@ int main() {
     CHECK(n.closes == 0 && n.others == 0);
     CHECK(show(*v, s, 1, true).closes == 1);
   }
+  { // the HUD: the same link's panel; the sticks it leans with only for a HUD that moves, also with the Ground OSD off
+    fpv::StickNav air;
+    fpv::ElrsView v(uart, air);
+    s.stick_link = -1;
+    show(v, s, 2, true);
+    const auto look = [&](bool hud, bool moves, bool ground) {
+      s.hud = hud, s.hud_moves = moves, s.ground_osd = ground;
+      fpv::Overlay o;
+      v.show(o, s, "Listening.");
+      return o;
+    };
+    fpv::Overlay o = look(true, true, true);
+    CHECK(o.quad.head == (fpv::Figure{"ARMED", 1}) && o.quad.unit == "% heard" && o.quad.rows.size() == 1 && o.lean[0] >= 0 && o.sticks[0] >= 0);
+    o = look(true, true, false);
+    CHECK(o.quad.empty() && o.sticks[0] < 0 && o.lean[0] >= 0);
+    CHECK(look(true, false, true).lean[0] < 0 && look(false, true, true).lean[0] < 0);
+    // the battery's warning stays as it runs empty; a flight controller that never knew the percentage shows none
+    const auto battery = [&](int percent, int dv = 140) {
+      uint8_t f[12] = {0xc8, 10, 0x08, 0, static_cast<uint8_t>(dv), 0, 0, 0, 0, 0, static_cast<uint8_t>(percent), 0};
+      for (int i = 2; i < 11; i++) {
+        f[11] ^= f[i];
+        for (int n = 0; n < 8; n++)
+          f[11] = static_cast<uint8_t>(f[11] & 0x80 ? (f[11] << 1) ^ 0xd5 : f[11] << 1);
+      }
+      for (int c = 0; c < 3; c++) { // (in chunks of 5 bytes; the last one is chunk 0)
+        studio::elrs::Packet p{};
+        p.t = p.t_utc = g_now += 0.03, p.rate_hz = 250, p.seed = kSeed, p.type = studio::elrs::kTelemetry, p.ota = 3;
+        p.bytes[0] = studio::elrs::kTelemetry, p.bytes[1] = static_cast<uint8_t>((c + 1) % 3 << 2 | 2);
+        for (int i = 0; i < 5 && c * 5 + i < 12; i++)
+          p.bytes[2 + i] = f[c * 5 + i];
+        v.links.add({p}, g_now, 80);
+      }
+      return look(true, true, true).quad;
+    };
+    fpv::HudPanel q = battery(0);
+    CHECK(q.big == (fpv::Figure{"14.0"}) && q.beside.text.empty() && q.bars[0].full < 0);
+    q = battery(5);
+    CHECK(q.big.level == 2 && q.beside == (fpv::Figure{"5%", 2}));
+    q = battery(0);
+    CHECK(q.big.level == 2 && q.beside == (fpv::Figure{"0%", 2}) && q.bars[0].full == 0 && q.bars[0].level == 2);
+    CHECK(battery(0, 99).big.text == fpv::hud_number("9.9", 4) && fpv::hud_number("9.9", 4) == "\xc2\xa0" "9.9"); // (the V stays where it was at 14.0)
+    s.elrs_link = kSeed, g_now += 5; // (nothing more comes from the one chosen)
+    v.links.add({}, g_now, 80);
+    o = look(true, true, true);
+    CHECK(o.quad.head.level == 2 && o.quad.big.text.empty() && o.lean[0] < 0);
+  }
   std::printf(g_fail ? "%d failed\n" : "ok\n", g_fail);
   return g_fail ? 1 : 0;
 }

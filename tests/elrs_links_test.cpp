@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// A link's telemetry (src/elrs_links.h): the flight mode put together from its chunks, of 5 bytes, or at an 8-channel rate of
+// A link's telemetry (src/elrs_links.h): the flight mode and the battery put together from their chunks, of 5 bytes, or at an 8-channel rate of
 // 10 and of 6 beside the link statistics; nothing kept when the rate changes; and a clock
 // that is set back.
 #include <cmath>
@@ -55,9 +55,9 @@ struct Air {
 };
 
 // CRSF's flight mode frame
-static std::string mode_frame(const std::string &mode) {
+static std::string crsf_frame(char type, const std::string &payload) {
   std::string f = "\xc8";
-  f += static_cast<char>(mode.size() + 3), f += '\x21', f += mode, f += '\0';
+  f += static_cast<char>(payload.size() + 2), f += type, f += payload;
   uint8_t c = 0;
   for (size_t i = 2; i < f.size(); i++) {
     c ^= static_cast<uint8_t>(f[i]);
@@ -65,6 +65,31 @@ static std::string mode_frame(const std::string &mode) {
       c = static_cast<uint8_t>(c & 0x80 ? (c << 1) ^ 0xd5 : c << 1);
   }
   return f + static_cast<char>(c);
+}
+static std::string mode_frame(const std::string &mode) { return crsf_frame('\x21', mode + '\0'); }
+
+// The battery: volts, amps, mAh used, percent; a flight controller that measures no current says 0 for both all the time
+static void battery() {
+  Air a(250);
+  const auto say = [](Air &to, int dv, int da, int mah, int percent) {
+    std::string f;
+    for (const int v : {dv >> 8, dv, da >> 8, da, mah >> 16, mah >> 8, mah, percent})
+      f += static_cast<char>(v & 255);
+    f = crsf_frame('\x08', f);
+    for (size_t at = 0, k = 1; at < f.size(); at += 5, k++)
+      to.send(at + 5 >= f.size() ? 0 : static_cast<int>(k), f.substr(at, 5));
+  };
+  say(a, 154, 0, 0, 78);
+  CHECK(a.link().battery && std::abs(a.link().volts - 15.4) < 0.01 && a.link().percent == 78 && !a.link().metered);
+  say(a, 151, 1234, 70000, 70);
+  CHECK(a.link().metered && std::abs(a.link().amps - 123.4) < 0.01 && a.link().mah == 70000);
+  say(a, 151, 0, 0, 70); // (it stays one that measures)
+  CHECK(a.link().metered && a.link().amps == 0);
+  say(a, 140, 0, 0, 0); // (it has said a percentage: 0 is an empty battery)
+  CHECK(a.link().gauged && a.link().percent == 0);
+  Air b(250); // a sensor a little off, below 0; a percentage never known
+  say(b, 154, -1, -1, 0);
+  CHECK(b.link().battery && b.link().amps == 0 && b.link().mah == 0 && !b.link().metered && !b.link().gauged);
 }
 
 // The clock set back by an hour while a link is heard: its share of packets stays right, and it is lost when it goes, not an hour later
@@ -93,6 +118,7 @@ static void clock_back() {
 }
 
 int main() {
+  battery();
   clock_back();
   fpv::g_now = 1000;
   for (const int rate : {250, 333}) {

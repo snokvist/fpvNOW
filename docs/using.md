@@ -10,13 +10,25 @@ build/fpvnow --video-in @NAME                                    # digital video
 ## The screen
 
 The screen is laid out as fpvDROID's with its menu closed: full screen, the picture filling the height, and the notice
-at the top left while there is something to say, beside a turning propeller. The figures are OSD characters, drawn as
+at the top left while there is something to say, beside a turning propeller. Beside the picture's right edge,
+each line's quality (green good, yellow fair, red poor). With no picture for half a second, fpvDROID's NO SIGNAL card,
+with the channel's name.
+
+**The HUD** shows the figures on two orange panels in the bottom corners, turned away from you as fpvOS's are: the quad's
+on the left (from the ExpressLRS link; none without one), the video's on the right, the sticks between them. A figure that
+is not quite right is yellow; one that is badly off is white on a red block, the battery's at 20 % and 10 %. Where the flight
+controller measures the current, the HUD also has the mAh used and the current now. The panels lean with your sticks
+(**HUD moves**), which needs an ExpressLRS link too. On an analog picture the panels cover what the quad's own OSD has in
+those corners.
+
+![The HUD: battery, link quality and flight mode on a panel at the bottom left, the video signal on one at the bottom right, the sticks between them](images/hud.webp)
+
+**Characters** (**View**, Figure style) shows the figures as OSD characters instead, drawn as
 the HDZero goggles draw a flight controller's (fpvDROID's OSD painter, the goggles' Betaflight font, their 50 x 18 grid
 over the screen's 16:9 middle): the channel's up the bottom left (its name, frequency, PAL or NTSC, how old the picture
 is on the screen), the link's up the bottom right (each adapter's lines' S/N and, merged, its share of the picture; the
-lock; the gain), the Ground OSD down the top right. A figure that is badly off blinks. Beside the picture's right edge,
-each line's quality (green good, yellow fair, red poor). With no picture for half a second, fpvDROID's NO SIGNAL card,
-with the channel's name.
+lock; the gain), the Ground OSD down the top right. A figure that is badly off blinks. Figures and Ground OSD
+say what is shown, in both styles.
 
 ## The menu
 
@@ -42,7 +54,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   retunes through fpvDROID's plan (5645-5945 MHz, then the low band, about 30 steps, 15 s), finds the signals and
   checks each for a picture; then the channel watched before if it was seen, else the strongest. What it found is
   listed with signal bars (a click watches it); a strong VTX's copy beside it is left out.
-- **View:** aspect ratio (4:3, 16:9), the full-screen picture's figures (None, Minimal, Full), full screen.
+- **View:** aspect ratio (4:3, 16:9), the full-screen picture's figures (None, Minimal, Full) and their style (the HUD, or characters), full screen.
   **Sound** (on by default): the video transmitter's, from its carrier at 6.5 MHz (no other); silent where it has none or the signal is
   too weak for it. With two adapters, from the one that gives most of the picture.
 - **Picture:** comb filter, smooth lines, fine lines (off by default: cleaner edges in motion, by the graphics chip,

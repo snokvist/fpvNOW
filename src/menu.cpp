@@ -682,6 +682,25 @@ void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
   }
   divider();
   {
+    const float cw = dp(100) * 2;
+    const float h = setting_row(p, c, y, "Figure style", "White characters, or two panels in the bottom corners", cw);
+    segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, {"Characters", "HUD"}, _s.hud ? 1 : 0, [this](int i) {
+      _s.hud = i == 1;
+      _s.save();
+    });
+    y += h;
+    divider();
+  }
+  if (_s.hud) {
+    const float h = setting_row(p, c, y, "HUD moves", "Its panels lean with your sticks. Needs an ELRS link", dp(50));
+    toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.hud_moves, [this](bool on) {
+      _s.hud_moves = on;
+      _s.save();
+    });
+    y += h;
+    divider();
+  }
+  {
     const float h = setting_row(p, c, y, "Sound", !st.sound ? "No sound coming in" : _s.digital ? "From the camera's microphone" : "From the video transmitter", dp(50));
     toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.sound, [this](bool on) {
       _s.sound = on;

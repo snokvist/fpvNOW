@@ -2,7 +2,7 @@
 
 fpvNOW is GPL-2.0-only (`fpvNOW-GPL-2.0.txt`). Its source, with that of everything built into it, is the `-source` file of the same release.
 Built in: waybeam-sdr (its `mediatek/` folder: BSD-3-Clause-Clear and MIT, see `mediatek/LICENSE` in the source), waybeam-now and parts of wsdr-studio (GPL-2.0), devourer (`devourer.txt`), fpvDROID's decoder
-(`fpvDROID.txt`), the HDZero goggles' OSD font (MIT, `HDZero-font.md`).
+(`fpvDROID.txt`), the HDZero goggles' OSD font (MIT, `HDZero-font.md`), the HUD's font Chakra Petch (SIL OFL 1.1, `ChakraPetch-OFL.txt`).
 
 `gst/libgstva.so` is GStreamer's VA plugin 1.28.5, unchanged, as Arch Linux builds it (package `gst-plugin-va` 1.28.5-2),
 LGPL-2.1-or-later: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html. Its source:

@@ -96,4 +96,4 @@ Everything is in [`docs/`](docs/README.md).
 ## License
 
 GPL-2.0-only. The parts by others, with their origin: [fpvDROID](third_party/fpvdroid/README.md), [wsdr-studio](third_party/wsdr-studio/README.md),
-[the OSD font](third_party/fpvdroid-osd/README.md).
+[the OSD font](third_party/fpvdroid-osd/README.md), [the HUD's font](third_party/chakra-petch/README.md).

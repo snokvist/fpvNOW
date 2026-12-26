@@ -84,7 +84,7 @@ ExternalProject_Add(pci_rx BUILD_ALWAYS ON DEPENDS wsdr_fw now_link SOURCE_DIR $
 find_package(nlohmann_json 3 REQUIRED)
 pkg_check_modules(WLCURSOR REQUIRED IMPORTED_TARGET wayland-cursor xkbcommon)
 pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11) # (the window where there is no Wayland: the Deck's Game Mode)
-add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/fm_sound.cpp src/decode.cpp src/scan.cpp src/window.cpp src/fine_lines.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/propwash.cpp src/settings.cpp src/elrs_links.cpp src/elrs_view.cpp src/crsf_serial.cpp src/uart_sticks.cpp src/stick_nav.cpp src/gamepad.cpp src/card.cpp src/mt_mode.cpp src/pci_card.cpp src/osd.cpp
+add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/fm_sound.cpp src/decode.cpp src/scan.cpp src/window.cpp src/fine_lines.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/propwash.cpp src/settings.cpp src/elrs_links.cpp src/elrs_view.cpp src/crsf_serial.cpp src/uart_sticks.cpp src/stick_nav.cpp src/gamepad.cpp src/card.cpp src/mt_mode.cpp src/pci_card.cpp src/osd.cpp src/hud.cpp
                ${PROTO_SOURCES})
 target_include_directories(fpvnow PRIVATE ${PROTO_OUT})
 set_source_files_properties(src/usb_adapters.cpp src/link_process.cpp PROPERTIES INCLUDE_DIRECTORIES "${WAYBEAM}/src;${WAYBEAM}/include") # (its adapters: capabilities.h)
@@ -100,6 +100,9 @@ set_source_files_properties(src/fm_sound.cpp PROPERTIES COMPILE_OPTIONS "-O3;-fa
 # The OSD's font (the HDZero goggles' Betaflight font, third_party/fpvdroid-osd), built into fpvnow by src/osd.cpp
 set(OSD_FONT ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fpvdroid-osd/BTFL_000.bmp)
 set_source_files_properties(src/osd.cpp PROPERTIES COMPILE_DEFINITIONS "FPVNOW_OSD_FONT=\"${OSD_FONT}\"" OBJECT_DEPENDS ${OSD_FONT})
+# The HUD's (third_party/chakra-petch), by src/hud.cpp
+set(HUD_FONTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/chakra-petch)
+set_source_files_properties(src/hud.cpp PROPERTIES COMPILE_DEFINITIONS "FPVNOW_HUD_FONTS=\"${HUD_FONTS}\"" OBJECT_DEPENDS "${HUD_FONTS}/ChakraPetch-Medium.ttf;${HUD_FONTS}/ChakraPetch-SemiBold.ttf")
 
 # Tests (ctest)
 enable_testing()
@@ -167,11 +170,15 @@ add_executable(osd_boxes_test tests/osd_boxes_test.cpp src/osd.cpp)
 target_link_libraries(osd_boxes_test PRIVATE elrs kp fpvdroid_extra wsdrcore nlohmann_json::nlohmann_json PkgConfig::FONTS)
 target_compile_options(osd_boxes_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME osd_boxes COMMAND osd_boxes_test)
+add_executable(hud_test tests/hud_test.cpp src/hud.cpp src/painter.cpp)
+target_link_libraries(hud_test PRIVATE elrs kp PkgConfig::WAYLAND PkgConfig::FONTS)
+target_compile_options(hud_test PRIVATE -O2 -Wall -Wextra)
+add_test(NAME hud COMMAND hud_test)
 add_executable(timing_test tests/timing_test.cpp)
 target_link_libraries(timing_test PRIVATE elrs kp fpvdroid_extra wsdrcore nlohmann_json::nlohmann_json PkgConfig::FONTS)
 target_compile_options(timing_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME timing COMMAND timing_test)
-set_tests_properties(fine_lines PROPERTIES SKIP_RETURN_CODE 77) # (no graphics without a window)
+set_tests_properties(fine_lines hud PROPERTIES SKIP_RETURN_CODE 77) # (no graphics without a window)
 
 # Measuring what is done to the picture (not built by default): fields out of the decoder, and Fine lines on them
 add_executable(enhance_fields EXCLUDE_FROM_ALL tools/enhance_fields.cpp)
