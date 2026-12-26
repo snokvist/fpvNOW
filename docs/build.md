@@ -37,7 +37,8 @@ NDS32_CROSS=/path/to/nds32le-elf- MT76_PATCH=$PWD/driver/mt76-sdr-ubuntu-7.0.pat
 
 The RTL8822CE needs nothing built for the kernel: `pci_rx`, `pcie_direct_run.py` and `now_link` from the build go beside `fpvnow`.
 
-### After a kernel update
+### After an update
 
-The MediaTek driver: again after each kernel update. It only runs on the card its radio tables were read from (waybeam-sdr's
+The MediaTek driver: again after each kernel update, and after each pull that moves `external/waybeam-sdr` (an older one goes on
+working, without what the newer brings). It only runs on the card its radio tables were read from (waybeam-sdr's
 identity gate).
