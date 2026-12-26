@@ -47,7 +47,8 @@ uint16_t crc14(const uint8_t *data, size_t n, uint16_t seed);
 uint16_t seed_of(const uint8_t bytes[kBytes]);             // the seed this packet's CRC is right with
 void set_crc(uint8_t bytes[kBytes], uint16_t seed);        // (tests, and a transmitter's side)
 std::array<uint8_t, 6> uid_of_phrase(const std::string &phrase);
-// Is seed the phrase's? The firmware's OTA version (3, 4, ..) is folded into the seed: any of 0..15 counts.
+// Is seed the phrase's? The firmware's OTA version is folded into the seed: up to 3 in its low bits (any of 0..15
+// counts), from 4 on eight bits further up.
 bool seed_matches(uint16_t seed, const std::string &phrase, int *ota_version = nullptr);
 
 enum : int { kSticks = 0, kData = 1, kSync = 2, kTelemetry = 3 }; // byte 0's low 2 bits
@@ -87,15 +88,22 @@ struct Packet {
   uint16_t seed = 0; // the seed its CRC is right with: its link's
   float db = 0;      // the burst over its channel's noise floor
   uint8_t bytes[kBytes] = {0};
+  int type = 0; // what it is (kSticks ..), in ExpressLRS 4 too, where byte 0 alone does not say it
+  int ota = 0;  // its link's OTA version, 3 or 4; 0: not known yet (no sync packet so far; one of version 3)
 };
 
 // A whole span's samples to the packets of the ExpressLRS links in it. A short-time spectrum gives the power in
 // each of the band's channels (2400.4 + k MHz, k = 0..79) every 51.2 us; a narrow burst of a rate's length on one
 // channel is demodulated. A seed counts as a link from its third packet (after 7 s without one it starts again):
 // before that, and for a burst that does not decode (not on a 2.5 MHz span: most are on no channel of it), missed()
-// counts. (ExpressLRS 3 with "hybrid" switches: the seed is one per link. With
-// "wide" switches a stick packet's CRC also takes in its place in the hop, 1 to the hop interval, which reads as
-// another seed: one link comes out as several, its sticks apart from its telemetry. ExpressLRS 4: not tried.)
+// counts.
+// The seed a packet reads as is its link's in ExpressLRS 3 with "hybrid" switches. With "wide" switches a stick packet's
+// CRC also takes in its place in the hop, 1 to the hop interval, in byte 0: it reads as seed ^ place << 8. In ExpressLRS 4
+// every packet but a sync packet takes in the link's packet counter: it reads as seed ^ counter (8 bits). A sync packet
+// always reads as the link's own seed, and carries the bytes of the UID the seed is made of, so it proves itself: such a
+// link is known from its first one (the transmitter sends one about every 5 s, without a receiver much more often, on the
+// band's middle channel), and until then its packets, which look like a family of links, are held back. Packet::seed is the link's.
+// (Version 4 from its source, and tried on made packets only.)
 class Scanner {
 public:
   Scanner();

@@ -193,7 +193,9 @@ std::array<uint8_t, 6> uid_of_phrase(const std::string &phrase) {
 
 bool seed_matches(uint16_t seed, const std::string &phrase, int *ota_version) {
   const auto uid = uid_of_phrase(phrase);
-  const int v = ((uid[4] << 8 | uid[5]) & 0x3FFF) ^ seed;
+  int v = ((uid[4] << 8 | uid[5]) & 0x3FFF) ^ seed;
+  if (v >= 4 << 8 && !(v & 0xFF)) // (from version 4 on)
+    v >>= 8;
   if (v > 15)
     return false;
   if (ota_version)
@@ -497,8 +499,21 @@ struct Scanner::Impl {
     uint16_t seed;
     int n;
     uint64_t last;
+    bool sticks; // it reads as a stick packet's
   };
   std::vector<Seen> seen;
+  // The links a sync packet has named (kept: a link that comes back is known at once)
+  struct Link {
+    uint16_t seed;
+    int ota;
+    int tlm;     // the receiver answers in every tlm-th packet's place (1: never)
+    int counter; // version 4: the packet counter at time t, and the rate it counts at
+    double t;
+    int rate_hz;
+  };
+  std::vector<Link> links;
+  bool named(Packet &pk);      // finds its link: the packet's seed, type and version
+  void sync(const Packet &pk); // a sync packet's link into links
   uint64_t missed[sizeof kModes / sizeof kModes[0]] = {0};
   // Runs that ended in the last few blocks. One that gave no packet counts as missed unless a much stronger one
   // that did decode ran at the same time: then it is that burst's image in the receiver (its mirror about the
@@ -551,6 +566,7 @@ void Scanner::reset(double fs, double centre_hz) {
   d.fs = fs, d.centre = centre_hz;
   d.fed = d.blocks = 0;
   d.seen.clear();
+  d.links.clear();
   d.ch.clear();
   d.done.clear();
   if (!same) {
@@ -674,6 +690,51 @@ void Scanner::Impl::block(std::vector<Packet> &found) {
   }
 }
 
+// A sync packet: hop index, counter, [3: switch mode 1 bit, telemetry ratio 3, rate 4; UID 3] [4: rate; the same byte],
+// UID 4, UID 5 (its low 6 bits changed by the model match). The seed is UID 4 and 5 with the version in it.
+void Scanner::Impl::sync(const Packet &pk) {
+  const uint8_t *b = pk.bytes;
+  for (const int ota : {3, 4}) {
+    const int uid = pk.seed ^ (ota == 3 ? ota : ota << 8);
+    if ((uid >> 8) != (b[5] & 0x3F) || ((uid ^ b[6]) & 0xC0))
+      continue;
+    const int ratio = (b[ota == 3 ? 3 : 4] >> 1) & 7; // 0: none, 1: 1 in 128, .. 7: 1 in 2
+    const Link l{pk.seed, ota, ratio ? 1 << (8 - ratio) : 1, b[2], pk.t, pk.rate_hz};
+    const auto had = std::find_if(links.begin(), links.end(), [&](const Link &o) { return o.seed == l.seed; });
+    if (had != links.end())
+      *had = l;
+    else if (links.push_back(l); links.size() > 64)
+      links.erase(links.begin());
+    return;
+  }
+}
+
+bool Scanner::Impl::named(Packet &pk) {
+  if (pk.type == kSync)
+    sync(pk);
+  for (Link &l : links) {
+    const int d = pk.seed ^ l.seed;
+    if (l.ota == 3) {
+      if (d && !(pk.type == kSticks && !(d & 0xFF) && d >> 8 <= mode_for(pk.rate_hz)->hop_every)) // ("wide" switches)
+        continue;
+    } else if (pk.type != kSync) {
+      if (d > 0xFF || pk.rate_hz != l.rate_hz)
+        continue;
+      const int due = l.counter + static_cast<int>(std::lround((pk.t - l.t) * l.rate_hz)), off = static_cast<int8_t>(d - due);
+      if (std::abs(off) > 1) // (1: the clock may be some milliseconds off)
+        continue;
+      l.counter = d, l.t = pk.t;
+      if (l.tlm > 1 && d % l.tlm == 0)
+        pk.type = kTelemetry; // (the receiver's; in version 4 its types are 0 link statistics, 1 data)
+    } else if (d) {
+      continue;
+    }
+    pk.seed = l.seed, pk.ota = l.ota;
+    return true;
+  }
+  return false;
+}
+
 void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
   const uint64_t nblk = c.last - c.first + 1;
   const double dur = static_cast<double>(nblk) * blk / fs;
@@ -702,32 +763,40 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
     if (!ok)
       return;
     pk.seed = seed_of(pk.bytes);
+    pk.type = packet_type(pk.bytes);
+    pk.rate_hz = m.rate_hz;
+    const uint64_t at = s0 + static_cast<uint64_t>(std::max(0.0, info.first_sample) / up);
+    const double back = static_cast<double>(fed - at) / fs;
+    pk.t = t_end - back, pk.t_utc = utc_end - back;
+    const bool known = named(pk);
     // a link from its third packet; after 7 s without one it starts again (a stray decode has a seed of its own; on 2 of
     // the 80 channels a 50 Hz link can be silent for some seconds)
-    const uint64_t at = s0 + static_cast<uint64_t>(std::max(0.0, info.first_sample) / up);
     Seen *sn = nullptr;
-    for (Seen &e : seen)
-      if (e.seed == pk.seed)
+    bool family = false; // stick packets of "links" that differ as one's do (see Scanner): its sync packet will tell
+    const bool sticks = pk.type == kSticks;
+    for (Seen &e : seen) {
+      const int d = e.seed ^ pk.seed;
+      if (!d)
         sn = &e;
+      else if (!known && sticks && e.sticks && (!(d & ~0x700) || !(d & ~0xFF)) && static_cast<double>(at - e.last) < fs)
+        family = true;
+    }
     if (!sn) {
       if (seen.size() >= 64)
         seen.erase(std::min_element(seen.begin(), seen.end(), [](const Seen &a, const Seen &b) { return a.last < b.last; }));
-      seen.push_back({pk.seed, 0, at});
+      seen.push_back({pk.seed, 0, at, sticks});
       sn = &seen.back();
     }
     if (static_cast<double>(at - sn->last) > 7 * fs)
       sn->n = 0;
     sn->n = std::min(sn->n + 1, 3);
-    sn->last = at;
-    if (sn->n < 3) {
+    sn->last = at, sn->sticks = sticks && !known;
+    if (sn->n < 3 || family) {
       missed[mi]++;
       return;
     }
-    const double back = static_cast<double>(fed - at) / fs;
-    pk.t = t_end - back, pk.t_utc = utc_end - back;
     pk.mhz = c.mhz;
     pk.dur_us = dur * 1e6;
-    pk.rate_hz = m.rate_hz;
     pk.db = static_cast<float>(10 * std::log10(std::max(p / c.floor, 1e-9)));
     found.push_back(pk);
     return;

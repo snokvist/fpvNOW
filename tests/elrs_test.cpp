@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The ExpressLRS decoder (third_party/wsdr-studio/elrs.h): wsdr-studio's own tests of it (tests/test_core.cpp there), unchanged.
+// The ExpressLRS decoder (third_party/wsdr-studio/elrs.h): wsdr-studio's own tests of it (tests/test_core.cpp there), and
+// of links with "wide" switches and of ExpressLRS 4 (test_elrs_family).
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -335,6 +336,84 @@ static void test_elrs_scanner(double fs, double centre, int channels) {
   CHECK(sc.channels() == 0);
 }
 
+// Links whose packets each read as another seed: version 3 with "wide" switches, version 4. Made from the transmitter's side:
+// a counter, a hop each hop_every packets, the receiver's answers in every 8th place, a sync packet in the middle of it.
+// Nothing comes out before that, then every packet, as this link's and as what it is; never one of a link nobody sent
+static void test_elrs_family(int rate, int ota, bool sync_right) {
+  using namespace studio::elrs;
+  const Mode &m = *mode_for(rate);
+  const double fs = 10e6, centre = 2441e6;
+  const auto uid = uid_of_phrase("test phrase");
+  const uint16_t seed = uint16_t((uid[4] << 8 | uid[5]) & 0x3FFF) ^ uint16_t(ota == 3 ? 3 : 4 << 8);
+  const int total = 60, sync_at = 21, first = 250; // (the counter goes round its 8 bits on the way)
+  std::vector<std::complex<float>> x(static_cast<size_t>((total + 1.0) / rate * fs));
+  std::mt19937 rng(17), hop(5);
+  std::normal_distribution<float> g(0, 0.1f);
+  for (auto &v : x)
+    v = {g(rng), g(rng)};
+  struct Sent {
+    double t;
+    int type, ch3;
+  };
+  std::vector<Sent> sent;
+  double mhz = 0;
+  for (int k = 0; k < total; k++) {
+    const int counter = (first + k) & 0xFF, place = counter % m.hop_every;
+    if (k == 0 || place == 0)
+      mhz = 2436.4 + static_cast<int>(hop() % 10);
+    const int type = k == sync_at ? kSync : counter % 8 == 0 ? kTelemetry : kSticks, ch[4] = {532, 517, 100 + k, 513};
+    uint16_t as = seed;
+    if (ota == 3)
+      as ^= type == kSticks ? static_cast<uint16_t>((place + 1) << 8) : 0;
+    else
+      as ^= type == kSync ? 0 : static_cast<uint16_t>(counter);
+    uint8_t b[kBytes];
+    elrs_packet(b, ota == 4 && type == kTelemetry ? k % 2 : type, ch, 0x85, as);
+    if (type == kSync) {
+      const uint8_t flags = static_cast<uint8_t>(5 << 1); // ("wide", 1 answer in 8)
+      const uint8_t body[6] = {40, static_cast<uint8_t>(counter), ota == 3 ? flags : uint8_t(6), ota == 3 ? uid[3] : flags, uid[4],
+                               static_cast<uint8_t>(uid[5] ^ (sync_right ? 0x15 : 0x80))}; // (0x15: a model match)
+      std::memcpy(b + 1, body, 6);
+      set_crc(b, as);
+    }
+    std::vector<int> syms;
+    symbols_from_bytes(b, m, syms);
+    const double t = 1e-3 + static_cast<double>(k) / rate;
+    const auto y = elrs_burst(m, syms, fs, mhz * 1e6 - centre - 30e3, 0, 1, 0);
+    const size_t at = static_cast<size_t>(t * fs);
+    for (size_t i = 0; i < y.size() && at + i < x.size(); i++)
+      x[at + i] += y[i];
+    sent.push_back({t, type, ch[2]});
+  }
+  Scanner sc;
+  sc.reset(fs, centre);
+  std::vector<studio::elrs::Packet> got;
+  for (size_t i = 0; i < x.size(); i += 8192) {
+    const size_t n = std::min<size_t>(8192, x.size() - i);
+    sc.feed(x.data() + i, n, static_cast<double>(i + n) / fs, static_cast<double>(i + n) / fs, got);
+  }
+  int right = 0, own = 0, wrong = 0;
+  for (const studio::elrs::Packet &p : got) {
+    const Sent *s = nullptr;
+    for (const Sent &q : sent)
+      if (std::abs(q.t - p.t) < 60e-6)
+        s = &q;
+    int c[4];
+    sticks_of(p.bytes, c);
+    if (s && ota == 3 && p.seed == seed && !p.ota && p.type == s->type && p.type != kSticks)
+      own++; // (version 3's other packets read as the link's own seed: right without a sync packet)
+    else if (!s || s < &sent[sync_at] || p.seed != seed || p.ota != ota || p.type != s->type || (p.type == kSticks && c[2] != s->ch3))
+      wrong++;
+    else
+      right++;
+  }
+  CHECK(wrong == 0);
+  CHECK(sync_right ? right >= total - sync_at - 3 : right == 0);
+  CHECK(own == (ota == 3 && !sync_right ? 6 : 0)); // (the answers from the third on, and the sync packet)
+  int v = 0;
+  CHECK(seed_matches(seed, "test phrase", &v) && v == ota && !seed_matches(seed, "another phrase"));
+}
+
 namespace studio {
 std::mutex &fftw_plan_mutex() { // (in fpvnow: src/elrs_links.cpp)
   static std::mutex m;
@@ -350,5 +429,8 @@ int main() {
   test_elrs_narrow(10e6, 10);
   test_elrs_scanner(40e6, 2440e6, 40); // 2420.4 .. 2459.4
   test_elrs_scanner(80e6, 2442e6, 78); // 2402.4 .. 2479.4: an MT7922
+  for (const int rate : {50, 250})
+    for (const int ota : {3, 4})
+      test_elrs_family(rate, ota, true), test_elrs_family(rate, ota, false);
   return g_fail ? 1 : 0;
 }
