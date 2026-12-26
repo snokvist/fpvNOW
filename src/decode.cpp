@@ -159,7 +159,7 @@ Adapter::Adapter(int index, uint16_t pid, int bus, double freq_hz, bool agc, dou
                  Picture &pic)
     : _i(index), _freq(freq_hz), _pic(pic), _rx(std::make_shared<Logger>()) {
   _opts = opts;
-  _mt = wsdr::mt_pid(pid);
+  _mt = wsdr::mt_pid(pid), _bu = !_mt;
   _rs.freq = freq_hz > 0 ? freq_hz : 5806e6;
   _rs.rate_sel = 1; // 40 MS/s, 40 MHz channel (an MT7922's or MT7921's: both chains)
   _rs.wide = true;
@@ -217,6 +217,12 @@ std::vector<RecBank> read_banks(const std::string &path) {
   }
   return v;
 }
+// (PREFIX.json's "hw": "RTL8822B", of wsdr-studio "RTL8812BU (RTL8822B)"; its "chip" is the sample format's)
+bool from_bu(const std::string &path) {
+  std::ifstream f(path + ".json");
+  const auto j = nlohmann::json::parse(f, nullptr, false);
+  return j.is_object() && j.contains("hw") && j["hw"].is_string() && j["hw"].get<std::string>().find("RTL8822B") != std::string::npos;
+}
 // The recording's centre (PREFIX.json; without one 5805 MHz, where the first were taken)
 double centre_of(const std::string &path) {
   std::ifstream f(path + ".json");
@@ -260,6 +266,7 @@ void Adapter::replay(std::string path, double start, double base, double span) {
   m.fs = 40e6;
   m.centre_hz = centre_of(path);
   m.paths = 2;
+  _bu = from_bu(path); // (before its first bank)
   // Round and round over [base, base + span) (what all the recordings played together have), each time a new stream
   // run (gen), as after an adapter's restart
   for (uint32_t loop = 0;; loop++) {
@@ -665,7 +672,8 @@ void Adapter::decode(const Bank &b) {
     _gen = m.gen;
     _fs = m.fs;
     // (the carrier within the stream: a bank from before a retune can have it far outside, and the weights come out NaN)
-    _comb->reset(kp::Combiner::Stream{_fs, std::clamp(_freq - m.centre_hz, -_fs / 2, _fs / 2)});
+    const double clock_hz = _bu ? kp::AdapterLines::clock_from(m.centre_hz) : 0;
+    _comb->reset(kp::Combiner::Stream{_fs, std::clamp(_freq - m.centre_hz, -_fs / 2, _fs / 2), clock_hz});
     // (with the comb filter a PAL line is drawn two lines later)
     _lq = std::make_unique<kp::LineQuality>(_fs, kp::LineQuality::kLag + (opts.comb ? 2 * kp::LineQuality::kLine : 0));
     _fe = std::make_unique<kp::FrontEnd>(
@@ -681,34 +689,36 @@ void Adapter::decode(const Bank &b) {
           const bool upper = _fe->stats().field == 1; // (a field's last lines go out before the next begins)
           strips ? _pic.strip(_i, f, _q, upper) : _pic.field(_i, f, _q, upper);
         },
-        kp::DecoderOpts{}, opts);
+        kp::DecoderOpts{.clock_hz = clock_hz}, opts);
     _next_seq = m.seq;
   } else if (m.seq != _next_seq) { // banks lost in between
     cut.lost = _fe->outputs((m.seq - _next_seq) * n); // (over a long hole it joins the stream: StreamCut::torn)
     _comb->cut();
   }
   _next_seq = m.seq + 1;
-  _a.resize(n);
+  std::vector<kp::cf> &a = _in.as_floats(n);
   _b.resize(n);
   const uint8_t *p = b.data.data();
   for (size_t k = 0; k < n; k++) {
     uint64_t w;
     std::memcpy(&w, p + 8 * k, 8);
-    _a[k] = {static_cast<float>(wsdr::la_i(w)), static_cast<float>(wsdr::la_q(w))};
+    a[k] = {static_cast<float>(wsdr::la_i(w)), static_cast<float>(wsdr::la_q(w))};
     _b[k] = {static_cast<float>(wsdr::path_b_i(w, m.cu)), static_cast<float>(wsdr::path_b_q(w, m.cu))};
   }
   {
     double pa = 0, pb = 0;
     for (size_t k = 0; k < n; k += 16)
-      pa += std::norm(_a[k]), pb += m.paths > 1 ? std::norm(_b[k]) : 0;
+      pa += std::norm(a[k]), pb += m.paths > 1 ? std::norm(_b[k]) : 0;
     const double p = std::max(pa, pb) / static_cast<double>((n + 15) / 16);
     const float lv = static_cast<float>(10 * std::log10(std::max(p, 1e-9) / (2048.0 * 2048.0)));
     const float w = static_cast<float>(static_cast<double>(n) / _fs / 0.512); // (half a second)
     _level = _level < -900 ? lv : _level * (1 - w) + lv * w;
     _centre = m.centre_hz;
   }
-  if (m.paths > 1)
-    _comb->process(_a.data(), _b.data(), n);
+  if (m.paths > 1) { // (it takes the adapter's lines off each antenna: not to be looked for again in their sum)
+    _comb->process(a.data(), _b.data(), n);
+    _in.adapter_lines = false;
+  }
   std::unique_ptr<Job> j;
   {
     std::lock_guard<std::mutex> l(_jm);
@@ -719,8 +729,8 @@ void Adapter::decode(const Bank &b) {
   }
   if (!j)
     j = std::make_unique<Job>();
-  j->a.assign(_a.begin(), _a.begin() + n);
-  _fe->demod(_a.data(), n, j->d, cut);
+  j->a.assign(a.begin(), a.end());
+  _fe->demod(_in, j->d, cut);
   j->d.t_end = m.t_utc + static_cast<double>(n) / _fs; // the capture time of the bank's last sample
   // The sound, and the Sound filter after it, on this thread. MEASURED on a Steam Deck: with the filter on _decoder its own
   // card's strips came late (6 to 8 % over 5 ms, under 1 % so); on a weak signal, where this thread has the most to do,

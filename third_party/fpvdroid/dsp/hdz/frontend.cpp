@@ -291,7 +291,7 @@ void FrontEnd::eq_event(EqIn::Kind k, uint32_t n) {
 void FrontEnd::eq_apply(EqIn::Kind k, uint32_t n) {
   if (k != EqIn::Lock && in_frame_) dropped_++;  // (a move: the frame the missing samples cut)
   in_frame_ = false, unread_ = 0;
-  have_start_ = have_odd_ = rhythm_ = false, cycle_ = any_cycle(vtx_mode_.mode()), fly_ = 0;
+  have_start_ = rhythm_ = false, odd_.reset(), cycle_ = any_cycle(vtx_mode_.mode()), fly_ = 0;
   kinds_.reset(k == EqIn::Lock);
   vtx_mode_.stream_broken();  // (the mode stays, and the frames against it: while a new mode is not yet settled no
                               // frame comes, so the sync side unlocks every NO_FRAME symbols)
@@ -632,7 +632,7 @@ FrontEnd::Rows FrontEnd::frame_symbol(const EqIn &in, const Equalized &e) {
   // teaches no rule its kind would (the line between the kinds, where pictures begin, the error). It passes for a
   // picture symbol: no header is found in it. (Judged like the others, one noise symbol in a fade that passed for the
   // header's kind, or the other way round, moved every cell after it by a symbol.)
-  const auto [picture, lost, header_ends] = kinds_.tell(s, e.shares, e.sequence, in.heard != 0);
+  const auto [picture, lost, header_ends, exact] = kinds_.tell(s, e.shares, e.sequence, in.heard != 0);
   if (picture && !lost) {  // the picture symbols' constellation error (ofdm.py's, of the symbols with inner-ring points)
     const double err = double(e.err) / LAY.n_all_data, a = evm_acc_;
     evm_acc_ = a >= 0 ? a + (err - a) / 256 : err;
@@ -640,7 +640,7 @@ FrontEnd::Rows FrontEnd::frame_symbol(const EqIn &in, const Equalized &e) {
 
   // frames: each from its header (start_frame), then the picture symbols' cells, thumb.picture_symbols /
   // stream_bits, on into the next frame's picture symbols before its header (mode.h TAIL_END)
-  start_frame(s, header_ends);
+  start_frame(s, header_ends, exact);
   // A frame whose header was seen says its mode by its symbol 26 or 50 (mode.h): one that says another mode than the
   // VTX's is given up there
   if (in_frame_ && !frame_sched_ && !vtx_mode_.symbol(int(s - frame_start_), picture)) in_frame_ = false, dropped_++;

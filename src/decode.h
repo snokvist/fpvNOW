@@ -204,6 +204,7 @@ private:
 
   int _i;
   bool _mt = false; // a MediaTek card
+  bool _bu = false; // an RTL8812BU, or its recording: its clock's line is in the stream (adapter_lines.h)
   std::atomic<double> _freq;
   enum class Mode { Watch, Park, Scan, Elrs };
   std::atomic<Mode> _mode{Mode::Watch};
@@ -252,6 +253,7 @@ private:
   double _gain = 0;                 // set_gain's (under _set_m)
   std::atomic<double> _centre{0};
   std::atomic<float> _picture_db{NAN};
+  kp::IqBlock _in; // (watching) path A, then both combined
   std::vector<std::complex<float>> _a, _b;
   std::vector<float> _q;
 };

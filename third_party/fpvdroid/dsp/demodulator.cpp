@@ -6,6 +6,7 @@
 #include <cmath>
 #include <vector>
 
+#include "adapter_lines.h"
 #include "carrier_track.h"
 #include "channel_filter.h"
 #include "discriminator.h"
@@ -19,11 +20,8 @@
 namespace kp {
 
 namespace {
-// A chunk's samples: in 32-bit floats, and the DC to take off them; or in 16-bit ones, which come without it.
-struct FloatSamples {
-  const cf *x;
-  cf dc;
-};
+// A chunk's samples: in 32-bit floats, or in 16-bit ones.
+using FloatSamples = const cf *;
 using HalfSamples = IqAt<uint16_t>;
 
 // N::kN samples of a chunk from sample i on, I and Q; and one in 32-bit floats.
@@ -31,11 +29,11 @@ template <class N> struct Singles {
   typename N::V r, q;
 };
 template <class N> KP_LANE_FN inline Singles<N> singles(FloatSamples in, int i) {
-  const float *p = reinterpret_cast<const float *>(in.x + i);
+  const float *p = reinterpret_cast<const float *>(in + i);
   const typename N::V a = N::from_floats(p), b = N::from_floats(p + N::kN);
-  return {N::evens(a, b) - N::all(in.dc.real()), N::odds(a, b) - N::all(in.dc.imag())};
+  return {N::evens(a, b), N::odds(a, b)};
 }
-cf single(FloatSamples in, int i) { return in.x[i] - in.dc; }
+cf single(FloatSamples in, int i) { return in[i]; }
 #if defined(__aarch64__)
 template <class N> KP_LANE_FN inline Singles<N> singles(HalfSamples in, int i) {
   return {N::load(in.r + i), N::load(in.q + i)};
@@ -58,9 +56,10 @@ template <class N> class Stages final : public Demodulator {
   static constexpr int kN = N::kN;
 
 public:
-  Stages(double fs_in, double shift_hz, double full_scale, ChannelFilter *chan)
+  Stages(double fs_in, double shift_hz, double clock_hz, double full_scale, ChannelFilter *chan)
       : _fs_in(fs_in), _shift(shift_hz), _scale(kFullScale / full_scale), _decimate(fs_in > kDecoderFs),
-        _k(static_cast<float>(kDecoderFs / (2 * M_PI) / 1e6)), _chan(chan), _track(kDecoderFs) {
+        _k(static_cast<float>(kDecoderFs / (2 * M_PI) / 1e6)), _chan(chan), _lines(fs_in, clock_hz, full_scale),
+        _track(kDecoderFs) {
     const int outputs = _decimate ? kTab / 2 : kTab;
     for (int t = 0; t <= kHb / 2; t++) _h[t] = N::from(kHbEven[t]);
     if (_decimate)
@@ -169,19 +168,21 @@ private:
       if (const size_t i = m * kMark + kMark / 2; i >= at) out.noisy[m] = noisy[i - at];
   }
 
-  // The m samples of x from `from` on, into out; the DC line off them where it is still in. Returns how many outputs.
+  // The m samples of x from `from` on, into out; the adapter's lines off them where they are still in. Returns how many
+  // outputs.
   int chunk(const IqSamples &x, size_t from, int m, float *out) {
     if constexpr (N::kHalf)
       if (x.half) return chunk(HalfSamples{x.halves.r + from, x.halves.q + from}, m, out);
     const cf *in = x.iq + from;
-    if (!x.dc) return chunk(FloatSamples{in, {}}, m, out);
-    float r = 0, q = 0;
-    for (int i = 0; i < m; i++) {
-      r += in[i].real();
-      q += in[i].imag();
+    if (x.adapter_lines) {
+      const size_t n = static_cast<size_t>(m);
+      _clean.resize(kTab);
+      _lines.learn(AdapterLines::sum(in, n), n);
+      _lines.now().off(in, n, _clean.data());
+      _lines.later(n);
+      in = _clean.data();
     }
-    _dc.take(cf(r, q), static_cast<size_t>(m));
-    return chunk(FloatSamples{in, _dc.at}, m, out);
+    return chunk(in, m, out);
   }
   // (a function of its own: as a part of demod() the 32-bit mixer's loop is a twelfth longer, for want of registers)
   template <class In> [[gnu::noinline]] int chunk(In in, int m, float *out) {
@@ -312,7 +313,8 @@ private:
   double _turns = 0;    // how often it turns
   int _at = 0;          // the next sample's place in it
   float _zero_mhz = 0;  // the frequency that it brings to 0, MHz over the carrier
-  DcMean _dc;           // of one antenna's samples
+  AdapterLines _lines;  // in one antenna's samples as they came ...
+  std::vector<cf> _clean;           // ... and a chunk of those without them
   SignalLines _follow;  // for one block, those by which the carrier is followed (without a period: it is not)
   WithHistory<T, kFront> _x[2][2];  // at 40 MS/s: the mixed samples at the even and at the odd places, I and Q
   T _h[16] = {};                    // kHbEven
@@ -350,8 +352,8 @@ private:
 };
 }  // namespace
 
-std::unique_ptr<Demodulator> Demodulator::make(double fs_in, double shift_hz, double full_scale, bool half,
-                                               ChannelFilter *chan) {
+std::unique_ptr<Demodulator> Demodulator::make(double fs_in, double shift_hz, double clock_hz, double full_scale,
+                                               bool half, ChannelFilter *chan) {
   if (fs_in == Unfolder::kFs) {
     KP_LOGI("video: the front end unfolds a USB 2 link's stream");
     return std::make_unique<Unfolding>(shift_hz);
@@ -359,9 +361,9 @@ std::unique_ptr<Demodulator> Demodulator::make(double fs_in, double shift_hz, do
   half = half && half::cpu_has_fp16();
   KP_LOGI("video: the front end in %s floats", half ? "16-bit" : "32-bit");
 #if defined(__aarch64__)
-  if (half) return std::make_unique<Stages<Lanes16>>(fs_in, shift_hz, full_scale, chan);
+  if (half) return std::make_unique<Stages<Lanes16>>(fs_in, shift_hz, clock_hz, full_scale, chan);
 #endif
-  return std::make_unique<Stages<Lanes32>>(fs_in, shift_hz, full_scale, chan);
+  return std::make_unique<Stages<Lanes32>>(fs_in, shift_hz, clock_hz, full_scale, chan);
 }
 
 }  // namespace kp

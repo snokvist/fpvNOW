@@ -37,7 +37,9 @@
 > keeps the headers seen in its picture out, as its own (`FrontEnd::own_span`), where after a lock or a move, before
 > two headers whole frames apart showed the frames' rhythm, a header-like run in its picture began a frame of its own;
 > and a header late against the rhythm by no more than its mode's run of the header's kind is that frame's own, seen
-> late, and begins nothing, where two such had been taken for moved frames ("The frames' place after a break").
+> late, and begins nothing, where two such had been taken for moved frames ("The frames' place after a break"). Both
+> rules hold for a header told by how its symbols lie; one told by its sync symbol begins its frame ("Long frames off
+> the cycle").
 >
 > The channel comes from the scattered pilots as they were sent (`channel.h`). A VTX sends each of them always with the
 > same sign, by one rule, and at 4/3 of the cells' size; kepyur's took the signs for unknown, averaged the pilots

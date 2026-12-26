@@ -37,6 +37,26 @@ off and on, of 255 levels, a VTX on R6: 8812BU 8.8 and 0.4, MT7922 8.9 and 0.3. 
 the same within 0.03 dB of PSNR. While weak signal recovery is at work it pauses, to save its time: with noise
 added to the two recordings, the picture was the same with the filter and without well before that.
 
+**The adapter's clock line, 2026-12-26** (fpvDROID 1.3.0's `adapter_lines.h`): an RTL8812BU's 40 MHz clock leaves a faint
+still line in its stream, on R8 3 MHz over the carrier. When the signal goes, the decoder followed that, and found the
+picture again late. The decoder takes it off now, told by `src/decode.cpp` where it is (an 8812BU only). A recording of R6
+moved to R8's place in the stream, weakened to 3 dB of carrier to noise in 40 MHz, gone for a while and back, with many
+patterns of noise. The line at 11 dB under the noise in 10 MHz is the most fpvDROID measured:
+
+| gone for | | the line | before | now |
+|---|---|---|---|---|
+| 0.3 s | with fpvNOW's restart, picture back within 0.1 s | 11 dB | 27 of 48 | 46 of 48 |
+| | | 15 dB | 30 of 48 | 45 of 48 |
+| | | none | 47 of 48 | 44 of 48 |
+| 0.8 s | with fpvNOW's restart, back at once | 11 dB | 36 of 36 | 36 of 36 |
+| | the decoder alone, back within a second | 11 dB | 4 of 12 | 11 of 12 |
+| | | none | 12 of 12 | 12 of 12 |
+
+(With weak signal recovery on, fpvNOW starts the decoder anew once under half of the lines have been locked, averaged over 0.7 s: so a longer dropout
+cost no more before either, and after 0.3 s the picture was always back within 0.75 s.) Fading signals with the line at
+11 dB: 0.1 to 0.4 dB of PSNR better on R6 and R8; without a line the same. A still, even picture just on the line's
+frequency, a few counts strong, comes out worse; with a little movement in it, the same. Not tried on the air.
+
 **Late strips on the Steam Deck, 2026-12-24** (`src/pci_feed.h`): on a weak signal (sync S/N 31 to 35) its own card's decoder
 threads fell behind now and then: 8.2 and 8.4 % of strips over 5 ms from capture to decoded. With pci_rx on a core of its
 own and the two threads together on another: 0.0 %, and 2.6 % in a run with one stall of 0.5 s at about the time of a
