@@ -109,14 +109,15 @@ enum class Nav { Up, Down, Select, Back, Open, Close };
 class Menu {
 public:
   explicit Menu(Settings &s) : _s(s) {}
-  void tell(MenuActions a) { release(), _a = std::move(a), _hits.clear(), _items.clear(), _page = _start = 0, _inside = false, _digital = _s.digital; } // (what was drawn before: another's)
+  // (the mark on the switch stays there, although REC may come or go before it; on REC: to the tabs)
+  void tell(MenuActions a) { if (_focus >= 0 && _focus < _page) _to_switch = _focus == _page - 1, _focus = kOnTabs; release(), _a = std::move(a), _hits.clear(), _items.clear(), _page = _start = 0, _inside = false, _digital = _s.digital; } // (what was drawn before: another's)
   bool open = false;
   void show(int tab) { open = true, _tab = tab, _typing = nullptr, _dropped = false; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel, 5 ELRS)
   bool fullscreen = false; // (the window's, for the switch)
   // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over()).
   // now: seconds on a clock that is never set, for what moves
   Rect draw(Painter &p, int w, int h, const MenuState &st, double now);
-  void not_drawn() { _drawn_tab = -1, _moving = false, _typing = nullptr, _focus = kOnTabs, _key.clear(), _inside = _dropped = _stepping = false, _shut_at = 0; } // (closed: it opens anew the next time)
+  void not_drawn() { _drawn_tab = -1, _moving = false, _typing = nullptr, _focus = kOnTabs, _to_switch = false, _key.clear(), _inside = _dropped = _stepping = false, _shut_at = 0; } // (closed: it opens anew the next time)
   bool moving() const { return _moving; }                          // the logo in it was still on its way when last drawn: to be drawn again soon
   void over(Painter &p, const MenuState &st); // the dot and headline over the preview
   float preview_radius() const { return dp(13); }
@@ -214,6 +215,7 @@ private:
   static constexpr int kOnTabs = -1, kOnPreview = -2;
   std::vector<Item> _items;       // REC and the switch over the tabs, then from _page on the page's
   int _page = 0, _start = 0;      // (_start: where one comes in, the one chosen)
+  bool _to_switch = false;       // the mark goes to the switch with the next draw
   int _focus = kOnTabs, _at = 0;  // where: an item, on the tabs or on the preview under them; the choice among an item's while inside it
   bool _inside = false;
   bool _stepping = false; // the last input was a step: where they are is shown

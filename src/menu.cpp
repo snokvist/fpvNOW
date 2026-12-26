@@ -322,6 +322,8 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   const Rect c{card.x + dp(kPagePadDp), card.y + dp(kPagePadDp), card.w - 2 * dp(kPagePadDp), card.h - 2 * dp(kPagePadDp)};
   const size_t rail_hits = _hits.size();
   _page = _start = static_cast<int>(_items.size());
+  if (std::exchange(_to_switch, false) && _focus == kOnTabs)
+    _focus = _page - 1; // (the rail's last)
   if (_tab == elrs_tab())
     page_elrs(p, c, st);
   else switch (_tab) {

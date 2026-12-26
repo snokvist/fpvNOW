@@ -267,6 +267,24 @@ int main() {
     CHECK(key(KEY_BACK) && !key(KEY_X, "x") && b.s.phrase == "xq" && b.m.open);
     CHECK(key(KEY_BACK) && b.m.open && key(KEY_BACK) && !b.m.open && !key(KEY_BACK));
   }
+  { // the mark on the switch: still there when REC comes with a source (the next Select does not record), or goes; on REC: to the tabs
+    for (const bool rec : {true, false}) {
+      Bench b(false, 0);
+      MenuActions with, without;
+      with.record = [&b] { b.did += "record;"; };
+      b.m.tell(rec ? without : with), b.draw();
+      b.go("U"); // (the switch: the rail's last)
+      b.m.tell(rec ? with : without), b.draw();
+      const bool was = b.s.digital;
+      CHECK(b.go("S").empty() && b.m.open);
+      b.go(was ? "U" : "D");
+      CHECK(b.did.find("record") == std::string::npos);
+    }
+    Bench b(false, 0);
+    CHECK(b.go("UUS") == "record;");
+    b.m.tell({}), b.draw();
+    CHECK(b.go("U").empty() && b.m.open);
+  }
   { // opened by the sticks it closes by itself, by a hand it does not; a key makes it the hand's
     Bench b(false, 0);
     CHECK(!b.m.idle(b.t + 1000));
