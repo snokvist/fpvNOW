@@ -21,8 +21,8 @@ rest of GStreamer but not that plugin: there its package's `libgstva.so` (`gst-p
 Deck's GStreamer) goes into `gst/` beside `fpvnow`. The build also makes `now_link`, waybeam-now's link program: it
 goes beside `fpvnow` too.
 
-For a processor with AVX2 and FMA (x86-64-v3, since about 2015; the Steam Deck has them), `-DCMAKE_CXX_FLAGS=-march=x86-64-v3` makes a program that needs about a
-fifth less of it for analog video, and ends with an illegal instruction on an older one. The package has both, `fpvnow` and `fpvnow-v3`, and `fpvnow.sh` takes the right one.
+For a processor with AVX2 and FMA (x86-64-v3, since about 2015; the Steam Deck has them), `-DCMAKE_CXX_FLAGS=-march=x86-64-v3` makes a program that decodes analog
+video with about a fifth less of it, and ends with an illegal instruction on an older one. The package has both, `fpvnow` and `fpvnow-v3`, and `fpvnow.sh` takes the right one.
 
 ## A MediaTek card
 
