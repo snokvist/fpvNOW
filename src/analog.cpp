@@ -179,8 +179,9 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   // An 8812BU that went away (unplugged, or its port off while the PC slept), opened again once it is back, on whatever
   // bus, with the channel, gain and job it had: looked for once a second, on a thread of its own (the switch to USB 3 and
   // the open take seconds; another adapter's picture goes on). One that keeps failing or going away: each try within a
-  // minute of its last doubles its wait for the next, 30 s at most. Each lost one in turn, and the place another one had is
-  // left to that: what is there may be another program's, or not to be opened, and is no try of this one's
+  // minute of its last doubles its wait for the next, 30 s at most. Each lost one in turn, its own
+  // place first; what is at another one's place, and did not open for that, is left to it: another program's, or not to be
+  // opened, and no try of this one's
   std::atomic<bool> ending{false}; // (its waits end)
   struct Try {
     int i = -1; // whose it was; -1: there was nothing to try
@@ -220,11 +221,14 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     struct Slot {
       Adapter *a;
       std::string place;
-      bool lost, due;
+      bool lost, due, failed; // (failed: its last try, or it never opened)
     };
     std::vector<Slot> slots;
     for (size_t i = 0; i < adapters.size(); i++)
-      slots.push_back({adapters[i].get(), places[i].place(), adapters[i]->lost(), steady_s() >= tries[i].at + tries[i].wait});
+      slots.push_back({adapters[i].get(), places[i].place(), adapters[i]->lost(), steady_s() >= tries[i].at + tries[i].wait, !not_open[i].empty() || !tries[i].why.empty()});
+    for (size_t i = 0; i < slots.size(); i++)
+      if (slots[i].lost)
+        pic.leave(static_cast<int>(i)); // (what it gave last holds nobody back)
     if (std::none_of(slots.begin(), slots.end(), [](const Slot &x) { return x.lost && x.due; }))
       return;
     back = std::async(std::launch::async, [slots, &ending]() -> Try {
@@ -232,18 +236,19 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       for (size_t i = 0; i < slots.size(); i++) {
         if (!slots[i].lost || !slots[i].due)
           continue;
-        std::vector<std::string> others;
+        std::vector<std::string> left; // (not one that is gone: it comes back at USB 2, and is awaited there after the switch)
         for (size_t k = 0; k < slots.size(); k++)
-          if (k != i)
-            others.push_back(slots[k].place);
-        const auto its = [&](const Plugged &p) { return p.can_open && std::count(others.begin(), others.end(), p.place()) == 0; };
-        if (std::none_of(now.begin(), now.end(), its)) // (or just plugged in, and not to be opened yet)
+          if (k != i && (!slots[k].lost || (slots[k].failed && std::any_of(now.begin(), now.end(), [&](const Plugged &p) { return p.place() == slots[k].place; }))))
+            left.push_back(slots[k].place);
+        if (std::none_of(now.begin(), now.end(), [&](const Plugged &p) { return p.can_open && std::count(left.begin(), left.end(), p.place()) == 0; })) // (or just plugged in, and not to be opened yet)
           continue;
         for (const Slot &x : slots) // (all lost ones: the one that is back may be another's)
           if (x.lost)
             x.a->let_go();
         Try t{.i = static_cast<int>(i), .at = {}, .why = "it did not come back from the switch to USB 3"};
-        for (const Plugged &p : usb3_8812bus(others, ending)) { // (one may be another program's)
+        std::vector<Plugged> there = usb3_8812bus(left, ending);
+        std::stable_partition(there.begin(), there.end(), [&](const Plugged &p) { return p.place() == slots[i].place; });
+        for (const Plugged &p : there) { // (one may be another program's)
           if (ending)
             return {};
           try {
