@@ -431,7 +431,7 @@ float Menu::text_row(Painter &p, Rect c, float y, const std::string &title, cons
   if (typing)
     p.rect(end + dp(1), f.y + dp(9), std::max(1.f, dp(1.5f)), f.h - dp(18), skin::kText, 0);
   hit(f, dp(10), [this, &text] { _typing = &text; });
-  _items.back().hand = true;
+  _items.back().hand = true, _items.back().id = 0x20000; // (a page has one; it moves when it can be forgotten)
   if (forget) {
     const Rect fb{f.x + f.w + gap, f.y, bw, f.h};
     p.rect(fb.x, fb.y, fb.w, fb.h, skin::kFill, fb.h / 2);
@@ -919,10 +919,10 @@ bool Menu::key(unsigned code, bool shift, const char *typed, double now) {
   if (_typing && (_tab == elrs_tab() || _typing == &_key)) { // a text field: every key
     std::string &t = *_typing;
     const bool key = _typing == &_key;
-    if (code == KEY_ENTER || code == KEY_KPENTER || code == KEY_ESC) {
+    if (code == KEY_ENTER || code == KEY_KPENTER || code == KEY_ESC || code == KEY_BACK) {
       _typing = nullptr;
-      if (key) { // (Esc: left as it was)
-        if (code != KEY_ESC && !t.empty())
+      if (key) { // (Esc and Back: left as it was)
+        if (code != KEY_ESC && code != KEY_BACK && !t.empty())
           _a.key(t);
         t.clear();
       }
@@ -938,6 +938,7 @@ bool Menu::key(unsigned code, bool shift, const char *typed, double now) {
   switch (code) {
   case KEY_UP: return nav(Nav::Up, now);
   case KEY_DOWN: return nav(Nav::Down, now);
+  case KEY_BACK:
   case KEY_LEFT: return nav(Nav::Back, now);
   case KEY_RIGHT:
   case KEY_ENTER:

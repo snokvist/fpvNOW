@@ -255,6 +255,18 @@ int main() {
     CHECK(b.go("DB").empty() && b.m.open);
     CHECK(b.go("DS").empty() && !b.m.open);
   }
+  { // a text field: a gamepad's Back leaves it, and only then the page; the arrows do nothing there
+    Bench b(false, 4);
+    b.st.elrs_tab = true, b.m.show(4), b.draw();
+    const auto key = [&](unsigned k, const char *typed = "") {
+      const bool taken = b.m.key(k, false, typed, b.t);
+      return b.draw(), taken;
+    };
+    b.go("SDDS");
+    CHECK(key(KEY_X, "x") && key(KEY_LEFT) && key(KEY_UP) && key(KEY_Q, "q") && b.s.phrase == "xq");
+    CHECK(key(KEY_BACK) && !key(KEY_X, "x") && b.s.phrase == "xq" && b.m.open);
+    CHECK(key(KEY_BACK) && b.m.open && key(KEY_BACK) && !b.m.open && !key(KEY_BACK));
+  }
   { // opened by the sticks it closes by itself, by a hand it does not; a key makes it the hand's
     Bench b(false, 0);
     CHECK(!b.m.idle(b.t + 1000));

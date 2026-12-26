@@ -114,6 +114,10 @@ struct X11 : Host {
         break;
       case FocusOut: // (a key let go elsewhere: Steam's menu took the keyboard)
         down.reset();
+        p->focus(false);
+        break;
+      case FocusIn:
+        p->focus(true);
         break;
       case ButtonPress:
         if (e.xbutton.button == Button1)

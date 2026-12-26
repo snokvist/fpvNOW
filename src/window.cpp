@@ -50,6 +50,12 @@ void Window::Impl::key(uint32_t code, bool shift, const char *typed) {
   }
 }
 
+void Window::Impl::focus(bool on) {
+  if (on)
+    pad.read(now_s(), false); // (what was pressed until now was for another window)
+  active = on;
+}
+
 void Window::Impl::press(const void *who, float x, float y, uint32_t ms) {
   dirty = true;
   if (menu->open) {
@@ -291,6 +297,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   Impl &p = *_p;
   actions.fullscreen = [&p] { p.set_fullscreen(!p.is_fs); };
   p.menu->tell(std::move(actions));
+  if (std::exchange(p.last_digital, p.s->digital) != p.s->digital)
+    p.pad.read(now_s(), false); // (what was pressed during the switch: for a menu that has changed)
   p.shown = &shown;
   p.gpu.reset(), p.gpu_before.reset(), p.fine.reset(); // (the last run's picture)
   Field f;
@@ -426,6 +434,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       p.host->update_pointer();
       dirty = true;
     }
+    for (const unsigned k : p.pad.read(now, p.active))
+      p.key(k, false, "");
     const bool input = p.dirty; // (a click or a key: drawn at once)
     if (p.dirty)
       p.dirty = false, dirty = true;
