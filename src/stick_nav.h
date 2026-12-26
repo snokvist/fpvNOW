@@ -20,6 +20,7 @@ public:
   std::optional<Nav> step(const ElrsLink *l, double now);
 
 private:
+  double _asked = 0;              // the last step()
   std::optional<bool> _armed;     // as last known
   int _arm = -1;                  // channel 5, and when it last went off
   double _off_at = 0;

@@ -34,8 +34,8 @@ static Bytes frame(uint8_t type, const Bytes &payload) {
   return f;
 }
 
-static Bytes sticks(int roll, int pitch, int throttle, int yaw, bool arm) {
-  const int ch[16] = {roll, pitch, throttle, yaw, arm ? 1792 : 191, 992, 992, 992, 992, 992, 992, 992, 992, 992, 1811, 1811};
+static Bytes sticks(int roll, int pitch, int throttle, int yaw, bool arm, int ch5 = -1, int ch14 = 992) {
+  const int ch[16] = {roll, pitch, throttle, yaw, ch5 >= 0 ? ch5 : arm ? 1792 : 191, 992, 992, 992, 992, 992, 992, 992, 992, ch14, 1811, 1811};
   Bytes d(22);
   for (size_t c = 0; c < 16; c++)
     for (size_t b = 0; b < 11; b++)
@@ -119,7 +119,7 @@ int main() {
     Pty a, b;
     std::vector<std::string> there{a.name, b.name};
     termios2 t{};
-    ioctl(b.slave, TCGETS2, &t);
+    ioctl(b.slave, TCGETS2, &t), t.c_cflag |= HUPCL, ioctl(a.slave, TCSETS2, &t), ioctl(b.slave, TCSETS2, &t);
     const auto flags = t.c_lflag;
     const auto speed = t.c_ospeed;
     double now = 100;
@@ -138,16 +138,69 @@ int main() {
       CHECK(l && !l->lost && l->sticks[0] == 511 && c.words(now).find("LQ 100%") != std::string::npos);
       CHECK(a.nothing() && b.nothing()); // (nothing written)
       l = run(1.5, false);
-      CHECK(l && l->lost && !run(2.5, false));
+      CHECK(l && l->lost && c.words(now).find("does not hear") != std::string::npos);
+      // still that one a long time later, also when another program has changed its speed
+      ioctl(b.slave, TCGETS2, &t), t.c_cflag = CS8 | CREAD | B9600, t.c_lflag |= ICANON, ioctl(b.slave, TCSETS2, &t);
+      a.say(linked(100));
+      l = run(20, false);
+      CHECK(l && l->lost);
+      ioctl(b.slave, TCGETS2, &t);
+      CHECK(t.c_ospeed == 420000 && !(t.c_lflag & ICANON) && !(t.c_cflag & HUPCL));
       l = run(0.5, true); // (its port is still the one that is open)
       CHECK(l && !l->lost && l->sticks[0] == 511);
       there = {a.name}, b.hang_up();
       CHECK(!run(0.2, false));
-      a.say(linked(80)), run(1.5, false), a.say(linked(80)), l = run(0.1, false);
+      a.say(linked(70)), run(1.6, false), a.say(linked(80)), l = run(0.1, false);
       CHECK(l && l->lq == 80);
     }
     ioctl(a.slave, TCGETS2, &t);
-    CHECK(t.c_lflag == flags && t.c_ospeed == speed);
+    CHECK(t.c_lflag == flags && t.c_ospeed == speed && !(t.c_cflag & HUPCL)); // (HUPCL would reset some boards at the close)
+  }
+  { // a receiver without its radio does not keep the next port from being tried
+    Pty a, b;
+    fpv::CrsfSerial c([&] { return std::vector<std::string>{a.name, b.name}; });
+    const fpv::ElrsLink *l = nullptr;
+    for (double now = 100; now < 104; now += 0.05)
+      a.say(linked(0)), b.say(linked(90)), l = c.read(now);
+    CHECK(l && l->lq == 90);
+  }
+  { // nobody read for a while (the window stood still): what waited is old, and what the sticks did meanwhile nobody saw
+    Pty a;
+    fpv::CrsfSerial c([&] { return std::vector<std::string>{a.name}; });
+    fpv::StickNav nav;
+    double now = 100;
+    std::string got;
+    const auto hold = [&](int roll, int pitch, int throttle, bool arm, double s, bool reads = true) {
+      got.clear();
+      for (const double end = now + s; now < end; now += 0.025) {
+        a.say(linked(100)), a.say(sticks(roll, pitch, throttle, 992, arm));
+        if (reads)
+          if (const auto n = nav.step(c.read(now), now))
+            got += "UDSBOC"[static_cast<int>(*n)];
+      }
+      return got;
+    };
+    CHECK(hold(992, 992, 172, false, 8).empty() && hold(1811, 992, 172, false, 0.3) == "S" && hold(992, 992, 172, false, 0.5).empty());
+    hold(1811, 992, 172, false, 0.4, false), hold(992, 992, 1500, true, 1, false); // (roll right, then armed: all of it waits)
+    for (double end = now + 0.4; now < end; now += 0.025) { // (nothing new comes: the old is not taken for it)
+      const fpv::ElrsLink *l = c.read(now);
+      CHECK(l && l->sticks[0] < 0 && l->lost);
+    }
+    CHECK(hold(992, 992, 1500, true, 2).empty());
+    CHECK(hold(992, 992, 172, false, 6).empty() && hold(1811, 992, 172, false, 0.3) == "S" && hold(992, 992, 172, false, 0.5).empty());
+    hold(992, 992, 1500, false, 1, false); // (throttle up meanwhile: 5 s anew)
+    CHECK(hold(992, 992, 172, false, 1).empty() && hold(1811, 992, 172, false, 3).empty());
+    CHECK(hold(992, 992, 172, false, 6).empty());
+    now += 1000; // (the clock was set, on and back)
+    CHECK(hold(992, 992, 172, false, 1).empty() && hold(1811, 992, 172, false, 3).empty());
+    now -= 5000;
+    CHECK(hold(992, 992, 172, false, 1).empty() && hold(1811, 992, 172, false, 3).empty());
+  }
+  { // disarmed only right at channel 5's low end, and with channel 14 not on
+    Port p;
+    p.in(linked(100));
+    const auto arm = [&](int ch5, int ch14) { return p.in(sticks(992, 992, 172, 992, false, ch5, ch14)), p.link().arm; };
+    CHECK(arm(191, 992) == 0 && arm(172, 191) == 0 && arm(400, 992) == 1 && arm(992, 992) == 1 && arm(1792, 992) == 1 && arm(191, 1792) == 1);
   }
   { // one that may not be opened is named
     fpv::CrsfSerial c([] { return std::vector<std::string>{"/dev/mem"}; });

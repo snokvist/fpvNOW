@@ -32,6 +32,9 @@ std::optional<Nav> StickNav::step(const ElrsLink *l, double now) {
     *this = {};
     return {};
   }
+  if (now < _asked || now - _asked > kStaleS)
+    *this = {}; // (the caller stood still, or its clock was set: nobody saw what the sticks did meanwhile)
+  _asked = now;
   const double silent = now - l->sticks_at;
   if (l->steady[0] < 0 || silent > kStaleS || l->steady_arm < 0) { // (or three packets that do not agree on channel 5)
     _corner = 0, _held = Nav::Close;

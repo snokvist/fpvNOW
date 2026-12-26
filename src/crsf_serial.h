@@ -18,8 +18,8 @@ public:
   static std::vector<std::string> ports(); // the serial ports on USB
   explicit CrsfSerial(std::function<std::vector<std::string>()> where = ports) : _where(std::move(where)) {} // (another: the tests)
   ~CrsfSerial() { close(); }
-  // Often (up to 40 times a second), while one is wanted: takes in what has come; with no receiver yet it goes through the ports, a
-  // second each. The receiver's link; null: none found
+  // Often (up to 40 times a second), while one is wanted: takes in what has come. With no receiver yet it goes through the ports, a
+  // second each; the one that has one is kept until it is unplugged. The receiver's link; null: none found
   const ElrsLink *read(double now);
   void close();
   std::string words(double now) const; // how it stands
@@ -29,17 +29,21 @@ public:
 
 private:
   bool open(const std::string &port);
+  bool set(); // the port's speed and the like, if they are not so; false: it cannot
   void frame(uint8_t type, const uint8_t *d, size_t n, double now);
   void forget();
   std::function<std::vector<std::string>()> _where;
   int _fd = -1;
-  termios2 _was{}; // the port's settings before
-  std::string _port, _problem; // open, or why not
-  size_t _next = 0;        // of the ports the one to try after this
-  double _since = 0;       // this one opened
-  double _heard_at = 0;    // its last good frame
-  double _linked_at = 0;   // the receiver last said that it hears its transmitter
-  std::vector<uint8_t> _b; // not yet whole frames
+  termios2 _was{};             // the port's settings before
+  std::string _port, _problem; // open; why one is not (the first of this round)
+  size_t _next = 0;            // of the ports the one to try after this
+  bool _found = false;         // the port's receiver has heard its transmitter
+  double _read_at = 0;         // read() last
+  double _fresh_at = 0;        // what comes before that is old
+  double _since = 0;           // this port opened, or looked after
+  double _heard_at = 0;        // its last good frame
+  double _linked_at = 0;       // the receiver last said that it hears its transmitter
+  std::vector<uint8_t> _b;     // not yet whole frames
   Steady _steady;
   ElrsLink _l;
 };

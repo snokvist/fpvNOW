@@ -794,7 +794,7 @@ float Menu::elrs_source(Painter &p, Rect c, float y, const MenuState &st) {
   for (const AdapterRow &r : st.adapters) {
     rx2 |= r.kind == AdapterRow::Kind::Second;
     // (not while it carries the digital link: that would be gone)
-    card |= r.kind == AdapterRow::Kind::Card && !(_s.digital && r.video && (_s.tx_port == kCardPlace || (_s.card == Job::Picture && st.tx_ports.empty())));
+    card |= r.kind == AdapterRow::Kind::Card && !(_s.digital && r.video && (_s.tx_port == kCardPlace || st.tx_port == kCardPlace || (_s.card == Job::Picture && st.tx_ports.empty())));
   }
   offer(kCard, "Built-in", card);
   offer(kRx2, "RX2", rx2);

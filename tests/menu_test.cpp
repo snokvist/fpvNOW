@@ -188,7 +188,10 @@ int main() {
     b.st.elrs_tab = true, b.st.adapters = {{AdapterRow::Kind::Card, "Card", "", true}}, b.s.card = Job::Picture, b.m.show(5), b.draw();
     b.go("SS");
     CHECK(b.s.card == Job::Picture);
-    b.st.tx_ports = {"1", kCardPlace}, b.st.tx_names = {"a", "b"}, b.draw(); // (one on USB does)
+    b.st.tx_ports = {"1", kCardPlace}, b.st.tx_names = {"a", "b"}, b.st.tx_port = kCardPlace, b.draw(); // (one on USB, but this still does)
+    b.go("SS");
+    CHECK(b.s.card == Job::Picture);
+    b.st.tx_port = "1", b.draw(); // (the one on USB does)
     b.go("SS");
     CHECK(b.s.card == Job::Elrs);
   }

@@ -46,6 +46,14 @@ struct Radio {
 };
 
 int main() {
+  { // not asked for a while (the window stood still): what it knew counts no more
+    Radio r("");
+    CHECK(r.hold(M, M, L, M, 6).empty() && r.hold(H, M, L, M, 0.3) == "S" && r.rest().empty());
+    r.t += 2;
+    CHECK(r.rest(1).empty() && r.hold(H, M, L, M, 3).empty() && r.rest(2).empty() && r.hold(H, M, L, M, 0.3) == "S");
+    r.rest(), r.t -= 100; // (the clock was set back)
+    CHECK(r.rest(1).empty() && r.hold(H, M, L, M, 3).empty());
+  }
   { // the opening, held a second, once; then the steps, each from the middle
     Radio r;
     CHECK(r.open(0.9).empty() && r.rest().empty());
