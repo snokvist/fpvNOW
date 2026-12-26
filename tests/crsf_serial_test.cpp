@@ -287,6 +287,8 @@ int main() {
     CHECK(hold(992, 172, false, 0.3).empty());
     up();
     CHECK(!u.look(now + 0.2).nav && hold(992, 172, false, 0.3).empty()); // (old)
+    up();
+    CHECK(!u.look(now - 50).nav && hold(992, 172, false, 0.3).empty()); // (the clock was set back)
     up(), u.set(true, false), u.tick(now), up();
     CHECK(!u.look(now).nav && u.look(now).wait == 0 && u.look(now).link); // (stick control off: its figures stay)
     u.set(true, true); // (... and on: from the start)
@@ -296,6 +298,7 @@ int main() {
     u.set(true, true); // (its port was given back: looked for anew)
     CHECK(u.look(now).words.rfind("Looking", 0) == 0);
   }
+  fpv::UartSticks([] { return std::vector<std::string>{}; }, true); // (never switched on: it ends, too)
   { // by its thread: found, off and on again, and the end while it runs
     Pty a;
     fpv::g_now = 0;

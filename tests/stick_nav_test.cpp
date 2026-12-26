@@ -177,5 +177,12 @@ int main() {
     CHECK(r.hold(M, H, L, M, 3).empty());
     CHECK(!r.nav.step(nullptr, r.t));
   }
+  { // its receiver away and back: from the start, and armed meanwhile: the menu goes
+    Radio r;
+    r.rest(1), r.nav.step(nullptr, r.t), r.l.steady_arm = 1;
+    CHECK(r.rest(0.1) == "C");
+    Radio s("");
+    CHECK(s.rest(6).empty() && !s.nav.step(nullptr, s.t) && s.hold(M, M, L, M, 0.3).empty() && s.nav.wait() == 5 && s.hold(H, M, L, M, 1).empty());
+  }
   return g_fail ? 1 : 0;
 }

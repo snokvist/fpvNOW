@@ -28,7 +28,8 @@ bool flies(const std::string &mode) {
 
 std::optional<Nav> StickNav::step(const ElrsLink *l, double now) {
   if (!l) {
-    *this = {};
+    const auto armed = _armed; // (stays known: armed when it is back, the menu closes)
+    *this = {}, _armed = armed;
     return {};
   }
   _wait = 0;
