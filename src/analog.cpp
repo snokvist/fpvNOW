@@ -179,75 +179,81 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   // An 8812BU that went away (unplugged, or its port off while the PC slept), opened again once it is back, on whatever
   // bus, with the channel, gain and job it had: looked for once a second, on a thread of its own (the switch to USB 3 and
   // the open take seconds; another adapter's picture goes on). One that keeps failing or going away: each try within a
-  // minute of its last doubles its wait for the next, 30 s at most
+  // minute of its last doubles its wait for the next, 30 s at most. Each lost one in turn, and the place another one had is
+  // left to that: what is there may be another program's, or not to be opened, and is no try of this one's
   std::atomic<bool> ending{false}; // (its waits end)
-  std::future<bool> back; // (after what it uses: waited for before that goes)
-  size_t back_i = 0;
-  std::string back_error; // (the last try's, said once)
+  struct Try {
+    int i = -1; // whose it was; -1: there was nothing to try
+    Plugged at{};
+    std::string why; // it failed
+  };
+  std::future<Try> back; // (after what it uses: waited for before that goes)
   struct Tried {
     double at = -1e9, wait = 1;
+    std::string why; // the last one's failure (said once)
   };
   std::vector<Tried> tries(adapters.size());
   const auto reconnect = [&] {
     if (back.valid()) {
       if (back.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return;
-      const auto tried = [&] {
+      if (const Try t = back.get(); t.i >= 0) {
+        const auto i = static_cast<size_t>(t.i);
         const double now = steady_s();
-        Tried &t = tries[back_i];
-        t.wait = now - t.at < 60 ? std::min(30., 2 * t.wait) : 1;
-        t.at = now;
-      };
-      try {
-        if (back.get()) {
-          tried();
-          std::fprintf(stderr, "adapter %zu: back, USB %s, %s\n", back_i, places[back_i].place().c_str(), adapters[back_i]->describe().c_str());
-          back_error.clear();
-          not_open[back_i].clear();
+        tries[i].wait = now - tries[i].at < 60 ? std::min(30., 2 * tries[i].wait) : 1;
+        tries[i].at = now;
+        if (t.why.empty()) {
+          places[i] = t.at;
+          std::fprintf(stderr, "adapter %zu: back, USB %s, %s\n", i, places[i].place().c_str(), adapters[i]->describe().c_str());
+          not_open[i].clear();
+        } else {
+          if (tries[i].why != t.why)
+            std::fprintf(stderr, "adapter %zu: not open again yet: %s\n", i, t.why.c_str());
+          if (!not_open[i].empty())
+            not_open[i] = t.why;
         }
-      } catch (const std::exception &e) {
-        tried();
-        if (back_error != e.what())
-          std::fprintf(stderr, "adapter %zu: not open again yet: %s\n", back_i, e.what());
-        back_error = e.what();
-        if (!not_open[back_i].empty())
-          not_open[back_i] = back_error;
+        tries[i].why = t.why;
       }
     }
-    const auto gone = std::find_if(adapters.begin(), adapters.end(), [](const auto &a) { return a->lost(); });
-    if (gone == adapters.end())
-      return;
-    const auto i_gone = static_cast<size_t>(gone - adapters.begin());
-    if (steady_s() < tries[i_gone].at + tries[i_gone].wait)
-      return;
-    back_i = i_gone;
-    std::vector<std::string> in_use;
-    std::vector<Adapter *> lost;
+    struct Slot {
+      Adapter *a;
+      std::string place;
+      bool lost, due;
+    };
+    std::vector<Slot> slots;
     for (size_t i = 0; i < adapters.size(); i++)
-      if (adapters[i]->lost())
-        lost.push_back(adapters[i].get());
-      else
-        in_use.push_back(places[i].place());
-    back = std::async(std::launch::async, [a = gone->get(), &place = places[back_i], &ending, in_use, lost] {
-      std::vector<Plugged> now = plugged_8812bus(true);
-      std::erase_if(now, [&](const Plugged &p) { return std::count(in_use.begin(), in_use.end(), p.place()) > 0; });
-      if (now.empty() || std::any_of(now.begin(), now.end(), [](const Plugged &p) { return !p.can_open; })) // (just plugged in)
-        return false;
-      for (Adapter *l : lost) // (all: the one that is back may be another's)
-        l->let_go();
-      std::string why = "it did not come back from the switch to USB 3";
-      for (const Plugged &p : usb3_8812bus(in_use, ending)) { // (one may be another program's)
-        if (ending)
-          return false;
-        try {
-          a->reopen(p);
-          place = p;
-          return true;
-        } catch (const std::exception &e) {
-          why = e.what();
+      slots.push_back({adapters[i].get(), places[i].place(), adapters[i]->lost(), steady_s() >= tries[i].at + tries[i].wait});
+    if (std::none_of(slots.begin(), slots.end(), [](const Slot &x) { return x.lost && x.due; }))
+      return;
+    back = std::async(std::launch::async, [slots, &ending]() -> Try {
+      const std::vector<Plugged> now = plugged_8812bus(true);
+      for (size_t i = 0; i < slots.size(); i++) {
+        if (!slots[i].lost || !slots[i].due)
+          continue;
+        std::vector<std::string> others;
+        for (size_t k = 0; k < slots.size(); k++)
+          if (k != i)
+            others.push_back(slots[k].place);
+        const auto its = [&](const Plugged &p) { return p.can_open && std::count(others.begin(), others.end(), p.place()) == 0; };
+        if (std::none_of(now.begin(), now.end(), its)) // (or just plugged in, and not to be opened yet)
+          continue;
+        for (const Slot &x : slots) // (all lost ones: the one that is back may be another's)
+          if (x.lost)
+            x.a->let_go();
+        Try t{.i = static_cast<int>(i), .at = {}, .why = "it did not come back from the switch to USB 3"};
+        for (const Plugged &p : usb3_8812bus(others, ending)) { // (one may be another program's)
+          if (ending)
+            return {};
+          try {
+            slots[i].a->reopen(p);
+            return {.i = t.i, .at = p, .why = ""};
+          } catch (const std::exception &e) {
+            t.why = e.what();
+          }
         }
+        return t;
       }
-      throw std::runtime_error(why);
+      return {};
     });
   };
   const auto of_decoders = [&] { return std::array{s.comb, s.smooth_lines, s.hold_torn, s.auto_levels, s.noise_filter, s.weak_recovery, s.vsync}; };

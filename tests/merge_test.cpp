@@ -308,6 +308,51 @@ static void test_field_merge_clock_back() {
               give(s, t + 1e-5 * s, t + 1e-5 * s);
           CHECK(out >= before + 9 && std::abs(sent - (t - 0.02)) < 1e-3);
         }
+  // The step within a field's first strip (its first line by the old clock, its last by the new): that field alone is lost
+  for (const int n : {1, 2}) {
+    double sent = 0;
+    int out = 0;
+    kp::FieldMerge m(n, [&](const kp::Frame &f) { sent = f.y0 == 0 ? f.times.t_first : sent, out += f.y1 == h; });
+    const float q[4] = {1, 1, 1, 1};
+    double t = 5000;
+    const auto give = [&](double back) {
+      for (int s = 0; s < n; s++) {
+        m.strip(s, kp::Frame{px.data(), w, h, 0, 2, kp::LineTimes{t, t + 0.007 - back}}, q);
+        m.strip(s, kp::Frame{px.data(), w, h, 2, h, kp::LineTimes{t - back, t + 0.015 - back}}, q);
+      }
+      t += 0.02 - back;
+    };
+    for (int k = 0; k < 20; k++)
+      give(0);
+    const int before = out;
+    give(3);
+    for (int k = 0; k < 10; k++)
+      give(0);
+    CHECK(out >= before + 9 && std::abs(sent - (t - 0.02)) < 1e-3);
+  }
+  // Two adapters: the second gives one more field by the old clock, and then none (searching, or gone): the first's go on in 0.3 s
+  for (const bool strips : {false, true})
+    for (const bool gone : {false, true}) {
+      double sent = 0;
+      kp::FieldMerge m(2, [&](const kp::Frame &f) { sent = f.y0 == 0 ? f.times.t_first : sent; });
+      const float q[4] = {1, 1, 1, 1};
+      const auto give = [&](int s, double t) {
+        const kp::Frame f{px.data(), w, h, 0, h, kp::LineTimes{t, t + 0.015}};
+        strips ? m.strip(s, f, q) : m.field(s, f, q);
+      };
+      double t = 5000;
+      for (int k = 0; k < 20; k++, t += 0.02)
+        give(0, t), give(1, t + 1e-5);
+      give(0, t - 3), give(1, t + 1e-5);
+      gone ? m.leave(1) : m.none(1, t - 3 + 0.02);
+      t += 0.02 - 3;
+      for (int k = 0; k < 18; k++, t += 0.02) {
+        give(0, t);
+        if (!gone)
+          m.none(1, t);
+      }
+      CHECK(std::abs(sent - (t - 0.02)) < 1e-3);
+    }
   // Late by less than that: left out as ever, and nothing goes out twice or out of order
   std::vector<double> got;
   kp::FieldMerge m(2, [&](const kp::Frame &f) { got.push_back(f.times.t_first); });

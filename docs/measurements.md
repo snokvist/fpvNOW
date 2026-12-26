@@ -65,7 +65,7 @@ screenshot. No system setting is changed for it.
 **A bank wakes its reader, 2026-12-26** (`src/pci_feed.h`): the built-in card's banks were looked for every 100 us, which with the kernel's
 slack is every 150; now pci_rx wakes the reader (a futex). A stand-in for pci_rx writing a synthetic picture at 20 MS/s, from capture to decoded, median:
 Steam Deck 0.62 to 0.55 ms (clear signal) and 0.65 to 0.58 (weak), the 99th percentile 0.85 to 0.72 and 0.87 to 0.75; a PC 0.50 to 0.43. The real card on
-the Deck, two runs of 24 s each: the reader's thread sleeps 2441 times a second, once for each bank, where it was 6357, none of 53,900 banks
+the Deck, two runs with 22 s of samples each: the reader's thread sleeps 2441 times a second, once for each bank, where it was 6357, none of 53,900 banks
 stale. It saves delay, not work: the reader takes 0.5 % of a core less, and pci_rx, which wakes it, 0.5 % more. There was no picture on the air in those runs. A pci_rx from before this, which wakes nobody:
 the picture comes about 0.6 ms later than it did, so the two programs go together, as in the package.
 

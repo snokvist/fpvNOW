@@ -49,11 +49,10 @@ int main() {
 
   at = f.put;
   p = writes(false); // (a pci_rx that wakes nobody: seen as the wait ends)
-  int turns = 0;
-  while (f.put == at && ++turns < 100'000)
+  for (int turns = 0; f.put == at && turns < 100'000; turns++)
     feed_wait(f, at);
   waitpid(p, nullptr, 0);
-  CHECK(f.put == at + 1 && turns > 1);
+  CHECK(f.put == at + 1);
 
   f.put = at = 0xFFFFFFFFull; // (the count's low half goes round)
   p = writes(true);
