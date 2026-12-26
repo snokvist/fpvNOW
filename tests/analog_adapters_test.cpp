@@ -56,6 +56,7 @@ std::set<const void *> g_streams;   // receivers that run
 uint64_t g_drops = 0;               // the banks they say they dropped, since they were opened
 std::set<const void *> g_cards;     // receivers that have the card open
 bool g_hung = false, g_card_shut = false, g_dead = false; // its stream has given up; it cannot be opened; it hangs: gives up each time, slow to close
+int g_closes = 0;                  // how often that was begun
 std::set<const void *> g_lost;      // ... whose adapter went away: until they are opened again
 
 } // namespace
@@ -123,7 +124,7 @@ void Receiver::open(uint16_t pid, const RxSettings &rs, int bus, const std::stri
 }
 void Receiver::close() {
   if (std::unique_lock g(g_m); g_dead && g_cards.count(this))
-    g.unlock(), usleep(1500000);
+    g_closes++, g.unlock(), usleep(1500000);
   const std::lock_guard g(g_m);
   std::erase_if(g_held, [this](const auto &h) { return h.second == this; });
   g_streams.erase(this), g_cards.erase(this), _open = false;
@@ -190,8 +191,11 @@ Window::Window(Settings &, bool) : _p(nullptr) {}
 Window::~Window() = default;
 bool Window::presentation_times() const { return true; }
 std::function<bool(double, const Overlay &)> g_look; // (seconds, the figures): true ends the run
-void Window::run(MenuActions, int, const std::function<bool(Field &)> &, const std::function<bool()> &stop, const std::function<void(const Shown &)> &,
+MenuActions g_menu;                                   // what the menu can do
+Settings *g_set = nullptr;                            // ... and its settings
+void Window::run(MenuActions actions, int, const std::function<bool(Field &)> &, const std::function<bool()> &stop, const std::function<void(const Shown &)> &,
                  const std::function<Overlay()> &overlay) {
+  g_menu = std::move(actions);
   const auto t0 = std::chrono::steady_clock::now();
   while (!stop() && !g_look(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), overlay()))
     usleep(20000);
@@ -242,6 +246,7 @@ std::string run(const char *name, const std::vector<Dev> &devs, const std::set<s
   }
   fpv::Settings s;
   s.channel_mhz = 5806, s.rx2 = rx2, s.card = own;
+  fpv::g_set = &s;
   fpv::Window win(s, false);
   fpv::Sound sound;
   fpv::Recorder rec;
@@ -499,6 +504,39 @@ void card_hangs() {
   CHECK(why.empty() && told && g_opens["card"] >= 3 && longest < 1);
 }
 
+// Off while a hung card is being opened again (shut: which would fail): closed once, not twice; and on again, now well, nothing of
+// before is left
+void card_off(bool shut) {
+  SdrCard card;
+  int step = 0;
+  double at = 0, held = 0;
+  const auto job = [](fpv::Job j) {
+    const auto t0 = std::chrono::steady_clock::now();
+    fpv::g_set->card = j, fpv::g_menu.jobs();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  };
+  const std::string why = run(shut ? "the card, Off meanwhile, shut" : "the card, Off meanwhile", {{2, 1}}, {}, 1, [&](double t, const fpv::Overlay &o) {
+    std::unique_lock g(g_m);
+    const std::string &says = o.menu.adapters.back().detail;
+    if (step == 0 && t > 0.3) {
+      g_hung = g_dead = true, g_card_shut = shut, g_closes = 0, step = 2;
+    } else if (step == 2 && g_closes > 0) { // (a try has begun)
+      g.unlock(), held = job(fpv::Job::Off), g.lock();
+      g_hung = g_dead = g_card_shut = false, step = 3;
+      g.unlock(), job(fpv::Job::Picture);
+    } else if (step == 3 && has(o, "MT7922 searching")) {
+      g_hung = true, at = t, step = 4;
+    } else if (step == 4 && !has(o, "MT7922 searching")) {
+      step = 5;
+      CHECK(says == "It stopped, and is started again");
+    } else if (step == 5 && has(o, "MT7922 searching")) {
+      step = 6, at = t - at;
+    }
+    return step == 6 || t > 25;
+  }, &card, fpv::Job::Picture, {}, fpv::Job::Picture);
+  CHECK(why.empty() && step == 6 && held < 2 && at < 3.5);
+}
+
 void recordings() { // two played: no adapter is opened, and none looked for again
   char dir[] = "/tmp/fpvnow-adapters-XXXXXX";
   CHECK(mkdtemp(dir) != nullptr);
@@ -566,6 +604,8 @@ void both_lost() { // the first has gone to another program (tried ever more sel
 
 int main() {
   std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost, recordings, banks_lost, moved, loose, card_hangs};
+  cases.push_back([] { card_off(false); });
+  cases.push_back([] { card_off(true); });
   cases.push_back([] { card_stops(fpv::Job::Picture); });
   cases.push_back([] { card_stops(fpv::Job::Elrs); });
   cases.push_back([] { same_place(false); });
