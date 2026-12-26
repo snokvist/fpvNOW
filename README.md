@@ -53,19 +53,39 @@ runs the adapters without the kernel.
 | Start or stop a recording | **REC** | `R` | |
 | Quit | **EXIT** | `Q` | |
 
+### With your radio's sticks
+
+<img alt="The menu's ELRS tab: the source, here a receiver on UART, and Stick control with a small drawing of the sticks for each step" src="docs/images/menu-elrs.webp" width="720">
+
+An ExpressLRS radio's sticks can open the menu and move through it. Set it up once with a mouse or keys, in the **ELRS** tab: pick where fpvNOW hears the
+radio, over the air also click your link, then switch on **Stick control**.
+
+| Source | What it needs |
+|---|---|
+| **UART** | An ExpressLRS receiver of your own on a USB serial adapter; any ExpressLRS, 900 MHz too. Bind it with your phrase and **turn its telemetry off**, or it answers together with your quad's |
+| **RX2** | A second **RTL8812BU**. It then does not help the video. ExpressLRS on 2.4 GHz only, not F500 or F1000 |
+| **Built-in** | The Steam Deck LCD's own card (not the OLED's), after [an extra step](docs/install.md#the-built-in-card-lcd-only), and a USB adapter for the video. Same ExpressLRS as RX2. It hears the sticks; moving the menu with it is untried. On a PC, [only with a driver built for that very card](docs/build.md#a-mediatek-card) |
+
+> [!IMPORTANT]
+> **Channel 5 must be your arm switch.** By it fpvNOW knows that the quad is disarmed: only then, and with the throttle low, do the sticks move the menu.
+> Arming closes the menu while the radio is heard; on UART this has not been tried with a real radio yet. Try it with the props off first.
+
+[How it works, and its limits](docs/using.md#analog)
+
 ## Features
 
 - **[Analog](docs/using.md#analog):** all 48 channels, a scan, sound, weak signal recovery, and cleaner lines and colours.
 - **[Digital](docs/using.md#digital):** H.265 decoded by the graphics chip, lost video sent again, the camera's settings and channel from the menu.
 - **[Several receivers](docs/how-it-works.md):** two adapters, or one and the built-in card, make one picture.
-- **[ELRS](docs/using.md#analog):** a second adapter, or a receiver on USB, can show an ExpressLRS link's figures and sticks over the video, and your radio's sticks can control the menu.
+- **[ELRS](docs/using.md#analog):** an ExpressLRS link's figures and sticks over the video, heard over the air or from a receiver on USB.
+- **Without a mouse:** a keyboard, a gamepad, the Steam Deck's own controls or your radio's sticks move the menu too.
 - **[Recording](docs/using.md#the-menu):** to an MKV file, with sound.
 - **[Low latency](docs/measurements.md):** measured, with how it was measured.
 
 | ELRS over the picture | When something is wrong |
 |---|---|
 | ![Full screen: an ExpressLRS link's quality, signal, battery and flight mode at the top right, its sticks at the bottom](docs/images/elrs.webp) | ![Full screen: a turning propeller and the words PICTURE FROZEN 2 s: No video from the camera on channel 36](docs/images/notice.webp) |
-| A second adapter listens to the radio link. | It says so over the picture, for as long as it lasts. |
+| A second adapter, the built-in card or a receiver on USB listens to the radio link. | It says so over the picture, for as long as it lasts. |
 
 **Digital transmits:** the camera is asked to send lost video again. Which channels and how much power are allowed depends on where you are. Retransmission can be turned off.
 
