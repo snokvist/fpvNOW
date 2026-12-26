@@ -5,8 +5,8 @@
     <a href="https://github.com/snokvist/fpvNOW/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/snokvist/fpvNOW?logo=github&color=ff5a1f"></a>
 </p>
 
-<p align="center"><img alt="fpvNOW full screen: the picture, with the channel and the link's figures over it" src="docs/images/flight.webp" width="860"></p>
-<p align="center"><sub>The app itself, with a drawn flight and made-up figures.</sub></p>
+<p align="center"><img alt="fpvNOW full screen, then its menu opened over the picture, two tabs tried, and closed again" src="docs/images/demo.webp" width="864"></p>
+<p align="center"><sub>The app itself. The flight is drawn and the figures are made up, here and in the pictures below.</sub></p>
 
 FPV goggles show one kind of video. fpvNOW turns a cheap USB Wi-Fi adapter into a receiver for two: **analog** video from any 5.8 GHz PAL or NTSC
 transmitter, and **digital** H.265 video from a waybeam-now camera. The picture is drawn as soon as it is decoded, line by line.
@@ -60,6 +60,11 @@ runs the adapters without the kernel.
 - **[ELRS](docs/using.md#analog):** a second adapter can show an ExpressLRS link's figures and sticks over the video.
 - **[Recording](docs/using.md#the-menu):** to an MKV file, with sound.
 - **[Low latency](docs/measurements.md):** measured, with how it was measured.
+
+| ELRS over the picture | When something is wrong |
+|---|---|
+| ![Full screen: an ExpressLRS link's quality, signal, battery and flight mode at the top right, its sticks at the bottom](docs/images/elrs.webp) | ![Full screen: a turning propeller and the words PICTURE FROZEN 2 s: No video from the camera on channel 36](docs/images/notice.webp) |
+| A second adapter listens to the radio link. | It says so over the picture, for as long as it lasts. |
 
 **Digital transmits:** the camera is asked to send lost video again. Which channels and how much power are allowed depends on where you are. Retransmission can be turned off.
 
