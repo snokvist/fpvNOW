@@ -24,6 +24,8 @@ the sticks between them. A figure that is not quite right is yellow; one that is
 at 20 % and 10 %. Where the flight controller measures the current, the HUD also has the mAh used and the current now. The panels lean with your sticks (**HUD moves**), which needs an ExpressLRS link too. Figures and Ground OSD say what is
 shown, as for the characters. On an analog picture the panels cover what the quad's own OSD has in those corners.
 
+![The HUD: battery, link quality and flight mode on a panel at the bottom left, the video signal on one at the bottom right, the sticks between them](images/hud.webp)
+
 ## The menu
 
 **The menu** (a click on the picture, or M, Enter, Space; Esc, M or a click on the small picture closes it) is
