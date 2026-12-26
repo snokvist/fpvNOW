@@ -340,7 +340,7 @@ static void test_elrs_scanner(double fs, double centre, int channels) {
 // a counter, a hop each hop_every packets, the receiver's answers in every 8th place, a sync packet in the middle of it.
 // Version 3's are all there from the first packets on, version 4's from the sync packet on, as this link's and as what they
 // are (of version 4's even places only the receiver's); never one of a link nobody sent
-static void test_elrs_family(int rate, int ota, bool sync_right) {
+static void test_elrs_family(int rate, int ota, bool sync_right, bool hybrid = false) {
   using namespace studio::elrs;
   const Mode &m = *mode_for(rate);
   const double fs = 10e6, centre = 2441e6;
@@ -365,7 +365,7 @@ static void test_elrs_family(int rate, int ota, bool sync_right) {
     const int type = k == sync_at ? kSync : counter % 8 == 0 ? kTelemetry : kSticks, ch[4] = {532, 517, 100 + k, 513};
     uint16_t as = seed;
     if (ota == 3)
-      as ^= type == kSticks ? static_cast<uint16_t>((place + 1) << 8) : 0;
+      as ^= hybrid ? (k == 31 ? 0x300 : 0) : type == kSticks ? static_cast<uint16_t>((place + 1) << 8) : 0; // (hybrid: one decoded wrong)
     else
       as ^= type == kSync ? 0 : static_cast<uint16_t>(counter);
     uint8_t b[kBytes];
@@ -402,13 +402,13 @@ static void test_elrs_family(int rate, int ota, bool sync_right) {
     int c[4];
     sticks_of(p.bytes, c);
     const bool even = s && ota == 4 && s->type == kSticks && (first + (s - sent.data())) % 2 == 0;
-    if (!s || (ota == 4 && s < &sent[sync_at]) || p.seed != seed || p.ota != ota || p.type != (even ? kData : s->type) || (p.type == kSticks && c[2] != s->ch3))
+    if (!s || (ota == 4 && s < &sent[sync_at]) || p.seed != seed || (p.ota != ota && !(hybrid && !p.ota)) || p.type != (even ? kData : s->type) || (p.type == kSticks && c[2] != s->ch3))
       wrong++;
     else
       right++;
   }
   CHECK(wrong == 0);
-  CHECK(ota == 3 ? right >= total - 5 : sync_right ? right >= total - sync_at - 3 : right == 0);
+  CHECK(ota == 3 ? right >= total - 7 : sync_right ? right >= total - sync_at - 3 : right == 0);
   int v = 0;
   CHECK(seed_matches(seed, "test phrase", &v) && v == ota && !seed_matches(seed, "another phrase"));
 }
@@ -431,6 +431,6 @@ int main() {
   for (const int rate : {50, 250})
     for (const int ota : {3, 4})
       test_elrs_family(rate, ota, true);
-  test_elrs_family(250, 3, false), test_elrs_family(250, 4, false);
+  test_elrs_family(250, 3, false), test_elrs_family(250, 4, false), test_elrs_family(250, 3, false, true);
   return g_fail ? 1 : 0;
 }

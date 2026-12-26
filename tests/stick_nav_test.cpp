@@ -107,6 +107,16 @@ int main() {
     CHECK(r.rest().empty() && r.hold(M, M, 300, M, 0.1).empty() && r.rest().empty());
     CHECK(r.hold(H, M, L, M, 2).empty() && r.rest(3).empty() && r.hold(H, M, L, M, 1) == "S");
   }
+  { // its "disarmed" from before the throttle was up counts no more: it may fly, and its telemetry be lost
+    Radio r;
+    r.rest();
+    r.telemetry = false;
+    CHECK(r.hold(M, M, 600, M, 3).empty() && r.open(4).empty() && r.rest(1).empty() && r.open() == "O");
+  }
+  for (const int other : {110, 160, 200}) { // INAV: roll low with pitch in its middle changes the mission
+    Radio r;
+    CHECK(r.hold(L, other, L, M, 2).empty() && r.rest().empty() && r.hold(other, L, L, M, 2).find('O') == std::string::npos);
+  }
   { // nothing heard for a while: the opening starts again, no stick held goes on
     Radio r;
     CHECK(r.open(0.8).empty());

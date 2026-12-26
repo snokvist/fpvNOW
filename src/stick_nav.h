@@ -5,7 +5,7 @@
 // switch. (Betaflight's rc_controls.c and INAV's have none for the opening. Pitch up is Betaflight's camera menu key, where
 // one is wired; roll held is INAV's choice of a loaded mission.)
 // Only while the quad stands on the ground, as far as that is known: the throttle low and channel 5 off, and its flight
-// controller must not have said that it flies; while it says nothing, the throttle must have been low for some seconds.
+// controller must not have said that it flies; until it says so again, the throttle must have been low for some seconds.
 #pragma once
 #include <optional>
 

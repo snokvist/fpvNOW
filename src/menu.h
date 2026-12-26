@@ -106,7 +106,7 @@ enum class Nav { Up, Down, Select, Back, Open, Close };
 class Menu {
 public:
   explicit Menu(Settings &s) : _s(s) {}
-  void tell(MenuActions a) { release(), _a = std::move(a), _hits.clear(), _items.clear(), _inside = false, _digital = _s.digital; } // (what was drawn before: another's)
+  void tell(MenuActions a) { release(), _a = std::move(a), _hits.clear(), _items.clear(), _page = _start = 0, _inside = false, _digital = _s.digital; } // (what was drawn before: another's)
   bool open = false;
   void show(int tab) { open = true, _tab = tab, _typing = nullptr, _dropped = false; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel, 5 ELRS)
   bool fullscreen = false; // (the window's, for the switch)
@@ -152,7 +152,8 @@ private:
   void hit(Rect r, float radius, std::function<void()> act); // a button: a click or Select
   void ring(Painter &p, Rect r, float radius, bool inside);
   void go(int tab);
-  void focus(Painter &p); // where the steps are, over the page
+  struct Item;
+  void focus(Painter &p, const std::vector<Item> &before); // where the steps are, over the page
   void segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   // The one selected; a click opens the list of all under it (drawn last, over the page: drop_list)
   void dropdown(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
@@ -202,6 +203,7 @@ private:
     int n = 1, selected = 0;       // of so many the one selected (1: a button, 0: a slider)
     std::function<void(int)> pick; // (a slider: so many steps on)
     bool list = false;             // a drop-down
+    int id = -1;                   // a link's or a camera's: its row can move
     bool hand = false;             // not by sticks: a text field, what forgets one, whose link it is
   };
   static constexpr int kOnTabs = -1;
@@ -209,10 +211,8 @@ private:
   int _page = 0, _start = 0;      // (_start: where one comes in, the one chosen)
   int _focus = kOnTabs, _at = 0;  // where: an item, or on the tabs; the choice among an item's while inside it
   bool _inside = false;
-  int _n = 0;             // (its Item::n as it was entered)
   bool _stepping = false; // the last input was a step: where they are is shown
   double _shut_at = 0;    // when a menu the sticks opened closes by itself (0: it does not)
-  int _were = 0; // how many there were as last drawn
   std::function<void(float x)> _dragging; // the slider under the pointer, while it is held
 };
 

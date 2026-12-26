@@ -65,13 +65,21 @@ void Menu::ring(Painter &p, Rect r, float radius, bool inside) {
   p.outline(r.x - g, r.y - g, r.w + 2 * g, r.h + 2 * g, inside ? skin::kOrange : Rgba{1, 1, 1, 0.85f}, radius + g, std::max(1.f, dp(2)));
 }
 
-void Menu::focus(Painter &p) {
-  const int n = static_cast<int>(_items.size());
-  if (n != _were && _focus >= _page) // (rows came or went)
-    _inside = _dropped = false, _focus = n > _page ? std::min(_focus, n - 1) : kOnTabs;
-  _were = n;
-  if (_inside && _items[static_cast<size_t>(_focus)].n != _n) // (its choices did)
-    _inside = _dropped = false;
+void Menu::focus(Painter &p, const std::vector<Item> &before) {
+  if (_focus >= _page) { // on the same thing as before: a row by its id, else what is in its place; is it gone, on the tabs
+    const size_t at = static_cast<size_t>(_focus);
+    const Item *was = at < before.size() ? &before[at] : nullptr;
+    _focus = kOnTabs;
+    if (was && was->id >= 0) {
+      for (size_t i = 0; i < _items.size(); i++)
+        if (_items[i].id == was->id)
+          _focus = static_cast<int>(i);
+    } else if (was && at < _items.size() && (_items.size() == before.size() || (_items[at].r.x == was->r.x && _items[at].r.y == was->r.y))) {
+      _focus = static_cast<int>(at);
+    }
+    if (_focus < 0 || _items[static_cast<size_t>(_focus)].n != was->n) // (or its choices changed)
+      _inside = _dropped = false;
+  }
   if (!_stepping || _focus < 0)
     return;
   const Item &i = _items[static_cast<size_t>(_focus)];
@@ -142,7 +150,7 @@ bool Menu::nav(Nav n, double now, bool sticks) {
     else if (i.n == 2 && i.selected < 2 && !i.list)
       i.pick(1 - i.selected);
     else
-      _inside = true, _n = i.n, _dropped = i.list, _at = i.selected < i.n ? i.selected : 0;
+      _inside = true, _dropped = i.list, _at = i.selected < i.n ? i.selected : 0;
   }
   return true;
 }
@@ -222,7 +230,8 @@ float Menu::setting_row(Painter &p, Rect c, float y, const std::string &title, c
 }
 
 Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
-  _hits.clear(), _items.clear(), _drop.reset();
+  const std::vector<Item> before = std::exchange(_items, {});
+  _hits.clear(), _drop.reset();
   // a dp: the menu (470 dp high, 760 dp wide at least, as fpvDROID's) fits the window
   _dp = std::clamp(std::min(static_cast<float>(h) / 560.f, static_cast<float>(w) / 820.f), 0.8f, 3.f);
   const float m = dp(16);
@@ -316,7 +325,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   }
   if (starting()) // (its page: nobody there yet to do it)
     _items.resize(static_cast<size_t>(_page));
-  focus(p);
+  focus(p, before);
   drop_list(p, static_cast<float>(w), static_cast<float>(h));
   if (starting())
     _hits.resize(rail_hits);
@@ -372,6 +381,7 @@ void Menu::link_rows(Painter &p, Rect c, float y, const std::vector<LinkRow> &ro
     p.text(t.x + dp(14), mid - dp(2), r.title, sp(15), r.shown ? skin::kOnLight : skin::kText);
     p.text(t.x + dp(14), mid + dp(16), r.detail, sp(11.5f), r.shown ? Rgba{16 / 255.f, 18 / 255.f, 22 / 255.f, 170 / 255.f} : skin::kText2);
     hit(t, dp(14), [pick, id = r.id] { pick(id); });
+    _items.back().id = r.id;
     y += each;
   }
   if (fit < rows.size())

@@ -11,12 +11,11 @@ namespace {
 
 // Of the sticks' 0..1023 (988..2012 us, the middle 512)
 constexpr int kMiddle = 512, kLow = 100;  // the throttle is down (under 1088 us)
-constexpr int kCorner = 300;              // out by so much: where they open it
+constexpr int kCorner = 430;              // both down (under 1072 us): where they open it. INAV takes one of them above 1100 us for the middle
 constexpr int kOut = 250, kAside = 150, kBack = 120; // a step's stick out, the other one then, and both in the middle again
 constexpr double kHoldS = 1, kStaleS = 0.5; // the opening held; without a packet for so long nothing goes on
 constexpr double kFirstS = 0.5, kRepeatS = 0.2; // up and down held
 constexpr double kLandedS = 5;            // the throttle low for so long: it does not fly
-constexpr double kSaysS = 10;             // the flight controller said so not longer ago: it is disarmed
 
 // What the flight controller says: it flies (Betaflight: the mode without *, ! or ? at its end; INAV: other than its
 // three words on the ground). It also knows of a quad armed by its sticks, which channel 5 does not
@@ -43,15 +42,15 @@ std::optional<Nav> StickNav::step(const ElrsLink *l, double now) {
   if (std::exchange(_arm, l->steady_arm) == 1 && _arm == 0)
     _off_at = now; // (what it said before that counts no more: its battery may be out by now)
   const bool says = !l->mode.empty() && l->mode_at > _off_at, flying = says && flies(l->mode);
-  const bool down = says && !flying && now - l->mode_at < kSaysS;
   const bool armed = _arm == 1 || flying, was = _armed.value_or(true), low = l->steady[2] < kLow && !armed;
   _armed = armed;
   if (!low)
     _low = 0;
   else if (_low == 0)
     _low = now;
+  const bool down = low && ((says && l->mode_at >= _low) || now - _low >= kLandedS); // (said since the throttle is low)
   const int roll = l->steady[0] - kMiddle, pitch = l->steady[1] - kMiddle, yaw = l->steady[3] - kMiddle;
-  if (!low || (!down && now - _low < kLandedS) || std::abs(yaw) > kOut) {
+  if (!down || std::abs(yaw) > kOut) {
     _corner = 0, _held = Nav::Close;
     return armed && !was ? std::optional(Nav::Close) : std::nullopt; // (just armed: the menu goes)
   }

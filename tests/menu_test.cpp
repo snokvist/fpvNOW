@@ -48,6 +48,7 @@ struct Bench {
     a.record = [this] { did += "record;"; };
     a.transmitter = [this] { did += "tx " + s.tx_port + ";"; };
     a.move = [this](int ch) { did += "move " + std::to_string(ch) + ";"; };
+    a.camera = [this](int id) { did += "camera " + std::to_string(id) + ";"; };
     a.key = [this](const std::string &k) { did += "key '" + k + "';"; };
     a.setting = [this](const std::string &k, const std::string &v) { did += k + "=" + v + ";"; };
     m.tell(a);
@@ -108,6 +109,26 @@ int main() {
     b.st.settings.erase("txpwr_auto"), b.draw();
     CHECK(b.go("S").empty());
   }
+  { // the link drops: what is left there is the key, and the next Select does not forget it
+    Bench b(true, 3);
+    b.st.has_key = b.st.commands = true, b.st.quality = "8000";
+    b.st.settings = {{"txpwr_auto", "0"}, {"txpwr_qdb", "-48"}, {"fec", "auto"}, {"card", "1"}, {"rec", "0"}, {"rec_boot", "0"}};
+    for (const char *to : {"S", "SD", "SDD", "SDDD"}) {
+      b.st.commands = true, b.draw(), b.go(std::string("BB").substr(1) + to);
+      b.m.open = true;
+      b.st.commands = false, b.draw();
+      CHECK(b.go("S").empty());
+    }
+  }
+  { // rows that change places: the mark goes with its own, and to the tabs when that is gone
+    Bench b(true, 0);
+    b.st.can_scan = true, b.st.cameras = {{1, "A", "", false}, {2, "B", "", false}}, b.draw();
+    b.go("SDD");
+    b.st.cameras = {{3, "C", "", false}, {1, "A", "", false}, {2, "B", "", false}}, b.draw();
+    CHECK(b.go("S") == "camera 2;");
+    b.st.cameras = {{3, "C", "", false}, {1, "A", "", false}, {4, "D", "", false}}, b.draw();
+    CHECK(b.go("S").empty());
+  }
   { // ... in a drop-down too
     Bench b(true, 2);
     b.st.tx_ports = {"1", "2", "3"}, b.st.tx_names = {"a", "b", "c"}, b.st.tx_port = "1", b.draw();
@@ -153,6 +174,14 @@ int main() {
     for (const unsigned k : {KEY_DOWN, KEY_RIGHT, KEY_RIGHT})
       b.m.key(k, false, "", b.t);
     CHECK(b.s.wide == wide);
+  }
+  { // ... nor on what another run had drawn (a change of mode)
+    Bench b(false, 0);
+    b.m.tell({});
+    for (const unsigned k : {KEY_DOWN, KEY_UP, KEY_UP, KEY_RIGHT, KEY_RIGHT})
+      b.m.key(k, false, "", b.t);
+    b.draw();
+    CHECK(b.m.open);
   }
   { // opened by the sticks it closes by itself, by a hand it does not; a key makes it the hand's
     Bench b(false, 0);

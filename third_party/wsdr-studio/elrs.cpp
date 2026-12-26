@@ -490,6 +490,7 @@ struct Scanner::Impl {
     bool on = false;
     uint64_t first = 0, last = 0;
     double sum = 0;
+    Packet sticks; // the last stick packet on it
   };
   std::vector<Chan> ch;
   std::vector<std::unique_ptr<Demod>> demod; // one a mode (kModes' order)
@@ -508,12 +509,12 @@ struct Scanner::Impl {
     int counter; // version 4: the packet counter at time t, and the rate it counts at
     double t;
     int rate_hz;
+    bool sure = true; // (one that wide() has found only once: not yet)
   };
   std::vector<Link> links;
-  Packet before;               // the last stick packet
-  bool named(Packet &pk);      // finds its link: the packet's seed, type and version
+  bool named(Packet &pk, Packet &before); // finds its link: the packet's seed, type and version; before: its channel's last
   void sync(const Packet &pk); // a sync packet's link into links
-  void wide(const Packet &pk); // ... that of two stick packets of one hop, "wide" switches
+  void wide(const Packet &pk, const Packet &before); // ... that of two stick packets of one hop, "wide" switches
   void add(const Link &l);
   uint64_t missed[sizeof kModes / sizeof kModes[0]] = {0};
   // Runs that ended in the last few blocks. One that gave no packet counts as missed unless a much stronger one
@@ -568,7 +569,6 @@ void Scanner::reset(double fs, double centre_hz) {
   d.fed = d.blocks = 0;
   d.seen.clear();
   d.links.clear();
-  d.before = {};
   d.ch.clear();
   d.done.clear();
   if (!same) {
@@ -715,26 +715,34 @@ void Scanner::Impl::add(const Link &l) {
 }
 
 // Two packets of one hop, their places p and p + n apart by n packets' time: how their seeds differ tells p (each pair of
-// places its own way), and so the link's seed
-void Scanner::Impl::wide(const Packet &pk) {
+// places its own way), and so the link's seed. It counts once found twice in 7 s: a wrong decode can look so too
+void Scanner::Impl::wide(const Packet &pk, const Packet &before) {
   const double apart = (pk.t - before.t) * pk.rate_hz;
   const int n = static_cast<int>(std::lround(apart)), hop = mode_for(pk.rate_hz)->hop_every;
-  if (pk.mhz == before.mhz && pk.rate_hz == before.rate_hz && n >= 1 && std::abs(apart - n) < 0.2)
+  if (pk.rate_hz == before.rate_hz && n >= 1 && std::abs(apart - n) < 0.2)
     for (int p = 1; p + n <= hop; p++)
-      if ((pk.seed ^ before.seed) == (p ^ (p + n)) << 8)
-        add({static_cast<uint16_t>(before.seed ^ p << 8), 3, 1, 0, pk.t, pk.rate_hz});
-  before = pk;
+      if ((pk.seed ^ before.seed) == (p ^ (p + n)) << 8) {
+        const uint16_t seed = static_cast<uint16_t>(before.seed ^ p << 8);
+        const auto had = std::find_if(links.begin(), links.end(), [&](const Link &l) { return l.seed == seed; });
+        if (had == links.end())
+          add({seed, 3, 1, 0, pk.t, pk.rate_hz, false});
+        else if (!had->sure)
+          had->sure = pk.t - had->t < 7, had->t = pk.t;
+      }
 }
 
-bool Scanner::Impl::named(Packet &pk) {
+bool Scanner::Impl::named(Packet &pk, Packet &before) {
   if (pk.type == kSync)
     sync(pk);
   else if (pk.type == kSticks)
-    wide(pk);
+    wide(pk, before), before = pk;
+  for (const Link &l : links) // (its own seed first: another's "wide" packet could read so too)
+    if (l.sure && l.ota == 3 && l.seed == pk.seed)
+      return pk.ota = 3, true;
   for (Link &l : links) {
     const int d = pk.seed ^ l.seed;
     if (l.ota == 3) {
-      if (d && !(pk.type == kSticks && !(d & 0xFF) && d >> 8 <= mode_for(pk.rate_hz)->hop_every)) // ("wide" switches)
+      if (!l.sure || !(pk.type == kSticks && !(d & 0xFF) && d >> 8 <= mode_for(pk.rate_hz)->hop_every)) // ("wide" switches)
         continue;
     } else if (pk.type != kSync) {
       if (d > 0xFF || pk.rate_hz != l.rate_hz)
@@ -790,7 +798,7 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
     const uint64_t at = s0 + static_cast<uint64_t>(std::max(0.0, info.first_sample) / up);
     const double back = static_cast<double>(fed - at) / fs;
     pk.t = t_end - back, pk.t_utc = utc_end - back;
-    const bool known = named(pk);
+    const bool known = named(pk, c.sticks);
     // a link from its third packet; after 7 s without one it starts again (a stray decode has a seed of its own; on 2 of
     // the 80 channels a 50 Hz link can be silent for some seconds)
     Seen *sn = nullptr;
@@ -800,7 +808,7 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
       const int d = e.seed ^ pk.seed;
       if (!d)
         sn = &e;
-      else if (!known && sticks && e.sticks && (!(d & ~0x700) || !(d & ~0xFF)) && static_cast<double>(at - e.last) < 7 * fs)
+      else if (!known && sticks && e.sticks && e.n > 1 && (!(d & ~0x700) || !(d & ~0xFF)) && static_cast<double>(at - e.last) < 7 * fs)
         family = true;
     }
     if (!sn) {
