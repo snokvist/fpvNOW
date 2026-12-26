@@ -43,7 +43,7 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   if (s.stick_link >= 0)
     std::snprintf(b, sizeof b, "Link %04X moves", s.stick_link);
   m.stick_note = s.stick_link < 0 && s.elrs_link < 0 ? "First pick your link below"
-                                                      : (s.stick_link < 0 ? std::string("Your radio moves") : b) + " this menu while disarmed. To open it: throttle, pitch and roll low for 1 s";
+                                                      : (s.stick_link < 0 ? std::string("Your radio moves") : b) + " this menu while disarmed";
   const ElrsLink *pick = nullptr, *steers = nullptr;
   for (const ElrsLink &l : ls) {
     if (l.id == s.stick_link)

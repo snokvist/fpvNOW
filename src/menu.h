@@ -147,6 +147,7 @@ private:
   void page_picture(Painter &p, Rect c);
   void page_signal(Painter &p, Rect c, const MenuState &st);
   float adapter_rows(Painter &p, Rect c, float y, const MenuState &st); // a line, then each with its figures and its job; returns where they end
+  float stick_help(Painter &p, Rect c, float y); // returns its height
   void page_elrs(Painter &p, Rect c, const MenuState &st);
   // the controls; each notes its hit
   void hit(Rect r, float radius, std::function<void()> act); // a button: a click or Select

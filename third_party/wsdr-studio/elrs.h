@@ -23,7 +23,7 @@
 namespace studio::elrs {
 
 constexpr double kBw = 812500.0; // every LoRa rate's chirp bandwidth, Hz
-constexpr int kBytes = 8;
+constexpr int kBytes = 8, kFullBytes = 13; // a packet; one of the 8-channel rates (333 and 100 Hz)
 
 struct Mode {
   int rate_hz;      // packets a second
@@ -33,19 +33,25 @@ struct Mode {
   int short_syms;   // leading payload symbols that carry sf - 2 bits
   int fine_syms;    // extra up-chirps of value 1 after the down-chirps (SF 5 and 6)
   int hop_every;    // packets on one channel
+  int bytes = kBytes;
+  int code = 8;     // bits a codeword of 4: 8, or 6 (a wrong bit is seen then, not corrected)
   double symbol_s() const { return double(1 << sf) / kBw; }
   double burst_s() const { return (preamble + 4.25 + fine_syms + payload_syms) * symbol_s(); }
 };
-const Mode *mode_for(int rate_hz); // 50 and 250 (measured); nullptr for the others
+const Mode *mode_for(int rate_hz); // 50, 100, 150, 250, 333, 500; nullptr for the others (the FLRC ones)
 
-// The payload's symbol values for 8 bytes, and back. bytes_from_symbols corrects one wrong bit a codeword
+// The payload's symbol values for m.bytes bytes, and back. bytes_from_symbols corrects one wrong bit a codeword
 // (fixed counts them) and fails on more.
-void symbols_from_bytes(const uint8_t bytes[kBytes], const Mode &m, std::vector<int> &syms);
-bool bytes_from_symbols(const int *syms, const Mode &m, uint8_t bytes[kBytes], int *fixed = nullptr);
+void symbols_from_bytes(const uint8_t *bytes, const Mode &m, std::vector<int> &syms);
+bool bytes_from_symbols(const int *syms, const Mode &m, uint8_t *bytes, int *fixed = nullptr);
 
 uint16_t crc14(const uint8_t *data, size_t n, uint16_t seed);
 uint16_t seed_of(const uint8_t bytes[kBytes]);             // the seed this packet's CRC is right with
 void set_crc(uint8_t bytes[kBytes], uint16_t seed);        // (tests, and a transmitter's side)
+uint16_t crc16(const uint8_t *data, size_t n, uint16_t seed);
+// A packet of 13 bytes (their CRC has 16 bits) as the one of 8 that says the same: four sticks on the same scale, channel 5,
+// link statistics or a sync packet; what has no place in it is kData. Returns its seed, in the same 14 bits
+uint16_t from_full(const uint8_t full[kFullBytes], uint8_t bytes[kBytes]);
 std::array<uint8_t, 6> uid_of_phrase(const std::string &phrase);
 // Is seed the phrase's? The firmware's OTA version is folded into the seed: 3 in its low bits, 4 eight bits further up.
 bool seed_matches(uint16_t seed, const std::string &phrase, int *ota_version = nullptr);

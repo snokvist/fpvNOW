@@ -17,10 +17,14 @@ namespace {
 
 const Mode kModes[] = {
     {50, 8, 12, 18, 8, 0, 2},
+    {100, 7, 12, 32, 8, 0, 4, kFullBytes},
+    {150, 7, 12, 21, 8, 0, 4},
     {250, 6, 14, 22, 0, 2, 4},
+    {333, 5, 12, 42, 0, 2, 4, kFullBytes},
+    {500, 5, 12, 20, 0, 2, 4, kBytes, 6},
 };
 
-const uint8_t kWhiten[kBytes] = {0xFF, 0xFE, 0xFC, 0xF8, 0xF0, 0xE1, 0xC2, 0x85}; // LoRa's, its first bytes
+const uint8_t kWhiten[kFullBytes] = {0xFF, 0xFE, 0xFC, 0xF8, 0xF0, 0xE1, 0xC2, 0x85, 0x0B, 0x17, 0x2F, 0x5E, 0xBC}; // LoRa's, its first bytes
 
 uint8_t hamming(int nib) { // LoRa's Hamming(8,4): d0 d1 d2 d3 p0 p1 p2 p3 from the top bit, d0 the nibble's low bit
   const int d0 = nib & 1, d1 = (nib >> 1) & 1, d2 = (nib >> 2) & 1, d3 = (nib >> 3) & 1;
@@ -85,20 +89,21 @@ const Mode *mode_for(int rate_hz) {
   return nullptr;
 }
 
-void symbols_from_bytes(const uint8_t bytes[kBytes], const Mode &m, std::vector<int> &syms) {
-  uint8_t stream[16 * 8];
-  for (int c = 0; c < 16; c++) {
+void symbols_from_bytes(const uint8_t *bytes, const Mode &m, std::vector<int> &syms) {
+  uint8_t stream[2 * kFullBytes * 8];
+  const int words = 2 * m.bytes, bits = words * m.code;
+  for (int c = 0; c < words; c++) {
     const uint8_t by = bytes[c / 2] ^ kWhiten[c / 2];
     const uint8_t w = hamming(c % 2 ? by >> 4 : by & 15);
-    for (int b = 0; b < 8; b++)
-      stream[16 * b + c] = (w >> (7 - b)) & 1;
+    for (int b = 0; b < m.code; b++)
+      stream[words * b + c] = (w >> (7 - b)) & 1;
   }
   syms.assign(m.payload_syms, 0);
   const int n = 1 << m.sf;
   for (int i = 0, at = 0; i < m.payload_syms; i++) {
     int g = 0;
     for (int j = 0; j < bits_of(m, i); j++, at++)
-      g |= (at < 128 ? stream[at] : 0) << j;
+      g |= (at < bits ? stream[at] : 0) << j;
     int s = 0;
     for (int v = g; v; v >>= 1) // undo g = s ^ s >> 1
       s ^= v;
@@ -106,9 +111,9 @@ void symbols_from_bytes(const uint8_t bytes[kBytes], const Mode &m, std::vector<
   }
 }
 
-bool bytes_from_symbols(const int *syms, const Mode &m, uint8_t bytes[kBytes], int *fixed) {
-  uint8_t stream[16 * 8 + 16] = {0};
-  const int n = 1 << m.sf;
+bool bytes_from_symbols(const int *syms, const Mode &m, uint8_t *bytes, int *fixed) {
+  uint8_t stream[2 * kFullBytes * 8 + 16] = {0};
+  const int n = 1 << m.sf, words = 2 * m.bytes, mask = 0xFF << (8 - m.code) & 0xFF;
   for (int i = 0, at = 0; i < m.payload_syms; i++) {
     int s = ((syms[i] - 1) % n + n) % n;
     if (i < m.short_syms)
@@ -118,23 +123,23 @@ bool bytes_from_symbols(const int *syms, const Mode &m, uint8_t bytes[kBytes], i
       stream[at] = (g >> j) & 1;
   }
   int nfix = 0;
-  std::memset(bytes, 0, kBytes);
-  for (int c = 0; c < 16; c++) {
+  std::memset(bytes, 0, static_cast<size_t>(m.bytes));
+  for (int c = 0; c < words; c++) {
     int w = 0;
-    for (int b = 0; b < 8; b++)
-      w |= stream[16 * b + c] << (7 - b);
+    for (int b = 0; b < m.code; b++)
+      w |= stream[words * b + c] << (7 - b);
     int best = -1, dist = 9;
     for (int x = 0; x < 16; x++) {
-      const int d = __builtin_popcount(unsigned(w ^ hamming(x)));
+      const int d = __builtin_popcount(unsigned((w ^ hamming(x)) & mask));
       if (d < dist)
         dist = d, best = x;
     }
-    if (dist > 1)
+    if (dist > (m.code == 8 ? 1 : 0))
       return false;
     nfix += dist;
     bytes[c / 2] |= uint8_t(best << (c % 2 ? 4 : 0));
   }
-  for (int i = 0; i < kBytes; i++)
+  for (int i = 0; i < m.bytes; i++)
     bytes[i] ^= kWhiten[i];
   if (fixed)
     *fixed = nfix;
@@ -182,6 +187,50 @@ void set_crc(uint8_t bytes[kBytes], uint16_t seed) {
   const uint16_t c = crc14(in, 7, seed);
   bytes[0] = uint8_t((bytes[0] & 3) | (c >> 8) << 2);
   bytes[7] = uint8_t(c);
+}
+
+uint16_t crc16(const uint8_t *data, size_t n, uint16_t seed) { // ... at 16 bits, poly 0x3D65
+  uint32_t crc = seed;
+  for (size_t i = 0; i < n; i++) {
+    crc ^= uint32_t(data[i]) << 8;
+    for (int k = 0; k < 8; k++)
+      crc = (crc << 1) ^ (crc & 0x8000 ? 0x3D65 : 0);
+    crc &= 0xFFFF;
+  }
+  return uint16_t(crc);
+}
+
+uint16_t from_full(const uint8_t full[kFullBytes], uint8_t bytes[kBytes]) {
+  static std::vector<uint16_t> undo; // (as seed_of's)
+  static std::once_flag once;
+  std::call_once(once, [] {
+    undo.assign(1 << 16, 0);
+    const uint8_t z[11] = {0};
+    for (int s = 0; s < 1 << 16; s++)
+      undo[crc16(z, 11, uint16_t(s))] = uint16_t(s);
+  });
+  const uint16_t seed = undo[crc16(full, 11, 0) ^ uint16_t(full[11] | full[12] << 8)] & 0x3FFF;
+  std::memset(bytes, 0, kBytes);
+  bytes[0] = full[0] & 3;
+  if (bytes[0] == kSync) {
+    std::memcpy(bytes + 1, full + 1, 6);
+  } else if (bytes[0] == kTelemetry) {
+    if (full[0] & 4) // (has link statistics)
+      bytes[1] = 1, std::memcpy(bytes + 2, full + 1, 4);
+  } else if (bytes[0] == kSticks && (full[0] & 0x40)) { // (channels 9 to 16, or 1 to 4 and 10 to 13: it does not say which)
+    bytes[0] = kData;
+  } else if (bytes[0] == kSticks) {
+    int ch[4];
+    sticks_of(full, ch);
+    uint64_t w = 0;
+    for (int c = 0; c < 4; c++) // CRSF's 0..1984 halved; 172..1811, 988 to 2012 us, are the others' 0..1023
+      w |= uint64_t(std::clamp((2 * ch[c] - 172) * 1023 / (1811 - 172), 0, 1023)) << (10 * c);
+    for (int i = 0; i < 5; i++)
+      bytes[1 + i] = uint8_t(w >> (8 * i));
+    bytes[6] = full[0] & 0x80;
+  }
+  set_crc(bytes, seed);
+  return seed;
 }
 
 std::array<uint8_t, 6> uid_of_phrase(const std::string &phrase) {
@@ -403,7 +452,7 @@ bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::ve
       bool steady = true;
       for (size_t b = 2; b <= 4; b++)
         steady = steady && std::abs(d.off(pk[j - b].bin, p0)) < 1.5;
-      if (steady && std::abs(d.off(pk[j].bin, p0) - 8) < 1.5 && std::abs(d.off(pk[j + 1].bin, p0) - 16) < 1.5)
+      if (steady && std::abs(d.off(pk[j].bin, p0 + 8)) < 1.5 && std::abs(d.off(pk[j + 1].bin, p0 + 16)) < 1.5) // (16 is half way round at SF 5)
         sync = static_cast<long>(j);
     }
   }
@@ -430,14 +479,14 @@ bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::ve
     if (!d.mean(start, 4, p0) || !d.symbol(start, false, s1) || !d.symbol(start + d.win, false, s2))
       return false;
     cfo = d.off(p0, 0) * kBw / d.n;
-    const double a = d.off(s1.bin, p0), b = d.off(s2.bin, p0);
-    if (std::abs(a - 8) < 1.5 && std::abs(b - 16) < 1.5)
+    const auto is = [&](const Impl::Peak &s, double v, double by) { return std::abs(d.off(s.bin, p0 + v)) < by; };
+    if (is(s1, 8, 1.5) && is(s2, 16, 1.5))
       break;
     if (tries == 1)
       return false;
-    if (std::abs(a) < 1.5 && std::abs(b - 8) < 1.5)
+    if (is(s1, 0, 1.5) && is(s2, 8, 1.5))
       start += d.win;
-    else if (std::abs(a - 15) < 3) // (16, or down to 14: the mean then has the sync word's first symbol in it)
+    else if (is(s1, 15, 3)) // (16, or down to 14: the mean then has the sync word's first symbol in it)
       start -= d.win;
     else
       return false;
@@ -754,7 +803,7 @@ bool Scanner::Impl::named(Packet &pk, Packet &before) {
       // (the receiver answers in some of the even places, in version 4 with types 0, link statistics, and 1, data. How
       // often is as old as the last sync packet: so only an odd place's are sure to be sticks)
       if (d % 2 == 0)
-        pk.type = l.tlm > 1 && d % l.tlm == 0 ? kTelemetry : kData;
+        pk.type = l.tlm > 1 && d % l.tlm == 0 && mode_for(pk.rate_hz)->bytes == kBytes ? kTelemetry : kData;
     } else if (d) {
       continue;
     }
@@ -786,12 +835,16 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
     }
     Demod::Info info;
     Packet pk;
+    uint8_t raw[kFullBytes];
     const double p = c.sum / static_cast<double>((c.last - c.first) / kEvery + 1);
-    const bool ok = demod[mi]->run(x, up * len, c.off_hz, syms, &info) && bytes_from_symbols(syms.data(), m, pk.bytes);
+    const bool ok = demod[mi]->run(x, up * len, c.off_hz, syms, &info) && bytes_from_symbols(syms.data(), m, raw);
     done.push_back({c.first, c.last, p, mi, ok});
     if (!ok)
       return;
-    pk.seed = seed_of(pk.bytes);
+    if (m.bytes == kFullBytes)
+      pk.seed = from_full(raw, pk.bytes);
+    else
+      std::memcpy(pk.bytes, raw, kBytes), pk.seed = seed_of(raw);
     pk.type = packet_type(pk.bytes);
     pk.rate_hz = m.rate_hz;
     pk.mhz = c.mhz;

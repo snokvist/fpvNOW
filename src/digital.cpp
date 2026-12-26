@@ -181,12 +181,13 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     if (!radio)
       card = nullptr;
     std::optional<LinkProcess> link; // (none: something else feeds the socket)
-    // (one of them is beside the link: a USB adapter it leaves free where there is one, else the card)
+    // (the job beside the link: a second USB adapter's where there is one, else the card's; a card already on ExpressLRS
+    // stays there: a radio's sticks may be steering by it)
     const bool can_carry = card && !card->link_adapter().empty();
     const auto card_tx = [&] { return can_carry && s.tx_port == kCardPlace; }; // (chosen for the link)
     const auto two = [&] { return link && adapters > 1 && link->adapters().size() + link->for_card() > 1; };
     const auto rx2_elrs = [&] { return radio && adapters > 1 && s.rx2 == Job::Elrs && (two() || !card); };
-    const auto card_elrs = [&] { return card && s.card == Job::Elrs && !card_tx() && link->looked() && !two(); };
+    const auto card_elrs = [&] { return card && s.card == Job::Elrs && !card_tx() && link->looked(); };
     const auto card_video = [&] { return can_carry && (s.card == Job::Picture || card_tx()) ? card : nullptr; }; // (it may carry the link)
     ElrsView elrs;
     Listener listener(sound, recorder, elrs.links);
@@ -360,7 +361,8 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       }
       if (two() || rx2_elrs()) {
         m.adapters.push_back({AdapterRow::Kind::Second, "Second adapter", rx2_elrs() ? listener.words(elrs) : s.rx2 == Job::Off ? "Not used" : !live.known ? "Starting" : live.second ? "Helps to receive the video" : "Not helping now"});
-      } else if (card) {
+      }
+      if (card && (card_elrs() || m.adapters.empty())) {
         const std::string why = card->words();
         m.adapters.push_back({AdapterRow::Kind::Card, card->title(), card_video() && !card_tx() && !link->adapters().empty() ? "Takes over when no USB adapter is plugged in"
                               : !why.empty()         ? why
