@@ -10,6 +10,8 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -176,7 +178,7 @@ struct NoCard : fpv::Card { // the computer's own card, on Wi-Fi all the time
 
 // run_analog until look() has had enough; what it returned
 std::string run(const char *name, const std::vector<Dev> &devs, const std::set<std::string> &others, int adapters, std::function<bool(double, const fpv::Overlay &)> look,
-                fpv::Card *card = nullptr, fpv::Job rx2 = fpv::Job::Picture) {
+                fpv::Card *card = nullptr, fpv::Job rx2 = fpv::Job::Picture, const std::vector<std::string> &replay = {}) {
   g_case = name;
   {
     const std::lock_guard g(g_m);
@@ -190,7 +192,7 @@ std::string run(const char *name, const std::vector<Dev> &devs, const std::set<s
   fpv::UartSticks uart([] { return std::vector<std::string>{}; }, false);
   fpv::StickNav air;
   fpv::AnalogOptions o;
-  o.adapters = adapters;
+  o.adapters = adapters, o.replay = replay;
   std::atomic<bool> stop{false};
   bool looked = false;
   fpv::g_look = [&](double t, const fpv::Overlay &v) { return looked = look(t, v); };
@@ -299,6 +301,32 @@ void loose_beside_busy() { // the second stays another program's (tried ever mor
   CHECK(why.empty() && back > 0 && back - out < 2.5);
 }
 
+void recordings() { // two played: no adapter is opened, and none looked for again
+  char dir[] = "/tmp/fpvnow-adapters-XXXXXX";
+  CHECK(mkdtemp(dir) != nullptr);
+  const std::string at = std::string(dir) + "/a";
+  {
+    std::ofstream samples(at + ".u64", std::ios::binary), banks(at + ".banks", std::ios::binary);
+    const std::vector<char> bank(8192 * 8);
+    for (uint64_t i = 0; i < 100; i++) {
+      const struct {
+        uint64_t seq;
+        double t;
+        uint32_t gen;
+        float gain;
+        uint32_t flags, more;
+      } b{i, 1000 + static_cast<double>(i) * 8192 / 40e6, 1, 0, 0, 0};
+      samples.write(bank.data(), static_cast<std::streamsize>(bank.size())), banks.write(reinterpret_cast<const char *>(&b), sizeof b);
+    }
+  }
+  const std::string why = run("recordings", kOneBus, {}, 2, [](double t, const fpv::Overlay &o) {
+    CHECK(has(o, "RX1 searching") && has(o, "RX2 searching"));
+    return t > 2.5;
+  }, nullptr, fpv::Job::Picture, {at, at});
+  CHECK(why.empty() && opens("2-1") == 0 && opens("2-2") == 0);
+  std::filesystem::remove_all(dir);
+}
+
 // The first out for `gone` s beside one that does not open the whole time (another program's, or no access to it): back at once
 void out_beside(bool shut, double gone) {
   double out = 0, in = 0, back = 0;
@@ -339,7 +367,7 @@ void both_lost() { // the first has gone to another program (tried ever more sel
 } // namespace
 
 int main() {
-  std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost};
+  std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost, recordings};
   cases.push_back([] { out_beside(true, 1); });
   cases.push_back([] { out_beside(false, 8); });
   for (const auto &d : {kOneBus, kTwoBuses}) {
