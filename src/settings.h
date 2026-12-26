@@ -18,7 +18,7 @@ struct Settings {
   // view
   bool wide = false;      // the camera's shape: false 4:3, true 16:9
   Info info = Info::Full; // (the receiver's figures)
-  bool hud = false;       // the figures' style: OSD characters (osd.h), or the HUD's panels (hud.h)
+  bool hud = true;        // the figures' style: the HUD's panels (hud.h), or OSD characters (osd.h)
   bool hud_moves = true;  // ... which lean with the sticks (an ExpressLRS link's)
   bool ground_osd = true; // the flight figures fpvNOW draws itself, from the ExpressLRS link (an analog OSD is in the picture)
   // picture
