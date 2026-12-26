@@ -528,10 +528,53 @@ static void test_elrs_among_others(int rate) {
                 got.empty() ? -1 : (got.front().t - t0) * rate, got.size(), packets, wrong);
 }
 
+// A transmitter close by is heard on another channel too, weaker: the copy may seem to begin a little before the packet itself, and
+// costs none of the link's
+static void test_elrs_copy() {
+  using namespace studio::elrs;
+  const double fs = 20e6;
+  const Mode &m = *mode_for(250);
+  const int packets = 200;
+  for (const double copy : {0.1, 0.056, 0.03, 0.018}) {
+    std::mt19937 rng(3);
+    std::normal_distribution<float> noise(0, 0.02f);
+    std::vector<std::complex<float>> x(static_cast<size_t>((packets + 2) / 250. * fs));
+    for (auto &v : x)
+      v = {noise(rng), noise(rng)};
+    for (int k = 0; k < packets; k++) {
+      const int ch[4] = {512, 512, k, 512};
+      uint8_t b[kBytes];
+      elrs_packet(b, kSticks, ch, 0, 0x1234);
+      std::vector<int> syms;
+      symbols_from_bytes(b, m, syms);
+      const double off = ((k / 4 * 7) % 12 - 6) * 1e6 + 0.4e6; // (it hops)
+      for (const double a : {1.0, copy}) {
+        const auto y = elrs_burst(m, syms, fs, off + (a < 1 ? 3e6 : 0), 0, 1, 0);
+        const size_t at = static_cast<size_t>((1e-3 + k / 250.) * fs);
+        for (size_t i = 0; i < y.size() && at + i < x.size(); i++)
+          x[at + i] += static_cast<float>(a) * y[i];
+      }
+    }
+    Scanner sc;
+    sc.reset(fs, 2441e6);
+    std::vector<Packet> got;
+    for (size_t i = 0; i + 8192 <= x.size(); i += 8192)
+      sc.feed(&x[i], 8192, static_cast<double>(i + 8192) / fs, 0, got);
+    std::set<int> heard;
+    for (const Packet &p : got) {
+      int ch[4];
+      sticks_of(p.bytes, ch);
+      heard.insert(ch[2]);
+    }
+    CHECK(heard.size() >= packets - 4 && sc.missed(250) <= 4);
+  }
+}
+
 int main() {
   test_elrs_among_others(333), test_elrs_among_others(500);
   test_elrs();
   test_elrs_starts();
+  test_elrs_copy();
   test_elrs_narrow(2.5e6, 2); // an 8812BU on a slow USB 2 host
   test_elrs_narrow(5e6, 4);
   test_elrs_narrow(10e6, 10);

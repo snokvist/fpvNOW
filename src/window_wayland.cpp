@@ -115,7 +115,7 @@ struct Wayland : Host {
   void update_pointer(Seat &s) {
     if (!s.pointer || !s.in)
       return;
-    if (p->fullscreen && !p->menu->open) {
+    if (p->is_fs && !p->menu->open) { // (as the compositor has it: it can begin or end that by itself)
       wl_pointer_set_cursor(s.pointer, s.serial, nullptr, 0, 0);
       return;
     }
@@ -164,9 +164,11 @@ const xdg_toplevel_listener kTop = {
     +[](void *d, xdg_toplevel *, int32_t w, int32_t h, wl_array *states) {
       auto *host = static_cast<Wayland *>(d);
       Impl *p = host->p;
-      p->is_fs = false;
+      const bool was = std::exchange(p->is_fs, false);
       for (auto *s = static_cast<uint32_t *>(states->data); reinterpret_cast<char *>(s) < static_cast<char *>(states->data) + states->size; s++)
         p->is_fs |= *s == XDG_TOPLEVEL_STATE_FULLSCREEN;
+      if (p->is_fs != was)
+        host->update_pointer();
       if (w > 0 && h > 0)
         p->pend_w = w, p->pend_h = h;
       else // (the compositor leaves the size to us: back to the window's own)

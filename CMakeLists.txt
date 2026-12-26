@@ -167,6 +167,10 @@ add_executable(osd_boxes_test tests/osd_boxes_test.cpp src/osd.cpp)
 target_link_libraries(osd_boxes_test PRIVATE elrs kp fpvdroid_extra wsdrcore nlohmann_json::nlohmann_json PkgConfig::FONTS)
 target_compile_options(osd_boxes_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME osd_boxes COMMAND osd_boxes_test)
+add_executable(timing_test tests/timing_test.cpp)
+target_link_libraries(timing_test PRIVATE elrs kp fpvdroid_extra wsdrcore nlohmann_json::nlohmann_json PkgConfig::FONTS)
+target_compile_options(timing_test PRIVATE -O2 -Wall -Wextra)
+add_test(NAME timing COMMAND timing_test)
 set_tests_properties(fine_lines PROPERTIES SKIP_RETURN_CODE 77) # (no graphics without a window)
 
 # Measuring what is done to the picture (not built by default): fields out of the decoder, and Fine lines on them

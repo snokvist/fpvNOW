@@ -883,11 +883,13 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
     Seen *sn = nullptr;
     bool family = false; // stick packets of "links" that differ as one's do (see Scanner): its sync packet will tell
     const bool sticks = pk.type == kSticks;
+    // (a packet's weaker copy on another channel can begin a little before the one taken last)
+    const auto since = [at](const Seen &e) { return at > e.last ? static_cast<double>(at - e.last) : 0; };
     for (Seen &e : seen) {
       const int d = e.seed ^ pk.seed;
       if (!d)
         sn = &e;
-      else if (!known && sticks && e.sticks && e.n > 1 && (!(d & ~0x700) || !(d & ~0xFF)) && static_cast<double>(at - e.last) < 7 * fs)
+      else if (!known && sticks && e.sticks && e.n > 1 && (!(d & ~0x700) || !(d & ~0xFF)) && since(e) < 7 * fs)
         family = true;
     }
     if (!sn) {
@@ -896,10 +898,10 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
       seen.push_back({pk.seed, 0, at, sticks});
       sn = &seen.back();
     }
-    if (static_cast<double>(at - sn->last) > 7 * fs)
+    if (since(*sn) > 7 * fs)
       sn->n = 0;
     sn->n = std::min(sn->n + 1, 3);
-    sn->last = at, sn->sticks = sticks && !known;
+    sn->last = std::max(sn->last, at), sn->sticks = sticks && !known;
     if (sn->n < 3 || family) {
       missed[mi]++;
       return;
