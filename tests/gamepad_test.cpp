@@ -54,25 +54,22 @@ static void test_keys() {
   Bench b;
   // a D-pad as a hat (Xbox, Steam's) and as buttons
   CHECK(b.hat(0, -1) == Keys{KEY_UP} && b.hat(0, 0).empty() && b.hat(0, 1) == Keys{KEY_DOWN} && b.hat(0, 0).empty());
-  CHECK(b.hat(1, 0) == Keys{KEY_RIGHT} && b.hat(0, 0).empty() && b.hat(-1, 0) == Keys{KEY_LEFT} && b.hat(0, 0).empty());
-  CHECK(b.key(BTN_DPAD_UP, 1) == Keys{KEY_UP} && b.key(BTN_DPAD_UP, 0).empty() && b.key(BTN_DPAD_RIGHT, 1) == Keys{KEY_RIGHT} && b.key(BTN_DPAD_RIGHT, 0).empty());
-  CHECK(b.key(BTN_SOUTH, 1) == Keys{KEY_ENTER} && b.key(BTN_EAST, 1) == Keys{KEY_LEFT} && b.key(BTN_START, 1) == Keys{KEY_M});
-  // nothing else: other buttons, sticks, a button let go or held
+  CHECK(b.key(BTN_DPAD_UP, 1) == Keys{KEY_UP} && b.key(BTN_DPAD_UP, 0).empty() && b.key(BTN_DPAD_DOWN, 1) == Keys{KEY_DOWN} && b.key(BTN_DPAD_DOWN, 2).empty() && b.key(BTN_DPAD_DOWN, 0).empty());
+  CHECK(b.key(BTN_SOUTH, 1) == Keys{KEY_ENTER} && b.key(BTN_EAST, 1) == Keys{KEY_BACK} && b.key(BTN_START, 1) == Keys{KEY_M});
+  // nothing else: other buttons, sticks, a button let go or held, left and right
   CHECK(b.key(BTN_MODE, 1).empty() && b.key(BTN_NORTH, 1).empty() && b.in({ev(EV_ABS, ABS_Y, -32768)}).empty() && b.key(BTN_SOUTH, 0).empty() && b.key(BTN_SOUTH, 2).empty());
-  // a corner is no step, also not on the way back from it
-  CHECK(b.hat(1, 1).empty() && b.hat(1, 0).empty() && b.hat(0, 0).empty() && b.hat(-1, -1).empty() && b.hat(0, -1).empty() && b.wait(2) == 0 && b.hat(0, 0).empty());
-  // held: up and down only; not in a corner, but on when it is back
-  b.hat(1, 0);
-  CHECK(b.wait(2) == 0);
-  b.hat(0, 0), b.hat(0, 1);
+  CHECK(b.in({ev(EV_ABS, ABS_HAT0X, 1)}).empty() && b.in({ev(EV_ABS, ABS_HAT0X, -1)}).empty() && b.key(BTN_DPAD_LEFT, 1).empty() && b.key(BTN_DPAD_RIGHT, 1).empty());
+  // a thumb that rolls from the right through the corner down, and back
+  CHECK(b.in({ev(EV_ABS, ABS_HAT0X, 1)}).empty() && b.in({ev(EV_ABS, ABS_HAT0Y, 1)}) == Keys{KEY_DOWN} && b.in({ev(EV_ABS, ABS_HAT0X, 0)}).empty() && b.in({ev(EV_ABS, ABS_HAT0Y, 0)}).empty());
+  // held: up and down
+  b.hat(0, 1);
   CHECK(b.wait(0.35) == 0 && b.wait(1) > 7);
-  CHECK(b.hat(1, 1).empty() && b.wait(1) == 0 && b.hat(0, 1).empty() && b.wait(1) > 7);
   // ... and no more once let go, a button is pressed, or events were lost
   b.hat(0, 0);
   CHECK(b.wait(2) == 0);
   b.key(BTN_DPAD_DOWN, 1), b.key(BTN_SOUTH, 1);
   CHECK(b.wait(2) == 0);
-  b.key(BTN_DPAD_DOWN, 0), b.hat(0, -1), b.p.event(ev(EV_SYN, SYN_DROPPED, 0), b.t, b.k);
+  b.key(BTN_DPAD_DOWN, 0), b.key(BTN_DPAD_UP, 1), b.p.event(ev(EV_SYN, SYN_DROPPED, 0), b.t, b.k);
   CHECK(b.wait(2) == 0);
 }
 
@@ -126,10 +123,23 @@ static void test_pads() {
   CHECK(opened(first) && !opened(radio) && !opened(keyboard)); // (an EdgeTX radio: buttons, no hat; neither is even opened)
   // one more, which may be opened only later
   const int second = p.plug("event7", "045e", "028e", "7cdb000000000000 0 0 0 0", "3003f", 0);
-  read(), Pads::press(second, BTN_START);
-  CHECK(geteuid() == 0 || read().empty());
-  chmod((p.dev + "event7").c_str(), 0600), read();
-  CHECK(read() == Keys{KEY_M});
+  read(), read();
+  if (geteuid() != 0) { // (root may at once)
+    Pads::press(second, BTN_START);
+    CHECK(read().empty() && read().empty());
+    chmod((p.dev + "event7").c_str(), 0600), read();
+    CHECK(read() == Keys{KEY_M});
+  }
+  // down held while the window loses the keyboard: it does not go on after
+  const input_event down = ev(EV_ABS, ABS_HAT0Y, 1), up = ev(EV_ABS, ABS_HAT0Y, 0);
+  CHECK(write(first, &down, sizeof down) == sizeof down && read() == Keys{KEY_DOWN} && read(false).empty());
+  t += 5;
+  CHECK(read().empty() && read().empty() && write(first, &up, sizeof up) == sizeof up && read().empty());
+  // another of Valve's that is not Steam's own does not hide the others
+  const int deck = p.plug("event8", "28de", "1205");
+  read(), Pads::press(first, BTN_SOUTH);
+  CHECK(read() == Keys{KEY_ENTER});
+  p.unplug("event8", deck), read();
   // Steam's: only that; the others again when it goes
   const int steam = p.plug("event9", "28de", "11ff");
   read();
@@ -139,11 +149,16 @@ static void test_pads() {
   p.unplug("event9", steam), read();
   Pads::press(first, BTN_SOUTH);
   CHECK(read() == Keys{KEY_ENTER});
-  // back under its old name at once
-  p.unplug("event3", first);
-  const int again = p.plug("event3");
-  read(), Pads::press(again, BTN_START);
-  CHECK(read() == Keys{KEY_M});
+  // back under its old name at once, many times
+  int again = first;
+  const auto fds = [] { return std::distance(std::filesystem::directory_iterator("/proc/self/fd"), {}); };
+  const auto before = fds();
+  for (int k = 0; k < 20; k++) {
+    p.unplug("event3", again), again = p.plug("event3");
+    read(), Pads::press(again, BTN_START);
+    CHECK(read() == Keys{KEY_M});
+  }
+  CHECK(fds() == before);
   for (const int fd : {again, second, radio, keyboard})
     close(fd);
   read();

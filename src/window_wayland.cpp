@@ -49,7 +49,9 @@ struct Wayland : Host {
     uint32_t serial = 0;
     bool in = false, button = false, shift = false;
     float x = 0, y = 0;
+    bool active = false; // the window has its keyboard
     void drop_keyboard() { // (the seat has none now)
+      active = false;
       if (keyboard)
         wl_keyboard_get_version(keyboard) >= WL_KEYBOARD_RELEASE_SINCE_VERSION ? wl_keyboard_release(keyboard) : wl_keyboard_destroy(keyboard);
       xkb_state_unref(xkb), xkb_keymap_unref(keymap);
@@ -68,6 +70,7 @@ struct Wayland : Host {
     }
   };
   std::vector<std::unique_ptr<Seat>> seats;
+  void set_active() { p->active = std::any_of(seats.begin(), seats.end(), [](const auto &s) { return s->active; }); }
   wp_presentation *pres = nullptr;
   wp_tearing_control_manager_v1 *tearing = nullptr;
   clockid_t pclock = CLOCK_MONOTONIC;
@@ -228,8 +231,8 @@ const wl_keyboard_listener kKeyboard = {
       xkb_state_unref(s->xkb), xkb_keymap_unref(s->keymap);
       s->keymap = km, s->xkb = xkb_state_new(km);
     },
-    +[](void *d, wl_keyboard *, uint32_t, wl_surface *, wl_array *) { static_cast<Seat *>(d)->h->p->active = true; },
-    +[](void *d, wl_keyboard *, uint32_t, wl_surface *) { static_cast<Seat *>(d)->h->p->active = false; },
+    +[](void *d, wl_keyboard *, uint32_t, wl_surface *, wl_array *) { static_cast<Seat *>(d)->active = true, static_cast<Seat *>(d)->h->set_active(); },
+    +[](void *d, wl_keyboard *, uint32_t, wl_surface *) { static_cast<Seat *>(d)->active = false, static_cast<Seat *>(d)->h->set_active(); },
     +[](void *d, wl_keyboard *, uint32_t, uint32_t, uint32_t key, uint32_t state) {
       auto *s = static_cast<Seat *>(d);
       if (state != WL_KEYBOARD_KEY_STATE_PRESSED)
@@ -286,8 +289,8 @@ const wl_seat_listener kSeat = {
         s->keyboard = wl_seat_get_keyboard(seat);
         wl_keyboard_add_listener(s->keyboard, &kKeyboard, s);
       } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD)) { // (unplugged: a new one when it is back)
-        s->h->p->active = false;
         s->drop_keyboard();
+        s->h->set_active();
       }
       if ((caps & WL_SEAT_CAPABILITY_POINTER) && !s->pointer) {
         s->pointer = wl_seat_get_pointer(seat);
@@ -326,6 +329,7 @@ void on_global_remove(void *d, wl_registry *, uint32_t name) { // (a seat gone)
     h->p->release(s.get());
     return true;
   });
+  h->set_active();
 }
 
 Wayland::Wayland(Impl &impl, bool fullscreen) : p(&impl) {

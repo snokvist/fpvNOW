@@ -291,6 +291,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   Impl &p = *_p;
   actions.fullscreen = [&p] { p.set_fullscreen(!p.is_fs); };
   p.menu->tell(std::move(actions));
+  p.pad.read(now_s(), false); // (what was pressed since the last run: for a menu that has changed, or another window)
   p.shown = &shown;
   p.gpu.reset(), p.gpu_before.reset(), p.fine.reset(); // (the last run's picture)
   Field f;

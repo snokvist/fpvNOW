@@ -37,31 +37,20 @@ bool has(std::string words, int bit) { // (hexadecimal words of 64 bits, the hig
 
 void PadKeys::event(const input_event &e, double now, std::vector<unsigned> &keys) {
   if (e.type == EV_SYN && e.code == SYN_DROPPED) { // (some were lost: perhaps that it was let go)
-    *this = {};
-  } else if (e.type == EV_SYN && e.code == SYN_REPORT) {
-    dpad(now, keys);
-  } else if (e.type == EV_ABS && (e.code == ABS_HAT0X || e.code == ABS_HAT0Y)) {
-    (e.code == ABS_HAT0X ? _x : _y) = e.value;
-  } else if (e.type == EV_KEY && e.code >= BTN_DPAD_UP && e.code <= BTN_DPAD_RIGHT) {
-    const bool first = e.code == BTN_DPAD_UP || e.code == BTN_DPAD_LEFT;
-    (e.code == BTN_DPAD_LEFT || e.code == BTN_DPAD_RIGHT ? _x : _y) = !e.value ? 0 : first ? -1 : 1;
+    _held = 0;
+  } else if (e.type == EV_ABS && e.code == ABS_HAT0Y) {
+    _held = e.value < 0 ? KEY_UP : e.value > 0 ? KEY_DOWN : 0;
+  } else if (e.type == EV_KEY && (e.code == BTN_DPAD_UP || e.code == BTN_DPAD_DOWN) && e.value < 2) {
+    _held = !e.value ? 0 : e.code == BTN_DPAD_UP ? KEY_UP : KEY_DOWN;
   } else if (e.type == EV_KEY && e.value == 1) {
-    if (const unsigned k = e.code == BTN_SOUTH ? KEY_ENTER : e.code == BTN_EAST ? KEY_LEFT : e.code == BTN_START ? KEY_M : 0)
-      keys.push_back(k), _step = _held = 0;
+    if (const unsigned k = e.code == BTN_SOUTH ? KEY_ENTER : e.code == BTN_EAST ? KEY_BACK : e.code == BTN_START ? KEY_M : 0)
+      keys.push_back(k), _held = 0;
+    return;
+  } else {
+    return;
   }
-}
-
-// One step each time it is pressed. A corner is none: right and left select and go back, and a thumb is easily a little beside up or down
-void PadKeys::dpad(double now, std::vector<unsigned> &keys) {
-  const unsigned k = _x && _y ? 0 : _y ? (_y < 0 ? KEY_UP : KEY_DOWN) : _x ? (_x < 0 ? KEY_LEFT : KEY_RIGHT) : 0;
-  if (!_x && !_y) {
-    _out = false, _step = 0;
-  } else if (!_out) {
-    _out = true, _step = k, _again = now + kFirstS;
-    if (k)
-      keys.push_back(k);
-  }
-  _held = k == _step && _y ? k : 0; // (rolled to a corner and back: on it goes)
+  if (_held)
+    keys.push_back(_held), _again = now + kFirstS;
 }
 
 void PadKeys::held(double now, std::vector<unsigned> &keys) {
@@ -83,15 +72,15 @@ Gamepad::~Gamepad() {
 
 void Gamepad::look() {
   std::error_code none;
-  for (const auto &f : std::filesystem::directory_iterator(_dev, none)) {
-    const std::string name = f.path().filename(), dir = _sys + name + "/device/";
+  for (std::filesystem::directory_iterator f(_dev, none), end; f != end; f.increment(none)) {
+    const std::string name = f->path().filename(), dir = _sys + name + "/device/";
     if (!name.starts_with("event") || std::any_of(_pads.begin(), _pads.end(), [&](const Pad &p) { return p.name == name; }))
       continue;
     // a gamepad by the kernel's names: A, and a D-pad. (An EdgeTX radio on USB has no D-pad: its switches would be the buttons)
     const std::string keys = says(dir, "capabilities/key");
     if (!has(keys, BTN_SOUTH) || !(has(keys, BTN_DPAD_UP) || has(says(dir, "capabilities/abs"), ABS_HAT0Y)))
       continue;
-    if (const int fd = open(f.path().c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC); fd >= 0)
+    if (const int fd = open(f->path().c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC); fd >= 0)
       _pads.push_back({name, fd, says(dir, "id/vendor") == "28de" && says(dir, "id/product") == "11ff", {}});
   }
 }
