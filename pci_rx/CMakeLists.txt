@@ -1,25 +1,17 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# pci_rx (main.cpp), in a tree of its own: its devourer is waybeam-now's vendored one (WAYBEAM) with the one part that is
-# not in it yet (devourer-pcie.patch: reading the RX ring in place, rx_peek and rx_release; it goes once that is upstream
-# and in waybeam-now), its stream wifi-sdr's (WSDR, sources as they are; WSDR_FW: its on-chip programs, built there).
+# pci_rx (main.cpp), in a tree of its own: its devourer is waybeam-now's vendored one (WAYBEAM), its stream wifi-sdr's
+# (WSDR, sources as they are; WSDR_FW: its on-chip programs, built there).
 cmake_minimum_required(VERSION 3.21)
 project(pci_rx C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(DV ${CMAKE_CURRENT_BINARY_DIR}/devourer-src)
-set(PATCH ${CMAKE_CURRENT_SOURCE_DIR}/devourer-pcie.patch)
-file(GLOB_RECURSE DV_FILES ${WAYBEAM}/third_party/devourer/src/* ${WAYBEAM}/third_party/devourer/hal/*)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${PATCH} ${DV_FILES}) # (a new pin: copied and patched anew)
-file(REMOVE_RECURSE ${DV})
-file(COPY ${WAYBEAM}/third_party/devourer/ DESTINATION ${DV})
-execute_process(COMMAND patch -p1 -s -i ${PATCH} WORKING_DIRECTORY ${DV} COMMAND_ERROR_IS_FATAL ANY)
 foreach(opt JAGUAR1 8814 JAGUAR2_8821C JAGUAR2_8822B JAGUAR3_8822E 8733B KESTREL_8852B KESTREL_8852C)
   set(DEVOURER_${opt} OFF CACHE BOOL "" FORCE)
 endforeach()
 set(DEVOURER_JAGUAR3_8822C ON CACHE BOOL "" FORCE)
 set(DEVOURER_PCIE ON CACHE BOOL "" FORCE)
-add_subdirectory(${DV} devourer EXCLUDE_FROM_ALL)
+add_subdirectory(${WAYBEAM}/third_party/devourer devourer EXCLUDE_FROM_ALL)
 
 # (copied: an #include "session.h" or "bulkin88xx.h" in them is then this folder's, not the one beside them there)
 set(STREAM stream_cu.cpp stream_cu.h stream88xx.h c2h88xx.cpp c2h88xx.h cpu8822c.cpp cpu8822c.h la88xx.cpp la88xx.h rtlreg.cpp rtlreg.h)
