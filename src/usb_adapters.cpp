@@ -76,8 +76,8 @@ std::vector<Plugged> usb3_8812bus(const std::vector<std::string> &in_use, const 
     std::erase_if(v, [&](const Plugged &a) { return std::count(in_use.begin(), in_use.end(), a.place()) > 0; });
     return v;
   };
-  std::vector<Plugged> now = left(false);
-  size_t before = now.size();
+  std::vector<Plugged> now = left(true);
+  size_t before = static_cast<size_t>(std::count_if(now.begin(), now.end(), [](const Plugged &a) { return a.can_open; }));
   std::vector<Plugged> asked;
   std::vector<std::string> tried; // (once each: it may come back at USB 2)
   const auto ask = [&](const Plugged &a) {
@@ -92,12 +92,13 @@ std::vector<Plugged> usb3_8812bus(const std::vector<std::string> &in_use, const 
     }
   };
   for (const Plugged &a : now)
-    ask(a);
+    if (a.can_open) // (one just plugged in may not be yet: below)
+      ask(a);
   if (!asked.empty()) { // (back once each asked one is gone from where it was, as many as before, all openable: up to 8 s)
     for (int i = 0; i < 40 && !stop; i++) {
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
       now = left(true);
-      for (const Plugged &a : now) // (one that came meanwhile: two are seldom back at the same moment)
+      for (const Plugged &a : now) // (one that came, or can be opened, meanwhile: two are seldom back at the same moment)
         if (const size_t n = asked.size(); a.can_open)
           ask(a), before += asked.size() - n;
       const bool gone = std::none_of(asked.begin(), asked.end(), [&](const Plugged &a) {
