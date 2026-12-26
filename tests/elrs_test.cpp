@@ -458,7 +458,70 @@ std::mutex &fftw_plan_mutex() { // (in fpvnow: src/elrs_links.cpp)
 }
 } // namespace studio
 
+// Bursts as long as a 333 or 500 Hz packet that are none (Wi-Fi's), before a link comes up and all the while it is there: the
+// scanner then looks at some of them only, and the link is still found soon and loses nothing once it is
+static void test_elrs_among_others(int rate) {
+  using namespace studio::elrs;
+  const Mode &m = *mode_for(rate);
+  const double fs = 10e6, centre = 2441e6;
+  const int alone = 150, packets = 120; // (the others before the link starts; the link's)
+  const double t0 = 0.3, secs = t0 + (packets + 1.0) / rate;
+  std::vector<std::complex<float>> x(static_cast<size_t>(secs * fs));
+  std::mt19937 rng(23);
+  std::normal_distribution<float> g(0, 0.1f);
+  for (auto &v : x)
+    v = {g(rng), g(rng)};
+  // the others: noise 0.6 MHz wide on the channels 2436.4 .. 2439.4, about 500 a second at uneven times
+  std::uniform_real_distribution<double> u(0, 1);
+  int others = 0;
+  double free_at[4] = {0, 0, 0, 0};
+  for (double t = 5e-3; t + 3e-3 < secs; t += 1e-3 + 2e-3 * u(rng)) {
+    const int c = static_cast<int>(u(rng) * 4);
+    if (t < free_at[c])
+      continue;
+    const double off = (2436.4 + c) * 1e6 - centre;
+    std::complex<float> y{};
+    const size_t from = static_cast<size_t>(t * fs), n = static_cast<size_t>(m.burst_s() * fs);
+    for (size_t i = 0; i < n && from + i < x.size(); i++) {
+      y += 0.17f * (std::complex<float>(g(rng), g(rng)) * 30.f - y);
+      x[from + i] += y * std::complex<float>(std::polar(1.0, 2 * 3.14159265358979 * off * static_cast<double>(i) / fs));
+    }
+    free_at[c] = t + m.burst_s() + 1e-3, others += t < t0;
+  }
+  CHECK(others > alone / 2);
+  const int ch[4] = {532, 517, 12, 513};
+  uint8_t b[kBytes];
+  elrs_packet(b, kSticks, ch, 0x85, 0x1234);
+  std::vector<int> syms;
+  symbols_from_bytes(on_air(b, m, 0x1234).data(), m, syms);
+  const auto y = elrs_burst(m, syms, fs, 2443.4e6 - centre, 0, 1, 0);
+  for (int k = 0; k < packets; k++) {
+    const size_t at = static_cast<size_t>((t0 + static_cast<double>(k) / rate) * fs);
+    for (size_t i = 0; i < y.size() && at + i < x.size(); i++)
+      x[at + i] += y[i];
+  }
+  Scanner sc;
+  sc.reset(fs, centre);
+  std::vector<studio::elrs::Packet> got;
+  uint64_t before = 0;
+  for (size_t i = 0; i + 8192 <= x.size(); i += 8192) {
+    sc.feed(&x[i], 8192, static_cast<double>(i + 8192) / fs, 0, got);
+    if (static_cast<double>(i) / fs < t0)
+      before = sc.missed(rate);
+  }
+  int wrong = 0;
+  for (const auto &p : got)
+    wrong += p.seed != 0x1234 || p.rate_hz != rate || p.mhz != 2443.4;
+  CHECK(before > 60 && wrong == 0); // (enough of them were taken for possible packets that it looks at one in 4)
+  CHECK(!got.empty() && got.front().t < t0 + 12.0 / rate);
+  CHECK(static_cast<int>(got.size()) >= packets - 12);
+  if (g_fail)
+    std::printf("among others, %d Hz: %d others, %d missed before, first after %.1f packets, %zu of %d, %d wrong\n", rate, others, static_cast<int>(before),
+                got.empty() ? -1 : (got.front().t - t0) * rate, got.size(), packets, wrong);
+}
+
 int main() {
+  test_elrs_among_others(333), test_elrs_among_others(500);
   test_elrs();
   test_elrs_starts();
   test_elrs_narrow(2.5e6, 2); // an 8812BU on a slow USB 2 host
