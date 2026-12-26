@@ -80,7 +80,7 @@ against the cache. Synthetic 250 Hz links, share of a core: at 80 MS/s one link 
 **A second build for processors with AVX2 and FMA, 2026-12-26** (`fpvnow-v3`, `release/fpvnow.sh`): the same source, `-march=x86-64-v3`. The Steam Deck, a stand-in for its
 own card at 20 MS/s, a weak signal, four runs each: the first decoder thread 34 to 27 % of a core, the second 23 to 18, from capture to decoded 0.58 to 0.49 ms (median);
 a clear signal 28.6 to 22.8, 22.9 to 18.2 and 0.55 to 0.47. The whole program with a recording at 40 MS/s: a median of 0.41 to 0.34 ms and about an eighth less of the processor; the 99th percentile
-no better (0.82 and 0.91). The pictures are not the same to the bit, but as near to the ones sent: within 0.003 dB of PSNR at 30, 12, 8 and 5 dB carrier to noise. ExpressLRS: the same packets but for one to three
+was a little worse, 0.82 to 0.91, in three runs of each. The pictures are not the same to the bit, but as near to the ones sent: within 0.003 dB of PSNR at 30, 12, 8 and 5 dB carrier to noise. ExpressLRS: the same packets but for one to three
 at the edge of what is received, of 174 to 631.
 Eight values at a time on top of it (fpvDROID's lanes are four wide on a PC): 27 to 23 % and 18 to 17 on a weak signal, but only 0.02 ms, and nothing on a clear one. Not taken: it changes more than ten files of the decoder's copy.
 
