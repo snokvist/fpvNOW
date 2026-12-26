@@ -147,6 +147,10 @@ add_executable(settings_test tests/settings_test.cpp src/settings.cpp)
 target_link_libraries(settings_test PRIVATE nlohmann_json::nlohmann_json)
 target_compile_options(settings_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME settings COMMAND settings_test)
+add_executable(no_signal_test tests/no_signal_test.cpp src/settings.cpp)
+target_link_libraries(no_signal_test PRIVATE fpvdroid_extra nlohmann_json::nlohmann_json)
+target_compile_options(no_signal_test PRIVATE -O2 -Wall -Wextra)
+add_test(NAME no_signal COMMAND no_signal_test)
 set_tests_properties(fine_lines PROPERTIES SKIP_RETURN_CODE 77) # (no graphics without a window)
 
 # Measuring what is done to the picture (not built by default): fields out of the decoder, and Fine lines on them
