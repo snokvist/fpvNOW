@@ -842,7 +842,7 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
     if (!ok)
       return;
     if (m.bytes == kFullBytes)
-      pk.seed = from_full(raw, pk.bytes);
+      std::memcpy(pk.full, raw, kFullBytes), pk.seed = from_full(raw, pk.bytes);
     else
       std::memcpy(pk.bytes, raw, kBytes), pk.seed = seed_of(raw);
     pk.type = packet_type(pk.bytes);

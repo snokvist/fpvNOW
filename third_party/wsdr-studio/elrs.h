@@ -93,6 +93,7 @@ struct Packet {
   uint16_t seed = 0; // the seed its CRC is right with: its link's
   float db = 0;      // the burst over its channel's noise floor
   uint8_t bytes[kBytes] = {0};
+  uint8_t full[kFullBytes] = {0}; // as it was sent, at an 8-channel rate (its telemetry has more than bytes can say)
   int type = 0; // what it is (kSticks ..), in ExpressLRS 4 too, where byte 0 alone does not say it
   int ota = 0;  // its link's OTA version, 3 or 4; 0: not known yet (no sync packet so far; one of version 3)
 };

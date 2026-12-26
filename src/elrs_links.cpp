@@ -32,13 +32,13 @@ uint8_t crc8(const std::vector<uint8_t> &b, size_t from, size_t to) {
 }
 
 // A CRSF frame put together from its chunks: address, length (of what follows), type, payload, checksum; whole
-// numbers big-endian. One that would not need all the chunks that came, or whose checksum is wrong, was put together
-// from two frames (a chunk was missed): left out. Read: the battery (0x08) and the flight mode (0x21).
-void crsf(const std::vector<uint8_t> &f, ElrsLink &into) {
+// numbers big-endian. One that would not need all the chunks that came (last_n: the last one's bytes; one of a single chunk
+// has an empty one after it), or whose checksum is wrong, was put together from two frames (a chunk was missed): left out. Read: the battery (0x08) and the flight mode (0x21).
+void crsf(const std::vector<uint8_t> &f, size_t last_n, bool two, ElrsLink &into) {
   if (f.size() < 2)
     return;
   const size_t len = f[1], end = len + 2;
-  if (!(len >= 2 && end <= f.size() && end + (f.size() == 10 ? 10 : 5) > f.size()) || crc8(f, 2, end - 1) != f[end - 1])
+  if (!(len >= 2 && end <= f.size() && end + (two ? f.size() : last_n) > f.size()) || crc8(f, 2, end - 1) != f[end - 1])
     return;
   const uint8_t type = f[2];
   const uint8_t *d = f.data() + 3;
@@ -64,16 +64,18 @@ void crsf(const std::vector<uint8_t> &f, ElrsLink &into) {
 // a chunk again until it is confirmed. Packets are missed, so a chunk is the next of its frame only when it comes no
 // later than one missed data packet could explain, and the same index again is the same chunk only with the same bytes.
 void ElrsLinks::telemetry(State &l, const studio::elrs::Packet &p) {
-  const uint8_t *b = p.bytes + 1;
+  const uint8_t *b = p.bytes + 1, *chunk = b + 1;
+  size_t n = 5;
   // (ExpressLRS 4 says the kind in byte 0: 0 link statistics, laid out the same, 1 data, whose frames are not put together here)
-  const int kind = p.ota == 4 ? (studio::elrs::packet_type(p.bytes) == 0 ? 1 : 0) : b[0] & 3, k = b[0] >> 2;
+  int kind = p.ota == 4 ? (studio::elrs::packet_type(p.bytes) == 0 ? 1 : 0) : b[0] & 3, k = b[0] >> 2;
   if (kind == 1) {
     l.out.heard = true;
     l.out.dbm = -(b[1] & 127);
     l.out.lq = b[3] & 127;
     l.out.snr = static_cast<float>(static_cast<int8_t>(b[4])) / 4.f;
-    return;
   }
+  if (studio::elrs::mode_for(p.rate_hz)->bytes == studio::elrs::kFullBytes) // (13 bytes: every one a chunk, of 10 bytes or of 6 after the link statistics)
+    kind = 2, k = p.full[0] >> 3, chunk = p.full + (p.full[0] & 4 ? 5 : 1), n = p.full[0] & 4 ? 6 : 10;
   if (kind != 2)
     return;
   const double gap = p.t_utc - l.at;
@@ -84,8 +86,7 @@ void ElrsLinks::telemetry(State &l, const studio::elrs::Packet &p) {
       l.gaps.pop_front();
   }
   const bool late = !l.gaps.empty() && gap > 2.5 * *std::min_element(l.gaps.begin(), l.gaps.end());
-  if (!late && k > 0 && k == l.want - 1 && l.frame.size() >= static_cast<size_t>(5 * k) &&
-      std::equal(b + 1, b + 6, l.frame.begin() + 5 * (k - 1)))
+  if (!late && k > 0 && k == l.want - 1 && std::equal(chunk, chunk + std::min(n, l.last_n), l.frame.end() - static_cast<long>(l.last_n)))
     return; // the same chunk again
   if (late || (k == 0 ? l.want == 1 : k != l.want)) { // not the next of this frame: a new one's first, or nothing to go on with
     l.frame.clear();
@@ -93,10 +94,10 @@ void ElrsLinks::telemetry(State &l, const studio::elrs::Packet &p) {
     if (k != 1)
       return;
   }
-  l.frame.insert(l.frame.end(), b + 1, b + 6);
-  l.want++;
+  l.frame.insert(l.frame.end(), chunk, chunk + n);
+  l.last_n = n, l.want++;
   if (k == 0) {
-    crsf(l.frame, l.out);
+    crsf(l.frame, n, l.want == 3, l.out);
     l.frame.clear();
     l.want = 1;
   }
@@ -112,7 +113,8 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
       l.out.id = p.seed;
       _order.push_back(p.seed);
     }
-    l.out.rate = p.rate_hz;
+    if (l.out.rate != p.rate_hz) // (set anew at the transmitter: nothing said before counts)
+      l.out.rate = p.rate_hz, l.out.mode.clear(), l.out.battery = l.out.heard = false, l.frame.clear(), l.want = 1, l.gaps.clear();
     l.last = std::max(l.last, p.t_utc);
     const int type = p.type;
     l.recent.push_back({p.t_utc, type, p.db});

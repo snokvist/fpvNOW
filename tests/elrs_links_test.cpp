@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// A link's telemetry (src/elrs_links.h): the flight mode put together from its chunks, of 5 bytes, or at an 8-channel rate of
+// 10 and of 6 beside the link statistics; and nothing kept when the rate changes.
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "../src/decode.h"
+#include "../src/elrs_links.h"
+
+using namespace studio::elrs;
+
+namespace fpv {
+double now_s() { return 1000; }
+} // namespace fpv
+
+static int g_fail = 0;
+#define CHECK(c)                                                 \
+  do {                                                           \
+    if (!(c)) {                                                  \
+      std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);   \
+      g_fail++;                                                  \
+    }                                                            \
+  } while (0)
+
+struct Air {
+  fpv::ElrsLinks links;
+  double t = 1000;
+  int rate;
+  explicit Air(int r) : rate(r) {}
+  // one telemetry packet: a chunk's index and bytes, with link statistics or not
+  void send(int k, const std::string &chunk, bool stats = false) {
+    studio::elrs::Packet p;
+    p.t = p.t_utc = t += 8.0 / rate;
+    p.rate_hz = rate, p.seed = 0x1234, p.type = kTelemetry, p.ota = 3;
+    if (mode_for(rate)->bytes == kFullBytes) {
+      p.full[0] = static_cast<uint8_t>(kTelemetry | (stats ? 4 : 0) | k << 3);
+      if (stats)
+        p.full[1] = 40, p.full[3] = 99;
+      std::memcpy(p.full + (stats ? 5 : 1), chunk.data(), chunk.size());
+      from_full(p.full, p.bytes);
+    } else {
+      p.bytes[0] = kTelemetry, p.bytes[1] = static_cast<uint8_t>(k << 2 | (stats ? 1 : 2));
+      if (stats)
+        p.bytes[2] = 40, p.bytes[4] = 99;
+      else
+        std::memcpy(p.bytes + 2, chunk.data(), chunk.size());
+    }
+    links.add({p}, t, 80);
+  }
+  fpv::ElrsLink link() { return links.list().at(0); }
+};
+
+// CRSF's flight mode frame
+static std::string mode_frame(const std::string &mode) {
+  std::string f = "\xc8";
+  f += static_cast<char>(mode.size() + 3), f += '\x21', f += mode, f += '\0';
+  uint8_t c = 0;
+  for (size_t i = 2; i < f.size(); i++) {
+    c ^= static_cast<uint8_t>(f[i]);
+    for (int k = 0; k < 8; k++)
+      c = static_cast<uint8_t>(c & 0x80 ? (c << 1) ^ 0xd5 : c << 1);
+  }
+  return f + static_cast<char>(c);
+}
+
+int main() {
+  for (const int rate : {250, 333}) {
+    const bool full = rate == 333;
+    const size_t n = full ? 10 : 5;
+    for (const std::string mode : {"OK", "STAB*", "a rather long one"}) {
+      const std::string f = mode_frame(mode);
+      Air a(rate);
+      a.send(0, "", true), a.send(0, "", true);
+      size_t at = 0;
+      for (int k = 1; at < f.size(); k++) {
+        const bool stats = full && k == 2; // (then only 6 bytes)
+        const std::string chunk = f.substr(at, stats ? 6 : n);
+        at += chunk.size();
+        const int index = k > 1 && at >= f.size() ? 0 : k;
+        a.send(index, chunk, stats);
+        if (index)
+          a.send(index, chunk, stats); // (not confirmed: once more)
+        else
+          break;
+        if (k == 1 && at >= f.size())
+          a.send(0, "", full); // (one of a single chunk: an empty one after it)
+      }
+      CHECK(a.link().mode == mode);
+      CHECK(a.link().heard && a.link().dbm == -40 && a.link().lq == 99);
+      a.rate = 150, a.send(0, "", true);
+      CHECK(a.link().mode.empty() && a.link().rate == 150);
+    }
+    { // a chunk missed: nothing
+      const std::string f = mode_frame("a rather long one that needs more");
+      Air a(rate);
+      a.send(1, f.substr(0, n)), a.send(3, f.substr(2 * n, n)), a.send(0, f.substr(3 * n, n));
+      CHECK(a.link().mode.empty());
+    }
+  }
+  return g_fail ? 1 : 0;
+}

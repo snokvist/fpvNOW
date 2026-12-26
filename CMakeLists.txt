@@ -129,6 +129,10 @@ target_include_directories(menu_test PRIVATE ${WAYBEAM}/src ${WAYBEAM}/include)
 target_link_libraries(menu_test PRIVATE elrs nlohmann_json::nlohmann_json PkgConfig::FONTS)
 target_compile_options(menu_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME menu COMMAND menu_test)
+add_executable(elrs_links_test tests/elrs_links_test.cpp src/elrs_links.cpp)
+target_link_libraries(elrs_links_test PRIVATE elrs kp fpvdroid_extra wsdrcore)
+target_compile_options(elrs_links_test PRIVATE -O2 -Wall -Wextra)
+add_test(NAME elrs_links COMMAND elrs_links_test)
 set_tests_properties(fine_lines PROPERTIES SKIP_RETURN_CODE 77) # (no graphics without a window)
 
 # Measuring what is done to the picture (not built by default): fields out of the decoder, and Fine lines on them
