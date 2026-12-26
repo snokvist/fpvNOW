@@ -371,6 +371,48 @@ void moved() { // the second, which was to hear ExpressLRS, is gone, and the fir
   CHECK(why.empty() && back > 0);
 }
 
+void loose() { // the second, for ExpressLRS, is gone for good, and the first's cable is loose: it stays the first's
+  double up = 0, away = 0;
+  int drops = 0;
+  const std::string why = run("loose, the other gone", kOneBus, {}, 2, [&](double t, const fpv::Overlay &o) {
+    const std::lock_guard g(g_m);
+    if (away > 0) {
+      if (t > away + 0.1)
+        away = 0, g_devs = {{2, 1}};
+    } else if (t > 0.5 && (drops == 0 || (up > 0 && t > up + 0.2))) {
+      g_devs = {}, away = t, up = 0, drops++;
+    } else if (up == 0 && has(o, "RX1 searching")) {
+      up = t;
+    }
+    return drops == 4 || t > 20; // (taken by the second, it does not come back)
+  }, nullptr, fpv::Job::Elrs);
+  CHECK(why.empty() && drops == 4);
+}
+
+// The second, for ExpressLRS, never opened and is gone; the first, moved there, goes on in that place: also when it is out for a
+// moment, and when another program had it meanwhile
+void same_place(bool busy) {
+  int step = 0;
+  double at = 0;
+  const std::string why = run(busy ? "in the other's place, busy" : "in the other's place", kOneBus, {"2-2"}, 2, [&](double t, const fpv::Overlay &o) {
+    const std::lock_guard g(g_m);
+    if (step == 0 && t > 1.5)
+      step = 1, at = t, g_devs = {}, g_others = {};
+    else if (step == 1 && t > at + 1.5)
+      step = 2, g_devs = {{1, 2}};
+    else if (step == 2 && has(o, "RX1 searching"))
+      step = 3, at = t, g_devs = {}, g_others = busy ? std::set<std::string>{"2-2"} : std::set<std::string>{};
+    else if (step == 3 && t > at + 1.5)
+      step = 4, at = t, g_devs = {{static_cast<uint8_t>(busy ? 1 : 2), 2}};
+    else if (step == 4 && t > at + (busy ? 5 : 0))
+      step = 5, g_others = {};
+    else if (step == 5 && has(o, "RX1 searching"))
+      step = 6;
+    return step == 6 || t > 35;
+  }, nullptr, fpv::Job::Elrs);
+  CHECK(why.empty() && step == 6);
+}
+
 void recordings() { // two played: no adapter is opened, and none looked for again
   char dir[] = "/tmp/fpvnow-adapters-XXXXXX";
   CHECK(mkdtemp(dir) != nullptr);
@@ -437,7 +479,9 @@ void both_lost() { // the first has gone to another program (tried ever more sel
 } // namespace
 
 int main() {
-  std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost, recordings, banks_lost, moved};
+  std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost, recordings, banks_lost, moved, loose};
+  cases.push_back([] { same_place(false); });
+  cases.push_back([] { same_place(true); });
   cases.push_back([] { slept(true); });
   cases.push_back([] { slept(false); });
   cases.push_back([] { out_beside(true, 1); });
