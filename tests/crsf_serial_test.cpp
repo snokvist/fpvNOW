@@ -14,6 +14,7 @@
 #include "../src/crsf_serial.h"
 #include "../src/decode.h"
 #include "../src/stick_nav.h"
+#include "../src/uart_sticks.h"
 
 namespace fpv {
 double now_s() { return 1000; }
@@ -250,6 +251,37 @@ int main() {
     };
     CHECK(hold(172, 172, false, 4).empty() && hold(992, 992, false, 2).empty() && hold(172, 172, false, 1.3) == "O");
     CHECK(hold(992, 992, true, 0.5) == "C" && hold(172, 172, true, 8).empty());
+  }
+  { // it goes on while the window stands still (Analog/Digital switched): the 5 s do not start again, and no old step is carried out
+    Pty a;
+    fpv::UartSticks u(fpv::CrsfSerial([&] { return std::vector<std::string>{a.name}; }), false);
+    double now = 100;
+    // the sticks so for s seconds, the window asking or not: the steps it got
+    const auto hold = [&](int roll, int throttle, bool arm, double s, bool asks = true) {
+      std::string got;
+      for (const double end = now + s; now < end - 1e-9; now += 0.025) {
+        a.say(linked(100)), a.say(sticks(roll, 992, throttle, 992, arm)), u.tick(now);
+        if (asks)
+          if (const auto n = u.look(now).nav)
+            got += "UDSBOC"[static_cast<int>(*n)];
+      }
+      return got;
+    };
+    u.set(true, true);
+    CHECK(hold(992, 172, false, 1).empty() && u.look(now).link && u.look(now).wait == 5);
+    CHECK(hold(992, 172, false, 6).empty() && u.look(now).wait == 0 && hold(1811, 172, false, 0.3) == "S" && hold(992, 172, false, 0.3).empty());
+    CHECK(hold(992, 172, false, 3, false).empty() && u.look(now).wait == 0 && hold(1811, 172, false, 0.3) == "S" && hold(992, 172, false, 0.3).empty());
+    hold(1811, 172, false, 0.5, false), hold(992, 172, false, 0.5, false); // (Select while it stood still)
+    CHECK(hold(992, 172, false, 0.5).empty());
+    hold(992, 1000, false, 0.5, false), hold(992, 172, false, 0.5, false); // (the throttle was up meanwhile)
+    CHECK(u.look(now).wait == 5 && hold(1811, 172, false, 1).empty() && hold(992, 172, false, 6).empty());
+    hold(992, 172, true, 1, false), hold(992, 172, false, 6, false), hold(1811, 172, false, 0.3, false); // (armed meanwhile, disarmed, a Select: the menu goes all the same)
+    hold(992, 172, false, 0.3, false);
+    CHECK(hold(992, 172, false, 0.1) == "C" && hold(1811, 172, false, 0.3) == "S" && hold(992, 172, false, 0.3).empty());
+    u.set(true, false), u.set(true, true); // (stick control off and on: from the start)
+    CHECK(hold(992, 172, false, 0.5).empty() && u.look(now).wait == 5);
+    u.set(false, false);
+    CHECK(!u.look(now).link && u.look(now).wait == 0);
   }
   { // the ports: not the Steam Deck's own controller
     namespace fs = std::filesystem;

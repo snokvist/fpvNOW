@@ -5,16 +5,17 @@
 #include <string>
 
 #include "card.h"
-#include "crsf_serial.h"
 #include "elrs_links.h"
 #include "settings.h"
 #include "stick_nav.h"
+#include "uart_sticks.h"
 #include "window.h"
 
 namespace fpv {
 
 class ElrsView {
 public:
+  explicit ElrsView(UartSticks &uart) : _uart(uart) {}
   ElrsLinks links; // (an Adapter's listen_elrs() feeds it)
   // Each overlay. listens: which adapter does, in the tab's words (rx2(), card()); "": none
   static std::string deaf(const Settings &s); // the one on ELRS does not listen; "Off": none is
@@ -26,7 +27,7 @@ public:
 
 private:
   StickNav _sticks;
-  CrsfSerial _uart;
+  UartSticks &_uart;
   double _looked = 0; // when for serial ports last
   bool _ports = false;
   int _mine_was = -1; // the link the binding phrase gave last (a new one is put on the picture)

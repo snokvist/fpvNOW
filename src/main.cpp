@@ -20,6 +20,7 @@
 #include "recorder.h"
 #include "settings.h"
 #include "sound.h"
+#include "uart_sticks.h"
 #include "window.h"
 
 namespace {
@@ -113,10 +114,11 @@ int main(int argc, char **argv) {
     fpv::Sound sound;
     fpv::Recorder recorder;
     const std::unique_ptr<fpv::Card> card = fpv::find_card(); // (kept over a switch between the two; at the end back to Wi-Fi)
+    fpv::UartSticks uart; // (kept over a switch, too: it goes on listening)
     std::string said;
     for (;;) { // analog or digital, and the other when the menu switches
       const bool digital = s.digital, trial = !analog.replay.empty() || !video_in.empty() || seconds > 0;
-      const std::string why = digital ? fpv::run_digital(win, s, sound, recorder, card.get(), video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, card.get(), analog, seconds, log, g_stop);
+      const std::string why = digital ? fpv::run_digital(win, s, sound, recorder, card.get(), uart, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, card.get(), uart, analog, seconds, log, g_stop);
       if (!why.empty() && why != said)
         std::fprintf(stderr, "%s: %s\n", digital ? "digital" : "analog", why.c_str());
       said = why;

@@ -161,7 +161,7 @@ private:
 
 } // namespace
 
-std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &recorder, Card *card, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
+std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &recorder, Card *card, UartSticks &uart, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
   std::string why;
   try {
     const std::string in = video_in.empty() ? "@fpvnow-video-" + std::to_string(getpid()) : video_in;
@@ -189,7 +189,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     const auto rx2_elrs = [&] { return radio && adapters > 1 && s.rx2 == Job::Elrs && (two() || !card); };
     const auto card_elrs = [&] { return card && s.card == Job::Elrs && !card_tx() && link->looked(); };
     const auto card_video = [&] { return can_carry && (s.card == Job::Picture || card_tx()) ? card : nullptr; }; // (it may carry the link)
-    ElrsView elrs;
+    ElrsView elrs(uart);
     Listener listener(sound, recorder, elrs.links);
     // (no camera picked yet: now_link's own first id and channel, only to scan from: nothing is sent)
     const auto config = [&] {

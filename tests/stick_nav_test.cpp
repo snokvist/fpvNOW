@@ -51,6 +51,16 @@ int main() {
     r.rest(8), r.hold(M, M, H, M, 1);
     CHECK(r.open(4.9).empty() && r.open(0.3) == "O" && r.rest().empty() && r.open(0.9).empty() && r.open(0.3) == "O");
   }
+  { // the seconds left, where only they are missing: not with the throttle up, armed, or where the quad says how it is
+    Radio r("");
+    r.hold(M, M, H, M, 1);
+    CHECK(r.nav.wait() == 0 && r.rest(0.5).empty() && r.nav.wait() == 5 && r.rest(3).empty() && r.nav.wait() == 2 && r.rest(2).empty() && r.nav.wait() == 0);
+    r.l.steady_arm = 1, r.rest(1);
+    CHECK(r.nav.wait() == 0);
+    Radio s;
+    s.hold(M, M, H, M, 1), s.telemetry = false, s.rest(0.5);
+    CHECK(s.nav.wait() == 0);
+  }
   { // not asked for a while (the window stood still): what it knew counts no more
     Radio r("");
     CHECK(r.hold(M, M, L, M, 6).empty() && r.hold(H, M, L, M, 0.3) == "S" && r.rest().empty());

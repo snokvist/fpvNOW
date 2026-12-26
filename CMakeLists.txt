@@ -84,7 +84,7 @@ ExternalProject_Add(pci_rx BUILD_ALWAYS ON DEPENDS wsdr_fw now_link SOURCE_DIR $
 find_package(nlohmann_json 3 REQUIRED)
 pkg_check_modules(WLCURSOR REQUIRED IMPORTED_TARGET wayland-cursor xkbcommon)
 pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11) # (the window where there is no Wayland: the Deck's Game Mode)
-add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/fm_sound.cpp src/decode.cpp src/scan.cpp src/window.cpp src/fine_lines.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/propwash.cpp src/settings.cpp src/elrs_links.cpp src/elrs_view.cpp src/crsf_serial.cpp src/stick_nav.cpp src/gamepad.cpp src/card.cpp src/mt_mode.cpp src/pci_card.cpp src/osd.cpp
+add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/fm_sound.cpp src/decode.cpp src/scan.cpp src/window.cpp src/fine_lines.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/propwash.cpp src/settings.cpp src/elrs_links.cpp src/elrs_view.cpp src/crsf_serial.cpp src/uart_sticks.cpp src/stick_nav.cpp src/gamepad.cpp src/card.cpp src/mt_mode.cpp src/pci_card.cpp src/osd.cpp
                ${PROTO_SOURCES})
 target_include_directories(fpvnow PRIVATE ${PROTO_OUT})
 set_source_files_properties(src/usb_adapters.cpp src/link_process.cpp PROPERTIES INCLUDE_DIRECTORIES "${WAYBEAM}/src;${WAYBEAM}/include") # (its adapters: capabilities.h)
@@ -133,7 +133,7 @@ add_executable(elrs_links_test tests/elrs_links_test.cpp src/elrs_links.cpp)
 target_link_libraries(elrs_links_test PRIVATE elrs kp fpvdroid_extra wsdrcore)
 target_compile_options(elrs_links_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME elrs_links COMMAND elrs_links_test)
-add_executable(crsf_serial_test tests/crsf_serial_test.cpp src/crsf_serial.cpp src/elrs_links.cpp src/stick_nav.cpp)
+add_executable(crsf_serial_test tests/crsf_serial_test.cpp src/crsf_serial.cpp src/uart_sticks.cpp src/elrs_links.cpp src/stick_nav.cpp)
 target_link_libraries(crsf_serial_test PRIVATE elrs kp fpvdroid_extra wsdrcore)
 target_compile_options(crsf_serial_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME crsf_serial COMMAND crsf_serial_test)

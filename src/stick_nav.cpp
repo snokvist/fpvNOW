@@ -31,6 +31,7 @@ std::optional<Nav> StickNav::step(const ElrsLink *l, double now) {
     *this = {};
     return {};
   }
+  _wait = 0;
   if (now < _asked)
     _off_at = 0;
   if (now < _asked || now - _asked > kStaleS) // (the caller stood still, or its clock was set: nobody saw what the sticks did meanwhile. What
@@ -55,6 +56,8 @@ std::optional<Nav> StickNav::step(const ElrsLink *l, double now) {
   else if (_low == 0)
     _low = now;
   const bool down = low && ((says && l->mode_at >= _low) || now - _low >= kLandedS); // (said since the throttle is low)
+  if (low && !down && !(says && now - l->mode_at < kLandedS)) // (its word comes about once a second: not worth a number)
+    _wait = static_cast<int>(std::ceil(kLandedS - (now - _low)));
   const int roll = l->steady[0] - kMiddle, pitch = l->steady[1] - kMiddle, yaw = l->steady[3] - kMiddle;
   const bool corner = low && std::abs(yaw) <= kOut && roll < -kCorner && pitch < -kCorner;
   if (!corner)

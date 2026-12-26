@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The ExpressLRS receiver on a serial port and its sticks' steps, on a thread of its own for as long as fpvNOW runs: so it is
+// known that the throttle stayed low and nobody armed while the window stands still (another adapter opens, Analog/Digital).
+#pragma once
+#include <condition_variable>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+
+#include "crsf_serial.h"
+#include "stick_nav.h"
+
+namespace fpv {
+
+class UartSticks {
+public:
+  struct State {
+    std::optional<ElrsLink> link; // none: no receiver found
+    std::string words;            // how it stands
+    std::optional<Nav> nav;       // a step just made. Older ones are dropped (made for a picture that stood still), but for Close
+    int wait = 0;                 // StickNav::wait()
+  };
+  explicit UartSticks(CrsfSerial port = CrsfSerial(), bool thread = true); // (false: the tests, by tick())
+  ~UartSticks();
+  void set(bool on, bool steers); // the receiver is wanted; its sticks move the menu
+  State look(double now);         // each step once
+  void tick(double now);          // 40 times a second
+
+private:
+  std::mutex _m; // (all below)
+  std::condition_variable _wake;
+  bool _on = false, _steers = false, _end = false;
+  CrsfSerial _port;
+  StickNav _sticks;
+  State _state;
+  double _nav_at = 0;
+  std::thread _thread; // (last: it uses the others)
+};
+
+} // namespace fpv
