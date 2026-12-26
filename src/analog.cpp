@@ -46,6 +46,9 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   std::unique_ptr<Adapter> card_rx; // (open while it has a job)
   Job card_job = Job::Off;
   std::string card_error;
+  const std::string kStopped = "It stopped, and is started again"; // (the card)
+  double card_at = 0, card_wait = 1; // when it was started again, and what is waited after that
+  bool card_again = false;           // it is to be, and is not open now
   std::vector<std::unique_ptr<Adapter>> adapters; // the 8812BUs (none: the card alone)
   const auto takes = [&](size_t i) { return rx2_elrs && i == 1; }; // (8812BU i: on ExpressLRS)
   const auto watching = [&] { // the adapters on the picture
@@ -159,11 +162,12 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     if (own != card_job) {
       card_error.clear();
       if (own == Job::Off) {
-        card_rx.reset();
+        card_rx.reset(), card_again = false;
         pic.leave(card_slot); // (not waited for)
       } else if (!card_rx) {
         try {
           card_rx = card->open(card_slot, s.gain_db, picture_opts(), pic);
+          card_again = false;
         } catch (const std::exception &e) {
           card_error = e.what();
           std::fprintf(stderr, "%s: %s\n", card->name.c_str(), e.what());
@@ -175,6 +179,30 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     }
     if (card)
       card->want(s.card != Job::Off);
+  };
+  // The card's stream has given up though the card is there (it hung): opened again, ever later. (On this thread: only a
+  // MediaTek card's Adapter is ever lost, and to open that one is quick)
+  const auto restart_card = [&] {
+    if (!card || !card->on() || s.card == Job::Off || !(card_again || (card_rx && card_rx->lost())))
+      return;
+    pic.leave(card_slot);
+    const double now = steady_s();
+    if (now < card_at + card_wait)
+      return;
+    card_wait = now - card_at < 60 ? std::min(30., 2 * card_wait) : 1;
+    card_at = now;
+    card_rx.reset(); // (one reader at a time)
+    card_job = Job::Off, card_again = true;
+    try {
+      card_rx = card->open(card_slot, s.gain_db, picture_opts(), pic);
+      to_job(*card_rx, card_job = s.card);
+      card_error.clear(), card_again = false;
+      std::fprintf(stderr, "%s: it had stopped, and is started again\n", card->name.c_str());
+    } catch (const std::exception &e) {
+      if (card_error != e.what())
+        std::fprintf(stderr, "%s: it stopped, and does not start again yet: %s\n", card->name.c_str(), e.what());
+      card_error = e.what();
+    }
   };
   // An 8812BU that went away (unplugged, or its port off while the PC slept), opened again once it is back, on whatever
   // bus, with the channel, gain and job it had: looked for once a second, on a thread of its own (the switch to USB 3 and
@@ -359,7 +387,11 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       }
       if (a.lost()) {
         right.push_back({name + " lost", 2});
-        lost = name;
+        lost = name + " is gone: check its cable";
+        if (card && slot == static_cast<size_t>(card_slot)) {
+          lost = card->name + " stopped, and is started again";
+          return kStopped;
+        }
       } else if (st.acquiring || scanning || mhz <= 0) {
         right.push_back({name + " searching", 1});
       } else {
@@ -396,9 +428,9 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       }
       std::string words = card->words();
       if (words.empty())
-        words = !card_error.empty() ? "It did not open: " + card_error
+        words = !card_error.empty() ? "It did not open: " + card_error + (card_again ? ". Tried again" : "")
                 : !card_rx               ? card->idle_words()
-                : card_job == Job::Elrs ? elrs.adapter_words(card_rx->lost_banks())
+                : card_job == Job::Elrs ? card_rx->lost() ? kStopped : elrs.adapter_words(card_rx->lost_banks())
                                       : video(*card_rx, card->tag, static_cast<size_t>(card_slot));
       m.adapters.push_back({Kind::Card, card->title(), words});
     }
@@ -455,7 +487,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       }
     }
     if (!lost.empty())
-      o.status = lost + " is gone: check its cable";
+      o.status = lost;
     m.detail = o.status.empty() ? "Watching " + (ch ? ch->name() + ", " : std::string()) + std::to_string(static_cast<int>(std::lround(mhz))) + " MHz" +
                                       (latency.empty() ? "" : ", " + latency)
                 : mhz <= 0 && !adapters.empty() && !scanning ? "Pick a channel, or Scan"
@@ -490,6 +522,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
           if (now > next_gain) {
             next_gain = now + 1;
             reconnect();
+            restart_card();
             if (adapters.empty() && card_job == Job::Off && seconds <= 0) { // (one plugged in now, or again; one that did not open: every 30 s)
               const std::vector<Plugged> now_there = plugged_8812bus(true);
               std::erase_if(places, [&](const Plugged &b) { return std::none_of(now_there.begin(), now_there.end(), [&](const Plugged &p) { return p.place() == b.place(); }); });
