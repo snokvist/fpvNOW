@@ -353,6 +353,27 @@ static void test_field_merge_clock_back() {
       }
       CHECK(std::abs(sent - (t - 0.02)) < 1e-3);
     }
+  // ... its last field by the old clock cut off, or the rest of one in hand, and it is gone (leave): the same
+  for (const bool begun : {false, true}) {
+    double sent = 0;
+    kp::FieldMerge m(2, [&](const kp::Frame &f) { sent = f.y0 == 0 ? f.times.t_first : sent; });
+    const float q[4] = {1, 1, 1, 1};
+    const auto half = [&](int s, double t, int y) { m.strip(s, kp::Frame{px.data(), w, h, y, y + 2, kp::LineTimes{t + 0.003 * y, t + 0.003 * y + 0.005}}, q); };
+    double t = 5000;
+    for (int k = 0; k < 20; k++, t += 0.02)
+      for (const int y : {0, 2})
+        half(0, t, y), half(1, t + 1e-5, y);
+    half(0, t, 0), half(1, t + 1e-5, 0), half(0, t - 3, 2), half(1, t + 1e-5, 2);
+    if (begun)
+      half(1, t + 0.02, 0);
+    t += 0.02 - 3;
+    for (int k = 0; k < 25; k++, t += 0.02) {
+      half(0, t, 0), half(0, t, 2);
+      if (k == 5)
+        m.leave(1);
+    }
+    CHECK(std::abs(sent - (t - 0.02)) < 1e-3);
+  }
   // Late by less than that: left out as ever, and nothing goes out twice or out of order
   std::vector<double> got;
   kp::FieldMerge m(2, [&](const kp::Frame &f) { got.push_back(f.times.t_first); });
