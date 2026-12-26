@@ -47,7 +47,10 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   Job card_job = Job::Off;
   std::string card_error;
   std::string card_failed;            // it stopped, and why it did not open again
-  std::future<std::string> card_back; // ... it is being opened again: why that failed, "" if it did not (restart_card)
+  double card_lost = 0, card_wait = 1; // ... since when; how long it is left then
+  int card_vain = 0;                   // so often in a row it was opened again and gave nothing
+  std::atomic<bool> card_ends{false};  // it is not to be opened again: a try under way only closes it
+  std::future<std::string> card_back;  // it is being opened again: why that failed, "" if it did not (restart_card)
   std::vector<std::unique_ptr<Adapter>> adapters; // the 8812BUs (none: the card alone)
   const auto takes = [&](size_t i) { return rx2_elrs && i == 1; }; // (8812BU i: on ExpressLRS)
   const auto watching = [&] { // the adapters on the picture
@@ -161,9 +164,11 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     if (own != card_job) {
       card_error.clear();
       if (own == Job::Off) {
+        card_ends = true;
         if (card_back.valid())
-          card_back.wait(); // (a hung one: seconds)
-        card_rx.reset(), card_failed.clear();
+          card_back.get(); // (a hung one: seconds)
+        card_rx.reset();
+        card_ends = false, card_failed.clear(), card_lost = 0, card_wait = 1, card_vain = 0;
         pic.leave(card_slot); // (not waited for)
       } else if (!card_rx) {
         try {
@@ -182,8 +187,6 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   };
   // The card's stream has given up though the card is there (it hung): opened again as well, on a thread of its own, as to
   // close a hung one takes seconds, and so does each of its tries. Found lost again without a sample: ever later
-  double card_lost = 0, card_wait = 1; // since when; how long it is left then
-  int card_vain = 0;                   // so often in a row it was opened again and gave nothing
   const auto restart_card = [&] {
     if (card_back.valid()) {
       if (card_back.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
@@ -206,9 +209,11 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       card_lost = now;
     }
     if (now >= card_lost + card_wait)
-      card_back = std::async(std::launch::async, [a = card_rx.get()]() -> std::string {
+      card_back = std::async(std::launch::async, [a = card_rx.get(), &card_ends]() -> std::string {
         try {
-          a->reopen();
+          a->let_go();
+          if (!card_ends)
+            a->reopen();
           return "";
         } catch (const std::exception &e) {
           return e.what();
@@ -623,6 +628,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   ending = true;
   if (back.valid())
     back.wait();
+  card_ends = true;
   if (card_back.valid())
     card_back.wait();
   timing.report((strips_now() ? "strips " : "fields ") + std::to_string(pic.fields()), "line captured");
