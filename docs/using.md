@@ -67,8 +67,9 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
   14 % of a core at 40 MS/s. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
   "yours" and picks it for the Ground OSD once it is found; it is kept until fpvNOW ends, never saved.
-  It reads ExpressLRS 3 at 50, 100, 150, 250, 333 and 500 Hz (not F500, F1000, D250 and D500), with any switch mode. ExpressLRS 4
-  at the same rates shows after some seconds, without battery and flight mode (written from its source, not tried on a real link).
+  It reads ExpressLRS 3 at 50, 100, 150, 250, 333 and 500 Hz (not F500, F1000, D250 and D500, nor the dual-band ones), with any switch mode. ExpressLRS 4
+  at the same rates shows after some seconds, without battery and flight mode; at 100 and 333 Hz also without LQ and dBm, and with 12 or 16 channels its
+  sticks can be missing (written from its source, not tried on a real link).
 - **Stick control** (ELRS tab, off by default): your radio's sticks move the menu, in Digital too. Pick your link, then switch it on: it is for that
   link, also when you look at another one later.
 

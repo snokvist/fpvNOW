@@ -466,7 +466,7 @@ int main() {
   test_elrs_narrow(10e6, 10);
   test_elrs_scanner(40e6, 2440e6, 40); // 2420.4 .. 2459.4
   test_elrs_scanner(80e6, 2442e6, 78); // 2402.4 .. 2479.4: an MT7922
-  for (const int rate : {50, 150, 250})
+  for (const int rate : {50, 150, 250, 500})
     for (const int ota : {3, 4})
       test_elrs_family(rate, ota, true);
   test_elrs_family(250, 3, false), test_elrs_family(250, 4, false), test_elrs_family(250, 3, false, true);

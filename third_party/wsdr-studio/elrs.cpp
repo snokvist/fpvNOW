@@ -431,10 +431,11 @@ Demod::~Demod() {
   fftwf_free(_d->in), fftwf_free(_d->out);
 }
 
-bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::vector<int> &syms, Info *info) {
+bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::vector<int> &syms, Info *info, size_t head) {
   Impl &d = *_d;
   const Mode &m = d.m;
-  d.decimate(x, n, f_off_hz);
+  const bool part = head > 0 && head < n;
+  d.decimate(x, part ? head : n, f_off_hz);
   // 1. On any grid the preamble reads one steady value, and the sync word 8 and 16 above it, in the windows
   //    that hold more than half of each; on a grid half a symbol off both halves tie, so two grids are tried.
   long grid = 0, sync = -1;
@@ -458,6 +459,8 @@ bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::ve
   }
   if (sync < 0)
     return false;
+  if (part)
+    d.decimate(x, n, f_off_hz);
   const long coarse = grid + sync * d.win; // within half a symbol of the sync word's start
   // 2. How late that is: preamble value = offset + lateness, down-chirp value = offset - lateness (in chips).
   //    One of the two windows after the sync word lies wholly in the 2.25 down-chirps: the sharper one.
@@ -566,6 +569,7 @@ struct Scanner::Impl {
   void wide(const Packet &pk, const Packet &before); // ... that of two stick packets of one hop, "wide" switches
   void add(const Link &l);
   uint64_t missed[sizeof kModes / sizeof kModes[0]] = {0};
+  unsigned vain[sizeof kModes / sizeof kModes[0]] = {0}; // bursts in a row that were none of the mode's
   // Runs that ended in the last few blocks. One that gave no packet counts as missed unless a much stronger one
   // that did decode ran at the same time: then it is that burst's image in the receiver (its mirror about the
   // centre, a product of a strong signal), which nobody sent.
@@ -767,8 +771,9 @@ void Scanner::Impl::add(const Link &l) {
 // places its own way), and so the link's seed. It counts once found twice in 7 s: a wrong decode can look so too
 void Scanner::Impl::wide(const Packet &pk, const Packet &before) {
   const double apart = (pk.t - before.t) * pk.rate_hz;
-  const int n = static_cast<int>(std::lround(apart)), hop = mode_for(pk.rate_hz)->hop_every;
-  if (pk.rate_hz == before.rate_hz && n >= 1 && std::abs(apart - n) < 0.2)
+  const Mode &m = *mode_for(pk.rate_hz);
+  const int n = static_cast<int>(std::lround(apart)), hop = m.hop_every;
+  if (m.bytes == kBytes && pk.rate_hz == before.rate_hz && n >= 1 && std::abs(apart - n) < 0.2)
     for (int p = 1; p + n <= hop; p++)
       if ((pk.seed ^ before.seed) == (p ^ (p + n)) << 8) {
         const uint16_t seed = static_cast<uint16_t>(before.seed ^ p << 8);
@@ -791,7 +796,7 @@ bool Scanner::Impl::named(Packet &pk, Packet &before) {
   for (Link &l : links) {
     const int d = pk.seed ^ l.seed;
     if (l.ota == 3) {
-      if (!l.sure || !(pk.type == kSticks && !(d & 0xFF) && d >> 8 <= mode_for(pk.rate_hz)->hop_every)) // ("wide" switches)
+      if (!l.sure || !(pk.type == kSticks && mode_for(pk.rate_hz)->bytes == kBytes && !(d & 0xFF) && d >> 8 <= mode_for(pk.rate_hz)->hop_every)) // ("wide" switches)
         continue;
     } else if (pk.type != kSync) {
       if (d > 0xFF || pk.rate_hz != l.rate_hz)
@@ -824,6 +829,10 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
     const uint64_t s0 = c.first >= 4 ? (c.first - 4) * static_cast<uint64_t>(blk) : 0, s1 = (blocks + 1) * static_cast<uint64_t>(blk);
     if (fed - s0 > kRing)
       break;
+    if (m.sf == 5 && ++vain[mi] > 50 && vain[mi] % 4) { // (as short as many of Wi-Fi's: while there are only those, one in 4)
+      missed[mi]++;
+      return;
+    }
     const size_t len = static_cast<size_t>(s1 - s0), from = static_cast<size_t>(s0 % kRing);
     const std::complex<float> *x = &ring[from]; // where it lies in the ring, or a copy when it goes round the end
     const size_t up = fs < 5e6 ? 2 : 1; // 2.5 MS/s: a zero after each sample makes it 5 (the demodulator's filters take
@@ -833,14 +842,17 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
         burst[up * i] = ring[(from + i) % kRing];
       x = burst.data();
     }
+    // (the blocks before it, the preamble, the sync word and three symbols: the filters' and a late start)
+    const size_t head = static_cast<size_t>((m.preamble + 5) * m.symbol_s() * fs * static_cast<double>(up)) + 6 * static_cast<size_t>(blk) * up;
     Demod::Info info;
     Packet pk;
     uint8_t raw[kFullBytes];
     const double p = c.sum / static_cast<double>((c.last - c.first) / kEvery + 1);
-    const bool ok = demod[mi]->run(x, up * len, c.off_hz, syms, &info) && bytes_from_symbols(syms.data(), m, raw);
+    const bool ok = demod[mi]->run(x, up * len, c.off_hz, syms, &info, head) && bytes_from_symbols(syms.data(), m, raw);
     done.push_back({c.first, c.last, p, mi, ok});
     if (!ok)
       return;
+    vain[mi] = 0;
     if (m.bytes == kFullBytes)
       std::memcpy(pk.full, raw, kFullBytes), pk.seed = from_full(raw, pk.bytes);
     else

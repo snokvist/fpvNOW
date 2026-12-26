@@ -32,13 +32,12 @@ uint8_t crc8(const std::vector<uint8_t> &b, size_t from, size_t to) {
 }
 
 // A CRSF frame put together from its chunks: address, length (of what follows), type, payload, checksum; whole
-// numbers big-endian. One that would not need all the chunks that came (last_n: the last one's bytes; one of a single chunk
-// has an empty one after it), or whose checksum is wrong, was put together from two frames (a chunk was missed): left out. Read: the battery (0x08) and the flight mode (0x21).
-void crsf(const std::vector<uint8_t> &f, size_t last_n, bool two, ElrsLink &into) {
+// numbers big-endian. One that would not need all the chunks that came (spare: the bytes it may leave over), or whose checksum is wrong, was put together from two frames (a chunk was missed): left out. Read: the battery (0x08) and the flight mode (0x21).
+void crsf(const std::vector<uint8_t> &f, size_t spare, ElrsLink &into) {
   if (f.size() < 2)
     return;
   const size_t len = f[1], end = len + 2;
-  if (!(len >= 2 && end <= f.size() && end + (two ? f.size() : last_n) > f.size()) || crc8(f, 2, end - 1) != f[end - 1])
+  if (!(len >= 2 && end <= f.size() && end + spare > f.size()) || crc8(f, 2, end - 1) != f[end - 1])
     return;
   const uint8_t type = f[2];
   const uint8_t *d = f.data() + 3;
@@ -86,8 +85,8 @@ void ElrsLinks::telemetry(State &l, const studio::elrs::Packet &p) {
       l.gaps.pop_front();
   }
   const bool late = !l.gaps.empty() && gap > 2.5 * *std::min_element(l.gaps.begin(), l.gaps.end());
-  if (!late && k > 0 && k == l.want - 1 && std::equal(chunk, chunk + std::min(n, l.last_n), l.frame.end() - static_cast<long>(l.last_n)))
-    return; // the same chunk again
+  if (!late && l.want > 1 && (k == l.want - 1 || (k == 0 && n > l.last_n)) && std::equal(chunk, chunk + std::min(n, l.last_n), l.frame.end() - static_cast<long>(l.last_n)))
+    l.frame.resize(l.frame.size() - l.last_n), l.want--; // the same chunk again, perhaps of another size: the receiver goes on from the last it sent
   if (late || (k == 0 ? l.want == 1 : k != l.want)) { // not the next of this frame: a new one's first, or nothing to go on with
     l.frame.clear();
     l.want = 1;
@@ -97,7 +96,7 @@ void ElrsLinks::telemetry(State &l, const studio::elrs::Packet &p) {
   l.frame.insert(l.frame.end(), chunk, chunk + n);
   l.last_n = n, l.want++;
   if (k == 0) {
-    crsf(l.frame, n, l.want == 3, l.out);
+    crsf(l.frame, l.want == 3 ? l.frame.size() : n, l.out); // (the last chunk's; one of a single chunk has an empty one after it)
     l.frame.clear();
     l.want = 1;
   }
@@ -113,8 +112,12 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
       l.out.id = p.seed;
       _order.push_back(p.seed);
     }
-    if (l.out.rate != p.rate_hz) // (set anew at the transmitter: nothing said before counts)
-      l.out.rate = p.rate_hz, l.out.mode.clear(), l.out.battery = l.out.heard = false, l.frame.clear(), l.want = 1, l.gaps.clear();
+    if (l.out.rate == p.rate_hz)
+      l.other = 0;
+    else if (!fresh && ++l.other < 3) // (a wrong decode)
+      continue;
+    else // (set anew at the transmitter: nothing said before counts)
+      l.other = 0, l.out.rate = p.rate_hz, l.out.mode.clear(), l.out.battery = l.out.heard = false, l.frame.clear(), l.want = 1, l.gaps.clear();
     l.last = std::max(l.last, p.t_utc);
     const int type = p.type;
     l.recent.push_back({p.t_utc, type, p.db});

@@ -62,6 +62,7 @@ private:
     std::deque<Recent> recent; // the last 2 s
     std::deque<std::array<int, 5>> three; // the last three stick packets: the sticks, channel 5
     // the telemetry being read: the CRSF frame's chunks so far, the index due next, the last data packet, the last gaps
+    int other = 0; // packets in a row at another rate
     std::vector<uint8_t> frame;
     size_t last_n = 0; // its last chunk's bytes
     int want = 1;

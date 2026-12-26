@@ -75,8 +75,9 @@ public:
   // x[0..n): one burst, at least 4 preamble chirps and the whole payload inside; f_off_hz: its channel's centre
   // in these samples. False when no preamble and sync word are found on that channel (a burst a channel away
   // is not taken: its carrier offset is out of range). A burst folded in from outside the span sits on a
-  // channel like any other: the caller tells those by level.
-  bool run(const std::complex<float> *x, size_t n, double f_off_hz, std::vector<int> &syms, Info *info = nullptr);
+  // channel like any other: the caller tells those by level. The sync word is looked for in the first `head` samples (0: in all),
+  // and only where it is found the rest is filtered: most bursts of a rate's length are Wi-Fi's.
+  bool run(const std::complex<float> *x, size_t n, double f_off_hz, std::vector<int> &syms, Info *info = nullptr, size_t head = 0);
 
 private:
   struct Impl;

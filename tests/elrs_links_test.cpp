@@ -88,8 +88,21 @@ int main() {
       }
       CHECK(a.link().mode == mode);
       CHECK(a.link().heard && a.link().dbm == -40 && a.link().lq == 99);
-      a.rate = 150, a.send(0, "", true);
+      a.rate = 150, a.send(0, "", true), a.send(0, "", true);
+      CHECK(a.link().mode == mode && a.link().rate == rate); // (two could be wrong decodes)
+      a.send(0, "", true);
       CHECK(a.link().mode.empty() && a.link().rate == 150);
+    }
+    if (full) { // a chunk sent again in another size, also as the last one: the receiver goes on from what it sent last
+      const std::string f = mode_frame("a rather long one"); // (22 bytes)
+      Air a(rate), b(rate), c(rate);
+      a.send(1, f.substr(0, 6), true), a.send(1, f.substr(0, 10)), a.send(2, f.substr(10, 6), true), a.send(0, f.substr(16));
+      b.send(1, f.substr(0, 10)), b.send(1, f.substr(0, 6), true), b.send(2, f.substr(6, 10)), b.send(0, f.substr(16));
+      c.send(1, f.substr(0, 10)), c.send(2, f.substr(10, 6), true), c.send(2, f.substr(10, 10)), c.send(0, f.substr(20));
+      CHECK(a.link().mode == "a rather long one" && b.link().mode == a.link().mode && c.link().mode == a.link().mode);
+      Air d(rate);
+      d.send(1, f.substr(0, 6), true), d.send(2, f.substr(6, 6), true), d.send(3, f.substr(12, 6), true), d.send(0, f.substr(12)); // (all of the rest fits)
+      CHECK(d.link().mode == a.link().mode);
     }
     { // a chunk missed: nothing
       const std::string f = mode_frame("a rather long one that needs more");
