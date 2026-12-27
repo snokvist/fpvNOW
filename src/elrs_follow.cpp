@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "elrs_follow.h"
+
+#include <algorithm>
+#include <bitset>
+#include <cmath>
+#include <utility>
+
+namespace studio::elrs {
+
+std::array<uint8_t, kHopLength> hop_sequence(const Uid &u) {
+  // The firmware's: three blocks of all channels, each beginning with the sync channel and otherwise shuffled by its
+  // generator, seeded with the UID's last four bytes and the OTA version
+  uint32_t s = static_cast<uint32_t>(u[2]) << 24 | static_cast<uint32_t>(u[3]) << 16 | static_cast<uint32_t>(u[4]) << 8 | (u[5] ^ 3u);
+  std::array<uint8_t, kHopLength> q;
+  for (int i = 0; i < kHopLength; i++) {
+    const int k = i % kChannels;
+    q[static_cast<size_t>(i)] = static_cast<uint8_t>(k == 0 ? kSyncChannel : k == kSyncChannel ? 0 : k);
+  }
+  for (int i = 0; i < kHopLength; i++)
+    if (i % kChannels) {
+      s = (214013 * s + 2531011) & 0x7FFFFFFF;
+      std::swap(q[static_cast<size_t>(i)], q[static_cast<size_t>(i / kChannels * kChannels) + (s >> 16) % (kChannels - 1) + 1]);
+    }
+  return q;
+}
+
+struct Follower::Impl {
+  Uid uid;
+  double fs, off;
+  std::array<uint8_t, kHopLength> seq;
+  std::vector<std::complex<float>> ring, x;
+  uint64_t have = 0;
+  Scanner scan;
+  std::vector<Packet> found;
+
+  const Mode *m = nullptr; // the link's rate; none: not locked
+  std::unique_ptr<Demod> demod;
+  std::vector<int> syms;
+  uint16_t seed = 0;
+  int nonce0 = 0, index0 = 0, ratio = 0;
+  long k = 0;                 // the next slot, counted from the sync packet's
+  double at = 0, period = 0;  // where slot k begins, in samples; from one to the next
+  long planned = 0;           // the last hop given, counted from the sync packet's channel
+  uint64_t heard = 0;
+  double there = 0; // from this sample on the receiver is where it was told to be: the first hops come late
+  std::bitset<100> last;
+  size_t in_last = 0;
+  Status st;
+
+  Impl(const Uid &u, double f, double o) : uid(u), fs(f), off(o), seq(hop_sequence(u)), ring(size_t{1} << 20) {
+    scan.expect(static_cast<uint16_t>(((u[4] << 8 | u[5]) ^ 3) & 0x3FFF)); // (ExpressLRS 3's)
+    search();
+  }
+
+  void search() {
+    m = nullptr, st.locked = false;
+    scan.reset(fs, channel_mhz(kSyncChannel) * 1e6 - off);
+    scan.gap();
+  }
+  long hop_of(long slot) const { return (nonce0 + slot) / m->hop_every - nonce0 / m->hop_every; }
+  int channel(long hop) const { return seq[static_cast<size_t>((index0 + hop) % kHopLength)]; }
+  bool is_ours(const uint8_t *b) const { return b[4] == uid[3] && b[5] == uid[4] && b[6] == uid[5]; }
+  void set_ratio(const uint8_t *b) { const int r = b[3] >> 1 & 7; ratio = r ? 1 << (8 - r) : 0; }
+
+  void lock(const Packet &p) {
+    m = mode_for(p.rate_hz);
+    demod = std::make_unique<Demod>(*m, fs);
+    seed = p.seed, index0 = p.bytes[1], nonce0 = p.bytes[2];
+    set_ratio(p.bytes);
+    period = m->slot_us * 1e-6 * fs, at = p.t * fs + period, k = 1, planned = 0, heard = have, there = 0;
+    last.reset(), in_last = 0;
+    st = {true, p.rate_hz, ratio, 0, 0, 0, 0, st.locks + 1};
+  }
+
+  // Hops to come: from the last one already due on. In the middle of the silence before the packet, at most 2 ms ahead of it
+  void plan(std::vector<Hop> &hops) {
+    const double early = std::min(2e-3 * fs, (period - m->burst_s() * fs) / 2);
+    const long due = hop_of(k);
+    for (long h = std::max(planned + 1, due); h < due + kMaxAhead; h++) {
+      const long slot = h * m->hop_every - nonce0 % m->hop_every; // its first
+      const double t = at + static_cast<double>(slot - k) * period - early;
+      if (t > static_cast<double>(have) + 0.35 * fs)
+        break;
+      if (t < static_cast<double>(have)) // (it is told now, and some 20 ms go by until it is done)
+        there = static_cast<double>(have) + 0.02 * fs;
+      hops.push_back({t > 1 ? static_cast<uint64_t>(t) : 1, channel(h)});
+      planned = h;
+    }
+  }
+
+  bool read(Slot &s) {
+    const double spare = 0.5e-3 * fs;
+    const uint64_t from = static_cast<uint64_t>(std::max(0.0, at - spare));
+    const size_t n = static_cast<size_t>(m->burst_s() * fs + 2 * spare);
+    x.resize(n);
+    for (size_t i = 0; i < n; i++)
+      x[i] = ring[(from + i) & (ring.size() - 1)];
+    Demod::Info in;
+    const size_t head = static_cast<size_t>((m->preamble + 5) * m->symbol_s() * fs + 2 * spare);
+    if (!demod->run(x.data(), n, off, syms, &in, std::min(head, n)) || !bytes_from_symbols(syms.data(), *m, s.bytes, &s.fixed))
+      return false;
+    // "wide" switches: a stick packet's CRC takes in its place in the hop, from 1 on
+    const int place = (nonce0 + k) % m->hop_every + 1;
+    const uint16_t q = seed_of(s.bytes) ^ seed;
+    if (q != 0 && q != place << 8)
+      return false;
+    const double err = static_cast<double>(from) + in.first_sample - at;
+    if (std::abs(err) > 0.3e-3 * fs) // (another one's with this phrase, or chance)
+      return false;
+    at += 0.2 * err, period += 0.005 * err;
+    s.type = packet_type(s.bytes), s.cfo_hz = static_cast<float>(in.cfo_hz);
+    if (s.type == kSticks)
+      sticks_of(s.bytes, s.sticks);
+    double p = 0;
+    const size_t a = static_cast<size_t>(1.5 * spare), b = n - 2 * static_cast<size_t>(spare);
+    for (size_t i = a; i < b; i++)
+      p += std::norm(x[i]);
+    s.dbfs = static_cast<float>(10 * std::log10(p / static_cast<double>(b - a) + 1e-12));
+    if (s.type == kSync && is_ours(s.bytes))
+      set_ratio(s.bytes);
+    return true;
+  }
+
+  void feed(const std::complex<float> *y, size_t n, std::vector<Slot> &slots, std::vector<Hop> &hops) {
+    for (size_t i = 0; i < n; i++)
+      ring[(have + i) & (ring.size() - 1)] = y[i];
+    have += n;
+    if (!m) {
+      found.clear();
+      scan.feed(y, n, static_cast<double>(have) / fs, 0, found);
+      for (const Packet &p : found)
+        if (p.type == kSync && is_ours(p.bytes) && mode_for(p.rate_hz)->bytes == kBytes)
+          lock(p);
+      if (!m)
+        return;
+    }
+    while (static_cast<double>(have) >= at + (m->burst_s() + 0.5e-3) * fs + 1) {
+      Slot s;
+      s.channel = channel(hop_of(k)), s.nonce = static_cast<uint8_t>(nonce0 + k);
+      s.telemetry = ratio && s.nonce % ratio == 0;
+      s.at = static_cast<uint64_t>(at);
+      const bool tuned = at >= there && (planned >= hop_of(k) || hop_of(k) == 0);
+      if (tuned && !s.telemetry) {
+        s.ok = read(s);
+        if (s.ok)
+          heard = have;
+        st.sent++, st.read += s.ok;
+        last <<= 1, last[0] = s.ok, in_last = std::min<size_t>(in_last + 1, 100);
+      }
+      if (tuned)
+        slots.push_back(s);
+      at += period, k++;
+    }
+    if (static_cast<double>(have - heard) > kLostS * fs) {
+      search();
+      hops.push_back({0, kSyncChannel});
+      return;
+    }
+    plan(hops);
+  }
+};
+
+Follower::Follower(const Uid &uid, double fs, double off_hz) : _d(std::make_unique<Impl>(uid, fs, off_hz)) {}
+Follower::~Follower() = default;
+void Follower::feed(const std::complex<float> *x, size_t n, std::vector<Slot> &slots, std::vector<Hop> &hops) {
+  while (n) { // (in pieces: the ring holds 0.2 s)
+    const size_t k = std::min<size_t>(n, 32768);
+    _d->feed(x, k, slots, hops), x += k, n -= k;
+  }
+}
+Follower::Status Follower::status() const {
+  Status s = _d->st;
+  s.tlm_ratio = _d->ratio;
+  s.quality = _d->in_last ? static_cast<int>(100 * _d->last.count() / _d->in_last) : 0;
+  s.clock_ppm = _d->m ? (_d->period / (_d->m->slot_us * 1e-6 * _d->fs) - 1) * 1e6 : 0;
+  return s;
+}
+
+} // namespace studio::elrs
