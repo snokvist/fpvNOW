@@ -1,9 +1,9 @@
 # How it works
 
 - **Decoder:** fpvDROID's, both antennas of each adapter joined by its combiner; two adapters merged line by line
-  (wsdr-studio's `kp::FieldMerge`). Both are copies, in `third_party/fpvdroid` and `third_party/wsdr-studio`; only wsdr-studio's ELRS decoder is changed here
-  ("wide" switches, ExpressLRS 4); their READMEs have the commits and how to update. The radio code, [waybeam-sdr](https://github.com/snokvist/waybeam-sdr), is a pinned submodule. fpvDROID's
-  OSD painter comes with the decoder; its NO SIGNAL card and scan plan are vendored unchanged in `third_party/fpvdroid-extra`, the HDZero
+  (wsdr-studio's `kp::FieldMerge`). Both are copies, in `third_party/fpvdroid` and `third_party/wsdr-studio`; what is changed here
+  (wsdr-studio's ELRS decoder: "wide" switches, ExpressLRS 4; both: speed) is in their READMEs, with the commits and how to update. The radio code, [waybeam-sdr](https://github.com/snokvist/waybeam-sdr), is a pinned submodule. fpvDROID's
+  OSD painter comes with the decoder; its NO SIGNAL card (with a letter C added) and scan plan are in `third_party/fpvdroid-extra`, the HDZero
   goggles' Betaflight font (MIT) in `third_party/fpvdroid-osd`. The HUD (`src/hud.h`) is fpvNOW's own code after the look of
   [fpvOS](https://github.com/gehee/fpvOS)'s, with the font Chakra Petch (OFL) in `third_party/chakra-petch`.
 - **Adapters:** analog needs an RTL8812BU at USB 3, or the computer's own card. Digital also takes an RTL8812AU, 8812CU, 8812EU,

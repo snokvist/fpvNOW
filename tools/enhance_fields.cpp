@@ -136,7 +136,7 @@ int main(int argc, char **argv) {
   int n = 40;
   double cnr = 30, shift = 0, skip = 0;
   unsigned seed = 1;
-  const kp::PictureOpts opts{.comb = true, .smooth_lines = true, .hold_torn = true, .noise_filter = true, .follow_carrier = true}; // (fpvNOW's defaults)
+  const kp::PictureOpts opts{.comb = true, .smooth_lines = true, .hold_frames = 2, .noise_filter = true, .follow_carrier = true}; // (fpvNOW's defaults)
   for (int i = 2; i < argc; i++) {
     const std::string a = argv[i];
     const auto next = [&] { return i + 1 < argc ? argv[++i] : (std::fprintf(stderr, "%s: a value\n", a.c_str()), std::exit(2), ""); };

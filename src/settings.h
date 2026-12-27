@@ -22,7 +22,8 @@ struct Settings {
   bool hud_moves = true;  // ... which lean with the sticks (an ExpressLRS link's)
   bool ground_osd = true; // the flight figures fpvNOW draws itself, from the ExpressLRS link (an analog OSD is in the picture)
   // picture
-  bool comb = true, smooth_lines = true, hold_torn = true;
+  bool comb = true, smooth_lines = true;
+  int hold_frames = 2; // rows destroyed by interference show the previous frame, for so many frames in a row at most; 0: never
   bool weak_recovery = true, noise_filter = true, auto_levels = false;
   bool fine_lines = false; // the lines between made up by a small network on the graphics chip (fine_lines.h); with smooth_lines
   bool sound_trap = true; // the transmitter's sound carrier taken out of the picture (sound_trap.h)

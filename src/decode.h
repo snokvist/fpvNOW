@@ -73,12 +73,13 @@ public:
   std::vector<float> shares(); // how much of the merged picture each adapter gave, [0, 1]: over the last half second
   // The transmitter's sound: from the adapter that gives most of the picture. On that one's own thread; t: when its end came
   bool sound_from(int i) const { return _best == i; }
-  void sound(const int16_t *s, size_t n, bool silent, double t);
+  void sound(const int16_t *s, size_t n, bool silent, double t, double carrier);
   bool has_sound() const { return now_s() - _heard < 1; } // (there is one now)
   bool strips() const { return _strips; }
   void set_strips(bool on); // (then the decoders anew: Adapter::set_picture)
   // The transmitter's sound carrier taken out of the picture (sound_trap.h); at once
   bool sound_trap() const { return _trap; }
+  double sound_carrier() const { return _carrier; } // (Hz) where the sound was heard last: every adapter's trap is there
   void set_sound_trap(bool on) { _trap = on; }
   // The screen's thread: an fd that is readable once a new field is in (eventfd), and the newest one (swapped with
   // `into`'s storage); false: none new since the last take
@@ -112,7 +113,7 @@ private:
   std::vector<uint8_t> _rec_px; // the field being recorded, its lines so far
   Sound &_sound;
   std::atomic<int> _best{0};
-  std::atomic<double> _heard{0};
+  std::atomic<double> _heard{0}, _carrier{6.5e6};
   std::vector<float> _shares; // (shares(): smoothed)
   int _efd;
 };

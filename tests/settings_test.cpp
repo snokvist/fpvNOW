@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <string>
 
 #include "../src/settings.h"
 
@@ -30,6 +32,21 @@ int main() {
   s.save();
   CHECK(fpv::Settings::load().channel_mhz == 5806);
   CHECK(!fpv::Settings::load().hud && !fpv::Settings::load().hud_moves);
+  // Hide static rows: for how many frames; in a file from when it was a switch, off stays off
+  CHECK(fpv::Settings::load().hold_frames == 2);
+  const std::string file = std::string(dir) + "/fpvnow/settings.json";
+  for (const auto &[text, frames] : {std::pair("{\"hold_torn\": false}", 0), std::pair("{\"hold_torn\": true}", 2), std::pair("{}", 2), std::pair("{\"hold_frames\": 1}", 1), std::pair("{\"hold_frames\": 9}", 2)}) {
+    std::ofstream(file) << text;
+    CHECK(fpv::Settings::load().hold_frames == frames);
+  }
+  for (int n : {0, 1, 2}) {
+    s.hold_frames = n;
+    s.save();
+    CHECK(fpv::Settings::load().hold_frames == n);
+    std::ifstream f(file); // (a version from before reads the switch)
+    const std::string text{std::istreambuf_iterator<char>(f), {}};
+    CHECK(text.find(n ? "\"hold_torn\": true" : "\"hold_torn\": false") != std::string::npos);
+  }
   // No file may grow: every write fails, but opening and renaming do not
   std::signal(SIGXFSZ, SIG_IGN);
   rlimit was{}, none{};
