@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -22,7 +23,9 @@
 
 namespace fpv {
 double g_now = 1000; // (0: the real time)
-double now_s() { return g_now > 0 ? g_now : std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+std::atomic<double> g_set = 0; // ... the computer's clock is set by so much
+double now_s() { return g_now > 0 ? g_now : g_set + std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+double boot_s() { return g_now > 0 ? g_now : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 const char *raise_priority() { return ""; }
 } // namespace fpv
 
@@ -333,6 +336,14 @@ int main() {
       const fpv::RcChannels &c = got.back().second;
       CHECK(c.heard && c.ch[0] == 349 && c.ch[1] == 1000 && c.ch[3] == 1700 && c.ch[4] == 1792 && c.ch[13] == 992 && c.ch[15] == 1811 && c.lq == 88 && c.dbm == -40);
     }
+    clear();
+    for (double by : {2.0, 1.8, -3600.0, 0.0}) { // the computer's clock is set, on or back: the radio stays heard, and no packet is left out
+      fpv::g_set = by;
+      for (int k = 0; k < 10; k++)
+        a.say(linked(88)), a.say(sticks(300, 992, 172, 992, true)), wait(10);
+    }
+    wait(60);
+    CHECK(count(true) == 40 && count(false) == 0);
     clear(), a.say(linked(0)), a.say(sticks(992, 992, 1000, 992, true)), wait(450);
     CHECK(count(true) == 0 && count(false) >= 3 && count(false) <= 6);
     u.pass_on({}), clear(), a.say(linked(90)), a.say(sticks(992, 992, 1000, 992, true)), wait(60);
@@ -347,15 +358,15 @@ int main() {
     const auto found = [&] {
       for (int k = 0; k < 150; k++) {
         a.say(linked(100)), a.say(sticks(992, 992, 172, 992, false)), std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        if (const auto s = u.look(fpv::now_s()); s.link && s.wait == 5)
+        if (const auto s = u.look(fpv::boot_s()); s.link && s.wait == 5)
           return true;
       }
       return false;
     };
     u.set(true, true);
-    CHECK(!u.look(fpv::now_s()).words.empty() && found());
+    CHECK(!u.look(fpv::boot_s()).words.empty() && found());
     u.set(false, false);
-    CHECK(!u.look(fpv::now_s()).link);
+    CHECK(!u.look(fpv::boot_s()).link);
     std::this_thread::sleep_for(std::chrono::milliseconds(100)); // (it sleeps by now)
     u.set(true, true);
     CHECK(found());

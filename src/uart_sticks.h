@@ -27,7 +27,7 @@ public:
   UartSticks(std::function<std::vector<std::string>()> where, bool thread); // (the tests: other ports; no thread, but tick())
   ~UartSticks();
   void set(bool on, bool steers); // the receiver is wanted; its sticks move the menu
-  State look(double now);         // each step once
+  State look(double now);         // each step once (now: boot_s(), here and in tick())
   void tick(double now);          // 40 times a second, and at once when something came
   // Every packet of the receiver goes to `out` as it comes, on the thread, while it is wanted (set); and ten times a second that
   // its transmitter is not heard, for as long as it is not. {}: no more (none after this returns)

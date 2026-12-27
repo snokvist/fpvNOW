@@ -35,6 +35,7 @@ struct Plugged;
 
 double now_s(); // the system clock, s (the adapters' capture times are on it)
 double steady_s(); // a clock that is never set, s: for what is to happen in a while, or happened a while ago
+double boot_s();   // ... that goes on while the computer sleeps: for what must notice that nobody looked meanwhile
 
 // The calling thread to real-time priority (SCHED_FIFO 5: below waybeam-sdr's USB stream thread, 10), where allowed (root,
 // CAP_SYS_NICE or an rtprio limit), else nice -10, else as it is. Returns what it got: "real-time", "nice -10" or

@@ -7,7 +7,7 @@
 #include <cmath>
 #include <utility>
 
-#include "decode.h" // now_s, raise_priority
+#include "decode.h" // boot_s, raise_priority
 
 namespace fpv {
 
@@ -22,7 +22,7 @@ UartSticks::UartSticks(std::function<std::vector<std::string>()> where, bool thr
           continue;
         }
         l.unlock();
-        tick(now_s());
+        tick(boot_s()); // (not the system clock: set in flight, it would make the radio lost for a moment, and a game's quad fall)
         l.lock();
         if (pollfd p{_port.fd(), POLLIN, 0}; p.fd < 0) {
           _wake.wait_for(l, std::chrono::milliseconds(25), [this] { return _end; });

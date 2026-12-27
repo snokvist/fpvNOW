@@ -15,6 +15,7 @@ namespace fpv {
 double now_s() { return g_now; }
 const char *raise_priority() { return ""; }
 double steady_s() { return g_now; }
+double boot_s() { return g_now; }
 } // namespace fpv
 
 #define CHECK(c)                                                 \

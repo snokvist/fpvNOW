@@ -44,7 +44,7 @@ void hold(fpv::Window &win, const fpv::Settings &s, fpv::UartSticks &uart, const
   const double end = fpv::steady_s() + 2;
   win.run(actions, -1, [](fpv::Field &) { return false; }, [&] { return g_stop || s.mode() != mode || fpv::steady_s() > end; }, [](const fpv::Shown &) {}, [&] {
     uart.set(s.uart, s.stick_link == 0);
-    const fpv::UartSticks::State u = uart.look(fpv::now_s());
+    const fpv::UartSticks::State u = uart.look(fpv::boot_s());
     o.nav = u.nav, o.menu.stick_wait = u.wait;
     o.menu.elrs_tab = o.menu.uart = s.uart, o.menu.elrs_note = u.words, o.menu.sim_note = why, o.menu.stick_hold = fpv::StickNav::kLandedS; // (its tab stays)
     return o;

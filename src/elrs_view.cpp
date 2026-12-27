@@ -68,7 +68,7 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
     _looked = t, _ports = !CrsfSerial::ports().empty();
   m.uart = _ports || s.uart, m.elrs_tab = m.elrs_tab || m.uart;
   _uart.set(s.uart, s.stick_link == 0);
-  const UartSticks::State uart = _uart.look(now);
+  const UartSticks::State uart = _uart.look(boot_s());
   const ElrsLink *wired = uart.link ? &*uart.link : nullptr;
   const bool listening = !listens.empty() && !s.uart;
   m.elrs_note = s.uart ? uart.words : listening ? listens : deaf(s);
