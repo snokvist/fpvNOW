@@ -156,7 +156,7 @@ int main(int argc, char **argv) {
         uart.pass_on([&](const fpv::RcChannels &c) { game->sticks(c); });
         std::optional<fpv::GameProcess> ours; // (ends first)
         if (const std::string p = fpv::GameProcess::installed(); !p.empty())
-          ours.emplace(p, [&] { return !game->game().empty(); });
+          ours.emplace(p, [&] { return !game->game().empty(); }, [&](std::string w) { game->waits(std::move(w)); });
         return fpv::run_analog(win, s, sound, recorder, &*game, uart, air, analog, seconds, log, g_stop);
       };
       const std::string why = mode == 2 ? simulator() : digital ? fpv::run_digital(win, s, sound, recorder, card.get(), uart, air, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, card.get(), uart, air, analog, seconds, log, g_stop);

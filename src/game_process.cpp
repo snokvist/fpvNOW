@@ -22,8 +22,8 @@ std::string GameProcess::installed() {
   return access(p.c_str(), X_OK) == 0 ? p : "";
 }
 
-GameProcess::GameProcess(std::string program, std::function<bool()> there)
-    : _thread([this, p = std::move(program), t = std::move(there)] { run(p, t); }) {}
+GameProcess::GameProcess(std::string program, std::function<bool()> there, std::function<void(std::string)> says, double least)
+    : _thread([this, p = std::move(program), t = std::move(there), y = std::move(says), least] { run(p, t, y, least); }) {}
 
 GameProcess::~GameProcess() {
   {
@@ -39,15 +39,16 @@ bool GameProcess::wait(double s) {
   return !_wake.wait_for(l, std::chrono::duration<double>(s), [this] { return _stop; });
 }
 
-void GameProcess::run(std::string program, const std::function<bool()> &there) {
-  if (!wait(kOthersS) || there())
-    return;
+int GameProcess::start(std::string program) {
   char size[] = "--resolution", least[] = "1x1", own[] = "--", by[] = "--by-fpvnow"; // (its window stays out of the way: Godot's words, then its own)
   char *const argv[] = {program.data(), size, least, own, by, nullptr};
   const int in = open("/dev/null", O_RDONLY | O_CLOEXEC);
+  sigset_t all, was; // (a SIGTERM before the child has its own handling would only set a flag of this program's, and be lost)
+  sigfillset(&all), pthread_sigmask(SIG_SETMASK, &all, &was);
   const pid_t me = getpid(), pid = fork();
   if (pid == 0) { // (only what is safe after a fork of many threads)
     signal(SIGTERM, SIG_DFL), signal(SIGINT, SIG_DFL);
+    pthread_sigmask(SIG_SETMASK, &was, nullptr);
     prctl(PR_SET_PDEATHSIG, SIGTERM); // (fpvNOW gone, however: the game too)
     if (getppid() != me)
       _exit(127);
@@ -59,24 +60,43 @@ void GameProcess::run(std::string program, const std::function<bool()> &there) {
     execv(argv[0], argv);
     _exit(127);
   }
+  pthread_sigmask(SIG_SETMASK, &was, nullptr);
   if (in >= 0)
     close(in);
-  if (pid < 0)
-    return;
-  std::fprintf(stderr, "simulator: started %s\n", program.c_str());
-  int status = 0;
-  while (wait(0.2))
-    if (waitpid(pid, &status, WNOHANG) == pid) { // (closed, or fallen over: not started again until Sim is picked again)
-      std::fprintf(stderr, "simulator: the game has ended (%d)\n", WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status));
-      return;
+  return pid;
+}
+
+void GameProcess::run(std::string program, const std::function<bool()> &there, const std::function<void(std::string)> &says, double least) {
+  constexpr double kLook = 0.2, kSlow = 15; // s
+  while (wait(kOthersS) && !there()) {
+    const pid_t pid = start(program);
+    if (pid < 0)
+      return says("The game could not be started");
+    std::fprintf(stderr, "simulator: started %s\n", program.c_str());
+    int status = 0;
+    bool ended = false;
+    double ran = 0;
+    while (!ended && wait(kLook)) {
+      ended = waitpid(pid, &status, WNOHANG) == pid;
+      if (ran < kSlow && (ran += kLook) >= kSlow) // (once it is there, these words are not shown)
+        says("The game does not answer: fpvnow.log says more");
     }
-  kill(pid, SIGTERM);
-  for (int k = 0; k < 40; k++) {
-    if (waitpid(pid, &status, WNOHANG) == pid)
-      return;
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    if (ended) {
+      const int how = WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
+      std::fprintf(stderr, "simulator: the game has ended (%d)\n", how);
+      if (ran < least)
+        return says("The game does not start (" + std::to_string(how) + "): fpvnow.log says more");
+      says("The game has ended: starting it again");
+      continue;
+    }
+    kill(pid, SIGTERM);
+    for (int k = 0; k < 60 && waitpid(pid, &status, WNOHANG) != pid; k++) { // (not for ever: the window waits for this)
+      if (k == 40)
+        kill(pid, SIGKILL);
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    return;
   }
-  kill(pid, SIGKILL), waitpid(pid, &status, 0);
 }
 
 } // namespace fpv
