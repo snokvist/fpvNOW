@@ -571,8 +571,9 @@ static void test_elrs_copy() {
 }
 
 // A link that fades: 1 s well heard, then at `db` over the noise in its channel. It is followed there, also over a hole in the
-// samples whose length is known, and nothing is made of the noise alone, or of another link's packets in its slots
-static void test_elrs_fades(int rate, double db, double least) {
+// samples whose length is known, and nothing is made of the noise alone. Every 4th packet is its receiver's, which begins
+// 0.22 ms early (as measured); none counts twice. two: with a second antenna, whose noise is another and 4 dB louder
+static void test_elrs_fades(int rate, double db, double least, bool two = false) {
   using namespace studio::elrs;
   const Mode &m = *mode_for(rate);
   const double fs = 10e6, centre = 2441e6, slot = m.slot_us * 1e-6 * (1 + 15e-6), near = 1.0, secs = rate == 50 ? 5 : 3.5;
@@ -582,20 +583,25 @@ static void test_elrs_fades(int rate, double db, double least) {
   std::normal_distribution<float> g(0, static_cast<float>(std::sqrt(fs / (2 * kBw))));
   for (auto &v : x)
     v = {g(rng), g(rng)};
+  std::vector<std::complex<float>> z(two ? x.size() : 0);
+  for (auto &v : z)
+    v = {g(rng), g(rng)};
   struct Sent {
     double t;
     uint8_t b[kBytes];
+    bool got = false;
   };
   std::vector<Sent> sent;
   double mhz = 0;
   for (int k = 0; 3e-3 + (k + 1) * slot < secs - 0.5; k++) { // (its last half second: noise)
     if (k % m.hop_every == 0)
       mhz = 2436.4 + static_cast<int>(rng() % 10);
-    const double t = 3e-3 + k * slot;
+    const bool answer = k % 4 == 2;
+    const double t = 3e-3 + k * slot - (answer ? 0.22e-3 : 0);
     const bool far = t > near;
     const int ch[4] = {static_cast<int>(rng() % 1024), 517, k % 1024, 513};
     Sent s{t, {}};
-    elrs_packet(s.b, kSticks, ch, 0x85, 0x1234);
+    elrs_packet(s.b, answer ? kTelemetry : kSticks, ch, 0x85, 0x1234);
     std::vector<int> syms;
     symbols_from_bytes(on_air(s.b, m, 0x1234).data(), m, syms);
     const auto y = elrs_burst(m, syms, fs, mhz * 1e6 - centre + 20e3, 0, 1, 0);
@@ -603,26 +609,34 @@ static void test_elrs_fades(int rate, double db, double least) {
     const float a = static_cast<float>(std::pow(10, (far ? db : 20) / 20));
     for (size_t i = 0; i < y.size() && at + i < x.size(); i++)
       x[at + i] += a * y[i];
+    for (size_t i = 0; two && i < y.size() && at + i < x.size(); i++)
+      z[at + i] += a * y[i] * std::complex<float>(0, 1);
+    if (far && t < near + slot)
+      continue; // (its beginning lies in the first second)
     if (far && (at + y.size() + 4096 < hole || at > hole + lost + 4096))
       sent.push_back(s);
   }
+  for (auto &v : z)
+    v *= 1.6f;
   Scanner sc;
   sc.reset(fs, centre);
   std::vector<studio::elrs::Packet> got;
   for (size_t i = 0; i + 8192 <= x.size(); i += 8192) {
     if (i == hole)
       sc.gap(lost), i += lost;
-    sc.feed(&x[i], 8192, static_cast<double>(i + 8192) / fs, 0, got);
+    sc.feed(&x[i], 8192, static_cast<double>(i + 8192) / fs, 0, got, two ? &z[i] : nullptr);
   }
   int right = 0, wrong = 0;
   double last = 0;
   for (const auto &p : got) {
-    if (p.t < near)
+    if (p.t < near + slot)
       continue;
-    const Sent *s = nullptr;
-    for (const Sent &q : sent)
-      if (std::abs(q.t - p.t) < 60e-6 && !std::memcmp(q.b, p.bytes, kBytes))
+    Sent *s = nullptr;
+    for (Sent &q : sent)
+      if (std::abs(q.t - p.t) < 60e-6 && !q.got && p.type == packet_type(q.b) && (m.bytes == kFullBytes || !std::memcmp(q.b, p.bytes, kBytes)))
         s = &q;
+    if (s)
+      s->got = true;
     right += s != nullptr, wrong += !s, last = std::max(last, p.t);
     CHECK(p.seed == 0x1234 && p.rate_hz == rate && std::abs(p.db - db) < 5);
   }
@@ -633,6 +647,7 @@ static void test_elrs_fades(int rate, double db, double least) {
 
 int main() {
   test_elrs_fades(50, -5, 0.9), test_elrs_fades(150, -2, 0.9), test_elrs_fades(250, 0, 0.85), test_elrs_fades(333, 4, 0.85), test_elrs_fades(500, 7, 0.5);
+  test_elrs_fades(50, -8, 0.9, true), test_elrs_fades(250, -3, 0.85, true);
   test_elrs_among_others(333), test_elrs_among_others(500);
   test_elrs();
   test_elrs_starts();

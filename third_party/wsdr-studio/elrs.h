@@ -79,6 +79,8 @@ public:
   // channel like any other: the caller tells those by level. The sync word is looked for in the first `head` samples (0: in all),
   // and only where it is found the rest is filtered: most bursts of a rate's length are Wi-Fi's.
   bool run(const std::complex<float> *x, size_t n, double f_off_hz, std::vector<int> &syms, Info *info = nullptr, size_t head = 0);
+  // The same burst as two antennas have it, z's power times `weigh` (which makes their noise alike): each symbol from both
+  bool run(const std::complex<float> *x, const std::complex<float> *z, float weigh, size_t n, double f_off_hz, std::vector<int> &syms, Info *info = nullptr, size_t head = 0);
 
 private:
   struct Impl;
@@ -125,7 +127,9 @@ public:
   // fs: 2.5, 5, 10, 20, 40 or 80 MS/s (anything else finds nothing); centre_hz: the samples' centre frequency.
   void reset(double fs, double centre_hz);
   // Contiguous samples, in order; t_end, utc_end: the times (s) just after the last one, on two clocks.
-  void feed(const std::complex<float> *x, size_t n, double t_end, double utc_end, std::vector<Packet> &out);
+  // z: the same from a second antenna, or none (all the time, or never, between two resets). A strong packet is read from the one
+  // that hears it better, a weak one from both
+  void feed(const std::complex<float> *x, size_t n, double t_end, double utc_end, std::vector<Packet> &out, const std::complex<float> *z = nullptr);
   // Samples were lost before the next feed: no burst spans the hole (the channels' floors and the links stay).
   // (lost: how many, when that is known. When it is not, weak packets are looked for again only after the next strong one)
   void gap(uint64_t lost = 0);

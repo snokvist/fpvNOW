@@ -594,10 +594,13 @@ void Adapter::elrs_bank(const Bank &b) {
     _es->gap(m.seq > _es_next ? (m.seq - _es_next) * (b.bytes / 8) : 0);
   }
   _es_next = m.seq + 1;
-  unpack_a(b);
+  if (m.paths > 1)
+    _a.resize(b.bytes / 8), _b.resize(b.bytes / 8), unpack(b.data.data(), _a.size(), _a.data(), _b.data());
+  else
+    unpack_a(b);
   const double t_end = m.t_utc + static_cast<double>(_a.size()) / m.fs;
   _pk.clear();
-  _es->feed(_a.data(), _a.size(), t_end, t_end, _pk);
+  _es->feed(_a.data(), _a.size(), t_end, t_end, _pk, m.paths > 1 ? _b.data() : nullptr);
   links->add(_pk, t_end, _es->channels());
 }
 
