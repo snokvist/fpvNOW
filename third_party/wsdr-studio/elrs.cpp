@@ -10,6 +10,9 @@
 #include <tuple>
 
 #include <fftw3.h>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 #include "dsp.h" // fftw_plan_mutex
 
@@ -577,7 +580,8 @@ constexpr int kQuiet = 16;         // ... that are summed for a channel's noise
 constexpr double kBlockDev = 0.3;  // a block's power in a channel, noise alone: its deviation as a share of its mean
 constexpr double kStands = 3.5;    // a channel is tried from so many deviations of the sum over a packet
 constexpr int kTries = 3;          // channels tried a packet
-constexpr double kVain = 1;        // of the time: so much of it may be tried in vain, all links together (more would cost strong packets)
+constexpr float kFirm = 32;        // a run this much over the floor (15 dB) has no breaks: where it begins and ends is right
+constexpr double kVain = 2;        // of the time: so much of it may be tried in vain, all links together (more would cost strong packets)
 constexpr double kForget = 60;     // s without a packet, then a link is not followed any more
 } // namespace
 
@@ -601,8 +605,9 @@ struct Scanner::Impl {
     double sum = 0, sum_a = 0, sum_z = 0;
     std::vector<float> past; // its powers in the last kPast blocks looked at
     double quiet = 0;        // its noise: the mean power of a block
-    uint64_t run_first = 1, run_last = 0; // its last strong run that was over
-    bool run_read = false;                // ... was a packet
+    uint64_t run_first = 1, run_last = 0; // its last run that was over, or weak packet
+    bool run_read = false, run_firm = false; // ... was a packet; stood out well (kFirm)
+    bool firm() const { return sum > kFirm * floor * static_cast<double>((last - first) / kEvery + 1); } // (its run)
     int quiets = 0, run = 0; // (run: sums in a row that were over it, or under it: negative)
     Packet sticks; // the last stick packet on it
   };
@@ -648,6 +653,11 @@ struct Scanner::Impl {
   double credit = 0; // samples' worth of packets that may still be tried in vain (follow)
   int64_t lost = 0;
   uint64_t whole_from = 0; // (lost:) samples lost since reset; the ring holds none from before a hole (whole_from: as fed)
+  // Where a packet read from s0 on begins (it can have begun before that, unseen)
+  uint64_t began(uint64_t s0, const Demod::Info &info) const {
+    const double in = info.first_sample / (fs < 5e6 ? 2 : 1);
+    return in < 0 ? s0 - std::min(s0, static_cast<uint64_t>(-in)) : s0 + static_cast<uint64_t>(in);
+  }
   void heard(const Packet &pk, size_t mode, double at, double power);
   void quiet(Chan &c, uint64_t look);
   void follow(std::vector<Packet> &found);
@@ -694,7 +704,7 @@ struct Scanner::Impl {
       fftwf_free(out);
     plan = nullptr, in = out = nullptr;
   }
-  void block(std::vector<Packet> &found);
+  void block(std::vector<Packet> &found, const std::complex<float> *x, const std::complex<float> *z);
   void ended(Chan &c, std::vector<Packet> &found);
 };
 
@@ -767,6 +777,24 @@ void Scanner::reset(double fs, double centre_hz) {
   }
 }
 
+// Into the ring, past the caches where the processor can: what is written is read again only where a burst is demodulated, and
+// until then it would only push other data out (a block is looked at in the caller's samples: block)
+static void keep(std::complex<float> *to, const std::complex<float> *from, size_t n) {
+#if defined(__SSE2__)
+  size_t i = 0;
+  if (reinterpret_cast<uintptr_t>(to) % 16 && n)
+    to[i] = from[i], i++;
+  if (reinterpret_cast<uintptr_t>(to + i) % 16 == 0) {
+    for (; i + 2 <= n; i += 2)
+      _mm_stream_ps(reinterpret_cast<float *>(to + i), _mm_loadu_ps(reinterpret_cast<const float *>(from + i)));
+    _mm_sfence();
+  }
+  std::memcpy(static_cast<void *>(to + i), from + i, (n - i) * sizeof *to);
+#else
+  std::memcpy(static_cast<void *>(to), from, n * sizeof *to);
+#endif
+}
+
 void Scanner::feed(const std::complex<float> *x, size_t n, double t_end, double utc_end, std::vector<Packet> &out, const std::complex<float> *z) {
   Impl &d = *_d;
   if (!d.blk || d.ch.empty())
@@ -776,13 +804,14 @@ void Scanner::feed(const std::complex<float> *x, size_t n, double t_end, double 
     d.ring_z.assign(kRing, {});
   for (size_t i = 0; i < n;) { // into the ring
     const size_t at = static_cast<size_t>(d.fed % kRing), take = std::min(n - i, kRing - at);
-    std::memcpy(&d.ring[at], x + i, take * sizeof *x);
+    keep(&d.ring[at], x + i, take);
     if (z)
-      std::memcpy(&d.ring_z[at], z + i, take * sizeof *z);
+      keep(&d.ring_z[at], z + i, take);
     i += take, d.fed += take;
   }
   while ((d.blocks + 1) * static_cast<uint64_t>(d.blk) <= d.fed) {
-    d.block(out);
+    const uint64_t b0 = d.blocks * static_cast<uint64_t>(d.blk), fed0 = d.fed - n; // (a block wholly in x: there, which is in the cache)
+    d.block(out, b0 >= fed0 ? x + (b0 - fed0) : nullptr, z && b0 >= fed0 ? z + (b0 - fed0) : nullptr);
     d.blocks += kEvery;
   }
 }
@@ -795,7 +824,7 @@ static void settle(float &floor, float p) {
     floor *= p > floor ? 1.0008f : 0.9968f;
 }
 
-void Scanner::Impl::block(std::vector<Packet> &found) {
+void Scanner::Impl::block(std::vector<Packet> &found, const std::complex<float> *x_, const std::complex<float> *z_) {
   // (kRing is a multiple of blk: a block never wraps)
   const size_t from = static_cast<size_t>(blocks * static_cast<uint64_t>(blk) % kRing);
   const auto powers = [&](const std::complex<float> *x, float Chan::*to) {
@@ -814,9 +843,9 @@ void Scanner::Impl::block(std::vector<Packet> &found) {
     }
   };
   if (ring_z.empty()) {
-    powers(&ring[from], &Chan::p);
+    powers(x_ ? x_ : &ring[from], &Chan::p);
   } else {
-    powers(&ring[from], &Chan::pa), powers(&ring_z[from], &Chan::pz);
+    powers(x_ ? x_ : &ring[from], &Chan::pa), powers(z_ ? z_ : &ring_z[from], &Chan::pz);
     float all_a = 0, all_z = 0;
     for (Chan &c : ch) {
       settle(c.floor_a, c.pa), settle(c.floor_z, c.pz);
@@ -990,7 +1019,7 @@ bool Scanner::Impl::read(size_t mode, uint64_t s0, uint64_t s1, Ears ears, const
 void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
   const uint64_t nblk = c.last - c.first + 1;
   const double dur = static_cast<double>(nblk) * blk / fs;
-  c.run_first = c.first, c.run_last = c.last, c.run_read = false;
+  c.run_first = c.first, c.run_last = c.last, c.run_read = false, c.run_firm = c.firm();
   if (dur > 0.28e-3 && dur < 0.48e-3)
     short_burst(c, static_cast<double>(c.first * static_cast<uint64_t>(blk) + static_cast<uint64_t>(lost)));
   for (size_t mi = 0; mi < demod.size(); mi++) {
@@ -1016,7 +1045,7 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
     if (!ok)
       return;
     vain[mi] = 0;
-    const uint64_t at = s0 + static_cast<uint64_t>(std::max(0.0, info.first_sample) / (fs < 5e6 ? 2 : 1));
+    const uint64_t at = began(s0, info);
     const double back = static_cast<double>(fed - at) / fs;
     pk.t = t_end - back, pk.t_utc = utc_end - back;
     const bool known = named(pk, c.sticks);
@@ -1196,12 +1225,12 @@ void Scanner::Impl::follow(std::vector<Packet> &found) {
             sum += ch[i].past[b % kPast];
           over[i] = sum / looks - ch[i].quiet;
         }
-        // (most of the slot is under a strong burst that was read, or that began too late or ended too early for this packet: another
+        // (most of the slot is under a packet that was read, or a strong burst that began too late or ended too early for this packet: another
         // link's, or Wi-Fi's. One that covers all of it can be two in a row, this one among them)
         const auto others = [&](const Chan &c) {
           const uint64_t s = kEvery * b0, e = kEvery * b1;
           const auto covers = [&](uint64_t first, uint64_t last) { return std::min(last, e) > std::max(first, s) + (e - s) / 2; };
-          return (covers(c.run_first, c.run_last) && (c.run_read || c.run_first > s + 10 || c.run_last + 10 < e)) || (c.on && covers(c.first, c.last) && c.first > s + 10);
+          return (covers(c.run_first, c.run_last) && (c.run_read || (c.run_firm && (c.run_first > s + 10 || c.run_last + 10 < e)))) || (c.on && covers(c.first, c.last) && c.first > s + 10 && c.firm());
         };
         for (size_t i = 0; i < ch.size(); i++) {
           if (ch[i].quiet <= 0)
@@ -1228,16 +1257,20 @@ void Scanner::Impl::follow(std::vector<Packet> &found) {
 bool Scanner::Impl::weak(Chan &c, const Track &t, double at, double power, std::vector<Packet> &found) {
   const Mode &m = kModes[t.mode];
   const uint64_t from_ = static_cast<uint64_t>(at) - lost, spare = 8 * static_cast<uint64_t>(blk);
-  const uint64_t s0 = from_ > spare ? from_ - spare : 0, s1 = std::min(from_ + static_cast<uint64_t>(m.burst_s() * fs) + spare, fed);
+  // (where the slot puts the sync word is known to 0.15 ms, and four symbols before it are all the demodulator uses: the
+  // preamble's first ones are not filtered)
+  const int lead = std::min(m.preamble, 6);
+  const uint64_t skip = static_cast<uint64_t>((m.preamble - lead) * m.symbol_s() * fs);
+  const uint64_t s0 = from_ + skip > spare ? from_ + skip - spare : 0, s1 = std::min(from_ + static_cast<uint64_t>(m.burst_s() * fs) + spare, fed);
   if (s0 < whole_from || fed - s0 > ring.size())
     return false;
-  const size_t head = static_cast<size_t>((m.preamble + 5) * m.symbol_s() * fs) + 16 * static_cast<size_t>(blk);
+  const size_t head = static_cast<size_t>((lead + 5) * m.symbol_s() * fs) + 16 * static_cast<size_t>(blk);
   Demod::Info info;
   Packet pk;
   if (!read(t.mode, s0, s1, ring_z.empty() ? First : Both, c, head, pk, info))
     return false;
-  const uint64_t began = s0 + static_cast<uint64_t>(std::max(0.0, info.first_sample) / (fs < 5e6 ? 2 : 1));
-  const double back = static_cast<double>(fed - began) / fs;
+  const uint64_t first = began(s0, info);
+  const double back = static_cast<double>(fed - first) / fs;
   pk.t = t_end - back, pk.t_utc = utc_end - back; // (named() goes by it)
   // this link's, or it does not count: as sent (sync packets, "hybrid" switches), with the place in the hop, or the counter
   const int d = pk.seed ^ t.seed;
@@ -1251,9 +1284,10 @@ bool Scanner::Impl::weak(Chan &c, const Track &t, double at, double power, std::
   pk.db = static_cast<float>(10 * std::log10(std::max(power / c.quiet, 1e-9)));
   for (Seen &e : seen)
     if (e.seed == pk.seed)
-      e.n = 3, e.last = std::max(e.last, began);
+      e.n = 3, e.last = std::max(e.last, first);
+  c.run_first = first / static_cast<uint64_t>(blk), c.run_last = c.run_first + static_cast<uint64_t>(m.burst_s() * fs) / static_cast<uint64_t>(blk), c.run_read = true; // (not to be tried for another link)
   found.push_back(pk);
-  heard(pk, t.mode, static_cast<double>(began + lost), power);
+  heard(pk, t.mode, static_cast<double>(first + lost), power);
   return true;
 }
 

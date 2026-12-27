@@ -115,15 +115,17 @@ all of it. Made-up links at 40 MS/s, sticks only, carrier over noise in the chan
 
 | Rate | 6 dB | 0 dB | -3 dB | -6 dB | -9 dB |
 |---|---|---|---|---|---|
-| 50 Hz | 100 % | 100 % | 99 % | 99 % | 66 % |
-| 150 Hz | 100 % | 100 % | 98 % | 86 % | 2 % |
-| 250 Hz | 100 % | 96 % | 83 % | 5 % | 0 |
-| 333 Hz | 98 % | 69 % | 2 % | 0 | 0 |
-| 500 Hz | 66 % | 13 % | 0 | 0 | 0 |
+| 50 Hz | 100 % | 100 % | 100 % | 97 % | 66 % |
+| 150 Hz | 100 % | 100 % | 99 % | 86 % | 0 |
+| 250 Hz | 100 % | 98 % | 86 % | 5 % | 0 |
+| 333 Hz | 100 % | 67 % | 2 % | 0 | 0 |
+| 500 Hz | 66 % | 12 % | 0 | 0 | 0 |
 
 A real 250 Hz link, 5 s by an 8812BU at 2.4 GHz with Wi-Fi around it, its samples made weaker and noise added: of the packets read in the clean one, before 34 %
-of the sticks at 33 dB less and none at 40; now 82 % at 40, 69 % at 43 and 21 % at 46 with one antenna, 85, 76 and 38 % with both. The receiver's answers begin 0.22 ms before their slot.
-The Steam Deck, a made-up 250 Hz link at 40 MS/s, share of a core: 18 % before; now 16 % with one antenna, 25 % with both, and 34 % with both on a weak link.
+of the sticks at 33 dB less and none at 40; now 82 % at 40, 70 % at 43 and 22 % at 46 with one antenna, 85, 76 and 39 % with both. The receiver's answers begin 0.22 ms before their slot.
+The Steam Deck, a made-up 250 Hz link at 40 MS/s, share of a core, a strong link and one at -3 dB: before 14 to 18 % and 8 % (reading nothing of the weak one), one antenna; now
+13 and 13 % with one antenna, 20 and 24 % with both. The ring written past the caches (`keep`) saves 9 to 13 % of that, a weak packet read from six symbols before its sync word
+another 7 % of a weak link's. Bin powers and symbol peaks worked out side by side saved 4 % on a PC and cost 16 to 35 % on the Deck: left out.
 
 **A second build for processors with AVX2 and FMA, 2026-12-26** (`fpvnow-v3`, `release/fpvnow.sh`): the same source, `-march=x86-64-v3`. The Steam Deck, a stand-in for its
 own card at 20 MS/s, a weak signal, four runs each: the first decoder thread 34 to 27 % of a core, the second 23 to 18, from capture to decoded 0.58 to 0.49 ms (median);
