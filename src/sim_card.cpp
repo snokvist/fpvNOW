@@ -149,6 +149,7 @@ void SimCard::run() {
     const std::lock_guard l(_m);
     _game = game, _said = said, _to = to;
   };
+  std::string turned_away; // the last one that was, as the log has it
   const auto take_in = [&] { // someone who connects: of this user, with a Hello within a moment
     const int s = accept4(_listen, nullptr, nullptr, SOCK_CLOEXEC);
     if (s < 0)
@@ -168,7 +169,8 @@ void SimCard::run() {
       ::close(s);
       if (!client.feed)
         set("", name + ": " + why);
-      std::fprintf(stderr, "simulator: %s not taken: %s\n", name.c_str(), why);
+      if (const std::string line = name + " not taken: " + why; line != turned_away) // (it asks twice a second)
+        std::fprintf(stderr, "simulator: %s\n", line.c_str()), turned_away = line;
     };
     if (h.version != sim::kVersion)
       return no(sim::Welcome::Version, "it is made for another version of fpvNOW");
@@ -183,7 +185,7 @@ void SimCard::run() {
       client.feed->want_hz = _feed->want_hz.load();
       if (answer(s, sim::Welcome::Yes, fd)) {
         _wide = false, set(name, "", s);
-        std::fprintf(stderr, "simulator: %s is there\n", name.c_str());
+        std::fprintf(stderr, "simulator: %s is there\n", name.c_str()), turned_away.clear();
       } else {
         client.close();
       }

@@ -90,7 +90,7 @@ int main() {
 
   CHECK(greet(socket, 99, sim::Video::Analog) == sim::Welcome::Version);
   CHECK(greet(socket, sim::kVersion, sim::Video::Digital) == sim::Welcome::NotThisVideo);
-  CHECK(card.words().find("digital") != std::string::npos);
+  CHECK(within(5, [&] { return card.words().find("digital") != std::string::npos; })); // (the answer comes before the words)
   CHECK(greet(socket, sim::kVersion, sim::Video::Analog, 7) == -1);
 
   std::optional<sim::Link> game;

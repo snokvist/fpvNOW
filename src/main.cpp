@@ -141,7 +141,7 @@ int main(int argc, char **argv) {
       analog.sim = mode == 2;
       const auto simulator = [&]() -> std::string { // (its socket is there only while it is on; the receiver's sticks go to it)
         if (card)
-          card->want(false);
+          card->settle(), card->want(false); // (the first: it may just have come from Wi-Fi, and would not go back)
         std::optional<fpv::SimCard> game;
         try {
           game.emplace(sim::kSocket, card.get());
