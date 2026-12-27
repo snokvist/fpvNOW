@@ -39,9 +39,14 @@ int main() {
     std::ofstream(file) << text;
     CHECK(fpv::Settings::load().hold_frames == frames);
   }
-  s.hold_frames = 1;
-  s.save();
-  CHECK(fpv::Settings::load().hold_frames == 1);
+  for (int n : {0, 1, 2}) {
+    s.hold_frames = n;
+    s.save();
+    CHECK(fpv::Settings::load().hold_frames == n);
+    std::ifstream f(file); // (a version from before reads the switch)
+    const std::string text{std::istreambuf_iterator<char>(f), {}};
+    CHECK(text.find(n ? "\"hold_torn\": true" : "\"hold_torn\": false") != std::string::npos);
+  }
   // No file may grow: every write fails, but opening and renaming do not
   std::signal(SIGXFSZ, SIG_IGN);
   rlimit was{}, none{};

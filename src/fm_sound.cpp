@@ -27,7 +27,8 @@ constexpr float kWeak = 0.35f, kStrong = 2, kSwing = 1.7f, kJump = 0.4f, kJumps 
 constexpr float kClick = 2.5f;
 constexpr size_t kSide = 12;
 constexpr double kFew = 0.1;
-constexpr int kLook = 30; // blocks without a carrier, then the other one is tried
+constexpr int kLook = 4;    // blocks without a carrier, then the other one is tried: so long at most the sound is late after a dropout
+constexpr int kLeast = 625; // samples of the carrier in a block, a quarter of it: fewer say nothing (the rest was lost)
 
 std::vector<double> low_pass(int taps, double cut, double rate) { // (a windowed sinc, its sum 1)
   std::vector<double> h(taps);
@@ -96,7 +97,7 @@ void FmSound::add(float v, bool good) {
   }
   if (_broken && _fm.size() - _from >= kLongest) {
     _lost = true, line(_fm.size(), 0);
-    _from = _fm.size();
+    _from = _fm.size(), _good = 0;
   }
 }
 
@@ -146,7 +147,7 @@ void FmSound::feed(const float *d, size_t n, const std::function<void(const std:
       continue;
     _fill = 0;
     const Strength &c = _whole.n >= (1 - kFew) * _all.n ? _whole : _all;
-    const bool silent = !(c.n > 0 && c.sum2 * c.n < (1 + (_gain > 0 ? kShut : kOpen)) * c.sum * c.sum); // (so also if they are not numbers)
+    const bool silent = !(c.n >= kLeast && c.sum2 * c.n < (1 + (_gain > 0 ? kShut : kOpen)) * c.sum * c.sum); // (so also if they are not numbers)
     const float to = silent ? 0.f : 1.f, step = (to - _gain) / kBlock; // (eased over the block: no click)
     for (int k = 0; k < kBlock; k++)
       _block[k] = static_cast<int16_t>(std::lround(32767 * std::clamp(_raw[k] * (_gain += step), -1.f, 1.f)));

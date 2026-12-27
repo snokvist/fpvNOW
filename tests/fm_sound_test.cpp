@@ -105,6 +105,23 @@ int main() {
     const Heard lost = hear(clean, n);
     check(lost.tone > 30 && lost.silent == 0, "samples lost each 20 ms, dB", lost.tone);
   }
+  // A dropout: the sound is back soon after the signal, wherever it was being looked for meanwhile
+  {
+    const std::vector<float> noise = make({.sound = 0, .cnr = -20}, 0.8);
+    int latest = 0;
+    for (int ms = 300; ms <= 700; ms += 50) {
+      fpv::FmSound s;
+      int first = -1, n = 0;
+      const auto all = [&](const std::vector<float> &d, size_t len, const auto &out) {
+        for (size_t i = 0; i + 4000 <= len; i += 4000) s.feed(d.data() + i, 4000, out);
+      };
+      const auto none = [](const auto &, bool) {};
+      all(clean, 4000000, none), all(noise, static_cast<size_t>(ms) * 20000, none);
+      all(clean, 10000000, [&](const auto &, bool silent) { if (!silent && first < 0) first = n; n++; });
+      latest = std::max(latest, first < 0 ? 1000 : 10 * first);
+    }
+    check(latest <= 60, "back after a dropout, ms at most", latest);
+  }
   // nothing it is given keeps it from going on
   fpv::FmSound f;
   std::vector<float> nan(8192, NAN);
