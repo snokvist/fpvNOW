@@ -4,7 +4,8 @@ The menu's **Sim**, beside Analog and Digital (or `fpvnow --sim`), shows a game'
 of its quad's video transmitter, and fpvNOW decodes that as it decodes a real one. So a weak signal has the noise, the sparkles and the torn lines
 that this decoder makes of it, and on another channel there is nothing to see.
 
-The game is [fpvnow-sim](https://github.com/snokvist/fpvnow-sim). To try this without it, there is a moving test picture:
+The game is [fpvnow-sim](https://github.com/snokvist/fpvnow-sim). Where it is installed beside fpvNOW (`game/fpvnow-sim`), Sim starts it, with its window out of the way, and ends it
+when you leave Sim. One that you started yourself goes first. To try this without it, there is a moving test picture:
 
 ```
 build/fpvnow --sim --mhz 5806 &

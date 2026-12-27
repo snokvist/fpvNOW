@@ -1,5 +1,6 @@
 #!/bin/bash
 # release/build.sh VERSION [OUTDIR]: the release, one package for a PC and the Steam Deck, and its source.
+# GAME=/folder: with the simulator, as fpvnow-sim's release/build.sh made it (its source is not in this one's).
 #
 # Built in an Ubuntu 24.04 folder (glibc 2.39), so that it runs on that and everything newer. No root and no Docker: bwrap.
 # The folder is made once in ~/.cache/fpvnow-release (about 2 GB). The checkout's committed state is what is built.
@@ -15,6 +16,7 @@ PACKAGES="g++-14 gcc-14 cmake make pkg-config libwayland-bin libwayland-dev wayl
 
 [ -z "$(git -C "$TOP" status --porcelain)" ] || { echo "there are changes that are not committed: a release is built from a commit" >&2; exit 1; }
 [[ $V =~ ^[0-9A-Za-z.+-]+$ ]] || { echo "a version like 0.1.0" >&2; exit 1; }
+[ -z "${GAME:-}" ] || [ -x "$GAME/fpvnow-sim" ] || { echo "no fpvnow-sim in $GAME" >&2; exit 1; }
 
 in_root() { # [bwrap options] -- COMMAND...
   local o=(); while [ "$1" != -- ]; do o+=("$1"); shift; done; shift
@@ -70,6 +72,7 @@ cp "$SRC/external/waybeam-sdr/external/devourer/LICENSE" "$P/licenses/devourer.t
 cp "$SRC/third_party/chakra-petch/OFL.txt" "$P/licenses/ChakraPetch-OFL.txt"
 cp "$SRC/release/licenses-README.md" "$P/licenses/README.md"
 cp "$SRC/release/Install fpvNOW.desktop" "$P/"
+[ -z "${GAME:-}" ] || cp -r "$GAME" "$P/game"
 chmod 755 "$P/Install fpvNOW.desktop" "$P"/{fpvnow,fpvnow-v3,now_link,pci_rx,pcie_direct_run.py,install.sh,fpvnow.sh}
 
 # Each adapter the program knows is in the rule that opens it
