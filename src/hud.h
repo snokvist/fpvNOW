@@ -25,6 +25,8 @@ public:
   Hud &operator=(const Hud &) = delete;
   // Over a window w x h at time t (steady, s). (The vertices are made anew only when a figure or the window changes)
   void draw(const Overlay &ov, int w, int h, double t);
+  bool lean(const Overlay &ov, double t); // before draw(): the panels go with the sticks; true: they have moved
+  int rows(int w, int h) const;           // how far up from the window's foot they reach, however they lean
   bool moving() const { return _motion.moving(); } // it has to be drawn again for the panels to come to rest
 
 private:

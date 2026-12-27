@@ -196,6 +196,8 @@ Window::Window(Settings &s, bool fullscreen) : _p(new Impl) {
   p.osd_tex = texture(GL_LINEAR);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1280, 720, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr); // (the OSD layer's size)
   p.paint = std::make_unique<Painter>();
+  const char *ext = eglQueryString(p.ed, EGL_EXTENSIONS);
+  p.ages = ext && std::strstr(ext, "EGL_EXT_buffer_age");
 }
 
 Window::~Window() {
@@ -232,8 +234,8 @@ namespace {
 constexpr float kNoticePropDp = 52.5f, kNoticeDp = 15.5f;
 
 // The sticks, the notice and the strip over a window w wide and h high whose picture is at (px, py, pw, ph) (the figures:
-// OSD characters, osd.h, or the HUD's, hud.h)
-void lay_out(Painter &pt, const Overlay &ov, bool hud, const std::vector<float> *q, int w, int h, int px, int py, int pw, int ph, float dp, double now) {
+// OSD characters, osd.h, or the HUD's, hud.h). q: each row's quality as its colour; of those what is in the window's rows [from, to) at least
+void lay_out(Painter &pt, const Overlay &ov, bool hud, const std::vector<Rgba> *q, int w, int h, int px, int py, int pw, int ph, float dp, double now, int from, int to) {
   const int em_px = static_cast<int>(std::lround(12.5f * dp));
   const float em = static_cast<float>(em_px);
   const float m = std::round(em * 0.9f);
@@ -280,11 +282,13 @@ void lay_out(Painter &pt, const Overlay &ov, bool hud, const std::vector<float> 
     const float x = static_cast<float>(px + pw) + (static_cast<float>(w - px - pw) >= sw ? 0.f : -sw);
     const float rh = static_cast<float>(ph) / static_cast<float>(q->size());
     for (size_t r = 0; r < q->size();) { // (runs of one colour, one rectangle)
-      const Rgba c = quality_colour((*q)[r]);
+      const Rgba c = (*q)[r];
       size_t e = r + 1;
-      while (e < q->size() && quality_colour((*q)[e]) == c)
+      while (e < q->size() && (*q)[e] == c)
         e++;
-      pt.rect(x, static_cast<float>(py) + rh * static_cast<float>(r), sw, rh * static_cast<float>(e - r), c);
+      const float y0 = static_cast<float>(py) + rh * static_cast<float>(r), y1 = static_cast<float>(py) + rh * static_cast<float>(e);
+      if (y1 + 2 >= static_cast<float>(from) && y0 - 2 <= static_cast<float>(to))
+        pt.rect(x, y0, sw, rh * static_cast<float>(e - r), c);
       r = e;
     }
   }
@@ -317,9 +321,13 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   // time, longer than from one field to the next
   constexpr double kNextFieldS = 0.025;
   bool held = false; // (one is waiting so)
+  std::vector<Rgba> shades; // each row's quality (Field::q) as its colour
+  Window::Impl::Rows fresh{1 << 30, 0}; // the picture's rows that came since the last draw
+  std::array<int, 7> laid{};            // where things were in it
 
   // One frame: the picture (the field, or the card), the strip and the figures; with the field's record for shown()
   const auto draw = [&](bool field) {
+    const double at = steady_s();
     if (p.pend_w > 0 && (p.pend_w != p.w || p.pend_h != p.h)) {
       p.w = p.pend_w, p.h = p.pend_h;
       p.host->resize();
@@ -348,59 +356,110 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
       glDisable(GL_BLEND);
     };
+    // Only what has changed since the buffer in hand was shown is drawn again: the rows that came, and the HUD's when it leans.
+    // Anything else that is new: all of it
+    std::array<Window::Impl::Rows, 2 * Window::Impl::kAges> band; // (from the top, apart from each other)
+    int bands = 1;
+    bool whole = true;
+    {
+      using Rows = Window::Impl::Rows;
+      const bool hud = p.s->hud && p.hud && !p.menu->open;
+      const bool leans = hud && p.hud->lean(ov, at);
+      const std::array<int, 7> now_laid{p.w, p.h, pw, ph, p.s->hud, p.menu->open, card};
+      const bool part = p.ages && field && have_field && !dirty && !p.gpu && !p.menu->open && ov.status.empty() && (hud || !p.s->hud) && now_laid == laid && fresh.from < fresh.to;
+      laid = now_laid;
+      std::rotate(p.changed.begin(), p.changed.end() - 1, p.changed.end());
+      p.changed[0] = {};
+      if (part) { // (a row's pixels, and those that are smoothed with it)
+        const int near = ph / f.height + 3;
+        p.changed[0].picture = {std::max(0, py + fresh.from * ph / f.height - near), std::min(p.h, py + (fresh.to * ph + f.height - 1) / f.height + near)};
+        p.changed[0].hud = leans ? Rows{p.h - p.hud->rows(p.w, p.h), p.h} : Rows{0, 0};
+      }
+      fresh = {1 << 30, 0};
+      EGLint age = 0;
+      if (p.ages && !(eglQuerySurface(p.ed, p.es, EGL_BUFFER_AGE_EXT, &age)))
+        age = 0;
+      if (age > 0 && age <= Window::Impl::kAges) {
+        bands = 0;
+        const auto add = [&](Rows r) { // (with those it meets)
+          if (r.from >= r.to)
+            return;
+          for (int i = 0; i < bands;)
+            if (band[i].from <= r.to && r.from <= band[i].to)
+              r = {std::min(r.from, band[i].from), std::max(r.to, band[i].to)}, band[i] = band[--bands], i = 0;
+            else
+              i++;
+          band[bands++] = r;
+        };
+        for (int i = 0; i < age; i++)
+          add(p.changed[static_cast<size_t>(i)].picture), add(p.changed[static_cast<size_t>(i)].hud);
+        whole = band[0].from <= 0 && band[0].to >= p.h;
+      }
+    }
     const auto picture = [&](float x, float y, float w, float h, float radius) { // (rounded: the corners show the menu)
       glUseProgram(p.prog);
       glUniform3f(p.box, w, h, radius);
       quad(p.prog, p.gpu ? p.gpu_tex : p.tex, x, y, w, h, radius > 0);
     };
-    glViewport(0, 0, p.w, p.h);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE); // (the window stays opaque: blending keeps its alpha at 1)
-    p.menu->fullscreen = p.is_fs;
-    if (p.menu->open) { // the menu, the picture small in its preview
-      const Rect pv = p.menu->draw(*p.paint, p.w, p.h, ov.menu, steady_s());
-      p.paint->draw(p.w, p.h);
-      if (have_field || card)
-        picture(pv.x, pv.y, pv.w, pv.h, p.menu->preview_radius());
-      p.menu->over(*p.paint, ov.menu);
-      p.paint->draw(p.w, p.h);
-    } else {
-      p.menu->not_drawn();
-      if (have_field || card)
-        picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph), 0);
-      // fpvDROID's sizes by a dp that fits its 470 dp menu to the window
-      const float dp = std::clamp(static_cast<float>(p.h) / 560.f, 0.8f, 3.f);
-      lay_out(*p.paint, ov, p.s->hud, card || steady_s() - last_field > kFrozenS ? nullptr : &f.q, p.w, p.h, px, py, pw, ph, dp, steady_s());
-      p.paint->draw(p.w, p.h);
-      if (p.s->hud) { // the figures as the HUD's panels
-        if (!p.hud)
-          p.hud = std::make_unique<Hud>();
-        p.hud->draw(ov, p.w, p.h, steady_s());
-      } else { // ... as OSD characters, over the screen's 16:9 middle (the goggles' screen), last: over the strip
-        constexpr int kW = kp::OsdPainter::kScreenW; // (the layer: the goggles' screen, smoothed to this one by the shader)
-        const int sw = std::min(p.w, p.h * 16 / 9), sh = sw * 9 / 16;
-        if (auto layer = p.osd_layer.update(osd::painter(), p.osd_grid)) {
-          glBindTexture(GL_TEXTURE_2D, p.osd_tex);
-          if (layer != p.osd_shown) // (a new layer: all of it)
-            p.osd_shown = layer, p.osd_seen = 0;
-          layer->changes(p.osd_seen, [&](int lo, int hi, const uint8_t *px) {
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, lo, kW, hi - lo, GL_RGBA, GL_UNSIGNED_BYTE, px);
-          });
-          // (only where there are characters: the shader over all of it was over half of the graphics chip's time)
-          const float x = static_cast<float>(p.w - sw) / 2, y = static_cast<float>(p.h - sh) / 2;
-          const int left = static_cast<int>(x), foot = p.h - static_cast<int>(y + static_cast<float>(sh)), kH = kp::OsdPainter::kScreenH;
-          glEnable(GL_SCISSOR_TEST);
-          for (const osd::Box &b : p.osd_boxes) { // (its pixels: each one it touches)
-            const int x0 = b.x0 * sw / kW, x1 = (b.x1 * sw + kW - 1) / kW, y0 = b.y0 * sh / kH, y1 = (b.y1 * sh + kH - 1) / kH;
-            glScissor(left + x0, foot + sh - y1, x1 - x0, y1 - y0);
-            quad(p.osd_prog, p.osd_tex, x, y, static_cast<float>(sw), static_cast<float>(sh), true);
+    for (int n = 0; n < bands; n++) {
+      const int foot_row = p.h - band[n].to, rows = band[n].to - band[n].from; // (as OpenGL counts them, from the foot)
+      if (!whole)
+        glEnable(GL_SCISSOR_TEST), glScissor(0, foot_row, p.w, rows);
+      glViewport(0, 0, p.w, p.h);
+      glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+      glClearColor(0, 0, 0, 1);
+      glClear(GL_COLOR_BUFFER_BIT);
+      glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE); // (the window stays opaque: blending keeps its alpha at 1)
+      p.menu->fullscreen = p.is_fs;
+      if (p.menu->open) { // the menu, the picture small in its preview
+        const Rect pv = p.menu->draw(*p.paint, p.w, p.h, ov.menu, at);
+        p.paint->draw(p.w, p.h);
+        if (have_field || card)
+          picture(pv.x, pv.y, pv.w, pv.h, p.menu->preview_radius());
+        p.menu->over(*p.paint, ov.menu);
+        p.paint->draw(p.w, p.h);
+      } else {
+        p.menu->not_drawn();
+        if (have_field || card)
+          picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph), 0);
+        // fpvDROID's sizes by a dp that fits its 470 dp menu to the window
+        const float dp = std::clamp(static_cast<float>(p.h) / 560.f, 0.8f, 3.f);
+        lay_out(*p.paint, ov, p.s->hud, card || at - last_field > kFrozenS ? nullptr : &shades, p.w, p.h, px, py, pw, ph, dp, at, whole ? 0 : band[n].from, whole ? p.h : band[n].to);
+        p.paint->draw(p.w, p.h);
+        if (p.s->hud) { // the figures as the HUD's panels
+          if (!p.hud)
+            p.hud = std::make_unique<Hud>();
+          if (whole || band[n].to > p.h - p.hud->rows(p.w, p.h)) // (else none of it is in there)
+            p.hud->draw(ov, p.w, p.h, at);
+        } else { // ... as OSD characters, over the screen's 16:9 middle (the goggles' screen), last: over the strip
+          constexpr int kW = kp::OsdPainter::kScreenW; // (the layer: the goggles' screen, smoothed to this one by the shader)
+          const int sw = std::min(p.w, p.h * 16 / 9), sh = sw * 9 / 16;
+          if (auto layer = p.osd_layer.update(osd::painter(), p.osd_grid)) {
+            glBindTexture(GL_TEXTURE_2D, p.osd_tex);
+            if (layer != p.osd_shown) // (a new layer: all of it)
+              p.osd_shown = layer, p.osd_seen = 0;
+            layer->changes(p.osd_seen, [&](int lo, int hi, const uint8_t *px) {
+              glTexSubImage2D(GL_TEXTURE_2D, 0, 0, lo, kW, hi - lo, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            });
+            // (only where there are characters: the shader over all of it was over half of the graphics chip's time)
+            const float x = static_cast<float>(p.w - sw) / 2, y = static_cast<float>(p.h - sh) / 2;
+            const int left = static_cast<int>(x), foot = p.h - static_cast<int>(y + static_cast<float>(sh)), kH = kp::OsdPainter::kScreenH;
+            glEnable(GL_SCISSOR_TEST);
+            for (const osd::Box &b : p.osd_boxes) { // (its pixels: each one it touches)
+              const int x0 = b.x0 * sw / kW, x1 = (b.x1 * sw + kW - 1) / kW, y0 = b.y0 * sh / kH, y1 = (b.y1 * sh + kH - 1) / kH;
+              const int lo = whole ? foot + sh - y1 : std::max(foot + sh - y1, foot_row), hi = whole ? foot + sh - y0 : std::min(foot + sh - y0, foot_row + rows);
+              if (hi <= lo)
+                continue;
+              glScissor(left + x0, lo, x1 - x0, hi - lo);
+              quad(p.osd_prog, p.osd_tex, x, y, static_cast<float>(sw), static_cast<float>(sh), true);
+            }
+            glDisable(GL_SCISSOR_TEST);
           }
-          glDisable(GL_SCISSOR_TEST);
         }
       }
     }
+    if (!whole)
+      glDisable(GL_SCISSOR_TEST);
     const Shown rec{f.seq, f.t_first, f.t_last, f.t_decoded, 0, 0, false, false};
     const double t_swapped = p.host->swap(field ? &rec : nullptr);
     last_draw = steady_s(), dirty = held = false; // (t_swapped: on the system clock, as the capture times)
@@ -493,13 +552,20 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       if (p.s->fine_lines && p.s->smooth_lines && !f.gpu) {
         try {
           if (!p.fine)
-            p.fine = std::make_unique<FineLines>();
+            p.fine = std::make_unique<FineLines>(), dirty = true; // (it writes the rows above anew)
           p.fine->put(p.tex, f.px.data(), f.q.data(), f.width, f.height, f.y0, f.y1, f.done, f.field, f.upper);
         } catch (const std::exception &e) { // (the picture goes on without)
           std::fprintf(stderr, "Fine lines: %s\n", e.what());
           p.s->fine_lines = false;
         }
       }
+      if (card || full_upload || !have_field)
+        dirty = true;
+      const bool all = shades.size() != f.q.size() || full_upload;
+      shades.resize(f.q.size());
+      for (size_t i = all ? 0 : static_cast<size_t>(f.y0); i < (all ? shades.size() : std::min(shades.size(), static_cast<size_t>(f.y1))); i++)
+        shades[i] = quality_colour(f.q[i]);
+      fresh.from = std::min(fresh.from, f.y0 - (p.fine ? 4 : 0)), fresh.to = std::max(fresh.to, f.y1);
       have_field = true, card = false, full_upload = false, last_field = now;
       if (p.vsync && now - moved < move_s()) { // (the display may still have that draw)
         held = true;
