@@ -93,10 +93,38 @@ int main() {
   game->signal(40, -40); // (one antenna)
   CHECK(within(20, locked));
 
+  { // the radio's sticks, to the game: each, at once; lost by a word or by silence
+    CHECK(!game->sticks().heard && !game->sticks().armed);
+    fpv::RcChannels c{true, {}, -71, 96};
+    c.ch.fill(992), c.ch[0] = 1811, c.ch[2] = 172, c.ch[4] = 1792;
+    const uint64_t before = game->stick_packets();
+    int slow = 0;
+    for (int k = 0; k < 200; k++) {
+      const double t = fpv::steady_s();
+      const uint64_t n = game->stick_packets();
+      card.sticks(c);
+      while (game->stick_packets() == n && fpv::steady_s() - t < 0.5)
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+      slow += fpv::steady_s() - t > 0.003;
+    }
+    const sim::Sticks s = game->sticks();
+    CHECK(game->stick_packets() == before + 200 && slow < 60);
+    CHECK(s.heard && s.armed && s.ch[0] == 1 && s.ch[2] == -1 && std::abs(s.ch[1]) < 0.001f && s.dbm == -71 && s.lq == 96);
+    card.sticks({});
+    CHECK(within(5, [&] { return !game->sticks().heard; }) && !game->sticks().armed && game->sticks().ch[0] == 1);
+    c.ch[4] = 191, card.sticks(c);
+    CHECK(within(5, [&] { return game->sticks().heard; }) && !game->sticks().armed);
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    CHECK(!game->sticks().heard);
+    card.sticks(c); // (the last game's are not the next one's)
+  }
+
   game.reset();
+  card.sticks({}); // (nobody there)
   CHECK(within(20, [&] { return !card.words().empty() && !locked(); }));
   game.emplace("Game", sim::Transmitter::Standard::Ntsc, 5880e6, socket);
   CHECK(within(20, [&] { return locked() && std::string(rx->stats().std_name) == "NTSC"; }));
+  CHECK(!game->sticks().heard);
   std::printf("%s; %llu banks lost, the simulator fell behind %llu times\n", failed ? "FAILED" : "ok", static_cast<unsigned long long>(rx->lost_banks()), static_cast<unsigned long long>(game->late()));
   return failed != 0;
 }

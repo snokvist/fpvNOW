@@ -287,12 +287,31 @@ int main() {
   }
   for (const int code : {KEY_TAB, KEY_DOWN}) { // ... a key before that draw: from where it takes the mark, Select does not switch back
     Bench b(false, 0);
-    b.go("US");
+    b.go("USDS");
     const bool is = b.s.digital;
     b.m.tell({});
     b.m.key(code, false, "", b.t), b.draw();
     b.go("S");
     CHECK(b.s.digital == is);
+  }
+  { // the switch goes on to the simulator and back; it has two tabs of its own
+    Bench b(false, 0);
+    b.st.elrs_tab = b.st.uart = true, b.s.channel_mhz = 5658, b.draw();
+    b.go("U");
+    b.go("SDDS"); // (of three: in, two on, take it)
+    CHECK(b.s.mode() == 2 && b.s.channel_mhz == 5806);
+    MenuActions a;
+    a.tune = a.scan = a.gain = a.jobs = a.sound = [&b] { b.did += "radio;"; };
+    b.m.tell(a), b.m.show(0), b.m.not_drawn(), b.draw();
+    b.go("S"), b.go("S");
+    CHECK(!b.s.ground_osd && b.did.empty()); // (the page's first: Ground OSD)
+    b.go("DS");
+    CHECK(b.s.stick_link == 0);
+    const bool moves = b.s.hud_moves;
+    b.m.show(1), b.m.not_drawn(), b.draw(), b.go("SDDS"); // (Figures, Figure style, HUD moves)
+    CHECK(b.s.hud_moves != moves && b.did.empty() && b.s.uart && b.s.mode() == 2);
+    b.s.set_mode(0), b.draw();
+    CHECK(b.s.channel_mhz == 5658 && !b.s.uart);
   }
   { // opened by the sticks it closes by itself, by a hand it does not; a key makes it the hand's
     Bench b(false, 0);

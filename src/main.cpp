@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <optional>
 #include <string>
 
 #include <sys/prctl.h>
@@ -39,13 +40,13 @@ void hold(fpv::Window &win, const fpv::Settings &s, fpv::UartSticks &uart, const
   actions.quit = [] { g_stop = true; };
   fpv::Overlay o;
   o.status = o.menu.detail = why, o.menu.headline = "No video";
-  const bool digital = s.digital;
+  const int mode = s.mode();
   const double end = fpv::steady_s() + 2;
-  win.run(actions, -1, [](fpv::Field &) { return false; }, [&] { return g_stop || s.digital != digital || fpv::steady_s() > end; }, [](const fpv::Shown &) {}, [&] {
+  win.run(actions, -1, [](fpv::Field &) { return false; }, [&] { return g_stop || s.mode() != mode || fpv::steady_s() > end; }, [](const fpv::Shown &) {}, [&] {
     uart.set(s.uart, s.stick_link == 0);
     const fpv::UartSticks::State u = uart.look(fpv::now_s());
     o.nav = u.nav, o.menu.stick_wait = u.wait;
-    o.menu.elrs_tab = o.menu.uart = s.uart, o.menu.elrs_note = u.words, o.menu.stick_hold = fpv::StickNav::kLandedS; // (its tab stays)
+    o.menu.elrs_tab = o.menu.uart = s.uart, o.menu.elrs_note = u.words, o.menu.sim_note = why, o.menu.stick_hold = fpv::StickNav::kLandedS; // (its tab stays)
     return o;
   });
 }
@@ -59,7 +60,7 @@ int main(int argc, char **argv) {
   fpv::Settings s = fpv::Settings::load();
   fpv::AnalogOptions analog;
   double seconds = 0;
-  bool fullscreen = true;
+  bool fullscreen = true, sim = false;
   int menu_tab = -1;
   std::string log, video_in;
   for (int i = 1; i < argc; i++) {
@@ -77,7 +78,7 @@ int main(int argc, char **argv) {
     else if (a == "--seconds") seconds = std::atof(next());
     else if (a == "--log") log = next();
     else if (a == "--replay") analog.replay.push_back(next()), s.digital = false;
-    else if (a == "--sim") analog.sim = true, s.digital = false; // a simulator in place of the receivers (sim_card.h)
+    else if (a == "--sim") sim = true; // a simulator in place of the receivers (sim_card.h)
     else if (a == "--video-in") video_in = next(), s.digital = true; // digital: H.265 over RTP, from a socket (h265.h)
     else if (a == "--camera") { // digital, live: a waybeam-now camera, its link id (hex) and Wi-Fi channel
       unsigned id = 0;
@@ -113,6 +114,8 @@ int main(int argc, char **argv) {
   // handler rather than SIG_IGN: the scripts it starts get the default back
   std::signal(SIGPIPE, [](int) {});
   std::signal(SIGCHLD, SIG_DFL); // (one that starts it may have it ignored: its children would then end unseen)
+  if (sim && analog.replay.empty())
+    s.set_mode(2);
   if (analog.mhz > 0) { // (on its channel, if it is one)
     if (const fpv::Channel *ch = fpv::channel_at(static_cast<int>(std::lround(analog.mhz)), s.band))
       s.band = ch->band;
@@ -121,7 +124,7 @@ int main(int argc, char **argv) {
   try {
     fpv::Window win(s, fullscreen);
     if (menu_tab >= 0)
-      win.show_menu(menu_tab == 4 && s.digital ? 5 : menu_tab);
+      win.show_menu(s.simulator ? menu_tab == 1 : menu_tab == 4 && s.digital ? 5 : menu_tab);
     std::fprintf(stderr, "window: %s\n", win.describe().c_str());
     // (for as long as fpvNOW runs: their ends can wait, on a sound server that hangs or a slow disk; and made before
     // this thread has its priority: theirs is an ordinary one)
@@ -129,22 +132,40 @@ int main(int argc, char **argv) {
     fpv::Recorder recorder;
     fpv::UartSticks uart; // (it goes on listening over a switch)
     fpv::StickNav air;    // (what was known over the air stays known: armed during a switch, the menu closes once the radio is heard)
-    const std::unique_ptr<fpv::Card> card = analog.sim ? std::unique_ptr<fpv::Card>(new fpv::SimCard(sim::kSocket)) : fpv::find_card(); // (kept over a switch between the two; at the end back to Wi-Fi)
+    const std::unique_ptr<fpv::Card> card = fpv::find_card(); // (kept over a switch between analog and digital; at the end back to Wi-Fi)
     std::string said;
-    for (;;) { // analog or digital, and the other when the menu switches
-      const bool digital = s.digital, trial = !analog.replay.empty() || !video_in.empty() || seconds > 0;
-      const std::string why = digital ? fpv::run_digital(win, s, sound, recorder, analog.sim ? nullptr : card.get(), uart, air, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, card.get(), uart, air, analog, seconds, log, g_stop);
+    for (;;) { // analog, digital or the simulator, and another when the menu switches
+      const int mode = s.mode();
+      const bool digital = mode == 1, trial = !analog.replay.empty() || !video_in.empty() || seconds > 0;
+      analog.sim = mode == 2;
+      const auto simulator = [&]() -> std::string { // (its socket is there only while it is on; the receiver's sticks go to it)
+        if (card)
+          card->want(false);
+        std::optional<fpv::SimCard> game;
+        try {
+          game.emplace(sim::kSocket);
+        } catch (const std::exception &e) {
+          return e.what();
+        }
+        const struct Passing { // (ends before `game` does, whatever happens)
+          fpv::UartSticks &u;
+          ~Passing() { u.pass_on({}); }
+        } passing{uart};
+        uart.pass_on([&](const fpv::RcChannels &c) { game->sticks(c); });
+        return fpv::run_analog(win, s, sound, recorder, &*game, uart, air, analog, seconds, log, g_stop);
+      };
+      const std::string why = mode == 2 ? simulator() : digital ? fpv::run_digital(win, s, sound, recorder, card.get(), uart, air, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, card.get(), uart, air, analog, seconds, log, g_stop);
       if (!why.empty() && why != said)
-        std::fprintf(stderr, "%s: %s\n", digital ? "digital" : "analog", why.c_str());
+        std::fprintf(stderr, "%s: %s\n", mode == 2 ? "simulator" : digital ? "digital" : "analog", why.c_str());
       said = why;
-      if (g_stop || win.closed() || (s.digital == digital && (trial || why.empty())))
+      if (g_stop || win.closed() || (s.mode() == mode && (trial || why.empty())))
         return why.empty() ? 0 : 1;
-      if (!why.empty() && s.digital == digital) // (switched meanwhile: the other one starts at once)
+      if (!why.empty() && s.mode() == mode) // (switched meanwhile: the other one starts at once)
         hold(win, s, uart, why);
       if (g_stop || win.closed())
         return 1;
       analog.mhz = 0; // (the settings have it, and what the menu makes of it)
-      if (s.digital != digital)
+      if (s.mode() != mode)
         analog.scan = false, analog.replay.clear(), video_in.clear(), log.clear(); // (as the menu has it from here on)
     }
   } catch (const std::exception &e) {

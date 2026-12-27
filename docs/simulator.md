@@ -1,6 +1,6 @@
 # A simulator in place of a receiver
 
-`fpvnow --sim` shows a game's quad instead of a real one. The game does not send a picture: it sends what a receiver would have
+The menu's **Sim**, beside Analog and Digital (or `fpvnow --sim`), shows a game's quad instead of a real one. The game does not send a picture: it sends what a receiver would have
 of its quad's video transmitter, and fpvNOW decodes that as it decodes a real one. So a weak signal has the noise, the sparkles and the torn lines
 that this decoder makes of it, and on another channel there is nothing to see.
 
@@ -8,14 +8,29 @@ There is no game yet, but a test picture:
 
 ```
 build/fpvnow --sim --mhz 5806 &
-build/fake_vtx [--ntsc] [--mhz 5806] [--cn DB | --range] [--seconds S]
+build/fake_vtx [--ntsc] [--bars] [--mhz 5806] [--cn DB | --range] [--seconds S]
 ```
 
 `--cn` is the signal over the noise at the receiver, in dB. By eye, both antennas alike: noise is seen from about 12 down, sparkles from 0, and at -6 the
-picture is all but gone. `--range` goes away and back again every 20 s. Either program can be started first, and again.
+picture is all but gone. `--range` goes away and back again every 20 s. `--bars` puts colour bars along the top, to check the colours by. Either program can be started first, and again.
 
-With `--sim` no adapter is opened, and the menu's **Digital** still is the real one. Not there yet: the sticks passed on to the game, digital video
-from it, a scan (it has no adapter to scan with) and the transmitter's sound. It is an option only, and not in the release package.
+It moves by itself until fpvNOW hears your radio. Then, armed, the throttle turns the propellers, and roll and pitch lean the picture. That is no
+flying yet: it shows that the sticks arrive.
+
+## The sticks
+
+An ExpressLRS receiver on USB is listened to by itself while Sim is on, and every packet goes on to the game
+as it comes, all 16 channels. fpvNOW shows them as ever: the HUD, the stick display, stick control.
+
+**Take the battery out of your real quad:** if it is bound to the same radio, it arms with the game's.
+
+## What it keeps to itself
+
+Sim's menu has two tabs: **Sim** (its game, your radio, the ground OSD, stick control) and **View**. It always listens on R5, 5806 MHz (`--mhz` for another, for once)
+and shows 4:3, and has its own **Stick control**; those of Analog and Digital come back as they were. The filters are Analog's, as set in its **Picture** tab. fpvNOW does not start with
+it again: it starts with the real one used last. No adapter is opened while it is on.
+
+Not there yet: digital video from the game, a scan (it has no adapter to scan with) and the transmitter's sound. The test picture is not in the release package.
 
 ## For a game
 
@@ -25,13 +40,18 @@ from it, a scan (it has no adapter to scan with) and the transmitter's sound. It
 sim::Link link("My game", sim::Transmitter::Standard::Pal, 5806e6); // looks for fpvNOW by itself, and again
 link.picture(rgba, 720, 576);  // each frame: copied. 4:3, 720 wide is all PAL and NTSC carry. Its OSD drawn in
 link.signal(18, 12);           // the signal over the noise at each of the two antennas, dB
+const sim::Sticks s = link.sticks(); // the radio as of now: s.ch[0..15] from -1 to 1 (roll, pitch, throttle, yaw, ..), s.armed
+if (!s.heard) { /* not heard: motors off */ }
 ```
+
+`sim/props.h` draws the two front propellers as the quad's camera sees them, in the bottom corners, about where the HUD has its panels:
+`step(seconds, throttle)`, then `draw(rgba)` over each frame.
 
 `link.fields()` counts the fields sent, 50 or 60 a second: one frame for each is enough.
 
 - **`sim/transmitter.h`** makes the samples: PAL or NTSC, FM, the noise of two antennas, 20 MS/s.
 - **`sim/protocol.h`** is how the two meet: a Unix socket, `@fpvnow-sim`. The game says first what it sends, analog or digital (fpvNOW does not
-  guess, and turns digital away for now), and gets shared memory for the samples, laid out as the built-in card's (`src/pci_feed.h`).
+  guess, and turns digital away for now), and gets shared memory for the samples, laid out as the built-in card's (`src/pci_feed.h`). The sticks come over the socket.
 - **`src/sim_card.h`** is fpvNOW's end. It gives noise while there is no game, or while the game stands still.
 
 Measured on a cloud machine (Xeon, 2.1 GHz): the transmitter takes about a third of one core. On a Steam Deck: not measured.

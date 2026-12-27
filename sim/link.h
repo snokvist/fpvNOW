@@ -15,6 +15,13 @@
 
 namespace sim {
 
+struct Sticks { // the radio's, as last heard by fpvNOW's receiver on UART
+  bool heard = false;         // not (for half a second): the rest is worth nothing, the quad has to come down
+  std::array<float, 16> ch{}; // -1 .. 1: roll, pitch, throttle, yaw, the arm switch, ..
+  int dbm = 0, lq = 0;        // the receiver's signal, its link quality in %
+  bool armed = false;         // by the same rule as fpvNOW's own
+};
+
 class Link {
 public:
   Link(std::string name, Transmitter::Standard s, double hz, std::string socket = kSocket); // hz: the transmitter's channel, 5806e6
@@ -22,6 +29,8 @@ public:
   void picture(const uint8_t *rgba, int width, int height); // copied; goes out from the next field on
   void signal(float cn_a_db, float cn_b_db) { _cn[0] = cn_a_db, _cn[1] = cn_b_db; } // at the receiver's two antennas (Transmitter::make)
   void channel(double hz) { _hz = hz; }
+  Sticks sticks() const; // as of now, any thread
+  uint64_t stick_packets() const { return _packets; } // so far
   bool connected() const { return _connected; }
   uint64_t fields() const { return _fields; } // begun so far: a game that draws one picture for each has none for nothing
   uint64_t late() const { return _late; }     // how often it fell behind real time and left out what it had missed
@@ -30,6 +39,7 @@ public:
 private:
   bool connect(int &sock, fpv::PciFeed *&feed);
   void run();
+  bool listen(int sock); // takes in what came; false: the other end is gone
   void send(int sock, fpv::PciFeed &feed); // until the other end is gone
   const std::string _name, _socket;
   const Transmitter::Standard _standard;
@@ -44,6 +54,9 @@ private:
   } _next, _now; // (_now: _thread's)
   bool _new = false;
   std::string _problem;
+  Sticks _sticks;
+  double _sticks_at = -1e9; // (steady, s)
+  std::atomic<uint64_t> _packets{0};
   std::thread _thread; // (last: it uses the others)
 };
 

@@ -15,6 +15,7 @@ namespace fpv {
 namespace {
 
 const char *kTabs[] = {"Channel", "View", "Picture", "Signal", "ELRS"}; // (ELRS: with an adapter for it)
+const char *kSimTabs[] = {"Sim", "View"};
 const char *kDigitalTabs[] = {"Find camera", "View", "Signal", "Camera settings", "Camera channel", "ELRS"};
 
 // fpvDROID's sizes (dp; MenuView.kt and Widgets.kt)
@@ -268,7 +269,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
     }
     const float y = m + dp(14);
     const float words_x = x0 + dp(80);
-    std::vector<std::string> lines = p.wrap(starting() ? _s.digital ? "Starting digital" : "Starting analog" : st.detail, sp(12.5f), right - words_x - dp(20));
+    std::vector<std::string> lines = p.wrap(starting() ? std::string(_s.simulator ? "Starting Sim" : _s.digital ? "Starting digital" : "Starting analog") : st.detail, sp(12.5f), right - words_x - dp(20));
     if (lines.size() > 2) // (room for two; a card's words are whole in its row)
       lines.resize(2), lines[1] += " ...";
     for (size_t i = 0; i < lines.size(); i++)
@@ -276,9 +277,9 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
     if (st.stick_wait > 0) // beside the prop
       p.text(x0 + dp(66), dp(17), std::to_string(st.stick_wait), sp(12.5f), skin::kOrange);
   }
-  _tabs = elrs_tab() + (st.elrs_tab ? 1 : 0);
+  _tabs = elrs_tab() + (st.elrs_tab && !_s.simulator ? 1 : 0);
   _tab = std::min(_tab, _tabs - 1);
-  if (const int tab = _tab + (_s.digital ? 10 : 0); tab != _drawn_tab) {
+  if (const int tab = _tab + 10 * _s.mode(); tab != _drawn_tab) {
     if (_focus >= _page) // (its page is another's now)
       _focus = kOnTabs, _inside = false;
     _drawn_tab < 0 ? _wash.opened(now, _tab) : _wash.chosen(now, _tab, tab / 10 != _drawn_tab / 10);
@@ -292,8 +293,8 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   p.rect(rail.x, rail.y, rail.w, rail.h, skin::kPanel, dp(kRadiusDp));
   p.outline(rail.x, rail.y, rail.w, rail.h, skin::kStroke, dp(kRadiusDp), std::max(1.f, dp(1)));
   const float pad = dp(8);
-  segmented(p, {rail.x + pad, rail.y + pad, rail.w - 2 * pad, dp(kRowDp)}, {"Analog", "Digital"}, _s.digital ? 1 : 0, [this](int i) {
-    _s.digital = i == 1; // (what runs sees it and ends; the other starts)
+  segmented(p, {rail.x + pad, rail.y + pad, rail.w - 2 * pad, dp(kRowDp)}, {"Analog", "Digital", "Sim"}, _s.mode(), [this](int i) {
+    _s.set_mode(i); // (what runs sees it and ends; the other starts)
     _s.save();
     _tab = 0;
   });
@@ -301,7 +302,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   _wash.mark(p, rail.x + pad, tabs_y, rail.w - 2 * pad, dp(kTabDp), dp(kTabDp) + dp(kTabGapDp), now);
   for (int i = 0; i < _tabs; i++) {
     const Rect t{rail.x + pad, tabs_y + static_cast<float>(i) * (dp(kTabDp) + dp(kTabGapDp)), rail.w - 2 * pad, dp(kTabDp)};
-    const char *name = (_s.digital ? kDigitalTabs : kTabs)[i];
+    const char *name = (_s.simulator ? kSimTabs : _s.digital ? kDigitalTabs : kTabs)[i];
     // (the blade pushes the words aside: a font with wide letters less far, they stay in the pill)
     const float aside = std::clamp(t.w - dp(24) - p.width(name, sp(15)), dp(38), dp(46));
     p.text(t.x + dp(14) + _wash.pushed(i, now) * aside, t.y + t.h / 2 + dp(5.5f), name, sp(15), i == _tab ? skin::kText : skin::kText2);
@@ -328,7 +329,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   if (_tab == elrs_tab())
     page_elrs(p, c, st);
   else switch (_tab) {
-  case 0: _s.digital ? page_cameras(p, c, st) : page_channel(p, c, st); break;
+  case 0: _s.simulator ? page_sim(p, c, st) : _s.digital ? page_cameras(p, c, st) : page_channel(p, c, st); break;
   case 1: page_view(p, c, st); break;
   case 2: _s.digital ? page_link(p, c, st) : page_picture(p, c); break;
   case 3: _s.digital ? page_camera(p, c, st) : page_signal(p, c, st); break;
@@ -661,7 +662,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
 void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
   const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
-  if (!_s.digital) { // (digital video says its own shape)
+  if (_s.mode() == 0) { // (digital video says its own shape, a game's is 4:3)
     const float cw = dp(56) * 2;
     const float h = setting_row(p, c, y, "Aspect ratio", "The camera's shape", cw);
     segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, {"4:3", "16:9"}, _s.wide ? 1 : 0, [this](int i) {
@@ -700,7 +701,7 @@ void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
     y += h;
     divider();
   }
-  {
+  if (!_s.simulator) { // (a game's is not there yet)
     const float h = setting_row(p, c, y, "Sound", !st.sound ? "No sound coming in" : _s.digital ? "From the camera's microphone" : "From the video transmitter", dp(50));
     toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.sound, [this](bool on) {
       _s.sound = on;
@@ -885,10 +886,8 @@ float Menu::stick_help(Painter &p, Rect c, float y, int hold) {
   return g + dp(12);
 }
 
-void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
-  float y = c.y;
+float Menu::stick_rows(Painter &p, Rect c, float y, const MenuState &st) {
   const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
-  y += elrs_source(p, c, y, st);
   divider();
   {
     const float h = setting_row(p, c, y, "Ground OSD", "The ELRS link's figures and sticks on the picture", dp(50));
@@ -909,6 +908,23 @@ void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
     if (_s.stick_link >= 0)
       y += stick_help(p, c, y, st.stick_hold);
   }
+  return y;
+}
+
+// Its game and the radio, as they are: there is nothing to choose
+void Menu::page_sim(Painter &p, Rect c, const MenuState &st) {
+  float y = c.y;
+  y += setting_row(p, c, y, "Game", st.sim_note, 0);
+  p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
+  y += setting_row(p, c, y, "Radio", st.elrs_note, 0);
+  stick_rows(p, c, y, st);
+}
+
+void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
+  float y = c.y;
+  const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
+  y += elrs_source(p, c, y, st);
+  y = stick_rows(p, c, y, st);
   if (_s.uart) // (one receiver, one link)
     return;
   divider();

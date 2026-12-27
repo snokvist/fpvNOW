@@ -47,6 +47,19 @@ int main() {
     const std::string text{std::istreambuf_iterator<char>(f), {}};
     CHECK(text.find(n ? "\"hold_torn\": true" : "\"hold_torn\": false") != std::string::npos);
   }
+  // The simulator has its channel, its shape and its sticks to itself: nothing of a real one changes, and it is not on at the next start
+  s.digital = true, s.uart = false, s.wide = true, s.save();
+  s.set_mode(2);
+  CHECK(s.mode() == 2 && !s.digital && s.channel_mhz == 5806 && s.band == 'R' && s.uart && !s.wide && s.stick_link == -1);
+  s.watch(5740), s.stick_link = 0, s.save(); // (F1: for once)
+  for (fpv::Settings t : {fpv::Settings::load(), (s.set_mode(1), s)}) {
+    CHECK(t.mode() == 1 && t.channel_mhz == 5806 && t.stick_link == 77 && !t.uart && t.wide);
+    t.set_mode(0);
+    CHECK(t.mode() == 0 && t.channel_mhz == 5806);
+    t.set_mode(2), t.set_mode(2);
+    CHECK(t.mode() == 2 && t.channel_mhz == 5806 && t.band == 'R' && !t.wide && t.uart && t.stick_link == 0);
+  }
+  s.set_mode(0), s.save();
   // No file may grow: every write fails, but opening and renaming do not
   std::signal(SIGXFSZ, SIG_IGN);
   rlimit was{}, none{};

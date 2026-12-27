@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "link.h"
 
-#include <poll.h>
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -11,6 +10,7 @@
 #include <sys/un.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -27,6 +27,8 @@ double utc() {
   clock_gettime(CLOCK_REALTIME, &t);
   return static_cast<double>(t.tv_sec) + 1e-9 * static_cast<double>(t.tv_nsec);
 }
+
+double steady() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
 
 } // namespace
 
@@ -46,6 +48,34 @@ void Link::picture(const uint8_t *rgba, int width, int height) {
 std::string Link::problem() const {
   const std::lock_guard l(_m);
   return _problem;
+}
+
+Sticks Link::sticks() const {
+  const std::lock_guard l(_m);
+  Sticks s = _sticks;
+  if (steady() - _sticks_at > 0.5)
+    s.heard = s.armed = false;
+  return s;
+}
+
+bool Link::listen(int sock) {
+  for (;;) {
+    Rc r;
+    const ssize_t n = recv(sock, &r, sizeof r, MSG_DONTWAIT | MSG_TRUNC);
+    if (n <= 0)
+      return n < 0 && (errno == EAGAIN || errno == EINTR);
+    if (n != sizeof r || r.kind != Rc::kKind)
+      continue;
+    const std::lock_guard l(_m);
+    _sticks.heard = r.heard, _sticks.dbm = r.dbm, _sticks.lq = r.lq;
+    if (r.heard) {
+      for (size_t c = 0; c < 16; c++)
+        _sticks.ch[c] = std::clamp((static_cast<float>(r.ch[c]) - 991.5f) / 819.5f, -1.f, 1.f);
+      _packets++;
+    }
+    _sticks.armed = r.heard && (r.ch[4] > 300 || r.ch[13] > 992); // (CrsfSerial's)
+    _sticks_at = steady();
+  }
 }
 
 bool Link::connect(int &sock, fpv::PciFeed *&feed) {
@@ -109,6 +139,10 @@ void Link::run() {
     _connected = true;
     send(sock, *feed);
     _connected = false;
+    {
+      const std::lock_guard l(_m);
+      _sticks_at = -1e9;
+    }
     munmap(feed, sizeof *feed);
     ::close(sock);
   }
@@ -145,8 +179,7 @@ void Link::send(int sock, fpv::PciFeed &feed) {
     std::this_thread::sleep_until(start + length(++since)); // (a receiver has a bank once its last sample came)
     feed.put.store(++put, std::memory_order_release);
     fpv::feed_wake(feed);
-    pollfd p{sock, POLLIN, 0};
-    if (put % 32 == 0 && poll(&p, 1, 0) > 0 && (p.revents & (POLLHUP | POLLERR)))
+    if (!listen(sock)) // (each 0.4 ms)
       return;
   }
 }

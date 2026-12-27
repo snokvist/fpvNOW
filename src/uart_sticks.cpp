@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "uart_sticks.h"
 
+#include <poll.h>
+
 #include <chrono>
 #include <cmath>
 #include <utility>
@@ -21,7 +23,13 @@ UartSticks::UartSticks(std::function<std::vector<std::string>()> where, bool thr
         l.unlock();
         tick(now_s());
         l.lock();
-        _wake.wait_for(l, std::chrono::milliseconds(25), [this] { return _end; });
+        if (pollfd p{_port.fd(), POLLIN, 0}; p.fd < 0) {
+          _wake.wait_for(l, std::chrono::milliseconds(25), [this] { return _end; });
+        } else { // (a port closed meanwhile, or a new one by its number: a look for nothing)
+          l.unlock();
+          poll(&p, 1, 25);
+          l.lock();
+        }
       }
     });
 }
@@ -57,6 +65,16 @@ void UartSticks::tick(double now) {
   if (const auto nav = _sticks.step(_steers ? link : nullptr, now); nav && _state.nav != Nav::Close)
     _state.nav = nav, _nav_at = now;
   _state.wait = _sticks.wait();
+  if (const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); link && !link->lost)
+    _said_lost = 0;
+  else if (_out && t - _said_lost > 0.1)
+    _said_lost = t, _out({});
+}
+
+void UartSticks::pass_on(std::function<void(const RcChannels &)> out) {
+  const std::lock_guard l(_m);
+  _out = std::move(out), _said_lost = 0;
+  _port.channels = _out;
 }
 
 UartSticks::State UartSticks::look(double now) {

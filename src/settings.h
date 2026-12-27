@@ -15,6 +15,12 @@ struct Settings {
   bool digital = false; // a waybeam-now camera's video, not an analog channel
   int channel_mhz = 0; // 0: none picked yet
   char band = 'R';
+  // A simulator in place of a receiver (sim_card.h): as analog, always on kSimMhz, 4:3, its sticks from a receiver on a serial
+  // port. Not saved: fpvNOW starts with the real ones
+  bool simulator = false;
+  static constexpr int kSimMhz = 5806; // (R5)
+  int mode() const { return simulator ? 2 : digital ? 1 : 0; } // as the menu has them
+  void set_mode(int m); // (what the simulator has of its own is put away, and what the others had is back)
   // view
   bool wide = false;      // the camera's shape: false 4:3, true 16:9
   Info info = Info::Full; // (the receiver's figures)
@@ -51,6 +57,18 @@ struct Settings {
   void watch(double mhz); // channel_mhz: mhz's channel (and band) where it is one, else mhz; saved
   static Settings load();
   void save() const;
+
+private:
+  struct Own { // what each has of its own: `digital`, `channel_mhz`, `band`, `wide`, `uart` and `stick_link` are those of the one that is on
+    bool digital;
+    int channel_mhz;
+    char band;
+    bool wide, uart;
+    int stick_link;
+  };
+  Own own() const { return {digital, channel_mhz, band, wide, uart, stick_link}; }
+  void take(const Own &o) { digital = o.digital, channel_mhz = o.channel_mhz, band = o.band, wide = o.wide, uart = o.uart, stick_link = o.stick_link; }
+  Own _away{false, kSimMhz, 'R', false, true, -1}; // the simulator's while a real one is on, and the other way round
 };
 
 std::string config_dir(); // where the settings are

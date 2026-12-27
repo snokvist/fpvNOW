@@ -104,12 +104,20 @@ std::unique_ptr<Adapter> SimCard::open(int slot, double gain_db, const kp::Pictu
 
 std::string SimCard::words() const {
   const std::lock_guard l(_m);
-  return !_game.empty() ? "" : !_said.empty() ? _said : "Waiting for the simulator";
+  return !_game.empty() ? "" : !_said.empty() ? _said : "Waiting for the game";
 }
 
 std::string SimCard::game() const {
   const std::lock_guard l(_m);
   return _game;
+}
+
+void SimCard::sticks(const RcChannels &c) {
+  sim::Rc r{sim::Rc::kKind, c.heard, {}, static_cast<int16_t>(c.dbm), static_cast<uint16_t>(c.lq)};
+  std::copy(c.ch.begin(), c.ch.end(), r.ch);
+  const std::lock_guard l(_m);
+  if (_to >= 0)
+    send(_to, &r, sizeof r, MSG_NOSIGNAL | MSG_DONTWAIT); // (one that does not read: left out)
 }
 
 void SimCard::run() {
@@ -131,9 +139,9 @@ void SimCard::run() {
     _feed->put.store(n + 1, std::memory_order_release);
     feed_wake(*_feed);
   };
-  const auto set = [&](const std::string &game, const std::string &said) {
+  const auto set = [&](const std::string &game, const std::string &said, int to = -1) {
     const std::lock_guard l(_m);
-    _game = game, _said = said;
+    _game = game, _said = said, _to = to;
   };
   const auto take_in = [&] { // someone who connects: of this user, with a Hello within a moment
     const int s = accept4(_listen, nullptr, nullptr, SOCK_CLOEXEC);
@@ -168,7 +176,7 @@ void SimCard::run() {
       client.feed = static_cast<PciFeed *>(m), client.sock = s, client.at = 0;
       client.feed->want_hz = _feed->want_hz.load();
       if (answer(s, sim::Welcome::Yes, fd)) {
-        set(name, "");
+        set(name, "", s);
         std::fprintf(stderr, "simulator: %s is there\n", name.c_str());
       } else {
         client.close();
@@ -189,8 +197,8 @@ void SimCard::run() {
       pollfd p{client.sock, POLLIN, 0};
       char b[64];
       if (client.feed && poll(&p, 1, 0) > 0 && ((p.revents & (POLLHUP | POLLERR)) || recv(client.sock, b, sizeof b, MSG_DONTWAIT) == 0)) {
+        set("", ""); // (its socket is used no more)
         client.close();
-        set("", "");
         std::fprintf(stderr, "simulator: gone\n");
       }
     }
@@ -232,6 +240,7 @@ void SimCard::run() {
     if (!client.feed)
       usleep(static_cast<useconds_t>(1e6 * kBankS));
   }
+  set("", "");
 }
 
 } // namespace fpv

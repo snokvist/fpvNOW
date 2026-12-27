@@ -55,6 +55,7 @@ struct MenuState {
   std::vector<AdapterRow> adapters; // the Signal tab's
   int gain_max = 63;
   bool elrs_tab = false;      // an adapter can listen for ExpressLRS: the ELRS tab
+  std::string sim_note;       // Sim's: its game
   std::string elrs_note;      // ... its words over the links
   std::string phrase_note;    // ... and under the binding phrase
   bool uart = false;      // a serial port is there, for a receiver
@@ -110,9 +111,9 @@ class Menu {
 public:
   explicit Menu(Settings &s) : _s(s) {}
   // (the mark on the switch stays there, although REC may come or go before it; on REC: to the tabs)
-  void tell(MenuActions a) { if (_focus >= 0 && _focus < _page) _to_switch = _focus == _page - 1, _focus = kOnTabs; release(), _a = std::move(a), _hits.clear(), _items.clear(), _page = _start = 0, _inside = false, _digital = _s.digital; } // (what was drawn before: another's)
+  void tell(MenuActions a) { if (_focus >= 0 && _focus < _page) _to_switch = _focus == _page - 1, _focus = kOnTabs; release(), _a = std::move(a), _hits.clear(), _items.clear(), _page = _start = 0, _inside = false, _mode = _s.mode(); } // (what was drawn before: another's)
   bool open = false;
-  void show(int tab) { open = true, _tab = tab, _typing = nullptr, _dropped = false; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel, 5 ELRS)
+  void show(int tab) { open = true, _tab = tab, _typing = nullptr, _dropped = false; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel, 5 ELRS; Sim: 0 Sim, 1 View)
   bool fullscreen = false; // (the window's, for the switch)
   // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over()).
   // now: seconds on a clock that is never set, for what moves
@@ -154,6 +155,8 @@ private:
   float elrs_source(Painter &p, Rect c, float y, const MenuState &st); // returns its height
   float stick_help(Painter &p, Rect c, float y, int hold); // returns its height
   void page_elrs(Painter &p, Rect c, const MenuState &st);
+  void page_sim(Painter &p, Rect c, const MenuState &st);
+  float stick_rows(Painter &p, Rect c, float y, const MenuState &st); // Ground OSD and Stick control; returns where they end
   // the controls; each notes its hit
   void hit(Rect r, float radius, std::function<void()> act); // a button: a click or Select
   void ring(Painter &p, Rect r, float radius, bool inside);
@@ -182,16 +185,16 @@ private:
 
   Settings &_s;
   MenuActions _a;
-  bool starting() const { return _s.digital != _digital; }
-  int elrs_tab() const { return _s.digital ? 5 : 4; }
+  bool starting() const { return _s.mode() != _mode; }
+  int elrs_tab() const { return _s.simulator ? 2 : _s.digital ? 5 : 4; } // (Sim has none)
   int _tab = 0, _tabs = 4; // (_tabs: as last drawn)
   std::string *_typing = nullptr; // the text field that takes the keys: the binding phrase's or the key's
   std::string _key;               // the camera's key as it is typed (told of at Enter)
   float _dp = 1;
   PropWash _wash;
   bool _moving = false;
-  bool _digital = false; // (whose actions _a are; the settings say the other one: that one is about to start)
-  int _drawn_tab = -1; // (as last drawn, the digital ones from 10 on; -1: not open)
+  int _mode = 0; // (Settings::mode: whose actions _a are; the settings say another one: that one is about to start)
+  int _drawn_tab = -1; // (as last drawn, the digital ones from 10 on, Sim's from 20; -1: not open)
   Rect _preview;
   std::vector<Hit> _hits;
   bool _dropped = false; // the page's drop-down is open

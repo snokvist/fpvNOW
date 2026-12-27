@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "card.h"
+#include "crsf_serial.h"
 
 namespace fpv {
 
@@ -25,7 +26,8 @@ public:
   void want(bool) override {}
   bool settle() override { return false; }
   std::string words() const override; // "": a simulator is there
-  std::string game() const;           // its name; "": none
+  std::string game() const override;  // its name; "": none
+  void sticks(const RcChannels &c);   // to the simulator, if there is one (any thread; never waits)
 
 private:
   void run();
@@ -33,6 +35,7 @@ private:
   std::unique_ptr<PciFeed> _feed; // the decoder's
   std::atomic<bool> _stop{false};
   mutable std::mutex _m;
+  int _to = -1; // the simulator's socket, for sticks()
   std::string _game, _said; // (_said: why the last one was not taken)
   std::thread _thread;
 };

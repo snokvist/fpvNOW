@@ -30,4 +30,17 @@ struct Welcome {
 };
 static_assert(sizeof(Hello) == 40 && sizeof(Welcome) == 8);
 
+// After the Welcome, from fpvNOW: the radio's channels, a message for each of its receiver's packets as it comes (up to 1000 a second), and
+// while the radio is not heard ten a second that say so. None for longer than that: as not heard. Messages of another
+// kind or size are to be left out
+struct Rc {
+  static constexpr uint16_t kKind = 1;
+  uint16_t kind;
+  uint16_t heard;  // 0: the radio is not: what flies by it has to come down
+  uint16_t ch[16]; // CRSF's: 172 .. 1811, the middle 992; roll, pitch, throttle, yaw, arm, ..
+  int16_t dbm;     // the receiver's signal, its link quality in %
+  uint16_t lq;
+};
+static_assert(sizeof(Rc) == 40);
+
 } // namespace sim
