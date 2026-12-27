@@ -25,6 +25,7 @@
 #include "sound.h"
 #include "stream88xx.h"
 #include "stream_cu.h"
+#include "unpack.h"
 #include "usb_adapters.h"
 
 namespace fpv {
@@ -741,13 +742,7 @@ void Adapter::decode(const Bank &b) {
   _next_seq = m.seq + 1;
   std::vector<kp::cf> &a = _in.as_floats(n);
   _b.resize(n);
-  const uint8_t *p = b.data.data();
-  for (size_t k = 0; k < n; k++) {
-    uint64_t w;
-    std::memcpy(&w, p + 8 * k, 8);
-    a[k] = {static_cast<float>(wsdr::la_i(w)), static_cast<float>(wsdr::la_q(w))};
-    _b[k] = {static_cast<float>(wsdr::path_b_i(w, m.cu)), static_cast<float>(wsdr::path_b_q(w, m.cu))};
-  }
+  unpack(b.data.data(), n, a.data(), _b.data());
   {
     double pa = 0, pb = 0;
     for (size_t k = 0; k < n; k += 16)
