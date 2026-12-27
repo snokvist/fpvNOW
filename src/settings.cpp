@@ -52,6 +52,9 @@ Settings Settings::load() {
     for (const Band &b : bands())
       if (!band.empty() && band[0] == b.letter)
         s.band = b.letter;
+    bool sticks = false;
+    get(j, "sim_sticks", sticks);
+    s._away.stick_link = sticks ? 0 : -1;
     get(j, "wide", s.wide);
     get(j, "info", info);
     s.info = info == "none" ? Info::None : info == "minimal" ? Info::Minimal : Info::Full;
@@ -105,11 +108,13 @@ void Settings::save() const {
   const std::string d = config_dir();
   mkdir(d.substr(0, d.rfind('/')).c_str(), 0700);
   mkdir(d.c_str(), 0700);
-  const nlohmann::json j = {{"digital", digital}, {"channel_mhz", channel_mhz}, {"band", std::string(1, band)}, {"wide", wide}, {"info", info_name(info)}, {"ground_osd", ground_osd}, {"hud", hud}, {"hud_moves", hud_moves},
+  const OwnSettings &real = simulator ? _away : *this, &sim = simulator ? *this : _away;
+  const nlohmann::json j = {{"digital", real.digital}, {"channel_mhz", real.channel_mhz}, {"band", std::string(1, real.band)}, {"sim_sticks", sim.stick_link >= 0},
+                            {"wide", real.wide}, {"info", info_name(info)}, {"ground_osd", ground_osd}, {"hud", hud}, {"hud_moves", hud_moves},
                             {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_frames", hold_frames}, {"hold_torn", hold_frames > 0 /* (for a version from before) */},
                             {"weak_recovery", weak_recovery}, {"noise_filter", noise_filter}, {"fine_lines", fine_lines}, {"sound_trap", sound_trap}, {"auto_levels", auto_levels}, {"vsync", vsync},
-                            {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(rx2)}, {"mt", job_name(card)}, {"elrs_uart", uart},
-                            {"elrs_link", elrs_link}, {"stick_link", stick_link}, {"camera_id", camera_id}, {"camera_channel", camera_channel},
+                            {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(rx2)}, {"mt", job_name(card)}, {"elrs_uart", real.uart},
+                            {"elrs_link", elrs_link}, {"stick_link", real.stick_link}, {"camera_id", camera_id}, {"camera_channel", camera_channel},
                             {"retransmit", retransmit}, {"tx_qdb", tx_qdb}, {"tx_port", tx_port}, {"sound", sound}};
   const std::string tmp = d + "/settings.json.tmp";
   {
@@ -158,6 +163,16 @@ const Channel *channel_at(int mhz, char prefer) {
       best = &c;
   }
   return best;
+}
+
+void Settings::set_mode(int m) {
+  if ((m == 2) != simulator) {
+    std::swap(static_cast<OwnSettings &>(*this), _away), simulator = !simulator;
+    if (simulator) // (--mhz was for once)
+      channel_mhz = kSimMhz, band = 'R';
+  }
+  if (!simulator)
+    digital = m == 1;
 }
 
 void Settings::watch(double mhz) {

@@ -216,9 +216,9 @@ Adapter::Adapter(int index, const std::string &path, double freq_hz, const kp::P
   _player = std::thread([this, path, start, base, span] { replay(path, start, base, span); });
 }
 
-Adapter::Adapter(int index, PciFeed &feed, double gain_db, const kp::PictureOpts &opts, Picture &pic)
+Adapter::Adapter(int index, PciFeed &feed, double gain_db, const kp::PictureOpts &opts, Picture &pic, bool card)
     : _i(index), _freq(0), _pic(pic), _rx(std::make_shared<Logger>()) {
-  _feed = &feed;
+  _feed = &feed, _bind = card;
   _opts = opts;
   _rs.freq = feed.want_hz;
   _caps.gain_max = wsdr::Receiver::gain_max(true), _caps.chip = "PCIe card";
@@ -646,7 +646,7 @@ void Adapter::scan_bank(const Bank &b) {
 
 void Adapter::run() {
   raise_priority();
-  if (_feed)
+  if (_bind)
     bind_to_core(false);
   for (;;) {
     std::unique_ptr<Bank> b;
@@ -798,7 +798,7 @@ void Adapter::drain() {
 
 void Adapter::decoder() {
   raise_priority();
-  if (_feed)
+  if (_bind)
     bind_to_core(false);
   for (;;) {
     std::unique_ptr<Job> j;

@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "sim_card.h"
+
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <random>
+#include <stdexcept>
+#include <vector>
+
+#include "../sim/protocol.h"
+#include "decode.h"
+#include "receiver.h"
+
+namespace fpv {
+namespace {
+
+constexpr double kBankS = PciFeed::kBytes / 8 / PciFeed::kFs;
+constexpr double kStillS = 0.02; // a simulator that gives nothing for so long stands still
+
+// A receiver's noise, many words of it: each bank from another place on
+std::vector<uint64_t> noise_words() {
+  std::mt19937 r(2);
+  std::normal_distribution<float> g(0, 280);
+  std::vector<uint64_t> v(1 << 18);
+  for (uint64_t &w : v)
+    for (int c = 0; c < 4; c++)
+      w |= static_cast<uint64_t>(static_cast<int>(std::clamp(std::round(g(r)), -2047.f, 2047.f)) & 0xfff) << (12 * c);
+  return v;
+}
+
+// The one that is connected, and the memory it writes
+struct Client {
+  int sock = -1;
+  PciFeed *feed = nullptr;
+  uint64_t at = 0;
+  Client() = default;
+  Client(const Client &) = delete;
+  Client &operator=(const Client &) = delete;
+  ~Client() { close(); }
+  void close() {
+    if (feed)
+      munmap(feed, sizeof *feed), feed = nullptr;
+    if (sock >= 0)
+      ::close(sock), sock = -1;
+  }
+};
+
+bool answer(int sock, sim::Welcome::Answer a, int fd) {
+  sim::Welcome w{};
+  std::memcpy(w.magic, sim::kMagic, 4);
+  w.version = sim::kVersion, w.answer = a;
+  iovec v{&w, sizeof w};
+  alignas(cmsghdr) char c[CMSG_SPACE(sizeof(int))]{};
+  msghdr m{};
+  m.msg_iov = &v, m.msg_iovlen = 1;
+  if (fd >= 0) {
+    m.msg_control = c, m.msg_controllen = sizeof c;
+    cmsghdr *x = CMSG_FIRSTHDR(&m);
+    x->cmsg_level = SOL_SOCKET, x->cmsg_type = SCM_RIGHTS, x->cmsg_len = CMSG_LEN(sizeof(int));
+    std::memcpy(CMSG_DATA(x), &fd, sizeof fd);
+  }
+  return sendmsg(sock, &m, MSG_NOSIGNAL) == sizeof w;
+}
+
+} // namespace
+
+SimCard::SimCard(const std::string &socket, Card *real) : Card("Simulator", "SIM", ""), _real(real), _feed(new PciFeed()) {
+  sockaddr_un a{};
+  if (socket.size() < 2 || socket[0] != '@' || socket.size() >= sizeof a.sun_path)
+    throw std::runtime_error("socket " + socket + ": want @name");
+  a.sun_family = AF_UNIX;
+  std::memcpy(a.sun_path + 1, socket.data() + 1, socket.size() - 1);
+  _listen = ::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+  if (_listen < 0 || bind(_listen, reinterpret_cast<sockaddr *>(&a), static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + socket.size())) != 0 || listen(_listen, 4) != 0) {
+    const std::string why = errno == EADDRINUSE ? "another fpvNOW waits for a simulator there" : std::strerror(errno);
+    if (_listen >= 0)
+      ::close(_listen);
+    throw std::runtime_error("socket " + socket + ": " + why);
+  }
+  _feed->want_hz = 5805e6;
+  _thread = std::thread([this] { run(); });
+}
+
+SimCard::~SimCard() {
+  _stop = true;
+  _thread.join();
+  ::close(_listen);
+}
+
+std::unique_ptr<Adapter> SimCard::open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) {
+  return std::make_unique<Adapter>(slot, *_feed, gain_db, opts, pic, false);
+}
+
+bool SimCard::settle() {
+  if (_real && _real->settle()) // (it was being taken from Wi-Fi when Sim was picked, and could not go back at once)
+    _real->want(false);
+  return false;
+}
+
+std::string SimCard::words() const {
+  const std::lock_guard l(_m);
+  return !_game.empty() ? "" : !_said.empty() ? _said : "Waiting for the game";
+}
+
+std::string SimCard::game() const {
+  const std::lock_guard l(_m);
+  return _game;
+}
+
+void SimCard::sticks(const RcChannels &c) {
+  sim::Rc r{sim::Rc::kKind, c.heard, {}, static_cast<int16_t>(c.dbm), static_cast<uint16_t>(c.lq)};
+  std::copy(c.ch.begin(), c.ch.end(), r.ch);
+  const std::lock_guard l(_m);
+  if (_to >= 0)
+    send(_to, &r, sizeof r, MSG_NOSIGNAL | MSG_DONTWAIT); // (one that does not read: left out)
+}
+
+void SimCard::run() {
+  raise_priority();
+  const std::vector<uint64_t> noise = noise_words();
+  std::minstd_rand dice;
+  Client client;
+  uint64_t gen = 1, seq = 0;
+  uint64_t of_gen = 0, of_seq = 0; // the simulator's, of its last bank
+  bool from_client = false;        // the last bank came from it
+  double heard = -1e9;             // (steady_s) ... when
+  double due = steady_s();         // the next bank of noise
+  double looked = 0;
+
+  const auto next = [&] { return _feed->data[_feed->put.load(std::memory_order_relaxed) % PciFeed::kBanks]; };
+  const auto bank = [&](double t_utc, double centre) { // what is in next()
+    const uint64_t n = _feed->put.load(std::memory_order_relaxed);
+    _feed->meta[n % PciFeed::kBanks] = {seq++, t_utc, centre, gen};
+    _feed->put.store(n + 1, std::memory_order_release);
+    feed_wake(*_feed);
+  };
+  const auto set = [&](const std::string &game, const std::string &said, int to = -1) {
+    const std::lock_guard l(_m);
+    _game = game, _said = said, _to = to;
+  };
+  std::string turned_away; // the last one that was, as the log has it
+  const auto take_in = [&] { // someone who connects: of this user, with a Hello within a moment
+    const int s = accept4(_listen, nullptr, nullptr, SOCK_CLOEXEC);
+    if (s < 0)
+      return;
+    ucred who{};
+    socklen_t len = sizeof who;
+    sim::Hello h{};
+    pollfd p{s, POLLIN, 0};
+    if (getsockopt(s, SOL_SOCKET, SO_PEERCRED, &who, &len) != 0 || who.uid != geteuid() || poll(&p, 1, 20) <= 0 || recv(s, &h, sizeof h, MSG_DONTWAIT) != sizeof h || std::memcmp(h.magic, sim::kMagic, 4) != 0) {
+      ::close(s);
+      return;
+    }
+    h.name[sizeof h.name - 1] = 0;
+    const std::string name = h.name[0] ? h.name : "Simulator";
+    const auto no = [&](sim::Welcome::Answer a, const char *why) {
+      answer(s, a, -1);
+      ::close(s);
+      if (!client.feed)
+        set("", name + ": " + why);
+      if (const std::string line = name + " not taken: " + why; line != turned_away) // (it asks twice a second)
+        std::fprintf(stderr, "simulator: %s\n", line.c_str()), turned_away = line;
+    };
+    if (h.version != sim::kVersion)
+      return no(sim::Welcome::Version, "it is made for another version of fpvNOW");
+    if (h.video != sim::Video::Analog)
+      return no(sim::Welcome::NotThisVideo, "it sends digital video, which is not taken yet");
+    if (client.feed)
+      return no(sim::Welcome::Busy, "there is one already");
+    const int fd = memfd_create("fpvnow-sim", MFD_CLOEXEC | MFD_ALLOW_SEALING); // (sealed: it cannot be cut short under us)
+    void *m = fd >= 0 && ftruncate(fd, sizeof(PciFeed)) == 0 && fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) == 0 ? mmap(nullptr, sizeof(PciFeed), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+    if (m != MAP_FAILED) {
+      client.feed = static_cast<PciFeed *>(m), client.sock = s, client.at = 0;
+      client.feed->want_hz = _feed->want_hz.load();
+      if (answer(s, sim::Welcome::Yes, fd)) {
+        _wide = false, set(name, "", s);
+        std::fprintf(stderr, "simulator: %s is there\n", name.c_str()), turned_away.clear();
+      } else {
+        client.close();
+      }
+    } else {
+      ::close(s);
+    }
+    if (fd >= 0)
+      ::close(fd);
+  };
+
+  while (!_stop) {
+    const double now = steady_s();
+    if (now - looked > 0.02) { // the one there is gone; someone new
+      looked = now;
+      pollfd p{client.sock, POLLIN, 0};
+      sim::Shape b{};
+      const bool says = client.feed && poll(&p, 1, 0) > 0;
+      const ssize_t n = says && !(p.revents & (POLLHUP | POLLERR)) ? recv(client.sock, &b, sizeof b, MSG_DONTWAIT | MSG_TRUNC) : 0;
+      if (n == sizeof b && b.kind == sim::Shape::kKind)
+        _wide = b.wide;
+      if (says && n == 0) {
+        set("", ""); // (its socket is used no more)
+        client.close();
+        std::fprintf(stderr, "simulator: gone\n");
+      }
+      take_in(); // (only now: it may be the same one, back at once)
+    }
+    if (client.feed) {
+      PciFeed &f = *client.feed;
+      const double want = _feed->want_hz;
+      f.want_hz = want;
+      uint64_t put = f.put.load(std::memory_order_acquire);
+      if (put == client.at)
+        feed_wait(f, put), put = f.put.load(std::memory_order_acquire);
+      if (put - client.at > PciFeed::kBanks) // (behind by more than there is, or it counts wrong)
+        client.at = put;
+      while (client.at != put) {
+        const uint64_t n = client.at++;
+        const PciFeed::Meta m = f.meta[n % PciFeed::kBanks];
+        std::memcpy(next(), f.data[n % PciFeed::kBanks], PciFeed::kBytes);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (f.put.load(std::memory_order_relaxed) - n > PciFeed::kBanks - 2) // (written over meanwhile: a hole)
+          continue;
+        if (!(std::abs(m.centre_hz - want) < 1e6) || !(std::abs(m.t_utc - now_s()) < 1)) // (of before a retune; or nonsense)
+          continue;
+        if (!from_client || m.gen != of_gen || m.seq <= of_seq || m.seq - of_seq > 1000)
+          gen++, seq = 0;
+        else
+          seq += m.seq - of_seq - 1;
+        from_client = true, of_gen = m.gen, of_seq = m.seq, heard = steady_s();
+        bank(m.t_utc, m.centre_hz);
+      }
+    }
+    const double t = steady_s();
+    if (client.feed && t - heard < kStillS) {
+      due = t;
+      continue;
+    }
+    if (from_client || t - due > 0.1) // (a new run)
+      from_client = false, gen++, seq = 0, due = t;
+    for (; due <= t; due += kBankS) {
+      std::memcpy(next(), noise.data() + dice() % (noise.size() - PciFeed::kBytes / 8), PciFeed::kBytes);
+      bank(now_s() - (t - due) - kBankS, _feed->want_hz);
+    }
+    if (!client.feed)
+      usleep(static_cast<useconds_t>(1e6 * kBankS));
+  }
+  set("", "");
+}
+
+} // namespace fpv

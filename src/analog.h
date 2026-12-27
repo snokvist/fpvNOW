@@ -21,6 +21,7 @@ struct AnalogOptions {
   int adapters = 2;                // 8812BUs at most
   bool scan = false;               // start with a scan
   std::vector<std::string> replay; // recordings in place of the adapters
+  bool sim = false;                // `card` is a simulator (sim_card.h): it alone, always on the picture, whatever the settings say of a card
 };
 
 // air: what the sticks heard over the air were last known to do, kept over a switch (as uart keeps its own).

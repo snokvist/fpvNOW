@@ -4,6 +4,7 @@
 #pragma once
 #include <asm/termbits.h> // (termios2: any speed)
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -12,6 +13,12 @@
 #include "elrs_links.h"
 
 namespace fpv {
+
+struct RcChannels { // what a receiver on a serial port says, as it says it
+  bool heard = false;           // its transmitter; without: the channels are the last ones, or none
+  std::array<uint16_t, 16> ch{}; // 172 .. 1811, the middle 992
+  int dbm = 0, lq = 0;
+};
 
 class CrsfSerial {
 public:
@@ -23,6 +30,8 @@ public:
   // second each; the one that has one is kept until it is unplugged. The receiver's link; null: none found
   const ElrsLink *read(double now);
   void close();
+  int fd() const { return _fd; } // to wait for more on (-1: no port is open)
+  std::function<void(const RcChannels &)> channels; // gets each packet's as it is read
   std::string words(double now) const; // how it stands
   // (the tests, too) bytes as they came in, and what they made
   void take(const uint8_t *d, size_t n, double now);

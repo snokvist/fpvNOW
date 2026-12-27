@@ -29,7 +29,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   // job, and given back when its job is Off again (card.h)
   if (!replay.empty())
     card = nullptr;
-  const std::vector<Plugged> there = replay.empty() ? usb3_8812bus({}, stop) : std::vector<Plugged>{};
+  const std::vector<Plugged> there = replay.empty() && !o.sim ? usb3_8812bus({}, stop) : std::vector<Plugged>{};
   if (replay.empty() && there.empty() && !card) {
     return "No RTL8812BU found: plug one in";
   }
@@ -154,7 +154,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   };
   actions.jobs = [&] {
     const bool rx2 = replay.empty() && adapters.size() >= 2 && s.rx2 == Job::Elrs;
-    const Job own = card && card->on() ? s.card : Job::Off;
+    const Job own = card && card->on() ? o.sim ? Job::Picture : s.card : Job::Off;
     if (rx2 != rx2_elrs || own != card_job)
       elrs.links.clear();
     if (rx2 != rx2_elrs) {
@@ -352,17 +352,19 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       if (watched(f.mhz))
         before = &f;
     }
+    scanning = false;
+    if (s.mode() != 0) // (switched meanwhile: the settings are the other one's)
+      return;
     if (const Scanner::Found *pick = before ? before : best)
       s.watch(pick->mhz);
     if (s.channel_mhz > 0)
       tune();
-    scanning = false;
   };
 
   // The figures, in fpvDROID's words: the channel's on the left (its name, frequency, format, how old the picture is
   // on the screen), the link's on the right (each adapter's lines' S/N and, merged, its share; the lock; the gain);
   // and what the menu shows
-  const auto overlay = [&] {
+  const auto overlay = [&, o_sim = o.sim] {
     Overlay o;
     MenuState &m = o.menu;
     char b[96];
@@ -502,6 +504,13 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         o.status = "Pick a channel, or scan: click the picture";
         m.headline = "No channel";
         m.tone = MenuState::Tone::Idle;
+      } else if (o_sim && !card->words().empty()) {
+        o.status = card->words();
+        m.headline = "No game";
+        m.tone = MenuState::Tone::Idle;
+      } else if (o_sim) {
+        o.status = "No picture from the game";
+        m.headline = "No picture";
       } else {
         std::snprintf(b, sizeof b, "Searching on %s%.0f MHz", ch ? (ch->name() + ", ").c_str() : "", mhz);
         o.status = b;
@@ -509,7 +518,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       }
     }
     std::string gain; // (the HUD's)
-    if (replay.empty()) {
+    if (replay.empty() && !o_sim) { // (its game has none, and no channel to speak of)
       if (s.gain_auto) { // (with each 8812BU's on the picture as steered now: "Gain auto 15 dB", "Gain auto 15/30 dB")
         std::string figs;
         for (Adapter *a : watching())
@@ -526,7 +535,13 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     }
     if (!lost.empty())
       o.status = lost;
-    m.detail = o.status.empty() ? "Watching " + (ch ? ch->name() + ", " : std::string()) + std::to_string(static_cast<int>(std::lround(mhz))) + " MHz" +
+    if (o_sim) {
+      const std::string game = card->game();
+      if (s.simulator) // (not once it is left: this goes on until the menu shows that)
+        s.wide = card->wide();
+      m.sim_note = !o.status.empty() ? o.status : game + (pal ? " \xc2\xb7 PAL" : " \xc2\xb7 NTSC") + (latency.empty() ? "" : " \xc2\xb7 " + latency);
+    }
+    m.detail = o_sim ? m.sim_note : o.status.empty() ? "Watching " + (ch ? ch->name() + ", " : std::string()) + std::to_string(static_cast<int>(std::lround(mhz))) + " MHz" +
                                       (latency.empty() ? "" : ", " + latency)
                 : mhz <= 0 && !adapters.empty() && !scanning ? "Pick a channel, or Scan"
                                 : o.status;
@@ -535,13 +550,13 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       HudPanel &h = o.video;
       const bool full = s.info == Info::Full;
       if (full && lock >= 0)
-        h.big = {hud_number(static_cast<int>(std::lround(100 * lock)), 3), lock < 0.7f ? 2 : lock < 0.9f ? 1 : 0}, h.unit = "% lock", h.beside = {ch ? ch->name() : tuned + " MHz"};
+        h.big = {hud_number(static_cast<int>(std::lround(100 * lock)), 3), lock < 0.7f ? 2 : lock < 0.9f ? 1 : 0}, h.unit = "% lock", h.beside = {o_sim ? "SIM" : ch ? ch->name() : tuned + " MHz"};
       else if (mhz > 0)
-        h.big = {ch ? ch->name() : tuned}, h.unit = ch ? "" : "MHz";
+        h.big = {o_sim ? "SIM" : ch ? ch->name() : tuned}, h.unit = ch || o_sim ? "" : "MHz";
       for (size_t i = 0; i < std::min<size_t>(hud_bars.size(), 2); i++)
         h.bars[i] = hud_bars[i];
       std::vector<Figure> row, last;
-      if (full && ch)
+      if (full && ch && !o_sim)
         row.push_back({tuned + " MHz"});
       if (full && lock >= 0) {
         row.push_back({pal ? "PAL" : "NTSC"});
@@ -618,7 +633,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
             if (rx2_elrs || card_job == Job::Elrs)
               elrs.log(now - t0);
           }
-          return stop.load() || !why.empty() || s.digital || (seconds > 0 && now > t0 + seconds);
+          return stop.load() || !why.empty() || s.mode() != (o.sim ? 2 : 0) || (seconds > 0 && now > t0 + seconds);
         },
         [&](const Shown &f) { timing.shown(f, presents, t0 + 2 + now_s() - steady_s()); }, // (the first 2 s, by the capture times' clock as it is now: the decoders find the picture)
         overlay);

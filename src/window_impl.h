@@ -49,7 +49,7 @@ struct Window::Impl {
   bool is_fs = false;
   bool active = false; // it has the keyboard: then a gamepad is for it
   Gamepad pad;
-  bool last_digital = false; // the last run's
+  int last_mode = 0; // the last run's (Settings::mode)
   std::unique_ptr<Host> host;
   EGLDisplay ed = EGL_NO_DISPLAY;
   EGLContext ctx = EGL_NO_CONTEXT;

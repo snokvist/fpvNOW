@@ -11,4 +11,5 @@
 - [Building from source](build.md), and the MediaTek card's driver
 - [How it works](how-it-works.md): decoder, adapters, screen
 - [Measured so far](measurements.md): latency and picture, with how it was measured
+- [A simulator in place of a receiver](simulator.md): `--sim`, and how a game is connected
 - [Making a release](release.md)

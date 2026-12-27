@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// How a simulator and fpvNOW (--sim) meet: fpvNOW listens on a Unix socket (SOCK_SEQPACKET, abstract), the simulator says
+// what it is with a Hello, and fpvNOW answers with a Welcome and, with it (SCM_RIGHTS), the shared memory for the samples:
+// a PciFeed (src/pci_feed.h), which the simulator writes as pci_rx does. Its want_hz is where fpvNOW listens. Either
+// end is gone when the socket closes.
+#pragma once
+#include <cstdint>
+
+#include "../src/pci_feed.h"
+
+namespace sim {
+
+inline constexpr char kSocket[] = "@fpvnow-sim"; // (@: abstract, a leading NUL)
+inline constexpr char kMagic[4] = {'F', 'P', 'V', 'S'};
+inline constexpr uint16_t kVersion = 1;
+
+enum class Video : uint16_t { Analog = 0, Digital = 1 }; // what it sends; fpvNOW never guesses. (Digital: not taken yet)
+
+struct Hello {
+  char magic[4];
+  uint16_t version;
+  Video video;
+  char name[32]; // of the game, UTF-8, ends with a NUL
+};
+struct Welcome {
+  enum Answer : uint16_t { Yes = 0, Version = 1, NotThisVideo = 2, Busy = 3 }; // (only Yes comes with the memory)
+  char magic[4];
+  uint16_t version; // fpvNOW's
+  uint16_t answer;
+};
+static_assert(sizeof(Hello) == 40 && sizeof(Welcome) == 8);
+
+// After the Welcome, from fpvNOW: the radio's channels, a message for each of its receiver's packets as it comes (up to 1000 a second), and
+// while the radio is not heard ten a second that say so. None for longer than that: as not heard. Messages of another
+// kind or size are to be left out
+struct Rc {
+  static constexpr uint16_t kKind = 1;
+  uint16_t kind;
+  uint16_t heard;  // 0: the radio is not: what flies by it has to come down
+  uint16_t ch[16]; // CRSF's: 172 .. 1811, the middle 992; roll, pitch, throttle, yaw, arm, ..
+  int16_t dbm;     // the receiver's signal, its link quality in %
+  uint16_t lq;
+};
+static_assert(sizeof(Rc) == 40);
+
+// The other way: the camera's shape, after the Welcome and when it changes. Until there is one: 4:3. (The signal does not say it:
+// PAL and NTSC carry a 16:9 picture squeezed)
+struct Shape {
+  static constexpr uint16_t kKind = 1;
+  uint16_t kind;
+  uint16_t wide; // 1: 16:9
+};
+static_assert(sizeof(Shape) == 4);
+
+} // namespace sim

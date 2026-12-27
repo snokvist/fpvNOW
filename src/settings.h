@@ -10,13 +10,23 @@ namespace fpv {
 enum class Info { None, Minimal, Full }; // the full-screen picture's figures
 enum class Job { Off, Picture, Elrs };   // an adapter's (the first 8812BU's: always the picture)
 
-struct Settings {
-  // channel
+struct OwnSettings { // what a simulator has of its own: these are those of the one that is on
   bool digital = false; // a waybeam-now camera's video, not an analog channel
   int channel_mhz = 0; // 0: none picked yet
   char band = 'R';
+  bool wide = false; // the camera's shape: false 4:3, true 16:9
+  bool uart = false; // ExpressLRS from a receiver on a serial port (crsf_serial.h): then no adapter is on Elrs
+  int stick_link = -1; // (0: the receiver on a serial port) the one whose sticks move through the menu while it is disarmed (stick_nav.h); -1: none
+};
+
+struct Settings : OwnSettings {
+  // A simulator in place of a receiver (sim_card.h): as analog, always on kSimMhz, in its camera's shape, its sticks from a receiver on a serial
+  // port. Not saved: fpvNOW starts with the real ones
+  bool simulator = false;
+  static constexpr int kSimMhz = 5806; // (R5)
+  int mode() const { return simulator ? 2 : digital ? 1 : 0; } // as the menu has them
+  void set_mode(int m); // (what the simulator has of its own is put away, and what the others had is back)
   // view
-  bool wide = false;      // the camera's shape: false 4:3, true 16:9
   Info info = Info::Full; // (the receiver's figures)
   bool hud = true;        // the figures' style: the HUD's panels (hud.h), or OSD characters (osd.h)
   bool hud_moves = true;  // ... which lean with the sticks (an ExpressLRS link's)
@@ -33,10 +43,8 @@ struct Settings {
   int gain_db = 20;       // Manual's; also where Auto starts, scans and ExpressLRS
   // the adapters' jobs: the second USB adapter's (Off: digital's only), the computer's own card's; one at most on Elrs
   Job rx2 = Job::Picture, card = Job::Off;
-  bool uart = false; // ExpressLRS from a receiver on a serial port (crsf_serial.h): then no adapter is on Elrs
   // ExpressLRS: the link whose figures are on the picture: its id (ElrsLink::id); -1: none chosen, the one heard best
   int elrs_link = -1;
-  int stick_link = -1; // (0: the receiver on a serial port) the one whose sticks move through the menu while it is disarmed (stick_nav.h); -1: none
   // ... the binding phrase typed in the ELRS tab: marks the link it gives "yours" and puts it on the picture. Kept until
   // fpvNOW ends, never saved
   std::string phrase;
@@ -51,6 +59,9 @@ struct Settings {
   void watch(double mhz); // channel_mhz: mhz's channel (and band) where it is one, else mhz; saved
   static Settings load();
   void save() const;
+
+private:
+  OwnSettings _away{false, kSimMhz, 'R', false, true, -1}; // the simulator's while a real one is on, and the other way round
 };
 
 std::string config_dir(); // where the settings are

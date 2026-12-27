@@ -28,7 +28,10 @@ public:
   ~UartSticks();
   void set(bool on, bool steers); // the receiver is wanted; its sticks move the menu
   State look(double now);         // each step once
-  void tick(double now);          // 40 times a second
+  void tick(double now);          // 40 times a second, and at once when something came
+  // Every packet of the receiver goes to `out` as it comes, on the thread, while it is wanted (set); and ten times a second that
+  // its transmitter is not heard, for as long as it is not. {}: no more (none after this returns)
+  void pass_on(std::function<void(const RcChannels &)> out);
 
 private:
   std::mutex _m; // (all below but the thread)
@@ -38,6 +41,7 @@ private:
   StickNav _sticks;
   State _state;
   double _nav_at = 0;
+  double _said_lost = 0; // (steady_s) to _port.channels
   std::thread _thread; // (last: it uses the others)
 };
 

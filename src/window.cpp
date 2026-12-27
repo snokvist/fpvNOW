@@ -297,7 +297,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   Impl &p = *_p;
   actions.fullscreen = [&p] { p.set_fullscreen(!p.is_fs); };
   p.menu->tell(std::move(actions));
-  if (std::exchange(p.last_digital, p.s->digital) != p.s->digital)
+  if (std::exchange(p.last_mode, p.s->mode()) != p.s->mode())
     p.pad.read(steady_s(), false); // (what was pressed during the switch: for a menu that has changed)
   p.shown = &shown;
   p.gpu.reset(), p.gpu_before.reset(), p.fine.reset(); // (the last run's picture)
@@ -408,12 +408,12 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       shown(Shown{f.seq, f.t_first, f.t_last, f.t_decoded, t_swapped, -1, false, false});
   };
 
-  // Analog/Digital switched in the menu: this one goes on until the menu shows it, moved and at rest. The window stands
+  // Analog/Digital/Simulator switched in the menu: this one goes on until the menu shows it, moved and at rest. The window stands
   // still from the end of the one until the other has its adapter open, a second or two
-  const bool digital = p.s->digital;
+  const int mode = p.s->mode();
   double shown_by = 0;
   const auto shows_switch = [&] {
-    if (p.s->digital == digital || !p.menu->open)
+    if (p.s->mode() == mode || !p.menu->open)
       return shown_by = 0, false;
     if (shown_by == 0)
       shown_by = steady_s() + 0.5;

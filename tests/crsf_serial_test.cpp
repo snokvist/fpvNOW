@@ -4,11 +4,13 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <utility>
@@ -21,6 +23,7 @@
 namespace fpv {
 double g_now = 1000; // (0: the real time)
 double now_s() { return g_now > 0 ? g_now : std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+const char *raise_priority() { return ""; }
 } // namespace fpv
 
 static int g_fail = 0;
@@ -297,6 +300,44 @@ int main() {
     CHECK(!u.look(now).link && u.look(now).wait == 0);
     u.set(true, true); // (its port was given back: looked for anew)
     CHECK(u.look(now).words.rfind("Looking", 0) == 0);
+  }
+  { // all 16 channels passed on, each packet; not the failsafe's, but that it is one: at once, then ten times a second
+    Pty a;
+    fpv::g_now = 0;
+    std::mutex m;
+    std::vector<std::pair<double, fpv::RcChannels>> got;
+    fpv::UartSticks u([&] { return std::vector<std::string>{a.name}; }, true);
+    u.pass_on([&](const fpv::RcChannels &c) { const std::lock_guard l(m); got.push_back({fpv::now_s(), c}); });
+    const auto count = [&](bool heard) { const std::lock_guard l(m); return std::count_if(got.begin(), got.end(), [&](const auto &g) { return g.second.heard == heard; }); };
+    const auto clear = [&] { const std::lock_guard l(m); got.clear(); };
+    const auto wait = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    u.set(true, false);
+    for (int k = 0; k < 150 && count(true) == 0; k++)
+      a.say(linked(88)), a.say(sticks(300, 992, 172, 992, true)), wait(20);
+    CHECK(count(true) > 0);
+    wait(60), clear();
+    int slow = 0;
+    for (int k = 0; k < 50; k++) {
+      const double t = fpv::now_s();
+      a.say(sticks(300 + k, 1000, 172, 1700, true)), wait(7);
+      const std::lock_guard l(m);
+      if (got.size() == static_cast<size_t>(k + 1))
+        slow += got.back().first - t > 0.005;
+      else
+        slow++;
+    }
+    wait(100);
+    CHECK(count(true) == 50 && slow < 15); // (as they come, not at the next of 40 looks a second)
+    {
+      const std::lock_guard l(m);
+      const fpv::RcChannels &c = got.back().second;
+      CHECK(c.heard && c.ch[0] == 349 && c.ch[1] == 1000 && c.ch[3] == 1700 && c.ch[4] == 1792 && c.ch[13] == 992 && c.ch[15] == 1811 && c.lq == 88 && c.dbm == -40);
+    }
+    clear(), a.say(linked(0)), a.say(sticks(992, 992, 1000, 992, true)), wait(450);
+    CHECK(count(true) == 0 && count(false) >= 3 && count(false) <= 6);
+    u.pass_on({}), clear(), a.say(linked(90)), a.say(sticks(992, 992, 1000, 992, true)), wait(60);
+    CHECK(count(true) + count(false) == 0);
+    fpv::g_now = 1000;
   }
   fpv::UartSticks([] { return std::vector<std::string>{}; }, true); // (never switched on: it ends, too)
   { // by its thread: found, off and on again, and the end while it runs

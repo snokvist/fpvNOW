@@ -3,6 +3,7 @@
 
 #include <fcntl.h>
 #include <glob.h>
+#include <linux/serial.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
@@ -46,6 +47,8 @@ bool CrsfSerial::open(const std::string &port) {
     _was.c_cflag &= ~static_cast<tcflag_t>(HUPCL); // (its control lines stay when it is closed: they reset some boards)
     if (!set())
       why = _port + " cannot do 420000 baud", close();
+    else if (serial_struct s{}; ioctl(_fd, TIOCGSERIAL, &s) == 0) // (an FTDI chip holds back what comes for up to 16 ms, else; others do not know it)
+      s.flags |= ASYNC_LOW_LATENCY, ioctl(_fd, TIOCSSERIAL, &s);
   }
   if (_problem.empty())
     _problem = why;
@@ -147,10 +150,11 @@ void CrsfSerial::frame(uint8_t type, const uint8_t *d, size_t n, double now) {
   } else if (type == 0x16 && n == 22) { // 16 channels of 11 bits
     if (now - _linked_at > kLinkedS) // (its failsafe's, or of what else the board has: no pilot's)
       return;
-    int ch[14];
-    for (size_t c = 0; c < 14; c++) {
+    RcChannels all{true, {}, _l.dbm, _l.lq};
+    auto &ch = all.ch;
+    for (size_t c = 0; c < 16; c++) {
       const size_t bit = 11 * c;
-      ch[c] = (d[bit / 8] | d[bit / 8 + 1] << 8 | d[bit / 8 + 2] << 16) >> (bit % 8) & 2047;
+      ch[c] = static_cast<uint16_t>((d[bit / 8] | d[bit / 8 + 1] << 8 | d[bit / 8 + 2] << 16) >> (bit % 8) & 2047); // (the last one's third byte: the CRC, none of it kept)
     }
     for (size_t c = 0; c < 4; c++)
       _l.sticks[c] = std::clamp((ch[c] - 172) * 1023 / (1811 - 172), 0, 1023);
@@ -158,6 +162,8 @@ void CrsfSerial::frame(uint8_t type, const uint8_t *d, size_t n, double now) {
     _l.arm = ch[4] > 300 || ch[13] > 992;
     _l.sticks_at = now;
     _steady.add(_l);
+    if (channels)
+      channels(all);
   }
 }
 

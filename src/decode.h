@@ -136,7 +136,8 @@ public:
   Adapter(int index, const std::string &replay, double freq_hz, const kp::PictureOpts &opts, Picture &pic, double start,
           double base, double span);
   // Or a PCIe card, whose samples another program puts in `feed` (pci_card.h): 20 MS/s, both antennas; parked until tune()
-  Adapter(int index, PciFeed &feed, double gain_db, const kp::PictureOpts &opts, Picture &pic);
+  // card: beside pci_rx, whose core is kept free (bind_to_core); else from a simulator (sim_card.h)
+  Adapter(int index, PciFeed &feed, double gain_db, const kp::PictureOpts &opts, Picture &pic, bool card = true);
   static double first_time(const std::string &replay); // the recording's first bank's capture time (0: none)
   static double last_time(const std::string &replay);  // ... and its last sample's
   ~Adapter();
@@ -184,6 +185,7 @@ private:
   void read_feed(); // (_player)
   bool _replaying = false;
   PciFeed *_feed = nullptr;
+  bool _bind = false; // its decoder threads to their core (bind_to_core)
   std::thread _player;
   void decode(const Bank &b);
   void scan_bank(const Bank &b); // (_thread)
