@@ -56,6 +56,10 @@ in dBFS (the sound itself: -25 and -26); less is better:
 | The same, 0.3 ms | -31, -32 | -43, -40 |
 | 80 us of samples lost each 20 ms | -23, -22 | -51, -47 |
 
+A VTX a few metres away on 5843 MHz, 3 s recorded by an 8812BU on 2026-12-27 (its sound: -37 dBFS), with the same added, in the
+same order: -42, -39, -33, -32, -37 before and -54, -51, -49, -50, -58 now; with nothing added the sound is the same to the bit.
+fpvNOW itself on it, 12 to 14 s each: one adapter without a gap in the sound; two adapters twice, once with one gap of 5 ms.
+
 With nothing added, steps of a tenth of full scale and more from one sample to the next, which are clicks for the most part: 647
 before and 30 now in the first, 1483 and 1368 in the second. The recordings are why a line runs between means: from single
 samples it did as well on the made-up signals, and on these it made clicks of its own.
