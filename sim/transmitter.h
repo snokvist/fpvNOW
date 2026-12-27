@@ -13,7 +13,7 @@
 
 namespace sim {
 
-struct Image { // RGBA or RGBX, row 0 at the top, rows without gaps; shown at 4:3 whatever its size (720 wide is all that PAL and NTSC carry)
+struct Image { // RGBA or RGBX, row 0 at the top, rows without gaps; shown at 4:3 whatever its size (720 wide is all that PAL and NTSC carry; over some 1000 it takes longer)
   const uint8_t *px = nullptr;
   int width = 0, height = 0;
 };
@@ -46,9 +46,11 @@ private:
   std::vector<float> _video;    // 0 blanking, -1 sync; not sent yet from _sent on
   size_t _sent = 0;
   uint32_t _phase = 0;          // the carrier's, at 40 MS/s
-  std::array<std::vector<float>, 4> _rf; // ... its samples, with the filter's history before them
-  std::vector<std::complex<float>> _wave, _noise; // a turn; much noise, taken from at random places
-  std::vector<float> _row, _y, _u, _v, _f;
+  std::array<std::vector<float>, 4> _rf; // ... its samples, some at a time, with the filter's history before them
+  int _had = 0;                          // ... how many, the last time
+  std::vector<float> _noise;    // much of it, taken from at random places
+  std::vector<float> _row, _y, _u, _v, _f, _g;
+  std::vector<float> _sin, _cos; // a line of the colour carrier
   uint64_t _dice = 0x9E3779B97F4A7C15ull;
 };
 
