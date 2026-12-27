@@ -22,10 +22,10 @@
 #include "../src/uart_sticks.h"
 
 namespace fpv {
-double g_now = 1000; // (0: the real time)
+std::atomic<double> g_now = 1000; // (0: the real time)
 std::atomic<double> g_set = 0; // ... the computer's clock is set by so much
-double now_s() { return g_now > 0 ? g_now : g_set + std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
-double boot_s() { return g_now > 0 ? g_now : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+double now_s() { return g_now > 0 ? g_now.load() : g_set + std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+double boot_s() { return g_now > 0 ? g_now.load() : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 const char *raise_priority() { return ""; }
 } // namespace fpv
 
