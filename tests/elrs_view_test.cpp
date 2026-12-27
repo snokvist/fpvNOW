@@ -127,6 +127,10 @@ int main() {
     v.links.add({}, g_now, 80);
     o = look(true, true, true);
     CHECK(o.quad.head.level == 2 && o.quad.big.text.empty() && o.lean[0] < 0);
+    v.links.clear(), v.links.add({}, g_now, 80);
+    CHECK(look(true, true, true).menu.elrs_note.find("Looking for links") != std::string::npos);
+    v.links.add({}, g_now, 80, true);
+    CHECK(look(true, true, true).menu.elrs_note.find("cannot read") != std::string::npos);
   }
   std::printf(g_fail ? "%d failed\n" : "ok\n", g_fail);
   return g_fail ? 1 : 0;

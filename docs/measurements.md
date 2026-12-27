@@ -110,6 +110,23 @@ same to the byte (36 on each: six window sizes, three moments, two sets of figur
 against the cache. Synthetic 250 Hz links, share of a core: at 80 MS/s one link 36 to 26 %, three 78 to 53 % on a Ryzen 5 7640HS, 69 to 51 % and
 157 to 110 % on the Steam Deck (so three are still too much for it at that rate, a MediaTek card's); at 40 MS/s on the Deck 21 to 17 % and 41 to 32 %. The same packets to the last digit.
 
+**ExpressLRS, weak packets, 2026-12-27** (`Scanner::Impl::follow`): a known link's next packet is looked for in its slot, with each channel's power summed over
+all of it. Made-up links at 40 MS/s, sticks only, carrier over noise in the channel's 812.5 kHz, share of the packets read, one antenna (none of them wrong). Before: none at 6 dB or less, at any rate.
+
+| Rate | 6 dB | 0 dB | -3 dB | -6 dB | -9 dB |
+|---|---|---|---|---|---|
+| 50 Hz | 100 % | 100 % | 100 % | 97 % | 66 % |
+| 150 Hz | 100 % | 100 % | 99 % | 86 % | 0 |
+| 250 Hz | 100 % | 98 % | 86 % | 5 % | 0 |
+| 333 Hz | 100 % | 67 % | 2 % | 0 | 0 |
+| 500 Hz | 66 % | 12 % | 0 | 0 | 0 |
+
+A real 250 Hz link, 5 s by an 8812BU at 2.4 GHz with Wi-Fi around it, its samples made weaker and noise added: of the packets read in the clean one, before 34 %
+of the sticks at 33 dB less and none at 40; now 82 % at 40, 70 % at 43 and 22 % at 46 with one antenna, 85, 76 and 39 % with both. The receiver's answers begin 0.22 ms before their slot.
+The Steam Deck, a made-up 250 Hz link at 40 MS/s, share of a core, a strong link and one at -3 dB: before 14 to 18 % and 8 % (reading nothing of the weak one), one antenna; now
+13 and 13 % with one antenna, 20 and 24 % with both. The ring written past the caches (`keep`) saves 9 to 13 % of that, a weak packet read from six symbols before its sync word
+another 7 % of a weak link's. Bin powers and symbol peaks worked out side by side saved 4 % on a PC and cost 16 to 35 % on the Deck: left out.
+
 **A second build for processors with AVX2 and FMA, 2026-12-26** (`fpvnow-v3`, `release/fpvnow.sh`): the same source, `-march=x86-64-v3`. The Steam Deck, a stand-in for its
 own card at 20 MS/s, a weak signal, four runs each: the first decoder thread 34 to 27 % of a core, the second 23 to 18, from capture to decoded 0.58 to 0.49 ms (median);
 a clear signal 28.6 to 22.8, 22.9 to 18.2 and 0.55 to 0.47. The whole program with a recording at 40 MS/s: a median of 0.41 to 0.34 ms and about an eighth less of the processor; the 99th percentile

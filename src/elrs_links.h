@@ -57,9 +57,10 @@ uint8_t crsf_crc(const uint8_t *b, size_t n); // CRSF's checksum: CRC-8, polynom
 class ElrsLinks {
 public:
   // (the adapter's thread) the packets in samples scanned up to t_utc; channels: of the 80, those in its span
-  void add(const std::vector<studio::elrs::Packet> &pk, double t_utc, int channels);
+  void add(const std::vector<studio::elrs::Packet> &pk, double t_utc, int channels, bool unread = false);
   void clear();
   std::vector<ElrsLink> list(); // in the order found; one gone a minute is left out
+  bool unread() const;          // there is one at a rate that is not read (Scanner::unread)
   int channels() const;         // (0: nothing scanned yet)
 
 private:
@@ -87,6 +88,7 @@ private:
   std::vector<uint16_t> _order;
   double _scanned = 0, _fed_at = 0;
   int _channels = 0;
+  bool _unread = false;
 };
 
 } // namespace fpv

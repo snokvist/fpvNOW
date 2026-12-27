@@ -570,7 +570,262 @@ static void test_elrs_copy() {
   }
 }
 
+// A link that fades: 1 s well heard, then at `db` over the noise in its channel. It is followed there, also over a hole in the
+// samples whose length is known, and nothing is made of the noise alone. Every 4th packet is its receiver's, which begins
+// 0.22 ms early (as measured); none counts twice. two: with a second antenna, whose noise is another and 4 dB louder
+static void test_elrs_fades(int rate, double db, double least, bool two = false) {
+  using namespace studio::elrs;
+  const Mode &m = *mode_for(rate);
+  const double fs = 10e6, centre = 2441e6, slot = m.slot_us * 1e-6 * (1 + 15e-6), near = 1.0, secs = rate == 50 ? 5 : 3.5;
+  const size_t hole = static_cast<size_t>(2.2 * fs) / 8192 * 8192, lost = 8192 * 40;
+  std::vector<std::complex<float>> x(static_cast<size_t>(secs * fs));
+  std::mt19937 rng(31);
+  std::normal_distribution<float> g(0, static_cast<float>(std::sqrt(fs / (2 * kBw))));
+  for (auto &v : x)
+    v = {g(rng), g(rng)};
+  std::vector<std::complex<float>> z(two ? x.size() : 0);
+  for (auto &v : z)
+    v = {g(rng), g(rng)};
+  struct Sent {
+    double t;
+    uint8_t b[kBytes];
+    bool got = false;
+  };
+  std::vector<Sent> sent;
+  double mhz = 0;
+  for (int k = 0; 3e-3 + (k + 1) * slot < secs - 0.5; k++) { // (its last half second: noise)
+    if (k % m.hop_every == 0)
+      mhz = 2436.4 + static_cast<int>(rng() % 10);
+    const bool answer = k % 4 == 2;
+    const double t = 3e-3 + k * slot - (answer ? 0.22e-3 : 0);
+    const bool far = t > near;
+    const int ch[4] = {static_cast<int>(rng() % 1024), 517, k % 1024, 513};
+    Sent s{t, {}};
+    elrs_packet(s.b, answer ? kTelemetry : kSticks, ch, 0x85, 0x1234);
+    std::vector<int> syms;
+    symbols_from_bytes(on_air(s.b, m, 0x1234).data(), m, syms);
+    const auto y = elrs_burst(m, syms, fs, mhz * 1e6 - centre + 20e3, 0, 1, 0);
+    const size_t at = static_cast<size_t>(t * fs);
+    const float a = static_cast<float>(std::pow(10, (far ? db : 20) / 20));
+    for (size_t i = 0; i < y.size() && at + i < x.size(); i++)
+      x[at + i] += a * y[i];
+    for (size_t i = 0; two && i < y.size() && at + i < x.size(); i++)
+      z[at + i] += a * y[i] * std::complex<float>(0, 1);
+    if (far && t < near + slot)
+      continue; // (its beginning lies in the first second)
+    if (far && (at + y.size() + 4096 < hole || at > hole + lost + 4096))
+      sent.push_back(s);
+  }
+  for (auto &v : z)
+    v *= 1.6f;
+  Scanner sc;
+  sc.reset(fs, centre);
+  std::vector<studio::elrs::Packet> got;
+  for (size_t i = 0; i + 8192 <= x.size(); i += 8192) {
+    if (i == hole)
+      sc.gap(lost), i += lost;
+    sc.feed(&x[i], 8192, static_cast<double>(i + 8192) / fs, 0, got, two ? &z[i] : nullptr);
+  }
+  int right = 0, wrong = 0;
+  double last = 0;
+  for (const auto &p : got) {
+    if (p.t < near + slot)
+      continue;
+    Sent *s = nullptr;
+    for (Sent &q : sent)
+      if (std::abs(q.t - p.t) < 60e-6 && !q.got && p.type == packet_type(q.b) && (m.bytes == kFullBytes || !std::memcmp(q.b, p.bytes, kBytes)))
+        s = &q;
+    if (s)
+      s->got = true;
+    right += s != nullptr, wrong += !s, last = std::max(last, p.t);
+    CHECK(p.seed == 0x1234 && p.rate_hz == rate && std::abs(p.db - db) < 5);
+  }
+  CHECK(wrong == 0 && right >= least * static_cast<double>(sent.size()) && last > static_cast<double>(hole + lost) / fs);
+  if (g_fail)
+    std::printf("fades, %d Hz at %.0f dB: %d of %zu, %d wrong\n", rate, db, right, sent.size(), wrong);
+}
+
+// Bursts of `us`, `every` ms, some of them on a channel before the next: a link at a rate that is not read, or something else
+static bool unread(double us, double every, int hop_every, int channels, double db, double secs = 3.2) {
+  using namespace studio::elrs;
+  const double fs = 20e6, centre = 2441e6;
+  Scanner sc;
+  sc.reset(fs, centre);
+  std::mt19937 rng(41);
+  std::normal_distribution<float> g(0, static_cast<float>(std::sqrt(fs / (2 * kBw))));
+  std::vector<std::complex<float>> x(8192), noise(1 << 20); // (made once: most of this test's time otherwise)
+  for (auto &v : noise)
+    v = {g(rng), g(rng)};
+  std::vector<studio::elrs::Packet> got;
+  const float a = static_cast<float>(std::pow(10, db / 20));
+  double t = 1e-3, off = 0, ph = 0, way = 1;
+  long k = 0, chip = -1;
+  for (size_t at = 0; static_cast<double>(at) < secs * fs; at += x.size()) {
+    const size_t from = rng() % (noise.size() - x.size());
+    for (size_t i = 0; i < x.size(); i++) {
+      const double now = static_cast<double>(at + i) / fs;
+      x[i] = noise[from + i];
+      if (now >= t + every * 1e-3)
+        t += every * 1e-3, k++, chip = -1;
+      if (now < t || now >= t + us * 1e-6)
+        continue;
+      if (chip < 0 && k % hop_every == 0)
+        off = (static_cast<int>(rng() % static_cast<unsigned>(channels)) - channels / 2) * 1e6 + 0.4e6;
+      if (const long c = static_cast<long>((now - t) * 650e3); c != chip)
+        chip = c, way = rng() % 2 ? 1 : -1;
+      if (std::abs(off) > 9.5e6)
+        continue; // (outside the span)
+      ph += 2 * M_PI * (off + way * 162.5e3) / fs;
+      x[i] += a * std::complex<float>(static_cast<float>(std::cos(ph)), static_cast<float>(std::sin(ph)));
+    }
+    sc.feed(x.data(), x.size(), static_cast<double>(at + x.size()) / fs, 0, got);
+  }
+  CHECK(got.empty());
+  return sc.unread();
+}
+static void test_elrs_unread() {
+  CHECK(!unread(430, 5, 1, 37, 30)); // Bluetooth LE audio, its 200 bursts a second on a beat that fits
+  CHECK(unread(389, 1, 2, 40, 14) && unread(389, 2, 2, 40, 14) && unread(389, 1, 4, 80, 30)); // F1000, F500; in a quarter of the band
+  CHECK(!unread(389, 1, 2, 40, -20));                                                     // noise alone
+  CHECK(!unread(366, 1.25, 1, 78, 30) && !unread(366, 0.625, 1, 78, 30));                  // Bluetooth's slots
+  CHECK(!unread(389, 1, 1000000, 40, 30) && !unread(300, 8, 1, 40, 30));                   // it stays on a channel; too few
+}
+
+// A link at 250 Hz that is well heard, then 3 dB over the noise from 1.2 to 2.4 s, then well heard again; each case once went wrong
+enum class Followed {
+  Version4,   // its counter goes by the packets' times
+  Quiet,      // its receiver answers every 2nd packet, and no more from 1.2 s on: those places are its sticks' then
+  Tail,       // something narrow on its channel right after each packet: the run ends late, and follow() has the packet before
+  Zeros,      // the samples begin with 2 ms of nothing
+  Away,       // not heard at all from 1.2 to 1.8 s, and its clock 90 ppm off
+  Restart,    // from 1.2 s on its receiver answers in other places than before (the transmitter began anew)
+  Broken,     // at 8 dB, where a packet stands out by itself, but in pieces
+};
+static void test_elrs_followed(Followed what) {
+  using namespace studio::elrs;
+  const Mode &m = *mode_for(250);
+  const bool v4 = what == Followed::Version4;
+  const double fs = 5e6, centre = 2441e6, slot = 4e-3 * (1 + (what == Followed::Away ? 90e-6 : 15e-6)), secs = 3.2;
+  const auto uid = uid_of_phrase("test phrase");
+  const uint16_t seed = uint16_t((uid[4] << 8 | uid[5]) & 0x3FFF) ^ uint16_t(v4 ? 4 << 8 : 3);
+  std::vector<std::complex<float>> x(static_cast<size_t>(secs * fs));
+  std::mt19937 rng(37);
+  std::normal_distribution<float> g(0, static_cast<float>(std::sqrt(fs / (2 * kBw))));
+  for (auto &v : x)
+    v = {g(rng), g(rng)};
+  struct Sent {
+    double t;
+    int got = 0;
+  };
+  std::vector<Sent> sent;
+  double mhz = 0;
+  for (int k = 0; 3e-3 + (k + 1) * slot < secs; k++) {
+    if (k % m.hop_every == 0)
+      mhz = 2439.4 + static_cast<int>(rng() % 4);
+    const double begins = 3e-3 + k * slot;
+    const bool far = begins > 1.2 && begins < 2.4, sync = v4 && k == 21;
+    const bool answer = what == Followed::Quiet ? k % 2 == 0 && begins < 1.2 : what == Followed::Restart ? k % 4 == (begins < 1.2 ? 0 : 1) : k % 8 == 0;
+    const double t = begins - (answer ? 0.22e-3 : 0);
+    const int ch[4] = {static_cast<int>(rng() % 1024), 517, k % 1024, 513};
+    const uint16_t as = v4 && !sync ? seed ^ static_cast<uint16_t>(k & 0xFF) : seed;
+    uint8_t b[kBytes];
+    elrs_packet(b, sync ? kSync : !answer ? kSticks : v4 ? 0 : kTelemetry, ch, 0x85, as);
+    if (sync) {
+      const uint8_t body[6] = {40, static_cast<uint8_t>(k), 6, 5 << 1, uid[4], uid[5]}; // (5: 1 answer in 8)
+      std::memcpy(b + 1, body, 6), set_crc(b, as);
+    }
+    std::vector<int> syms;
+    symbols_from_bytes(b, m, syms);
+    const auto y = elrs_burst(m, syms, fs, mhz * 1e6 - centre + 20e3, 0, 1, 0);
+    const size_t at = static_cast<size_t>(t * fs), end = at + static_cast<size_t>(m.burst_s() * fs);
+    const float a = !far ? 10.f : what == Followed::Away && begins < 1.8 ? 0.f : what == Followed::Broken ? 2.51f : 1.41f;
+    for (size_t i = 0; i < y.size() && at + i < x.size(); i++)
+      x[at + i] += a * y[i];
+    std::complex<float> n{};
+    for (size_t i = end; what == Followed::Tail && i < end + static_cast<size_t>(0.3e-3 * fs) && i < x.size(); i++) {
+      n += 0.2f * (std::complex<float>(g(rng), g(rng)) - n);
+      x[i] += 4 * a * n * std::complex<float>(std::polar(1.0, 2 * M_PI * (mhz * 1e6 - centre) * static_cast<double>(i) / fs));
+    }
+    sent.push_back({t});
+  }
+  if (what == Followed::Zeros)
+    std::fill_n(x.begin(), static_cast<size_t>(2e-3 * fs), std::complex<float>{});
+  Scanner sc;
+  sc.reset(fs, centre);
+  std::vector<studio::elrs::Packet> got;
+  for (size_t i = 0; i + 8192 <= x.size(); i += 8192)
+    sc.feed(&x[i], 8192, static_cast<double>(i + 8192) / fs, 1.8e9, got);
+  int wrong = 0, twice = 0, n[3] = {0}, of[3] = {0};
+  for (const auto &p : got) {
+    const auto s = std::find_if(sent.begin(), sent.end(), [&](const Sent &q) { return std::abs(q.t - p.t) < 60e-6; });
+    if (s == sent.end() || p.seed != seed || !std::isfinite(p.db))
+      wrong++;
+    else
+      twice += s->got++ > 0;
+  }
+  for (const Sent &s : sent)
+    if (const int part = s.t < 0.2 ? -1 : s.t < 1.2 ? 0 : s.t < 2.4 ? 1 : 2; part >= 0 && s.t < secs - 0.02)
+      n[part] += s.got > 0, of[part]++;
+  const bool ok = !wrong && !twice && n[0] >= of[0] - 2 && n[1] >= (what == Followed::Away ? 0.45 : what == Followed::Broken ? 0.98 : 0.93) * of[1] && n[2] >= of[2] - 2;
+  CHECK(ok);
+  if (!ok)
+    std::printf("followed, case %d: %d of %d, %d of %d, %d of %d; %d wrong, %d twice\n", static_cast<int>(what), n[0], of[0], n[1], of[1], n[2], of[2], wrong, twice);
+}
+
+// Three links at once, all of them 3 dB over the noise from 1 s on: they do not take the time to look for them from each other
+static void test_elrs_three() {
+  using namespace studio::elrs;
+  const Mode &m = *mode_for(250);
+  const double fs = 20e6, centre = 2441e6, secs = 2.5;
+  std::vector<std::complex<float>> x(static_cast<size_t>(secs * fs)), noise(1 << 20);
+  std::mt19937 rng(43);
+  std::normal_distribution<float> g(0, static_cast<float>(std::sqrt(fs / (2 * kBw))));
+  for (auto &v : noise)
+    v = {g(rng), g(rng)};
+  for (size_t i = 0; i < x.size(); i++)
+    x[i] = noise[(i + i / noise.size() * 7919) % noise.size()];
+  int sent[3] = {0}, got[3] = {0};
+  for (int l = 0; l < 3; l++) {
+    double mhz = 0;
+    for (int k = 0; (k + 2) * 4e-3 < secs; k++) {
+      if (k % m.hop_every == 0)
+        mhz = 2400.4 + static_cast<int>(rng() % 80); // (3 in 4 of its packets are outside the span)
+      const double t = 3e-3 + l * 0.37e-3 + k * 4e-3 * (1 + l * 5e-6), off = mhz * 1e6 - centre;
+      if (std::abs(off) > fs / 2 - 0.6e6)
+        continue;
+      const int ch[4] = {static_cast<int>(rng() % 1024), 517, k % 1024, 513};
+      uint8_t b[kBytes];
+      elrs_packet(b, kSticks, ch, 0x85, static_cast<uint16_t>(0x1234 + 0x0A0B * l));
+      std::vector<int> syms;
+      symbols_from_bytes(b, m, syms);
+      const auto y = elrs_burst(m, syms, fs, off + 20e3, 0, 1, 0);
+      const size_t at = static_cast<size_t>(t * fs);
+      for (size_t i = 0; i < y.size() && at + i < x.size(); i++)
+        x[at + i] += (t < 1 ? 10.f : 1.41f) * y[i];
+      sent[l] += t > 1.01 && t < secs - 0.02;
+    }
+  }
+  Scanner sc;
+  sc.reset(fs, centre);
+  std::vector<studio::elrs::Packet> all;
+  for (size_t i = 0; i + 8192 <= x.size(); i += 8192)
+    sc.feed(&x[i], 8192, static_cast<double>(i + 8192) / fs, 0, all);
+  for (const auto &p : all)
+    for (int l = 0; l < 3; l++)
+      got[l] += p.seed == 0x1234 + 0x0A0B * l && p.t > 1.01 && p.t < secs - 0.02;
+  for (int l = 0; l < 3; l++)
+    CHECK(sent[l] > 50 && got[l] >= 0.9 * sent[l]);
+  if (g_fail)
+    std::printf("three: %d of %d, %d of %d, %d of %d\n", got[0], sent[0], got[1], sent[1], got[2], sent[2]);
+}
+
 int main() {
+  for (const Followed what : {Followed::Version4, Followed::Quiet, Followed::Tail, Followed::Zeros, Followed::Away, Followed::Restart, Followed::Broken})
+    test_elrs_followed(what);
+  test_elrs_three();
+  test_elrs_unread();
+  test_elrs_fades(50, -5, 0.9), test_elrs_fades(150, -2, 0.9), test_elrs_fades(250, 0, 0.85), test_elrs_fades(333, 4, 0.85), test_elrs_fades(500, 7, 0.5);
+  test_elrs_fades(50, -8, 0.9, true), test_elrs_fades(250, -3, 0.85, true);
   test_elrs_among_others(333), test_elrs_among_others(500);
   test_elrs();
   test_elrs_starts();

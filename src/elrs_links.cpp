@@ -117,12 +117,12 @@ void ElrsLinks::telemetry(State &l, const studio::elrs::Packet &p) {
   }
 }
 
-void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, int channels) {
+void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, int channels, bool unread) {
   std::lock_guard<std::mutex> g(_m);
   if (t_utc < _scanned - 0.1) // (the clock was set back: what was before is not to come)
     for (auto &[id, l] : _links)
       l.recent.clear(), l.last = std::min(l.last, t_utc);
-  _scanned = t_utc, _fed_at = now_s(), _channels = channels;
+  _scanned = t_utc, _fed_at = now_s(), _channels = channels, _unread = unread;
   for (const studio::elrs::Packet &p : pk) {
     auto [it, fresh] = _links.try_emplace(p.seed);
     State &l = it->second;
@@ -153,7 +153,12 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
 void ElrsLinks::clear() {
   std::lock_guard<std::mutex> g(_m);
   _links.clear(), _order.clear();
-  _channels = 0;
+  _channels = 0, _unread = false;
+}
+
+bool ElrsLinks::unread() const {
+  std::lock_guard<std::mutex> g(_m);
+  return _unread;
 }
 
 int ElrsLinks::channels() const {

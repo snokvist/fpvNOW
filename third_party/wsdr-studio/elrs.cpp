@@ -5,9 +5,14 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <numeric>
 #include <stdexcept>
+#include <tuple>
 
 #include <fftw3.h>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 #include "dsp.h" // fftw_plan_mutex
 
@@ -16,12 +21,12 @@ namespace studio::elrs {
 namespace {
 
 const Mode kModes[] = {
-    {50, 8, 12, 18, 8, 0, 2},
-    {100, 7, 12, 32, 8, 0, 4, kFullBytes},
-    {150, 7, 12, 21, 8, 0, 4},
-    {250, 6, 14, 22, 0, 2, 4},
-    {333, 5, 12, 42, 0, 2, 4, kFullBytes},
-    {500, 5, 12, 20, 0, 2, 4, kBytes, 6},
+    {50, 8, 12, 18, 8, 0, 2, kBytes, 20000},
+    {100, 7, 12, 32, 8, 0, 4, kFullBytes, 10000},
+    {150, 7, 12, 21, 8, 0, 4, kBytes, 6666},
+    {250, 6, 14, 22, 0, 2, 4, kBytes, 4000},
+    {333, 5, 12, 42, 0, 2, 4, kFullBytes, 3003},
+    {500, 5, 12, 20, 0, 2, 4, kBytes, 2000, 6},
 };
 
 const uint8_t kWhiten[kFullBytes] = {0xFF, 0xFE, 0xFC, 0xF8, 0xF0, 0xE1, 0xC2, 0x85, 0x0B, 0x17, 0x2F, 0x5E, 0xBC}; // LoRa's, its first bytes
@@ -292,7 +297,14 @@ struct Demod::Impl {
   int n, win, nfft, dec1;                // chips a symbol; samples a symbol at 2 a chip; the FFT; fs / 5 MS/s
   std::vector<float> h1, h2;             // the two low-passes (h2 for 13 phases)
   std::vector<std::complex<float>> up;   // one up-chirp of value 0, 2 samples a chip
-  std::vector<std::complex<float>> mix, y1, y, part; // (mix and y1 in rows, part a run's sums: more)
+  std::vector<std::complex<float>> part; // (a run's sums: more)
+  struct Side { // an antenna's samples on their way (begin, more)
+    std::vector<std::complex<float>> mix, y1, y; // (mix and y1 in rows)
+    size_t q1 = 0, q2 = 0;                       // mix: dec1 rows of q1; y1: 40 rows of q2
+    size_t have_x = 0, have_y1 = 0, have_y = 0;  // done so far: inputs, and outputs of the two filters
+  } side[2];
+  bool two = false;
+  float weigh = 1;
   fftwf_complex *in = nullptr, *out = nullptr;
   fftwf_plan plan = nullptr;
 
@@ -308,16 +320,16 @@ struct Demod::Impl {
   // in row i % dec1 (the next output's inputs are dec1 on), sample i of y1 in row i % 40.
   // In two calls where the burst's head is looked at first: begin(all of it), then more(as far as is wanted), which
   // goes on from where the one before ended.
-  size_t q1 = 0, q2 = 0;                     // mix: dec1 rows of q1; y1: 40 rows of q2
-  size_t have_x = 0, have_y1 = 0, have_y = 0; // done so far: inputs, and outputs of the two filters
   size_t outputs1(size_t nx) const { return nx >= h1.size() ? (nx - h1.size()) / static_cast<size_t>(dec1) + 1 : 0; }
-  void begin(size_t nx) {
+  void begin(Side &s, size_t nx) {
+    auto &[mix, y1, y, q1, q2, have_x, have_y1, have_y] = s;
     const size_t d1 = static_cast<size_t>(dec1);
     q1 = nx / d1 + 1, mix.resize(d1 * q1);
     q2 = outputs1(nx) / 40 + 1, y1.resize(40 * q2);
     have_x = have_y1 = have_y = 0;
   }
-  void more(const std::complex<float> *x, size_t nx, double f_off) { // (x, f_off: the same in each call)
+  void more(Side &s, const std::complex<float> *x, size_t nx, double f_off) { // (x, f_off: the same in each call)
+    auto &[mix, y1, y, q1, q2, have_x, have_y1, have_y] = s;
     const size_t d1 = static_cast<size_t>(dec1);
     // (the carrier is taken out 256 columns at a time: its turn at the first one, times a table of the turns from there)
     const double step = -2 * kPi * f_off / fs;
@@ -374,21 +386,31 @@ struct Demod::Impl {
     }
     have_y = y.size();
   }
-  // The window of one symbol from y[at], undone with a down-chirp (or, down = true, with an up-chirp)
-  bool symbol(long at, bool down, Peak &p) {
-    if (at < 0 || static_cast<size_t>(at + win) > y.size())
-      return false;
+  std::vector<float> both; // (nfft)
+  void spectrum(const std::vector<std::complex<float>> &of, long at, bool down) {
     std::memset(in, 0, sizeof(fftwf_complex) * static_cast<size_t>(nfft));
     for (int o = 0; o < win; o++) {
-      const std::complex<float> v = y[static_cast<size_t>(at + o)] * (down ? up[static_cast<size_t>(o)] : std::conj(up[static_cast<size_t>(o)]));
+      const std::complex<float> v = of[static_cast<size_t>(at + o)] * (down ? up[static_cast<size_t>(o)] : std::conj(up[static_cast<size_t>(o)]));
       in[o][0] = v.real(), in[o][1] = v.imag();
     }
     fftwf_execute(plan);
+  }
+  // The window of one symbol from y[at], undone with a down-chirp (or, down = true, with an up-chirp)
+  bool symbol(long at, bool down, Peak &p) {
+    if (at < 0 || static_cast<size_t>(at + win) > side[0].y.size())
+      return false;
+    if (two) { // (the second antenna's powers wait in `both`)
+      spectrum(side[1].y, at, down);
+      for (size_t i = 0; i < static_cast<size_t>(nfft); i++)
+        both[i] = weigh * (out[i][0] * out[i][0] + out[i][1] * out[i][1]);
+    }
+    spectrum(side[0].y, at, down);
     double best = -1, sum = 0;
     int where = 0;
     for (int i = 0; i < nfft / 2; i++) { // the tone or its copy one bandwidth away: the two halves together
       const float *u = out[i], *v = out[i + nfft / 2];
-      const double a = std::sqrt(u[0] * u[0] + u[1] * u[1]) + std::sqrt(v[0] * v[0] + v[1] * v[1]);
+      const float also = two ? both[static_cast<size_t>(i)] : 0, also_v = two ? both[static_cast<size_t>(i + nfft / 2)] : 0;
+      const double a = std::sqrt(u[0] * u[0] + u[1] * u[1] + also) + std::sqrt(v[0] * v[0] + v[1] * v[1] + also_v);
       sum += a;
       if (a > best)
         best = a, where = i;
@@ -429,6 +451,7 @@ Demod::Demod(const Mode &m, double fs) : _d(new Impl) {
   d.h2 = lowpass(13 * kTaps2, 1.0e6 / (5e6 * 13)); // 1.625 MS/s: flat to 0.56 MHz, down by 1.45 MHz
   for (float &v : d.h2)
     v *= 13;
+  d.both.resize(static_cast<size_t>(d.nfft));
   d.up.resize(static_cast<size_t>(d.win));
   for (int k = 0; k < d.win; k++) {
     const double ph = kPi * (static_cast<double>(k) * k / (4.0 * d.n) - k / 2.0);
@@ -446,16 +469,29 @@ Demod::~Demod() {
 }
 
 bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::vector<int> &syms, Info *info, size_t head) {
+  return run(x, nullptr, 1, n, f_off_hz, syms, info, head);
+}
+
+bool Demod::run(const std::complex<float> *x, const std::complex<float> *z, float weigh, size_t n, double f_off_hz, std::vector<int> &syms, Info *info, size_t head) {
   Impl &d = *_d;
   const Mode &m = d.m;
   const bool part = head > 0 && head < n;
-  d.begin(n), d.more(x, part ? head : n, f_off_hz);
+  d.two = z != nullptr, d.weigh = weigh;
+  const auto more = [&](size_t upto) {
+    d.more(d.side[0], x, upto, f_off_hz);
+    if (z)
+      d.more(d.side[1], z, upto, f_off_hz);
+  };
+  d.begin(d.side[0], n);
+  if (z)
+    d.begin(d.side[1], n);
+  more(part ? head : n);
   // 1. On any grid the preamble reads one steady value, and the sync word 8 and 16 above it, in the windows
   //    that hold more than half of each; on a grid half a symbol off both halves tie, so two grids are tried.
   long grid = 0, sync = -1;
   for (int half = 0; half < 2 && sync < 0; half++) {
     grid = static_cast<long>(half) * d.n;
-    const long whole = (static_cast<long>(d.y.size()) - grid) / d.win; // windows in y on this grid
+    const long whole = (static_cast<long>(d.side[0].y.size()) - grid) / d.win; // windows in y on this grid
     std::vector<Impl::Peak> pk;
     for (size_t j = 4; static_cast<long>(j) + 1 < whole && sync < 0; j++) {
       while (pk.size() < j + 2) { // (a window is worked out when the search comes to it: those past the sync word never)
@@ -474,7 +510,7 @@ bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::ve
   if (sync < 0)
     return false;
   if (part)
-    d.more(x, n, f_off_hz);
+    more(n);
   const long coarse = grid + sync * d.win; // within half a symbol of the sync word's start
   // 2. How late that is: preamble value = offset + lateness, down-chirp value = offset - lateness (in chips).
   //    One of the two windows after the sync word lies wholly in the 2.25 down-chirps: the sharper one.
@@ -538,12 +574,22 @@ constexpr int kEvery = 2;          // every 2nd block is looked at: half the wor
 constexpr int kBridge = 5;         // blocks a burst may dip for (128 us)
 constexpr float kOver = 8;         // a channel is on from 9 dB over its floor ...
 constexpr float kNarrow = 4;       // ... and 6 dB over the channels 2 MHz away
+// Weak packets (Scanner::Impl::follow)
+constexpr uint64_t kPast = 512;    // blocks looked at whose powers are kept, 26 ms
+constexpr int kQuiet = 16;         // ... that are summed for a channel's noise
+constexpr double kBlockDev = 0.3;  // a block's power in a channel, noise alone: its deviation as a share of its mean
+constexpr double kStands = 3.5;    // a channel is tried from so many deviations of the sum over a packet
+constexpr int kTries = 3;          // channels tried a packet
+constexpr float kFirm = 32;        // a run this much over the floor (15 dB) has no breaks: where it begins and ends is right
+constexpr double kVain = 2;        // of the time: so much of it may be tried in vain, all links together (more would cost strong packets)
+constexpr double kForget = 60;     // s without a packet, then a link is not followed any more
 } // namespace
 
 struct Scanner::Impl {
   double fs = 0, centre = 0;
   int blk = 0; // samples a block (25.6 us)
-  std::vector<std::complex<float>> ring;
+  std::vector<std::complex<float>> ring, ring_z; // (ring_z: the second antenna's; empty: there is none)
+  float weigh = 1;                              // its power times this has the first one's noise
   uint64_t fed = 0, blocks = 0; // samples fed; the next block to look at (block b is samples [b * blk, (b + 1) * blk))
   double t_end = 0, utc_end = 0;
   std::vector<float> win;
@@ -553,9 +599,16 @@ struct Scanner::Impl {
     double mhz = 0, off_hz = 0;
     int k0 = 0, k1 = 0; // its FFT bins, k0 .. k1 (to be taken modulo blk)
     float p = 0, floor = 0;
+    float pa = 0, pz = 0, floor_a = 0, floor_z = 0; // (with two antennas: each one's)
     bool on = false;
     uint64_t first = 0, last = 0;
-    double sum = 0;
+    double sum = 0, sum_a = 0, sum_z = 0;
+    std::vector<float> past; // its powers in the last kPast blocks looked at
+    double quiet = 0;        // its noise: the mean power of a block
+    uint64_t run_first = 1, run_last = 0; // its last run that was over, or weak packet
+    bool run_read = false, run_firm = false; // ... was a packet; stood out well (kFirm)
+    bool firm() const { return sum > kFirm * floor * static_cast<double>((last - first) / kEvery + 1); } // (its run)
+    int quiets = 0, run = 0; // (run: sums in a row that were over it, or under it: negative)
     Packet sticks; // the last stick packet on it
   };
   std::vector<Chan> ch;
@@ -578,10 +631,49 @@ struct Scanner::Impl {
     bool sure = true; // (one that wide() has found only once: not yet)
   };
   std::vector<Link> links;
+  // The links whose next packet is looked for (positions: samples since reset, those lost counted)
+  struct Track {
+    uint16_t seed;
+    size_t mode;
+    double at, period;         // where its last slot began, and from one to the next
+    double from, slots;        // for the period: a packet's place, and the slots since
+    double heard;              // where its last packet began
+    double mhz = 0;            // on which channel
+    double reply = 0;          // where the receiver's answers begin in their slots (MEASURED: 0.22 ms before, at 250 Hz); 0: not known
+    long slot = 0;             // `at`'s number
+    // The transmitter, close to its pilot, and the receiver, in the quad, are not heard alike: each one's last packet
+    struct End {
+      long slot = 0;
+      double power = 0; // (0: none so far)
+    } sticks, answer;
+    double base = 0; // the time that `period` was measured over
+    long every = 0; // the receiver answers in each every-th slot, as far as is known (0: not)
+  };
+  std::vector<Track> tracks;
+  double credit = 0; // samples' worth of packets that may still be tried in vain (follow)
+  int64_t lost = 0;
+  uint64_t whole_from = 0; // (lost:) samples lost since reset; the ring holds none from before a hole (whole_from: as fed)
+  // Where a packet read from s0 on begins (it can have begun before that, unseen)
+  uint64_t began(uint64_t s0, const Demod::Info &info) const {
+    const double in = info.first_sample / (fs < 5e6 ? 2 : 1);
+    return in < 0 ? s0 - std::min(s0, static_cast<uint64_t>(-in)) : s0 + static_cast<uint64_t>(in);
+  }
+  void heard(const Packet &pk, size_t mode, double at, double power);
+  void quiet(Chan &c, uint64_t look);
+  void follow(std::vector<Packet> &found);
+  bool weak(Chan &c, const Track &t, double at, double power, std::vector<Packet> &found);
   bool named(Packet &pk, Packet &before); // finds its link: the packet's seed, type and version; before: its channel's last
   void sync(const Packet &pk); // a sync packet's link into links
   void wide(const Packet &pk, const Packet &before); // ... that of two stick packets of one hop, "wide" switches
   void add(const Link &l);
+  // Bursts as short as FLRC's, a second's at a time (unread): how many began in each 20th of a ms (of ten), and on each channel
+  struct Beat {
+    double from = 0; // (a position)
+    int all = 0, at[200] = {0}, on[80] = {0};
+  } beat;
+  int beats = 0; // seconds in a row that looked like such a link
+  void short_burst(const Chan &c, double at);
+  void short_done(double now);
   uint64_t missed[sizeof kModes / sizeof kModes[0]] = {0};
   unsigned vain[sizeof kModes / sizeof kModes[0]] = {0}; // bursts in a row that were none of the mode's
   // Runs that ended in the last few blocks. One that gave no packet counts as missed unless a much stronger one
@@ -595,6 +687,11 @@ struct Scanner::Impl {
   };
   std::vector<Done> done;
   std::vector<std::complex<float>> burst;
+  std::vector<std::complex<float>> burst_z;
+  // ... of a ring from s0 on, in a row (in `into` where they do not lie so)
+  static const std::complex<float> *samples(const std::vector<std::complex<float>> &of, uint64_t s0, size_t len, size_t up, std::vector<std::complex<float>> &into);
+  enum Ears { First, Second, Both };
+  bool read(size_t mode, uint64_t s0, uint64_t s1, Ears ears, const Chan &c, size_t head, Packet &pk, Demod::Info &info);
   std::vector<int> syms;
 
   void release() {
@@ -607,7 +704,7 @@ struct Scanner::Impl {
       fftwf_free(out);
     plan = nullptr, in = out = nullptr;
   }
-  void block(std::vector<Packet> &found);
+  void block(std::vector<Packet> &found, const std::complex<float> *x, const std::complex<float> *z);
   void ended(Chan &c, std::vector<Packet> &found);
 };
 
@@ -619,25 +716,31 @@ uint64_t Scanner::missed(int rate_hz) const {
       return _d->missed[i];
   return 0;
 }
-void Scanner::gap() {
+void Scanner::gap(uint64_t lost) {
   for (Impl::Chan &c : _d->ch)
     c.on = false;
   // (the next block starts at the next sample fed: what is left of a block before the hole is skipped)
   const uint64_t b = static_cast<uint64_t>(_d->blk);
   if (b)
-    _d->fed = (_d->fed + b - 1) / b * b, _d->blocks = _d->fed / b;
+    _d->lost += static_cast<int64_t>(lost + _d->fed), _d->fed = (_d->fed + b - 1) / b * b, _d->lost -= static_cast<int64_t>(_d->fed), _d->blocks = _d->fed / b, _d->whole_from = _d->fed;
+  if (!lost) // (positions from before it say nothing about those after it)
+    _d->tracks.clear(), _d->beats = 0, _d->beat = {}, _d->beat.from = static_cast<double>(_d->fed) + static_cast<double>(_d->lost);
 }
+bool Scanner::unread() const { return _d->beats >= 2; }
 int Scanner::channels() const { return static_cast<int>(_d->ch.size()); }
 
 void Scanner::reset(double fs, double centre_hz) {
   Impl &d = *_d;
   const bool same = fs == d.fs;
   d.fs = fs, d.centre = centre_hz;
-  d.fed = d.blocks = 0;
+  d.fed = d.blocks = d.lost = d.whole_from = 0;
+  d.tracks.clear();
+  d.beat = {}, d.beats = 0, d.credit = 0;
   d.seen.clear();
   d.links.clear();
   d.ch.clear();
   d.done.clear();
+  d.ring_z.clear(), d.weigh = 1;
   if (!same) {
     d.release();
     d.demod.clear();
@@ -669,51 +772,99 @@ void Scanner::reset(double fs, double centre_hz) {
       continue;
     c.k0 = static_cast<int>(std::lround((c.off_hz - 0.4e6) / fs * d.blk));
     c.k1 = static_cast<int>(std::lround((c.off_hz + 0.4e6) / fs * d.blk));
+    c.past.assign(kPast, 0);
     d.ch.push_back(c);
   }
 }
 
-void Scanner::feed(const std::complex<float> *x, size_t n, double t_end, double utc_end, std::vector<Packet> &out) {
+// Into the ring, past the caches where the processor can: what is written is read again only where a burst is demodulated, and
+// until then it would only push other data out (a block is looked at in the caller's samples: block)
+static void keep(std::complex<float> *to, const std::complex<float> *from, size_t n) {
+#if defined(__SSE2__)
+  size_t i = 0;
+  if (reinterpret_cast<uintptr_t>(to) % 16 && n)
+    to[i] = from[i], i++;
+  if (reinterpret_cast<uintptr_t>(to + i) % 16 == 0) {
+    for (; i + 2 <= n; i += 2)
+      _mm_stream_ps(reinterpret_cast<float *>(to + i), _mm_loadu_ps(reinterpret_cast<const float *>(from + i)));
+    _mm_sfence();
+  }
+  std::memcpy(static_cast<void *>(to + i), from + i, (n - i) * sizeof *to);
+#else
+  std::memcpy(static_cast<void *>(to), from, n * sizeof *to);
+#endif
+}
+
+void Scanner::feed(const std::complex<float> *x, size_t n, double t_end, double utc_end, std::vector<Packet> &out, const std::complex<float> *z) {
   Impl &d = *_d;
   if (!d.blk || d.ch.empty())
     return;
   d.t_end = t_end, d.utc_end = utc_end;
+  if (z && d.ring_z.empty())
+    d.ring_z.assign(kRing, {});
   for (size_t i = 0; i < n;) { // into the ring
     const size_t at = static_cast<size_t>(d.fed % kRing), take = std::min(n - i, kRing - at);
-    std::memcpy(&d.ring[at], x + i, take * sizeof *x);
+    keep(&d.ring[at], x + i, take);
+    if (z)
+      keep(&d.ring_z[at], z + i, take);
     i += take, d.fed += take;
   }
   while ((d.blocks + 1) * static_cast<uint64_t>(d.blk) <= d.fed) {
-    d.block(out);
+    const uint64_t b0 = d.blocks * static_cast<uint64_t>(d.blk), fed0 = d.fed - n; // (a block wholly in x: there, which is in the cache)
+    d.block(out, b0 >= fed0 ? x + (b0 - fed0) : nullptr, z && b0 >= fed0 ? z + (b0 - fed0) : nullptr);
     d.blocks += kEvery;
   }
 }
 
-void Scanner::Impl::block(std::vector<Packet> &found) {
+// The floor: the level 1 block in 5 is under (a burst of 10 ms lifts it by under 1 dB)
+static void settle(float &floor, float p) {
+  if (floor <= 0)
+    floor = p;
+  else
+    floor *= p > floor ? 1.0008f : 0.9968f;
+}
+
+void Scanner::Impl::block(std::vector<Packet> &found, const std::complex<float> *x_, const std::complex<float> *z_) {
   // (kRing is a multiple of blk: a block never wraps)
-  const std::complex<float> *x = &ring[static_cast<size_t>(blocks * static_cast<uint64_t>(blk) % kRing)];
-  for (int i = 0; i < blk; i++) {
-    in[i][0] = x[i].real() * win[static_cast<size_t>(i)];
-    in[i][1] = x[i].imag() * win[static_cast<size_t>(i)];
-  }
-  fftwf_execute(plan);
-  for (Chan &c : ch) {
-    float p = 0;
-    for (int k = c.k0; k <= c.k1; k++) {
-      const int i = k < 0 ? k + blk : k; // (a channel inside the span: k0 and k1 are within blk / 2 of 0)
-      p += out[i][0] * out[i][0] + out[i][1] * out[i][1];
+  const size_t from = static_cast<size_t>(blocks * static_cast<uint64_t>(blk) % kRing);
+  const auto powers = [&](const std::complex<float> *x, float Chan::*to) {
+    for (int i = 0; i < blk; i++) {
+      in[i][0] = x[i].real() * win[static_cast<size_t>(i)];
+      in[i][1] = x[i].imag() * win[static_cast<size_t>(i)];
     }
-    c.p = p;
+    fftwf_execute(plan);
+    for (Chan &c : ch) {
+      float p = 0;
+      for (int k = c.k0; k <= c.k1; k++) {
+        const int i = k < 0 ? k + blk : k; // (a channel inside the span: k0 and k1 are within blk / 2 of 0)
+        p += out[i][0] * out[i][0] + out[i][1] * out[i][1];
+      }
+      c.*to = p;
+    }
+  };
+  if (ring_z.empty()) {
+    powers(x_ ? x_ : &ring[from], &Chan::p);
+  } else {
+    powers(x_ ? x_ : &ring[from], &Chan::pa), powers(z_ ? z_ : &ring_z[from], &Chan::pz);
+    float all_a = 0, all_z = 0;
+    for (Chan &c : ch) {
+      settle(c.floor_a, c.pa), settle(c.floor_z, c.pz);
+      all_a += c.floor_a, all_z += c.floor_z;
+    }
+    weigh = all_z > 0 ? std::clamp(all_a / all_z, 1e-3f, 1e3f) : 1;
+    for (Chan &c : ch)
+      c.pz *= weigh, c.p = c.pa + c.pz;
   }
   // (the floors in a loop of their own: a floor's branch waits for its sum, and on a wrong guess the CPU throws
   // away the next channels' sums, which it has begun by then)
   for (Chan &c : ch) {
-    const float p = c.p;
-    // the floor: the level 1 block in 5 is under (a burst of 10 ms lifts it by under 1 dB)
-    if (c.floor <= 0)
-      c.floor = p;
-    else
-      c.floor *= p > c.floor ? 1.0008f : 0.9968f;
+    settle(c.floor, c.p);
+  }
+  const uint64_t look = blocks / kEvery;
+  for (Chan &c : ch) {
+    c.past[look % kPast] = c.p;
+    if (look % kQuiet == kQuiet - 1)
+      quiet(c, look);
   }
   const size_t n = ch.size();
   for (size_t i = 0; i < n; i++) {
@@ -731,14 +882,17 @@ void Scanner::Impl::block(std::vector<Packet> &found) {
     }
     if (hot) {
       if (!c.on)
-        c.on = true, c.first = blocks, c.sum = 0;
+        c.on = true, c.first = blocks, c.sum = c.sum_a = c.sum_z = 0;
       c.last = blocks;
-      c.sum += c.p;
+      c.sum += c.p, c.sum_a += c.pa, c.sum_z += c.pz;
     } else if (c.on && blocks - c.last > kBridge) {
       c.on = false;
       ended(c, found);
     }
   }
+  follow(found);
+  if (const double now = static_cast<double>(blocks * static_cast<uint64_t>(blk) + static_cast<uint64_t>(lost)); now - beat.from >= fs)
+    short_done(now);
   for (size_t i = 0; i < done.size();) {
     const Done &e = done[i];
     if (blocks < e.last + 16) {
@@ -832,9 +986,42 @@ bool Scanner::Impl::named(Packet &pk, Packet &before) {
   return false;
 }
 
+const std::complex<float> *Scanner::Impl::samples(const std::vector<std::complex<float>> &of, uint64_t s0, size_t len, size_t up, std::vector<std::complex<float>> &into) {
+  const size_t from = static_cast<size_t>(s0 % kRing);
+  if (up == 1 && from + len <= kRing)
+    return &of[from]; // (where it lies in the ring, or a copy when it goes round the end)
+  into.assign(up * len, {});
+  for (size_t i = 0; i < len; i++)
+    into[up * i] = of[(from + i) % kRing];
+  return into.data();
+}
+
+// The samples s0 .. s1 as a packet of the mode. head: in how many of them the sync word is looked for (Demod)
+bool Scanner::Impl::read(size_t mode, uint64_t s0, uint64_t s1, Ears ears, const Chan &c, size_t head, Packet &pk, Demod::Info &info) {
+  const Mode &m = kModes[mode];
+  const size_t len = static_cast<size_t>(s1 - s0), up = fs < 5e6 ? 2 : 1; // 2.5 MS/s: a zero after each sample makes it 5 (the
+  // demodulator's filters take out the copy of the signal that puts 2.5 MHz away)
+  const std::complex<float> *x = samples(ears == Second ? ring_z : ring, s0, len, up, burst);
+  const std::complex<float> *z = ears == Both ? samples(ring_z, s0, len, up, burst_z) : nullptr;
+  uint8_t raw[kFullBytes];
+  if (!demod[mode]->run(x, z, weigh, up * len, c.off_hz, syms, &info, up * head) || !bytes_from_symbols(syms.data(), m, raw))
+    return false;
+  if (m.bytes == kFullBytes)
+    std::memcpy(pk.full, raw, kFullBytes), pk.seed = from_full(raw, pk.bytes);
+  else
+    std::memcpy(pk.bytes, raw, kBytes), pk.seed = seed_of(raw);
+  pk.type = packet_type(pk.bytes);
+  pk.rate_hz = m.rate_hz;
+  pk.mhz = c.mhz;
+  return true;
+}
+
 void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
   const uint64_t nblk = c.last - c.first + 1;
   const double dur = static_cast<double>(nblk) * blk / fs;
+  c.run_first = c.first, c.run_last = c.last, c.run_read = false, c.run_firm = c.firm();
+  if (dur > 0.28e-3 && dur < 0.48e-3)
+    short_burst(c, static_cast<double>(c.first * static_cast<uint64_t>(blk) + static_cast<uint64_t>(lost)));
   for (size_t mi = 0; mi < demod.size(); mi++) {
     const Mode &m = kModes[mi];
     if (std::abs(dur - m.burst_s()) > 0.12 * m.burst_s())
@@ -847,34 +1034,18 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
       missed[mi]++;
       return;
     }
-    const size_t len = static_cast<size_t>(s1 - s0), from = static_cast<size_t>(s0 % kRing);
-    const std::complex<float> *x = &ring[from]; // where it lies in the ring, or a copy when it goes round the end
-    const size_t up = fs < 5e6 ? 2 : 1; // 2.5 MS/s: a zero after each sample makes it 5 (the demodulator's filters take
-    if (up > 1 || from + len > kRing) { // out the copy of the signal that puts 2.5 MHz away)
-      burst.assign(up * len, {});
-      for (size_t i = 0; i < len; i++)
-        burst[up * i] = ring[(from + i) % kRing];
-      x = burst.data();
-    }
     // (the blocks before it, the preamble, the sync word and three symbols: the filters' and a late start)
-    const size_t head = static_cast<size_t>((m.preamble + 5) * m.symbol_s() * fs * static_cast<double>(up)) + 6 * static_cast<size_t>(blk) * up;
+    const size_t head = static_cast<size_t>((m.preamble + 5) * m.symbol_s() * fs) + 6 * static_cast<size_t>(blk);
     Demod::Info info;
     Packet pk;
-    uint8_t raw[kFullBytes];
     const double p = c.sum / static_cast<double>((c.last - c.first) / kEvery + 1);
-    const bool ok = demod[mi]->run(x, up * len, c.off_hz, syms, &info, head) && bytes_from_symbols(syms.data(), m, raw);
+    const bool ok = read(mi, s0, s1, !ring_z.empty() && c.sum_z > c.sum_a ? Second : First, c, head, pk, info);
     done.push_back({c.first, c.last, p, mi, ok});
+    c.run_read = ok;
     if (!ok)
       return;
     vain[mi] = 0;
-    if (m.bytes == kFullBytes)
-      std::memcpy(pk.full, raw, kFullBytes), pk.seed = from_full(raw, pk.bytes);
-    else
-      std::memcpy(pk.bytes, raw, kBytes), pk.seed = seed_of(raw);
-    pk.type = packet_type(pk.bytes);
-    pk.rate_hz = m.rate_hz;
-    pk.mhz = c.mhz;
-    const uint64_t at = s0 + static_cast<uint64_t>(std::max(0.0, info.first_sample) / up);
+    const uint64_t at = began(s0, info);
     const double back = static_cast<double>(fed - at) / fs;
     pk.t = t_end - back, pk.t_utc = utc_end - back;
     const bool known = named(pk, c.sticks);
@@ -906,11 +1077,218 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
       missed[mi]++;
       return;
     }
+    for (const Track &t : tracks) // (follow() had it, as its run went on after it; or its copy on another channel)
+      if (t.seed == pk.seed && t.mode == mi && std::abs(static_cast<double>(at + lost) - t.heard) < 0.3 * t.period)
+        return;
     pk.dur_us = dur * 1e6;
     pk.db = static_cast<float>(10 * std::log10(std::max(p / c.floor, 1e-9)));
     found.push_back(pk);
+    heard(pk, mi, static_cast<double>(at + lost), p);
     return;
   }
+}
+
+void Scanner::Impl::short_burst(const Chan &c, double at) {
+  const double ms = at / fs * 1e3;
+  beat.all++, beat.at[static_cast<int>(std::fmod(ms, 10) * 20) % 200]++, beat.on[static_cast<int>(std::lround(c.mhz - 2400.4)) % 80]++;
+}
+
+// 80 bursts in the second or more (an F500 link in a quarter of the band has 125), 7 in 10 of them within 0.15 ms of the beat, on
+// 6 channels or more, none with over a third. Bluetooth's slots of 0.625 ms begin at 4 or 8 places of the ms; its LE audio keeps
+// to the beat, but comes each 10 ms: at one or two places of those, where F500 has 5
+void Scanner::Impl::short_done(double now) {
+  int most = 0, place = 0, used = 0, busiest = 0;
+  for (int i = 0; i < 20; i++) {
+    int all = 0, top = 0;
+    for (int ms = 0; ms < 10; ms++) {
+      const int k = 20 * ms + i, n = beat.at[k] + beat.at[(k + 1) % 200] + beat.at[(k + 2) % 200];
+      all += n, top = std::max(top, n);
+    }
+    if (all > most)
+      most = all, place = top;
+  }
+  for (const int n : beat.on)
+    used += n > 0, busiest = std::max(busiest, n);
+  const bool is = beat.all >= 80 && most * 10 >= beat.all * 7 && place * 10 <= most * 4 && used >= 6 && busiest * 3 <= beat.all;
+  beats = is ? std::min(beats + 1, 3) : std::max(beats - 1, 0);
+  beat = {}, beat.from = now;
+}
+
+// A channel's noise: the level that 3 in 10 sums of kQuiet blocks are under (a link's packets lift it hardly), and what the
+// mean is over that
+void Scanner::Impl::quiet(Chan &c, uint64_t look) {
+  double sum = 0;
+  for (uint64_t b = look + 1 - kQuiet; b <= look; b++)
+    sum += c.past[b % kPast];
+  sum *= 1.035 / kQuiet;
+  if (c.quiet <= 0) // (at first; or there were only zeros)
+    c.quiet = sum, c.quiets = 0;
+  const bool up = sum > c.quiet;
+  c.run = up == (c.run > 0) ? c.run + (up ? 1 : -1) : up ? 1 : -1;
+  const double by = std::min(0.5, std::max(0.006, 0.2 / ++c.quiets) * (1 + std::max(0, up ? c.run - 60 : -c.run - 8))); // (faster after a jump: up, once it has lasted for 50 ms, as a link is on a channel for up to 40)
+  c.quiet *= up ? 1 + 0.3 * by : 1 - 0.7 * by;
+  c.quiets = std::min(c.quiets, 1000);
+}
+
+// A link's packet began at `at`: its next ones are due whole periods later. The receiver's answers do not set the clock
+void Scanner::Impl::heard(const Packet &pk, size_t mode, double at, double power) {
+  const auto begin = [&] {
+    Track t{};
+    t.seed = pk.seed, t.mode = mode, t.at = t.from = t.heard = at, t.period = kModes[mode].slot_us * 1e-6 * fs, t.mhz = pk.mhz, t.sticks.power = power;
+    return t;
+  };
+  const double nominal = kModes[mode].slot_us * 1e-6 * fs;
+  auto t = std::find_if(tracks.begin(), tracks.end(), [&](const Track &o) { return o.seed == pk.seed; });
+  if (t == tracks.end()) {
+    if (pk.type == kTelemetry)
+      return;
+    if (tracks.size() < 16)
+      return tracks.push_back(begin());
+    const auto old = std::min_element(tracks.begin(), tracks.end(), [](const Track &a, const Track &b) { return a.heard < b.heard; });
+    if (at - old->heard > 7 * fs)
+      *old = begin();
+    return;
+  }
+  const double n = std::round((at - t->at) / t->period), off = at - t->at - n * t->period;
+  // (version 4 does not always tell whose a packet is: named())
+  if (pk.type == kTelemetry || (pk.type == kData && std::abs(off) > 150e-6 * fs && std::abs(off) < 0.2 * t->period)) {
+    if (t->mode != mode || std::abs(off) > 0.2 * t->period)
+      return;
+    const long slot = t->slot + std::lround(n);
+    if (t->answer.power > 0 && slot > t->answer.slot)
+      t->every = std::gcd(t->every, slot - t->answer.slot);
+    if (t->reply && t->slot - t->sticks.slot > 25) // (no stick packet of late: the clock goes by the answers)
+      t->at += off - t->reply;
+    else
+      t->reply = off;
+    t->heard = std::max(t->heard, at), t->mhz = pk.mhz, t->answer = {slot, power};
+    return;
+  }
+  if (t->mode != mode || std::abs(off) > 150e-6 * fs) { // (set anew, or another transmitter with its phrase)
+    *t = begin();
+    return;
+  }
+  const long slot = t->slot + std::lround(n);
+  if (t->every && (slot - t->answer.slot) % t->every == 0) // (not the receiver's, then: how often it answers has changed, or the transmitter began anew)
+    t->every = 0, t->answer = {};
+  t->heard = std::max(t->heard, at), t->mhz = pk.mhz, t->sticks = {slot, power};
+  if (n < 0)
+    return;
+  t->at = at, t->slots += n, t->slot += std::lround(n);
+  if (const double long_ = at - t->from; long_ > std::max(fs, t->base)) { // the two crystals' difference, over 1 to 20 s
+    t->base = std::min(long_, 10 * fs);
+    t->period = std::clamp(long_ / t->slots, nominal * (1 - 100e-6), nominal * (1 + 100e-6));
+    if (long_ > 20 * fs)
+      t->from = at, t->slots = 0;
+  }
+}
+
+// The slots that are over by now, without a packet so far: the channels whose power over the slot stands out
+void Scanner::Impl::follow(std::vector<Packet> &found) {
+  const uint64_t end = blocks + 1; // (blocks looked at so far are under it)
+  const double now = static_cast<double>(end * static_cast<uint64_t>(blk) + lost);
+  credit = std::min(credit + kVain * kEvery * blk, 0.2 * fs);
+  for (size_t ti = 0; ti < tracks.size(); ti++) {
+    const Mode &m = kModes[tracks[ti].mode];
+    const double burst = m.burst_s() * fs, wait = 14.0 * blk; // (the wait: a strong one has ended by itself then)
+    if (now - tracks[ti].heard > kForget * fs) {
+      tracks.erase(tracks.begin() + static_cast<long>(ti--));
+      continue;
+    }
+    while (tracks[ti].at + tracks[ti].period + burst + wait <= now) {
+      Track &t = tracks[ti];
+      t.at += t.period, t.slots++, t.slot++;
+      const double slot = t.at;
+      if (slot - t.heard < 0.3 * t.period || slot < static_cast<double>(whole_from + lost) + 0.2 * t.period + 8.0 * blk)
+        continue;
+      std::vector<std::tuple<double, size_t, double, double>> best; // how far it stands out, the channel, where it began, its power
+      // The receiver's place, or a stick packet's; either, as long as that is not known, and where no answer has come of late
+      const bool answers = t.every && (t.slot - t.answer.slot) % t.every == 0, only = answers && t.slot - t.answer.slot <= 2 * t.every;
+      for (const bool reply : {false, true}) {
+        if (reply ? !t.reply || (t.every && !answers) : only)
+          continue;
+        // (it does not fade away from one packet to the next: 20 dB at first, 10 more each 4 of its slots without one)
+        const Track::End &last = reply ? t.answer : t.sticks;
+        const double ago = static_cast<double>(t.slot - last.slot) / static_cast<double>(reply && t.every ? t.every : 1);
+        const double least = last.power * std::pow(10, -2 - ago / 4), off = reply ? t.reply : 0;
+        const double at = slot + off;
+        // the blocks looked at that are wholly in it
+        const uint64_t step = static_cast<uint64_t>(kEvery) * static_cast<uint64_t>(blk);
+        const uint64_t b0 = (static_cast<uint64_t>(at) - lost + step - 1) / step, b1 = (static_cast<uint64_t>(at + burst) - lost - static_cast<uint64_t>(blk)) / step;
+        if (b1 <= b0 || blocks / kEvery - b0 >= kPast)
+          continue;
+        const double looks = static_cast<double>(b1 - b0 + 1);
+        std::vector<double> over(ch.size()); // each channel's mean power over the slot, less its noise
+        for (size_t i = 0; i < ch.size(); i++) {
+          double sum = 0;
+          for (uint64_t b = b0; b <= b1; b++)
+            sum += ch[i].past[b % kPast];
+          over[i] = sum / looks - ch[i].quiet;
+        }
+        // (most of the slot is under a packet that was read, or a strong burst that began too late or ended too early for this packet: another
+        // link's, or Wi-Fi's. One that covers all of it can be two in a row, this one among them)
+        const auto others = [&](const Chan &c) {
+          const uint64_t s = kEvery * b0, e = kEvery * b1;
+          const auto covers = [&](uint64_t first, uint64_t last) { return std::min(last, e) > std::max(first, s) + (e - s) / 2; };
+          return (covers(c.run_first, c.run_last) && (c.run_read || (c.run_firm && (c.run_first > s + 10 || c.run_last + 10 < e)))) || (c.on && covers(c.first, c.last) && c.first > s + 10 && c.firm());
+        };
+        for (size_t i = 0; i < ch.size(); i++) {
+          if (ch[i].quiet <= 0)
+            continue;
+          const double z = over[i] / ch[i].quiet * std::sqrt(ring_z.empty() ? looks : 2 * looks) / kBlockDev; // (two antennas: twice the sums)
+          if (z < kStands || over[i] < least || (i > 0 && over[i] < over[i - 1]) || (i + 1 < ch.size() && over[i] < over[i + 1]))
+            continue;
+          const double side = (i >= 2 ? std::max(over[i - 2], 0.) : 0) + (i + 2 < ch.size() ? std::max(over[i + 2], 0.) : 0);
+          if (over[i] < side || others(ch[i])) // (what is wider is none)
+            continue;
+          best.push_back({ch[i].mhz == t.mhz ? 2 * z : z, i, at, over[i]}); // (it stays some packets on a channel)
+        }
+      }
+      std::sort(best.rbegin(), best.rend());
+      for (size_t k = 0; k < best.size() && k < static_cast<size_t>(kTries) && credit > 0; k++) {
+        if (const Track was = t; weak(ch[std::get<1>(best[k])], was, std::get<2>(best[k]), std::get<3>(best[k]), found))
+          break;
+        credit -= burst;
+      }
+    }
+  }
+}
+
+bool Scanner::Impl::weak(Chan &c, const Track &t, double at, double power, std::vector<Packet> &found) {
+  const Mode &m = kModes[t.mode];
+  const uint64_t from_ = static_cast<uint64_t>(at) - lost, spare = 8 * static_cast<uint64_t>(blk);
+  // (where the slot puts the sync word is known to 0.15 ms, and four symbols before it are all the demodulator uses: the
+  // preamble's first ones are not filtered)
+  const int lead = std::min(m.preamble, 6);
+  const uint64_t skip = static_cast<uint64_t>((m.preamble - lead) * m.symbol_s() * fs);
+  const uint64_t s0 = from_ + skip > spare ? from_ + skip - spare : 0, s1 = std::min(from_ + static_cast<uint64_t>(m.burst_s() * fs) + spare, fed);
+  if (s0 < whole_from || fed - s0 > ring.size())
+    return false;
+  const size_t head = static_cast<size_t>((lead + 5) * m.symbol_s() * fs) + 16 * static_cast<size_t>(blk);
+  Demod::Info info;
+  Packet pk;
+  if (!read(t.mode, s0, s1, ring_z.empty() ? First : Both, c, head, pk, info))
+    return false;
+  const uint64_t first = began(s0, info);
+  const double back = static_cast<double>(fed - first) / fs;
+  pk.t = t_end - back, pk.t_utc = utc_end - back; // (named() goes by it)
+  // this link's, or it does not count: as sent (sync packets, "hybrid" switches), with the place in the hop, or the counter
+  const int d = pk.seed ^ t.seed;
+  if (d && !(!(d & 0xFF) && d >> 8 <= m.hop_every) && d > 0xFF)
+    return false;
+  if (!named(pk, c.sticks) && d)
+    return false;
+  if (pk.seed != t.seed)
+    return false;
+  pk.dur_us = m.burst_s() * 1e6;
+  pk.db = static_cast<float>(10 * std::log10(std::max(power / c.quiet, 1e-9)));
+  for (Seen &e : seen)
+    if (e.seed == pk.seed)
+      e.n = 3, e.last = std::max(e.last, first);
+  c.run_first = first / static_cast<uint64_t>(blk), c.run_last = c.run_first + static_cast<uint64_t>(m.burst_s() * fs) / static_cast<uint64_t>(blk), c.run_read = true; // (not to be tried for another link)
+  found.push_back(pk);
+  heard(pk, t.mode, static_cast<double>(first + lost), power);
+  return true;
 }
 
 } // namespace studio::elrs

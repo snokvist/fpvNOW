@@ -34,6 +34,7 @@ struct Mode {
   int fine_syms;    // extra up-chirps of value 1 after the down-chirps (SF 5 and 6)
   int hop_every;    // packets on one channel
   int bytes = kBytes;
+  int slot_us = 0;  // from one packet to the next
   int code = 8;     // bits a codeword of 4: 8, or 6 (a wrong bit is seen then, not corrected)
   double symbol_s() const { return double(1 << sf) / kBw; }
   double burst_s() const { return (preamble + 4.25 + fine_syms + payload_syms) * symbol_s(); }
@@ -78,6 +79,8 @@ public:
   // channel like any other: the caller tells those by level. The sync word is looked for in the first `head` samples (0: in all),
   // and only where it is found the rest is filtered: most bursts of a rate's length are Wi-Fi's.
   bool run(const std::complex<float> *x, size_t n, double f_off_hz, std::vector<int> &syms, Info *info = nullptr, size_t head = 0);
+  // The same burst as two antennas have it, z's power times `weigh` (which makes their noise alike): each symbol from both
+  bool run(const std::complex<float> *x, const std::complex<float> *z, float weigh, size_t n, double f_off_hz, std::vector<int> &syms, Info *info = nullptr, size_t head = 0);
 
 private:
   struct Impl;
@@ -111,6 +114,10 @@ struct Packet {
 // made of, so it proves itself: such a link is known from its first one (about every 5 s, without a receiver much more
 // often, on 2440.4 MHz). Until then the packets, which look like a family of links, are held back. Packet::seed is the
 // link's. (Version 4 from its source, and tried on made packets only.)
+// Weak packets: a burst is seen by itself only from about 9 dB over the noise in its channel, and can be read at -3 (250 Hz)
+// to -9 dB (50 Hz). So a link that is known is followed: its packets come at even times, so the power of each channel is
+// summed over the whole of the next one's, and the few channels that stand out are tried. A packet found so counts only if it
+// is that link's.
 class Scanner {
 public:
   Scanner();
@@ -120,10 +127,18 @@ public:
   // fs: 2.5, 5, 10, 20, 40 or 80 MS/s (anything else finds nothing); centre_hz: the samples' centre frequency.
   void reset(double fs, double centre_hz);
   // Contiguous samples, in order; t_end, utc_end: the times (s) just after the last one, on two clocks.
-  void feed(const std::complex<float> *x, size_t n, double t_end, double utc_end, std::vector<Packet> &out);
+  // (at 80 MS/s not more than 65536 samples at a time, or weak 50 Hz packets are out of the ring when they are looked for)
+  // z: the same from a second antenna, or none (all the time, or never, between two resets). A strong packet is read from the one
+  // that hears it better, a weak one from both
+  void feed(const std::complex<float> *x, size_t n, double t_end, double utc_end, std::vector<Packet> &out, const std::complex<float> *z = nullptr);
   // Samples were lost before the next feed: no burst spans the hole (the channels' floors and the links stay).
-  void gap();
+  // (lost: how many, when that is known. When it is not, weak packets are looked for again only after the next strong one)
+  void gap(uint64_t lost = 0);
   uint64_t missed(int rate_hz) const; // bursts of that rate's length that gave no packet, since the Scanner was made
+  // Is there a link at one of the rates that are not read (F1000, F500, D500, D250: FLRC, not LoRa)? Told by its bursts of
+  // 0.39 ms, which begin on a beat of 1 ms and hop: at 9 dB over the noise or more, within 2 s. (The idea of telling a link so
+  // is fpvDROID's, its pull request #216)
+  bool unread() const;
   int channels() const;               // of the 80, those inside the span (+-0.4 MHz each)
 
 private:
