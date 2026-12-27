@@ -8,6 +8,7 @@
 #pragma once
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 
 namespace fpv {
 
@@ -30,22 +31,22 @@ public:
   }
   // The discriminator's output, 20 MS/s, in place; it runs on from one block to the next
   void run(float *d, size_t n) {
+    // Side by side: the second notch takes each four samples as soon as the first has them. (Each four hangs on the four
+    // before by the feedback: one's wait is the other's time)
+    V ax = {0, 0, _s[0].x2, _s[0].x1}, ay = {0, 0, _s[0].y2, _s[0].y1}, bx = {0, 0, _s[1].x2, _s[1].x1}, by = {0, 0, _s[1].y2, _s[1].y1};
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+      V x;
+      std::memcpy(&x, d + i, sizeof x);
+      ay = _s[0].four(x, ax, ay), ax = x;
+      by = _s[1].four(ay, bx, by), bx = ay;
+      std::memcpy(d + i, &by, sizeof by);
+    }
+    _s[0].x1 = ax[3], _s[0].x2 = ax[2], _s[0].y1 = ay[3], _s[0].y2 = ay[2];
+    _s[1].x1 = bx[3], _s[1].x2 = bx[2], _s[1].y1 = by[3], _s[1].y2 = by[2];
     for (Notch &s : _s) {
-      float x1 = s.x1, x2 = s.x2, y1 = s.y1, y2 = s.y2; // the two samples before, in and out
-      size_t i = 0;
-      for (; i + 4 <= n; i += 4) {
-        const V x = {d[i], d[i + 1], d[i + 2], d[i + 3]}, xa = {x1, x[0], x[1], x[2]}, xb = {x2, x1, x[0], x[1]};
-        const V w = s.g * (x + xb) + s.gb * xa;
-        const V y = w[0] * s.h[0] + w[1] * s.h[1] + w[2] * s.h[2] + w[3] * s.h[3] + (y1 * s.p1 + y2 * s.p2);
-        x1 = x[3], x2 = x[2], y1 = y[3], y2 = y[2];
-        for (int k = 0; k < 4; k++) d[i + k] = y[k];
-      }
-      for (; i < n; i++) {
-        const float x = d[i], y = s.g * (x + x2) + s.gb * x1 + s.p1[0] * y1 + s.p2[0] * y2;
-        x2 = x1, x1 = x, y2 = y1, y1 = d[i] = y;
-      }
-      const bool fine = std::isfinite(x1 + x2 + y1 + y2);
-      s.x1 = fine ? x1 : 0, s.x2 = fine ? x2 : 0, s.y1 = fine ? y1 : 0, s.y2 = fine ? y2 : 0;
+      for (size_t j = i; j < n; j++) d[j] = s.one(d[j]);
+      if (!std::isfinite(s.x1 + s.x2 + s.y1 + s.y2)) s.x1 = s.x2 = s.y1 = s.y2 = 0;
     }
   }
 
@@ -53,7 +54,17 @@ private:
   typedef float V __attribute__((vector_size(16)));
   struct Notch {
     V h[4], p1, p2;
-    float g, gb, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    float g, gb, x1 = 0, x2 = 0, y1 = 0, y2 = 0; // (the two samples before, in and out)
+    V four(V x, V xb, V yb) const { // (xb, yb: the four before, in and out)
+      const V x1 = __builtin_shufflevector(xb, x, 3, 4, 5, 6), x2 = __builtin_shufflevector(xb, x, 2, 3, 4, 5);
+      const V w = g * (x + x2) + gb * x1;
+      return w[0] * h[0] + w[1] * h[1] + w[2] * h[2] + w[3] * h[3] + (yb[3] * p1 + yb[2] * p2);
+    }
+    float one(float x) {
+      const float y = g * (x + x2) + gb * x1 + p1[0] * y1 + p2[0] * y2;
+      x2 = x1, x1 = x, y2 = y1, y1 = y;
+      return y;
+    }
   } _s[2];
 };
 
