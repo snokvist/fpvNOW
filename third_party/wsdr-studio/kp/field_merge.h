@@ -83,6 +83,7 @@ private:
     int width = 0, height = 0;
     std::vector<Part> parts;   // one per adapter
     int out = 0;               // its rows [0, out) gone out
+    bool placed = false;       // its rows are in _out as they come, not in its part
   };
   Pending *find(double t);
   Pending &moment(double t, double t_last, int width, int height);
