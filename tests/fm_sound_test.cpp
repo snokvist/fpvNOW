@@ -122,6 +122,21 @@ int main() {
     }
     check(latest <= 60, "back after a dropout, ms at most", latest);
   }
+  // Samples lost, 40 to 60 ms of them at once: no more silence than they are
+  {
+    int most = 0;
+    for (int ms = 40; ms <= 60; ms += 10)
+      for (size_t phase = 0; phase < 4; phase++) {
+        fpv::FmSound s;
+        int quiet = 0, n = 0;
+        for (size_t i = 0; i + 4000 <= 12000000; i += 4000) {
+          if (i == 6000000 + phase * 48000) s.skip(static_cast<size_t>(ms) * 20000);
+          s.feed(clean.data() + i, 4000, [&](const auto &, bool silent) { quiet += n++ >= 20 && silent; });
+        }
+        most = std::max(most, 10 * quiet - ms);
+      }
+    check(most <= 20, "a hole in the samples, ms of silence more than it", most);
+  }
   // nothing it is given keeps it from going on
   fpv::FmSound f;
   std::vector<float> nan(8192, NAN);

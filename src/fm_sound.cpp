@@ -153,8 +153,8 @@ void FmSound::feed(const float *d, size_t n, const std::function<void(const std:
       _block[k] = static_cast<int16_t>(std::lround(32767 * std::clamp(_raw[k] * (_gain += step), -1.f, 1.f)));
     if (silent)
       _level = 0;
+    _quiet = silent ? _quiet + (c.n >= kLeast) : 0; // (one that was lost does not say that there is no carrier)
     _gain = to, _all = _whole = {};
-    _quiet = silent ? _quiet + 1 : 0;
     if (_quiet >= kLook) // (from the next samples on)
       _at = 1 - _at, _quiet = 0, _mean = 0;
     out(_block, silent);
