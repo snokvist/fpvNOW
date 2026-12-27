@@ -75,7 +75,7 @@ bool answer(int sock, sim::Welcome::Answer a, int fd) {
 
 } // namespace
 
-SimCard::SimCard(const std::string &socket) : Card("Simulator", "SIM", ""), _feed(new PciFeed()) {
+SimCard::SimCard(const std::string &socket, Card *real) : Card("Simulator", "SIM", ""), _real(real), _feed(new PciFeed()) {
   sockaddr_un a{};
   if (socket.size() < 2 || socket[0] != '@' || socket.size() >= sizeof a.sun_path)
     throw std::runtime_error("socket " + socket + ": want @name");
@@ -100,6 +100,12 @@ SimCard::~SimCard() {
 
 std::unique_ptr<Adapter> SimCard::open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) {
   return std::make_unique<Adapter>(slot, *_feed, gain_db, opts, pic, false);
+}
+
+bool SimCard::settle() {
+  if (_real && _real->settle()) // (it was being taken from Wi-Fi when Sim was picked, and could not go back at once)
+    _real->want(false);
+  return false;
 }
 
 std::string SimCard::words() const {

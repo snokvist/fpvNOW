@@ -144,7 +144,7 @@ int main(int argc, char **argv) {
           card->want(false);
         std::optional<fpv::SimCard> game;
         try {
-          game.emplace(sim::kSocket);
+          game.emplace(sim::kSocket, card.get());
         } catch (const std::exception &e) {
           return e.what();
         }

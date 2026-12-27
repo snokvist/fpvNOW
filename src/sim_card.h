@@ -19,12 +19,13 @@ struct PciFeed;
 
 class SimCard : public Card {
 public:
-  explicit SimCard(const std::string &socket); // "@name"; throws when it is taken
+  // "@name"; throws when it is taken. real: the computer's own card, which goes back to Wi-Fi meanwhile
+  explicit SimCard(const std::string &socket, Card *real = nullptr);
   ~SimCard() override;
   bool on() const override { return true; }
   std::unique_ptr<Adapter> open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) override;
   void want(bool) override {}
-  bool settle() override { return false; }
+  bool settle() override; // (the real one's: there is none here)
   std::string words() const override; // "": a simulator is there
   std::string game() const override;  // its name; "": none
   bool wide() const override { return _wide; }
@@ -32,6 +33,7 @@ public:
 
 private:
   void run();
+  Card *const _real;
   int _listen = -1;
   std::unique_ptr<PciFeed> _feed; // the decoder's
   std::atomic<bool> _stop{false}, _wide{false};
