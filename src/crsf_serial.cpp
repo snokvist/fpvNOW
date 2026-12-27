@@ -3,6 +3,7 @@
 
 #include <fcntl.h>
 #include <glob.h>
+#include <linux/serial.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
@@ -46,6 +47,8 @@ bool CrsfSerial::open(const std::string &port) {
     _was.c_cflag &= ~static_cast<tcflag_t>(HUPCL); // (its control lines stay when it is closed: they reset some boards)
     if (!set())
       why = _port + " cannot do 420000 baud", close();
+    else if (serial_struct s{}; ioctl(_fd, TIOCGSERIAL, &s) == 0) // (an FTDI chip holds back what comes for up to 16 ms, else; others do not know it)
+      s.flags |= ASYNC_LOW_LATENCY, ioctl(_fd, TIOCSSERIAL, &s);
   }
   if (_problem.empty())
     _problem = why;

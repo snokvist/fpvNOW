@@ -190,9 +190,8 @@ void SimCard::run() {
 
   while (!_stop) {
     const double now = steady_s();
-    if (now - looked > 0.02) { // someone new; the one there is gone
+    if (now - looked > 0.02) { // the one there is gone; someone new
       looked = now;
-      take_in();
       pollfd p{client.sock, POLLIN, 0};
       sim::Shape b{};
       const bool says = client.feed && poll(&p, 1, 0) > 0;
@@ -204,6 +203,7 @@ void SimCard::run() {
         client.close();
         std::fprintf(stderr, "simulator: gone\n");
       }
+      take_in(); // (only now: it may be the same one, back at once)
     }
     if (client.feed) {
       PciFeed &f = *client.feed;

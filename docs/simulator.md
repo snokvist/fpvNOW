@@ -32,6 +32,16 @@ it again: it starts with the real one used last. No adapter is opened while it i
 
 Not there yet: digital video from the game, a scan (it has no adapter to scan with) and the transmitter's sound. The test picture is not in the release package.
 
+## The delay
+
+Measured from a stick's packet to the middle of the picture decoded: some 35 to 39 ms with PAL, 31 to 34 with NTSC, with a game that takes 8 ms for a frame (cloud machine, no real
+receiver, no graphics chip). Most of it is a field's own length. The screen comes on top:
+
+- Leave **Vsync** off, as it is, and allow tearing in Game Mode's settings, with the performance overlay off: else each strip waits for the
+  screen's next refresh. (Reckoned at about 10 ms on 60 Hz, not measured.)
+- NTSC is sooner than PAL, and moves evenly on a 60 Hz screen, where PAL's 50 fields cannot.
+- On a busy computer it helps if both programs may go first (see "real-time" in [using.md](using.md)).
+
 ## For a game
 
 `sim/link.h` is all it needs (`sim_link` in CMake; GPL-2.0-only, as the rest):
@@ -44,6 +54,9 @@ link.signal(18, 12);           // the signal over the noise at each of the two a
 const sim::Sticks s = link.sticks(); // the radio as of now: s.ch[0..15] from -1 to 1 (roll, pitch, throttle, yaw, ..), s.armed
 if (!s.heard) { /* not heard: motors off */ }
 ```
+
+A world in steps shorter than its frames asks for the sticks of each step's own moment, `link.sticks(at)`: with one value for a whole frame,
+the same flick turns the quad further or less far, by where in the frame it falls.
 
 `link.fields()` counts the fields whose picture has begun, 50 or 60 a second: one frame for each is enough. A picture waits for the next one, so
 the later a frame is begun that is still ready by then, the sooner its sticks are seen.

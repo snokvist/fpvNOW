@@ -5,6 +5,7 @@
 #pragma once
 #include <array>
 #include <atomic>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -31,6 +32,7 @@ public:
   void channel(double hz) { _hz = hz; }
   void wide(bool w) { _wide = w; } // the pictures are of a 16:9 camera, not of a 4:3 one: fpvNOW shows them so
   Sticks sticks() const; // as of now, any thread
+  Sticks sticks(double at) const; // as of then: a time of steady_clock's, s, of the last quarter of a second. For a world whose steps are shorter than its frames
   uint64_t stick_packets() const { return _packets; } // so far
   bool connected() const { return _connected; }
   uint64_t fields() const { return _fields; } // whose picture has begun, so far: a game that draws one picture for each has none for nothing
@@ -56,8 +58,11 @@ private:
   } _fill, _next, _now; // (_fill: picture()'s, by _filling; _now: _thread's)
   bool _new = false;
   std::string _problem;
-  Sticks _sticks;
-  double _sticks_at = -1e9; // (steady, s)
+  struct Heard {
+    double at; // (steady, s)
+    Sticks s;
+  };
+  std::deque<Heard> _heard; // the sticks' packets, the last one and those of a quarter of a second before
   std::atomic<uint64_t> _packets{0};
   std::thread _thread; // (last: it uses the others)
 };

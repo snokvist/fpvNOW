@@ -7,13 +7,14 @@
 #include <cmath>
 #include <utility>
 
-#include "decode.h" // now_s
+#include "decode.h" // now_s, raise_priority
 
 namespace fpv {
 
 UartSticks::UartSticks(std::function<std::vector<std::string>()> where, bool thread) : _port(std::move(where)) {
   if (thread)
     _thread = std::thread([this] {
+      raise_priority();
       std::unique_lock l(_m);
       while (!_end) {
         if (!_on) {

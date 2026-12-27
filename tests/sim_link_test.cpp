@@ -127,6 +127,15 @@ int main() {
     const sim::Sticks s = game->sticks();
     CHECK(game->stick_packets() == before + 200 && slow < 60);
     CHECK(s.heard && s.armed && s.ch[0] == 1 && s.ch[2] == -1 && std::abs(s.ch[1]) < 0.001f && s.dbm == -71 && s.lq == 96);
+    { // ... and those of a moment ago
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      c.ch[0] = 172, card.sticks(c);
+      CHECK(within(5, [&] { return game->stick_packets() == before + 201; }));
+      const double t = fpv::steady_s();
+      CHECK(game->sticks(t).ch[0] == -1 && game->sticks(t - 0.1).ch[0] == 1 && game->sticks(t - 0.1).armed && !game->sticks(t + 1).heard && !game->sticks(t - 10).heard);
+      c.ch[0] = 1811, card.sticks(c);
+      CHECK(within(5, [&] { return game->stick_packets() == before + 202; }));
+    }
     card.sticks({});
     CHECK(within(5, [&] { return !game->sticks().heard; }) && !game->sticks().armed && game->sticks().ch[0] == 1);
     c.ch[4] = 191, card.sticks(c);
@@ -146,6 +155,13 @@ int main() {
   game.emplace("Game", sim::Transmitter::Standard::Ntsc, 5880e6, socket);
   CHECK(within(20, [&] { return locked() && std::string(rx->stats().std_name) == "NTSC"; }));
   CHECK(!game->sticks().heard && !card.wide());
+  for (int k = 0; k < 5; k++) { // one that goes and is back at once (PAL or NTSC, picked in the game) is not told that there is another
+    game.reset();
+    game.emplace("Game", k % 2 ? sim::Transmitter::Standard::Ntsc : sim::Transmitter::Standard::Pal, 5880e6, socket);
+    const double t = fpv::steady_s();
+    CHECK(within(5, [&] { return game->connected() || !game->problem().empty(); }) && game->problem().empty() && fpv::steady_s() - t < 0.3);
+  }
+
   { // one that listens and never answers: its queue fills, and the simulator still ends
     const std::string dead = socket + "-dead";
     const int s = ::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);

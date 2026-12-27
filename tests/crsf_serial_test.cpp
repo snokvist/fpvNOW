@@ -23,6 +23,7 @@
 namespace fpv {
 double g_now = 1000; // (0: the real time)
 double now_s() { return g_now > 0 ? g_now : std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+const char *raise_priority() { return ""; }
 } // namespace fpv
 
 static int g_fail = 0;

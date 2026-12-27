@@ -53,10 +53,17 @@ std::string Link::problem() const {
   return _problem;
 }
 
-Sticks Link::sticks() const {
+Sticks Link::sticks() const { return sticks(steady()); }
+
+Sticks Link::sticks(double at) const {
   const std::lock_guard l(_m);
-  Sticks s = _sticks;
-  if (steady() - _sticks_at > 0.5)
+  auto h = _heard.rbegin();
+  while (h != _heard.rend() && h->at > at)
+    h++;
+  if (h == _heard.rend())
+    return {};
+  Sticks s = h->s;
+  if (at - h->at > 0.5)
     s.heard = s.armed = false;
   return s;
 }
@@ -70,14 +77,17 @@ bool Link::listen(int sock) {
     if (n != sizeof r || r.kind != Rc::kKind)
       continue;
     const std::lock_guard l(_m);
-    _sticks.heard = r.heard, _sticks.dbm = r.dbm, _sticks.lq = r.lq;
+    Sticks s = _heard.empty() ? Sticks{} : _heard.back().s;
+    s.heard = r.heard, s.dbm = r.dbm, s.lq = r.lq;
     if (r.heard) {
       for (size_t c = 0; c < 16; c++)
-        _sticks.ch[c] = std::clamp((static_cast<float>(r.ch[c]) - 991.5f) / 819.5f, -1.f, 1.f);
+        s.ch[c] = std::clamp((static_cast<float>(r.ch[c]) - 991.5f) / 819.5f, -1.f, 1.f);
       _packets++;
     }
-    _sticks.armed = r.heard && (r.ch[4] > 300 || r.ch[13] > 992); // (CrsfSerial's)
-    _sticks_at = steady();
+    s.armed = r.heard && (r.ch[4] > 300 || r.ch[13] > 992); // (CrsfSerial's)
+    _heard.push_back({steady(), s});
+    while (_heard.front().at < _heard.back().at - 0.25)
+      _heard.pop_front();
   }
 }
 
@@ -146,7 +156,7 @@ void Link::run() {
     _connected = false;
     {
       const std::lock_guard l(_m);
-      _sticks_at = -1e9;
+      _heard.clear();
     }
     munmap(feed, sizeof *feed);
     ::close(sock);
