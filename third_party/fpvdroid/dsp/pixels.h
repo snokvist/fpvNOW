@@ -16,7 +16,8 @@ inline v4u byte_of(v4f z) {
   z = z * 255.f;
   z = z < lo ? lo : z;
   z = hi < z ? hi : z;
-  return __builtin_convertvector(z, v4u);
+  typedef int32_t v4i __attribute__((vector_size(16)));  // (signed: a PC has an instruction for that)
+  return reinterpret_cast<v4u>(__builtin_convertvector(z, v4i));
 }
 inline v4u rgb_px(v4f r, v4f g, v4f b) { return 0xff000000u | byte_of(b) << 16 | byte_of(g) << 8 | byte_of(r); }
 inline v4u grey_px(v4f y) {
