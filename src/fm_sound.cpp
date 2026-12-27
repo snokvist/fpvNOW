@@ -111,6 +111,18 @@ void FmSound::feed(const float *d, size_t n, const std::function<void(const std:
     // (four sums at a time of each: one would wait for itself at every step)
     static_assert(kMixTaps % 16 == 0);
     typedef float V __attribute__((vector_size(16)));
+#ifdef __AVX2__ // (the same four, two to a vector)
+    typedef float V8 __attribute__((vector_size(32)));
+    V8 ei[2] = {}, eq[2] = {};
+    for (int k = 0; k < kMixTaps; k += 16)
+      for (int j = 0; j < 2; j++) {
+        V8 v, a, b;
+        std::memcpy(&v, x + k + 8 * j, sizeof v), std::memcpy(&a, &_mix[_at].i[k + 8 * j], sizeof a), std::memcpy(&b, &_mix[_at].q[k + 8 * j], sizeof b);
+        ei[j] += v * a, eq[j] += v * b;
+      }
+    V si[4], sq[4];
+    std::memcpy(si, ei, sizeof si), std::memcpy(sq, eq, sizeof sq);
+#else
     V si[4] = {}, sq[4] = {};
     for (int k = 0; k < kMixTaps; k += 16)
       for (int j = 0; j < 4; j++) {
@@ -118,6 +130,7 @@ void FmSound::feed(const float *d, size_t n, const std::function<void(const std:
         std::memcpy(&v, x + k + 4 * j, sizeof v), std::memcpy(&a, &_mix[_at].i[k + 4 * j], sizeof a), std::memcpy(&b, &_mix[_at].q[k + 4 * j], sizeof b);
         si[j] += v * a, sq[j] += v * b;
       }
+#endif
     const V vi = si[0] + si[1] + (si[2] + si[3]), vq = sq[0] + sq[1] + (sq[2] + sq[3]);
     const float i = vi[0] + vi[1] + vi[2] + vi[3], q = vq[0] + vq[1] + vq[2] + vq[3];
     const bool first = _i == 0 && _q == 0; // (no angle to the one before)

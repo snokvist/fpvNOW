@@ -28,6 +28,7 @@
 #include <numbers>
 
 #include "vec.h"
+#include "vec8.h"
 
 namespace kp {
 
@@ -61,8 +62,14 @@ public:
     const float *v = reinterpret_cast<const float *>(x);  // (real, imaginary, real, ...)
     v4f s[4] = {};
     const size_t whole = n - n % kPlaces;
+#if defined(KP_EIGHTS)
+    v8f e[2] = {};
+    for (size_t i = 0; i < whole; i += kPlaces) e[0] += load8(v + 2 * i), e[1] += load8(v + 2 * i + 8);
+    s[0] = low4(e[0]), s[1] = high4(e[0]), s[2] = low4(e[1]), s[3] = high4(e[1]);
+#else
     for (size_t i = 0; i < whole; i += kPlaces)
       for (size_t j = 0; j < 4; j++) s[j] += load4(v + 2 * i + 4 * j);
+#endif
     Places p;
     for (size_t j = 0; j < 2; j++) {
       store4(p.re + 4 * j, __builtin_shufflevector(s[2 * j], s[2 * j + 1], 0, 2, 4, 6));
