@@ -65,7 +65,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   // Without Vsync the picture goes up in strips, as it is decoded (and merged: kp::FieldMerge::strip)
   const auto strips_now = [&] { return !s.vsync; };
   const auto picture_opts = [&] {
-    return kp::PictureOpts{.comb = s.comb, .smooth_lines = s.smooth_lines, .hold_torn = s.hold_torn, .auto_levels = s.auto_levels,
+    return kp::PictureOpts{.comb = s.comb, .smooth_lines = s.smooth_lines, .hold_frames = static_cast<uint8_t>(s.hold_frames), .auto_levels = s.auto_levels,
                            .noise_filter = s.noise_filter, .follow_carrier = s.weak_recovery}; // (strips: the Picture's)
   };
   double base = 0; // (replays: the latest first bank of them, so that all play from one moment)
@@ -315,7 +315,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       return {};
     });
   };
-  const auto of_decoders = [&] { return std::array{s.comb, s.smooth_lines, s.hold_torn, s.auto_levels, s.noise_filter, s.weak_recovery, s.vsync}; };
+  const auto of_decoders = [&] { return std::array<int, 7>{s.comb, s.smooth_lines, s.hold_frames, s.auto_levels, s.noise_filter, s.weak_recovery, s.vsync}; };
   auto decoders_have = of_decoders();
   actions.picture = [&] {
     pic.set_sound_trap(s.sound_trap);

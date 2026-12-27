@@ -61,7 +61,11 @@ Settings Settings::load() {
     get(j, "hud_moves", s.hud_moves);
     get(j, "comb", s.comb);
     get(j, "smooth_lines", s.smooth_lines);
-    get(j, "hold_torn", s.hold_torn);
+    bool hold = true; // (a file from when it was a switch)
+    get(j, "hold_torn", hold);
+    s.hold_frames = hold ? 2 : 0;
+    get(j, "hold_frames", s.hold_frames);
+    s.hold_frames = std::clamp(s.hold_frames, 0, 2);
     get(j, "weak_recovery", s.weak_recovery);
     get(j, "noise_filter", s.noise_filter);
     get(j, "fine_lines", s.fine_lines);
@@ -102,7 +106,7 @@ void Settings::save() const {
   mkdir(d.substr(0, d.rfind('/')).c_str(), 0700);
   mkdir(d.c_str(), 0700);
   const nlohmann::json j = {{"digital", digital}, {"channel_mhz", channel_mhz}, {"band", std::string(1, band)}, {"wide", wide}, {"info", info_name(info)}, {"ground_osd", ground_osd}, {"hud", hud}, {"hud_moves", hud_moves},
-                            {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_torn", hold_torn},
+                            {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_frames", hold_frames},
                             {"weak_recovery", weak_recovery}, {"noise_filter", noise_filter}, {"fine_lines", fine_lines}, {"sound_trap", sound_trap}, {"auto_levels", auto_levels}, {"vsync", vsync},
                             {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(rx2)}, {"mt", job_name(card)}, {"elrs_uart", uart},
                             {"elrs_link", elrs_link}, {"stick_link", stick_link}, {"camera_id", camera_id}, {"camera_channel", camera_channel},

@@ -719,13 +719,13 @@ void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
 void Menu::page_picture(Painter &p, Rect c) {
   struct Row {
     const char *title, *detail;
-    bool *value;
+    bool *value; // (null: Hide static rows, a choice of three)
   };
   const Row rows[] = {
       {"Comb filter", "A sharper picture with no rainbow fringes on text and fine detail. Off saves processing", &_s.comb},
       {"Smooth lines", "A steady picture with clean diagonals instead of stair steps", &_s.smooth_lines},
       {"Fine lines", "Cleaner edges in motion, by the graphics chip. Needs Smooth lines", &_s.fine_lines},
-      {"Hide static rows", "Image rows destroyed by interference show the previous frame. Off saves processing", &_s.hold_torn},
+      {"Hide static rows", "Rows destroyed by interference show the previous frame, for this long at most", nullptr},
       {"Weak signal recovery", "Brings lines and shapes out of the static. Off saves processing", &_s.weak_recovery},
       {"Noise filter", "Less colour speckle and grain in plain areas. Needs the comb filter", &_s.noise_filter},
       {"Sound filter", "Removes the fine vertical stripes that the video transmitter's sound adds", &_s.sound_trap},
@@ -733,15 +733,26 @@ void Menu::page_picture(Painter &p, Rect c) {
       {"Vsync", "On: only complete frames. Off: each is drawn as it is decoded, for the least latency", &_s.vsync},
   };
   // The rows as far apart as the page has room for (setting_row's heights: a title, and the detail's lines)
+  const float choice_w = dp(80) * 3;
+  const auto control_w = [&](const Row &r) { return r.value ? dp(50) : choice_w; };
   float words = 0;
   for (const Row &r : rows)
-    words += dp(24) + dp(17) * static_cast<float>(p.wrap(r.detail, sp(12.5f), c.w - dp(70)).size());
+    words += dp(24) + dp(17) * static_cast<float>(p.wrap(r.detail, sp(12.5f), c.w - control_w(r) - dp(20)).size());
   const float pad = std::clamp((c.h - words) / dp(2) / static_cast<float>(std::size(rows)), 0.f, 9.f);
   float y = c.y;
   for (size_t i = 0; i < std::size(rows); i++) {
     if (i > 0)
       p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
-    const float h = setting_row(p, c, y, rows[i].title, rows[i].detail, dp(50), pad);
+    const float h = setting_row(p, c, y, rows[i].title, rows[i].detail, control_w(rows[i]), pad);
+    if (!rows[i].value) {
+      segmented(p, {c.x + c.w - choice_w, y + (h - dp(kRowDp)) / 2, choice_w, dp(kRowDp)}, {"Off", "1 frame", "2 frames"}, _s.hold_frames, [this](int n) {
+        _s.hold_frames = n;
+        _s.save();
+        _a.picture();
+      });
+      y += h;
+      continue;
+    }
     toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, *rows[i].value, [this, v = rows[i].value](bool on) {
       *v = on;
       _s.save();
