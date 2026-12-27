@@ -30,10 +30,11 @@ private:
   int _at = 0, _quiet = 0; // the carrier listened at; blocks without one
   std::vector<float> _low;
   void add(float v, bool good); // the next of _fm
-  static constexpr size_t kBefore = 4, kAfter = 6, kLongest = 500; // left out beside a broken stretch; the longest one bridged (2 ms)
+  static constexpr size_t kBefore = 3, kAfter = 2, kLongest = 500; // left out beside a broken stretch; the longest one bridged (2 ms)
   float _last = 0, _jump = 0; // the carrier's swing last, and by how much it changes lately
   bool _broken = false; // the end of _fm is: from _from on, _good good ones since
-  size_t _from = 0, _good = 0, _bad = 0; // (_bad: broken ones in it)
+  bool _lost = false;   // ... with samples lost in it, or too long: a line in any case
+  size_t _from = 0, _good = 0;
   float _mean = 0; // the carrier's strength lately
   std::vector<float> _in, _fm;
   size_t _drop = 0; // of the next samples, so many go: the steps after a loss lie as before it

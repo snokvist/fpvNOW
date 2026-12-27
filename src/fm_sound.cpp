@@ -19,11 +19,13 @@ constexpr float kDeemphasis = 50e-6f;           // (s; PAL's)
 constexpr double kShut = 0.23, kOpen = 0.15;
 // A sample of the carrier is broken when it is this much weaker or stronger than lately, swings further than any sound does (of
 // kFull), or changes faster: by more than a sound of 15 kHz can and than a noisy signal's do lately. Of noise alone over a
-// tenth are; so with more than that broken, all of a block say whether it is shut. MEASURED on made-up signals, a 1 kHz tone
-// over what else comes out: bursts of noise as strong as the signal, 0.05 ms each 5 ms, 24 dB before and 43 so; 0.3 ms each
-// 20 ms, 18 and 24; steady noise as before (with fewer than kEnough bridged, up to 9 dB worse)
+// tenth are; so with more than that broken, all of a block say whether it is shut
 constexpr float kWeak = 0.35f, kStrong = 2, kSwing = 1.7f, kJump = 0.4f, kJumps = 6, kLately = 1 / 1250.f, kSlower = 0.1f;
-constexpr size_t kEnough = 7;
+// What clicks is a turn of the carrier too many or too few: 5 (samples x kFull) off the line. Less than half of one is noise
+// about it, which the filter takes out better than a line does. The line's ends are the mean of kSide samples each: one alone may
+// be far off, and made a click of its own. MEASURED: docs/measurements.md
+constexpr float kClick = 2.5f;
+constexpr size_t kSide = 12;
 constexpr double kFew = 0.1;
 constexpr int kLook = 30; // blocks without a carrier, then the other one is tried
 
@@ -60,30 +62,40 @@ void FmSound::skip(size_t n) {
   _drop = n < _drop ? _drop - n : (kMix - gone % kMix) % kMix;
   _in.clear();
   for (size_t k = (gone + kMix - 1) / kMix; k > 0; k--)
-    add(0, false), _bad = kEnough; // (these are none of a noisy signal's)
+    add(0, false), _lost = true;
   _i = _q = 0;
 }
 
-// A broken stretch, and what is beside it, becomes a straight line; one that goes on for longer than kLongest runs out to 0
+// A broken stretch with a click in it, and what is beside it, becomes a straight line; one that goes on for longer than kLongest runs out to 0
 void FmSound::add(float v, bool good) {
   _fm.push_back(std::isfinite(v) ? v : 0.f);
   const size_t at = _fm.size() - 1;
+  const auto level = [&](size_t from, size_t to) { // (one sample alone may be far off)
+    float sum = 0;
+    for (size_t k = from; k < to; k++)
+      sum += _fm[k];
+    return to > from ? sum / static_cast<float>(to - from) : 0.f;
+  };
   const auto line = [&](size_t to, float end) { // over [_from, to)
-    const float begin = _from > 0 ? _fm[_from - 1] : 0.f;
+    const float begin = level(_from - std::min(_from, kSide), _from), step = (end - begin) / static_cast<float>(to + 1 - _from);
+    float turns = 0, most = 0, least = 0;
     for (size_t k = _from; k < to; k++)
-      _fm[k] = begin + (end - begin) * static_cast<float>(k + 1 - _from) / static_cast<float>(to + 1 - _from);
+      turns += _fm[k] - begin - step * static_cast<float>(k + 1 - _from), most = std::max(most, turns), least = std::min(least, turns);
+    if (!_lost && most - least < kClick)
+      return;
+    for (size_t k = _from; k < to; k++)
+      _fm[k] = begin + step * static_cast<float>(k + 1 - _from);
   };
   if (!good) {
     if (!_broken)
-      _broken = true, _bad = 0, _from = at - std::min(at, kBefore);
-    _good = 0, _bad++;
-  } else if (_broken && ++_good > kAfter) {
-    if (_bad >= kEnough) // (fewer: a noisy signal's, better left as they are)
-      line(at, v);
+      _broken = true, _lost = false, _from = at - std::min(at, kBefore);
+    _good = 0;
+  } else if (_broken && ++_good >= kAfter + kSide) {
+    line(at + 1 - kSide, level(at + 1 - kSide, at + 1));
     _broken = false;
   }
   if (_broken && _fm.size() - _from >= kLongest) {
-    line(_fm.size(), 0);
+    _lost = true, line(_fm.size(), 0);
     _from = _fm.size();
   }
 }

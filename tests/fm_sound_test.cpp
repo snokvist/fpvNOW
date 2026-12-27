@@ -88,6 +88,7 @@ Heard hear(const std::vector<float> &d, size_t lose = 0, size_t each = 400000) {
 int main() {
   const auto of = [](const Signal &c, double secs) { return std::async(std::launch::async, [=] { return hear(make(c, secs)); }); };
   auto six_ = of({.carrier = 6.0e6}, 0.8), none_ = of({.sound = 0}, 1.2), hiss_ = of({.sound = 0, .cnr = 8}, 1.2), noisy_ = of({.cnr = 14}, 0.8);
+  auto weak_ = of({.cnr = 9}, 0.8);
   auto shorts_ = of({.cnr = 30, .burst_ms = 0.05, .every_ms = 5}, 0.8), longs_ = of({.cnr = 30, .burst_ms = 0.3}, 0.8);
   const std::vector<float> clean = make({}, 0.8);
   check(hear(clean).tone > 55, "the sound at 6.5 MHz, dB", hear(clean).tone);
@@ -96,6 +97,8 @@ int main() {
   check(none.silent == 1, "none there: silent", none.silent);
   check(hiss.silent == 1, "... and in noise", hiss.silent);
   check(noisy.tone > 34 && noisy.silent == 0, "a noisy signal, dB", noisy.tone);
+  const Heard weak = weak_.get();
+  check(weak.tone > 25 && weak.silent == 0, "a noisier one, dB", weak.tone);
   check(shorts.tone > 38 && shorts.silent == 0, "short bursts of interference, dB", shorts.tone);
   check(longs.tone > 21 && longs.silent == 0, "longer ones, dB", longs.tone);
   for (size_t n : {50, 1600, 1637}) {

@@ -31,18 +31,34 @@ and the monitor's own delay).
   compositor's share. As root: `sudo env WAYLAND_DISPLAY=$WAYLAND_DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR build/fpvnow`;
   or once, `sudo setcap cap_sys_nice+ep build/fpvnow`, and it runs as the user (each build clears it).
 
-**The transmitter's sound, 2026-12-27** (`src/fm_sound.cpp`), on made-up signals, not on the air: a 1 kHz tone over all else that
-comes out, in dB. The last column is fpvDROID's #205 as of that day, which has 6.0 MHz too:
+**The transmitter's sound, 2026-12-27** (`src/fm_sound.cpp`), on made-up signals: a 1 kHz tone over all else that comes out, in
+dB. The last column is fpvDROID's #205 as of that day, which has 6.0 MHz too:
 
 | | Before | Now | #205 |
 |---|---|---|---|
 | Clean, 6.5 MHz | 62 | 62 | 62 |
 | Clean, 6.0 MHz | silent | 62 | 62 |
 | Noise, 14 dB carrier over noise in 20 MHz | 37 | 37 | 33 |
-| Noise, 9 dB | 21 | 21 | silent |
-| Bursts as strong as the signal, 0.05 ms each 5 ms | 24 | 43 | silent |
-| The same, 0.3 ms each 20 ms | 18 | 24 | silent |
-| 80 us of samples lost each 20 ms | -3 | 47 | not run |
+| Noise, 9 dB | 21 | 29 | silent |
+| Noise, 7 dB | 13 | 19 | silent |
+| Bursts as strong as the signal, 0.05 ms each 5 ms | 24 | 44 | silent |
+| The same, 0.3 ms each 20 ms | 18 | 23 | silent |
+| 80 us of samples lost each 20 ms | -3 | 43 to 54 | not run |
+
+And on two recordings of an analog VTX by an 8812BU (2026-12-20, 2 s each), how much what is added to them changes the sound,
+in dBFS (the sound itself: -25 and -26); less is better:
+
+| Added | Before | Now |
+|---|---|---|
+| Bursts as strong as the signal, 0.05 ms each 5 ms | -37, -42 | -46, -48 |
+| The same, 0.3 ms each 20 ms | -35, -39 | -42, -40 |
+| Bursts 10 dB stronger, 0.05 ms | -33, -33 | -43, -46 |
+| The same, 0.3 ms | -31, -32 | -43, -40 |
+| 80 us of samples lost each 20 ms | -23, -22 | -51, -47 |
+
+With nothing added, steps of a tenth of full scale and more from one sample to the next, which are clicks for the most part: 647
+before and 30 now in the first, 1483 and 1368 in the second. The recordings are why a line runs between means: from single
+samples it did as well on the made-up signals, and on these it made clicks of its own.
 
 **Sound filter, 2026-12-24** (`src/sound_trap.h`): the VTX's sound carrier is in the video signal at 6.5 MHz, and the decoder
 keeps a clean signal's detail up to 6.7, so plain areas had fine vertical stripes that sway with the sound. Their amplitude
