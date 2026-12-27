@@ -570,7 +570,69 @@ static void test_elrs_copy() {
   }
 }
 
+// A link that fades: 1 s well heard, then at `db` over the noise in its channel. It is followed there, also over a hole in the
+// samples whose length is known, and nothing is made of the noise alone, or of another link's packets in its slots
+static void test_elrs_fades(int rate, double db, double least) {
+  using namespace studio::elrs;
+  const Mode &m = *mode_for(rate);
+  const double fs = 10e6, centre = 2441e6, slot = m.slot_us * 1e-6 * (1 + 15e-6), near = 1.0, secs = rate == 50 ? 5 : 3.5;
+  const size_t hole = static_cast<size_t>(2.2 * fs) / 8192 * 8192, lost = 8192 * 40;
+  std::vector<std::complex<float>> x(static_cast<size_t>(secs * fs));
+  std::mt19937 rng(31);
+  std::normal_distribution<float> g(0, static_cast<float>(std::sqrt(fs / (2 * kBw))));
+  for (auto &v : x)
+    v = {g(rng), g(rng)};
+  struct Sent {
+    double t;
+    uint8_t b[kBytes];
+  };
+  std::vector<Sent> sent;
+  double mhz = 0;
+  for (int k = 0; 3e-3 + (k + 1) * slot < secs - 0.5; k++) { // (its last half second: noise)
+    if (k % m.hop_every == 0)
+      mhz = 2436.4 + static_cast<int>(rng() % 10);
+    const double t = 3e-3 + k * slot;
+    const bool far = t > near;
+    const int ch[4] = {static_cast<int>(rng() % 1024), 517, k % 1024, 513};
+    Sent s{t, {}};
+    elrs_packet(s.b, kSticks, ch, 0x85, 0x1234);
+    std::vector<int> syms;
+    symbols_from_bytes(on_air(s.b, m, 0x1234).data(), m, syms);
+    const auto y = elrs_burst(m, syms, fs, mhz * 1e6 - centre + 20e3, 0, 1, 0);
+    const size_t at = static_cast<size_t>(t * fs);
+    const float a = static_cast<float>(std::pow(10, (far ? db : 20) / 20));
+    for (size_t i = 0; i < y.size() && at + i < x.size(); i++)
+      x[at + i] += a * y[i];
+    if (far && (at + y.size() + 4096 < hole || at > hole + lost + 4096))
+      sent.push_back(s);
+  }
+  Scanner sc;
+  sc.reset(fs, centre);
+  std::vector<studio::elrs::Packet> got;
+  for (size_t i = 0; i + 8192 <= x.size(); i += 8192) {
+    if (i == hole)
+      sc.gap(lost), i += lost;
+    sc.feed(&x[i], 8192, static_cast<double>(i + 8192) / fs, 0, got);
+  }
+  int right = 0, wrong = 0;
+  double last = 0;
+  for (const auto &p : got) {
+    if (p.t < near)
+      continue;
+    const Sent *s = nullptr;
+    for (const Sent &q : sent)
+      if (std::abs(q.t - p.t) < 60e-6 && !std::memcmp(q.b, p.bytes, kBytes))
+        s = &q;
+    right += s != nullptr, wrong += !s, last = std::max(last, p.t);
+    CHECK(p.seed == 0x1234 && p.rate_hz == rate && std::abs(p.db - db) < 5);
+  }
+  CHECK(wrong == 0 && right >= least * static_cast<double>(sent.size()) && last > static_cast<double>(hole + lost) / fs);
+  if (g_fail)
+    std::printf("fades, %d Hz at %.0f dB: %d of %zu, %d wrong\n", rate, db, right, sent.size(), wrong);
+}
+
 int main() {
+  test_elrs_fades(50, -5, 0.9), test_elrs_fades(150, -2, 0.9), test_elrs_fades(250, 0, 0.85), test_elrs_fades(333, 4, 0.85), test_elrs_fades(500, 7, 0.5);
   test_elrs_among_others(333), test_elrs_among_others(500);
   test_elrs();
   test_elrs_starts();

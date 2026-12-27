@@ -591,7 +591,7 @@ void Adapter::elrs_bank(const Bank &b) {
     _es->reset(m.fs, m.centre_hz);
     _es_gen = m.gen;
   } else if (m.seq != _es_next) {
-    _es->gap();
+    _es->gap(m.seq > _es_next ? (m.seq - _es_next) * (b.bytes / 8) : 0);
   }
   _es_next = m.seq + 1;
   unpack_a(b);

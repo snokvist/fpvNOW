@@ -34,6 +34,7 @@ struct Mode {
   int fine_syms;    // extra up-chirps of value 1 after the down-chirps (SF 5 and 6)
   int hop_every;    // packets on one channel
   int bytes = kBytes;
+  int slot_us = 0;  // from one packet to the next
   int code = 8;     // bits a codeword of 4: 8, or 6 (a wrong bit is seen then, not corrected)
   double symbol_s() const { return double(1 << sf) / kBw; }
   double burst_s() const { return (preamble + 4.25 + fine_syms + payload_syms) * symbol_s(); }
@@ -111,6 +112,10 @@ struct Packet {
 // made of, so it proves itself: such a link is known from its first one (about every 5 s, without a receiver much more
 // often, on 2440.4 MHz). Until then the packets, which look like a family of links, are held back. Packet::seed is the
 // link's. (Version 4 from its source, and tried on made packets only.)
+// Weak packets: a burst is seen by itself only from about 9 dB over the noise in its channel, and can be read at -3 (250 Hz)
+// to -9 dB (50 Hz). So a link that is known is followed: its packets come at even times, so the power of each channel is
+// summed over the whole of the next one's, and the few channels that stand out are tried. A packet found so counts only if it
+// is that link's.
 class Scanner {
 public:
   Scanner();
@@ -122,7 +127,8 @@ public:
   // Contiguous samples, in order; t_end, utc_end: the times (s) just after the last one, on two clocks.
   void feed(const std::complex<float> *x, size_t n, double t_end, double utc_end, std::vector<Packet> &out);
   // Samples were lost before the next feed: no burst spans the hole (the channels' floors and the links stay).
-  void gap();
+  // (lost: how many, when that is known. When it is not, weak packets are looked for again only after the next strong one)
+  void gap(uint64_t lost = 0);
   uint64_t missed(int rate_hz) const; // bursts of that rate's length that gave no packet, since the Scanner was made
   int channels() const;               // of the 80, those inside the span (+-0.4 MHz each)
 
