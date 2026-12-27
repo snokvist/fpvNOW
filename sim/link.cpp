@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "link.h"
+
+#include <poll.h>
+#include <pthread.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/un.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstring>
+#include <utility>
+
+namespace sim {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+double utc() {
+  timespec t;
+  clock_gettime(CLOCK_REALTIME, &t);
+  return static_cast<double>(t.tv_sec) + 1e-9 * static_cast<double>(t.tv_nsec);
+}
+
+} // namespace
+
+Link::Link(std::string name, Transmitter::Standard s, double hz, std::string socket) : _name(std::move(name)), _socket(std::move(socket)), _standard(s), _hz(hz), _thread([this] { run(); }) {}
+
+Link::~Link() {
+  _stop = true;
+  _thread.join();
+}
+
+void Link::picture(const uint8_t *rgba, int width, int height) {
+  const std::lock_guard l(_m);
+  _next.px.assign(rgba, rgba + static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+  _next.width = width, _next.height = height, _new = true;
+}
+
+std::string Link::problem() const {
+  const std::lock_guard l(_m);
+  return _problem;
+}
+
+bool Link::connect(int &sock, fpv::PciFeed *&feed) {
+  sock = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+  sockaddr_un a{};
+  a.sun_family = AF_UNIX;
+  const size_t n = std::min(_socket.size(), sizeof a.sun_path);
+  std::memcpy(a.sun_path, _socket.data(), n);
+  a.sun_path[0] = 0;
+  const timeval tv{1, 0}; // (an fpvNOW that hangs)
+  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+  std::string why;
+  int fd = -1;
+  if (sock >= 0 && ::connect(sock, reinterpret_cast<sockaddr *>(&a), static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + n)) == 0) {
+    Hello h{};
+    std::memcpy(h.magic, kMagic, 4);
+    h.version = kVersion, h.video = Video::Analog;
+    _name.copy(h.name, sizeof h.name - 1);
+    Welcome w{};
+    iovec v{&w, sizeof w};
+    alignas(cmsghdr) char c[CMSG_SPACE(sizeof(int))];
+    msghdr m{};
+    m.msg_iov = &v, m.msg_iovlen = 1, m.msg_control = c, m.msg_controllen = sizeof c;
+    if (::send(sock, &h, sizeof h, MSG_NOSIGNAL) == sizeof h && recvmsg(sock, &m, MSG_CMSG_CLOEXEC) == sizeof w && std::memcmp(w.magic, kMagic, 4) == 0) {
+      if (const cmsghdr *x = CMSG_FIRSTHDR(&m); x && x->cmsg_level == SOL_SOCKET && x->cmsg_type == SCM_RIGHTS)
+        std::memcpy(&fd, CMSG_DATA(x), sizeof fd);
+      why = w.answer == Welcome::Version        ? "fpvNOW is of another version (" + std::to_string(w.version) + ", this is " + std::to_string(kVersion) + ")"
+            : w.answer == Welcome::NotThisVideo ? "fpvNOW does not take this kind of video"
+            : w.answer == Welcome::Busy         ? "fpvNOW has another simulator"
+                                                : "";
+    } else {
+      why = "fpvNOW did not answer";
+    }
+  }
+  struct stat st{};
+  void *p = fd >= 0 && fstat(fd, &st) == 0 && st.st_size == sizeof(fpv::PciFeed) ? mmap(nullptr, sizeof(fpv::PciFeed), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+  if (fd >= 0)
+    ::close(fd);
+  {
+    const std::lock_guard l(_m);
+    _problem = why;
+  }
+  if (p != MAP_FAILED) {
+    feed = static_cast<fpv::PciFeed *>(p);
+    return true;
+  }
+  if (sock >= 0)
+    ::close(sock);
+  return false;
+}
+
+void Link::run() {
+  while (!_stop) {
+    int sock = -1;
+    fpv::PciFeed *feed = nullptr;
+    if (!connect(sock, feed)) {
+      for (int i = 0; i < 10 && !_stop; i++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      continue;
+    }
+    _connected = true;
+    send(sock, *feed);
+    _connected = false;
+    munmap(feed, sizeof *feed);
+    ::close(sock);
+  }
+}
+
+void Link::send(int sock, fpv::PciFeed &feed) {
+  // (a late bank is a hole in the picture: before the game's own threads, where that is allowed)
+  sched_param sp{};
+  sp.sched_priority = 5;
+  if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) != 0)
+    setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), -10);
+  Transmitter tx(_standard, [this] { // (each field)
+    _fields++;
+    const std::lock_guard l(_m);
+    if (std::exchange(_new, false))
+      std::swap(_next, _now);
+    return _now.px.empty() ? Image{} : Image{_now.px.data(), _now.width, _now.height};
+  });
+  constexpr size_t kN = fpv::PciFeed::kBytes / 8;
+  const auto length = [](uint64_t banks) { return std::chrono::nanoseconds(static_cast<int64_t>(static_cast<double>(banks) * kN / fpv::PciFeed::kFs * 1e9)); };
+  uint64_t put = feed.put, seq = 0, gen = 0, since = 0; // since: banks since `start`
+  double centre = 0, start_utc = 0;
+  Clock::time_point start;
+  while (!_stop) {
+    const double want = std::round(feed.want_hz / 5e6) * 5e6;
+    const bool behind = gen && Clock::now() > start + length(since) + std::chrono::milliseconds(50); // (it was stopped, or has too little of the processor)
+    if (!gen || want != centre || behind) { // a new run of the stream
+      _late += behind;
+      centre = want, gen++, seq = since = 0, start = Clock::now(), start_utc = utc();
+    }
+    fpv::PciFeed::Meta &m = feed.meta[put % fpv::PciFeed::kBanks];
+    m = {seq++, start_utc + static_cast<double>(since * kN) / fpv::PciFeed::kFs, centre, gen};
+    tx.make(kN, _hz - centre, {_cn[0].load(), _cn[1].load()}, feed.data[put % fpv::PciFeed::kBanks]);
+    std::this_thread::sleep_until(start + length(++since)); // (a receiver has a bank once its last sample came)
+    feed.put.store(++put, std::memory_order_release);
+    fpv::feed_wake(feed);
+    pollfd p{sock, POLLIN, 0};
+    if (put % 32 == 0 && poll(&p, 1, 0) > 0 && (p.revents & (POLLHUP | POLLERR)))
+      return;
+  }
+}
+
+} // namespace sim

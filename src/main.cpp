@@ -2,7 +2,7 @@
 // fpvNOW: a low-latency FPV viewer. One or two adapters on an analog transmitter (analog.h) or a waybeam-now camera
 // (digital.h), the picture in a window, and how long each took from the adapter to the screen. This: the options, and the
 // one or the other, as the menu has it.
-//   fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu channel|view|picture|signal|elrs|camera] [--scan] [--seconds S] [--log FILE.csv]
+//   fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu channel|view|picture|signal|elrs|camera] [--scan] [--seconds S] [--log FILE.csv] [--sim]
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -21,10 +21,12 @@
 #include "link_process.h"
 #include "recorder.h"
 #include "settings.h"
+#include "sim_card.h"
 #include "sound.h"
 #include "stick_nav.h"
 #include "uart_sticks.h"
 #include "window.h"
+#include "../sim/protocol.h"
 
 namespace {
 
@@ -75,6 +77,7 @@ int main(int argc, char **argv) {
     else if (a == "--seconds") seconds = std::atof(next());
     else if (a == "--log") log = next();
     else if (a == "--replay") analog.replay.push_back(next()), s.digital = false;
+    else if (a == "--sim") analog.sim = true, s.digital = false; // a simulator in place of the receivers (sim_card.h)
     else if (a == "--video-in") video_in = next(), s.digital = true; // digital: H.265 over RTP, from a socket (h265.h)
     else if (a == "--camera") { // digital, live: a waybeam-now camera, its link id (hex) and Wi-Fi channel
       unsigned id = 0;
@@ -100,7 +103,7 @@ int main(int argc, char **argv) {
       menu_tab = tab == "view" ? 1 : tab == "picture" ? 2 : tab == "signal" ? 3 : tab == "elrs" ? 4 : tab == "camera" ? 3 : 0; // (digital: signal is 2)
     }
     else {
-      std::fprintf(stderr, "usage: fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu channel|view|picture|signal|elrs|camera] [--scan] [--seconds S] [--log FILE.csv] [--replay PREFIX]... [--camera ID@CHANNEL [--view-only] [--tx-qdb -127..0]] [--video-in @NAME]\n");
+      std::fprintf(stderr, "usage: fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu channel|view|picture|signal|elrs|camera] [--scan] [--seconds S] [--log FILE.csv] [--replay PREFIX]... [--sim] [--camera ID@CHANNEL [--view-only] [--tx-qdb -127..0]] [--video-in @NAME]\n");
       return 2;
     }
   }
@@ -126,11 +129,11 @@ int main(int argc, char **argv) {
     fpv::Recorder recorder;
     fpv::UartSticks uart; // (it goes on listening over a switch)
     fpv::StickNav air;    // (what was known over the air stays known: armed during a switch, the menu closes once the radio is heard)
-    const std::unique_ptr<fpv::Card> card = fpv::find_card(); // (kept over a switch between the two; at the end back to Wi-Fi)
+    const std::unique_ptr<fpv::Card> card = analog.sim ? std::unique_ptr<fpv::Card>(new fpv::SimCard(sim::kSocket)) : fpv::find_card(); // (kept over a switch between the two; at the end back to Wi-Fi)
     std::string said;
     for (;;) { // analog or digital, and the other when the menu switches
       const bool digital = s.digital, trial = !analog.replay.empty() || !video_in.empty() || seconds > 0;
-      const std::string why = digital ? fpv::run_digital(win, s, sound, recorder, card.get(), uart, air, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, card.get(), uart, air, analog, seconds, log, g_stop);
+      const std::string why = digital ? fpv::run_digital(win, s, sound, recorder, analog.sim ? nullptr : card.get(), uart, air, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, card.get(), uart, air, analog, seconds, log, g_stop);
       if (!why.empty() && why != said)
         std::fprintf(stderr, "%s: %s\n", digital ? "digital" : "analog", why.c_str());
       said = why;

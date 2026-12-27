@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// A simulator and fpvNOW's end of it (sim/link.h, src/sim_card.h), in real time through the real decoder: noise with nobody there,
+// a picture once it is, noise again on another channel, when it stands still and when it has gone, a picture when it comes back; and
+// who is turned away.
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <optional>
+#include <thread>
+
+#include "../sim/link.h"
+#include "../src/decode.h"
+#include "../src/recorder.h"
+#include "../src/sim_card.h"
+#include "../src/sound.h"
+
+static int failed = 0;
+#define CHECK(x) ((x) ? void() : void((failed++, std::printf("%s:%d: %s\n", __FILE__, __LINE__, #x))))
+
+static bool within(double s, const std::function<bool()> &f) { // (long ones: a busy machine)
+  const double end = fpv::steady_s() + s;
+  while (!f()) {
+    if (fpv::steady_s() > end)
+      return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  return true;
+}
+
+// A Hello of our own: the answer; -1: none
+static int greet(const std::string &name, uint16_t version, sim::Video video, size_t bytes = sizeof(sim::Hello)) {
+  const int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+  sockaddr_un a{};
+  a.sun_family = AF_UNIX;
+  std::memcpy(a.sun_path + 1, name.data() + 1, name.size() - 1);
+  sim::Hello h{{'F', 'P', 'V', 'S'}, version, video, "Test"};
+  sim::Welcome w{};
+  const bool ok = connect(s, reinterpret_cast<sockaddr *>(&a), static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + name.size())) == 0 && send(s, &h, bytes, MSG_NOSIGNAL) > 0 && recv(s, &w, sizeof w, 0) == sizeof w;
+  close(s);
+  return ok ? w.answer : -1;
+}
+
+int main() {
+  const std::string socket = "@fpvnow-sim-test-" + std::to_string(getpid());
+  fpv::Sound sound;
+  fpv::Recorder rec;
+  fpv::Picture pic(1, true, rec, sound);
+  fpv::SimCard card(socket);
+  try {
+    fpv::SimCard second(socket);
+    CHECK(!"a second one on the same socket");
+  } catch (const std::exception &) {
+  }
+  const auto rx = card.open(0, 20, {.comb = true, .smooth_lines = true}, pic);
+  rx->tune(5806e6);
+  const auto locked = [&] { return !rx->stats().acquiring && rx->stats().lock_recent > 0.9f; };
+
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  CHECK(!locked() && !card.words().empty() && rx->status().find("level -1") != std::string::npos); // (it hears its noise)
+
+  CHECK(greet(socket, 99, sim::Video::Analog) == sim::Welcome::Version);
+  CHECK(greet(socket, sim::kVersion, sim::Video::Digital) == sim::Welcome::NotThisVideo);
+  CHECK(card.words().find("digital") != std::string::npos);
+  CHECK(greet(socket, sim::kVersion, sim::Video::Analog, 7) == -1);
+
+  std::optional<sim::Link> game;
+  game.emplace("Game", sim::Transmitter::Standard::Pal, 5806e6, socket);
+  const std::vector<uint8_t> grey(720 * 576 * 4, 128);
+  game->picture(grey.data(), 720, 576);
+  CHECK(within(20, locked));
+  CHECK(card.words().empty() && card.game() == "Game" && game->connected() && game->problem().empty());
+  CHECK(std::string(rx->stats().std_name) == "PAL");
+  fpv::Field f;
+  CHECK(within(20, [&] { return pic.take(f) && f.width == 720 && f.height == 576 && std::abs(f.px[(300 * 720 + 360) * 4 + 1] - 128) < 12; }));
+  CHECK(std::abs(fpv::now_s() - f.t_last) < 1); // (the capture times are now's)
+  CHECK(greet(socket, sim::kVersion, sim::Video::Analog) == sim::Welcome::Busy);
+  CHECK(card.words().empty());
+
+  rx->tune(5880e6); // (R7: nobody there)
+  CHECK(within(20, [&] { return rx->status().find("centre 5885") != std::string::npos; }));
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  CHECK(!locked());
+  game->channel(5880e6);
+  CHECK(within(20, locked));
+  game->signal(-40, -40); // (out of reach: given up after five seconds of snow at most)
+  CHECK(within(30, [&] { return !locked(); }));
+  game->signal(40, -40); // (one antenna)
+  CHECK(within(20, locked));
+
+  game.reset();
+  CHECK(within(20, [&] { return !card.words().empty() && !locked(); }));
+  game.emplace("Game", sim::Transmitter::Standard::Ntsc, 5880e6, socket);
+  CHECK(within(20, [&] { return locked() && std::string(rx->stats().std_name) == "NTSC"; }));
+  std::printf("%s; %llu banks lost, the simulator fell behind %llu times\n", failed ? "FAILED" : "ok", static_cast<unsigned long long>(rx->lost_banks()), static_cast<unsigned long long>(game->late()));
+  return failed != 0;
+}

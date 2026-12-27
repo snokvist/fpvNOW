@@ -5,6 +5,7 @@ build/fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--m
 build/fpvnow --mhz 5806.2 --replay REC/bus2 --replay REC/bus8   # wsdr-studio two-antenna recordings, in real time (centre: PREFIX.json's)
 build/fpvnow --camera 5742@36 [--view-only] [--tx-qdb -127..0]   # digital video from a waybeam-now camera: its link id and channel
 build/fpvnow --video-in @NAME                                    # digital video from a socket (RTP H.265), no radio
+build/fpvnow --sim --mhz 5806                                    # analog video from a simulator, no radio (docs/simulator.md)
 ```
 
 ## The screen

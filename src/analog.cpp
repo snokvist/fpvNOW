@@ -29,7 +29,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   // job, and given back when its job is Off again (card.h)
   if (!replay.empty())
     card = nullptr;
-  const std::vector<Plugged> there = replay.empty() ? usb3_8812bus({}, stop) : std::vector<Plugged>{};
+  const std::vector<Plugged> there = replay.empty() && !o.sim ? usb3_8812bus({}, stop) : std::vector<Plugged>{};
   if (replay.empty() && there.empty() && !card) {
     return "No RTL8812BU found: plug one in";
   }
@@ -154,7 +154,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   };
   actions.jobs = [&] {
     const bool rx2 = replay.empty() && adapters.size() >= 2 && s.rx2 == Job::Elrs;
-    const Job own = card && card->on() ? s.card : Job::Off;
+    const Job own = card && card->on() ? o.sim ? Job::Picture : s.card : Job::Off;
     if (rx2 != rx2_elrs || own != card_job)
       elrs.links.clear();
     if (rx2 != rx2_elrs) {
@@ -362,7 +362,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   // The figures, in fpvDROID's words: the channel's on the left (its name, frequency, format, how old the picture is
   // on the screen), the link's on the right (each adapter's lines' S/N and, merged, its share; the lock; the gain);
   // and what the menu shows
-  const auto overlay = [&] {
+  const auto overlay = [&, o_sim = o.sim] {
     Overlay o;
     MenuState &m = o.menu;
     char b[96];
@@ -468,7 +468,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
                 : !card_rx               ? card->idle_words()
                 : card_job == Job::Elrs ? card_rx->lost() ? stopped() : elrs.adapter_words(card_rx->lost_banks())
                                       : video(*card_rx, card->tag, static_cast<size_t>(card_slot));
-      m.adapters.push_back({Kind::Card, card->title(), words});
+      m.adapters.push_back(o_sim ? AdapterRow{Kind::First, card->name, words} : AdapterRow{Kind::Card, card->title(), words}); // (First: no jobs to choose from)
     }
     if (!adapters.empty() || card_rx)
       m.gain_max = std::max(1, (adapters.empty() ? card_rx : adapters[0])->gain_max());
@@ -501,6 +501,10 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       } else if (mhz <= 0) {
         o.status = "Pick a channel, or scan: click the picture";
         m.headline = "No channel";
+        m.tone = MenuState::Tone::Idle;
+      } else if (o_sim && !card->words().empty()) {
+        o.status = card->words();
+        m.headline = "No simulator";
         m.tone = MenuState::Tone::Idle;
       } else {
         std::snprintf(b, sizeof b, "Searching on %s%.0f MHz", ch ? (ch->name() + ", ").c_str() : "", mhz);
