@@ -203,7 +203,7 @@ uninstall() {
   # (sudoers.d can be closed to us: asked for by name all the same)
   [ -n "$there" ] || [ -n "$STEAMOS" ] && { root rm -fv "$RULES" "$BLACKLIST" "$SUDOERS" "$KEEP" && root udevadm control --reload; }
   for f in $PROGRAMS; do rm -f "$DIR/$f"; done
-  rm -rf "$DIR/gst" "$DIR/system" "$DIR/art" "$DIR/licenses" "$DIR/previous"; rm -f "$DIR"/{INSTALL,DEPLOY-AI}.md "$DIR"/fpvnow.log{,.old} "$MENU"
+  rm -rf "$DIR/gst" "$DIR/game" "$DIR/system" "$DIR/art" "$DIR/licenses" "$DIR/previous"; rm -f "$DIR"/{INSTALL,DEPLOY-AI}.md "$DIR"/fpvnow.log{,.old} "$MENU"
   rmdir "$DIR" 2>/dev/null
   echo "gone. Left: your settings (${XDG_CONFIG_HOME:-$HOME/.config}/fpvnow$([ -d "$DIR" ] && echo ", $DIR")) and Videos/fpvNOW."
 }
