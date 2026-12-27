@@ -1,5 +1,6 @@
 #!/bin/bash
 # release/build.sh VERSION [OUTDIR]: the release, one package for a PC and the Steam Deck, and its source.
+# GAME=/folder: with the simulator, as fpvnow-sim's release/build.sh made it (its source is not in this one's).
 #
 # Built in an Ubuntu 24.04 folder (glibc 2.39), so that it runs on that and everything newer. No root and no Docker: bwrap.
 # The folder is made once in ~/.cache/fpvnow-release (about 2 GB). The checkout's committed state is what is built.
@@ -70,6 +71,7 @@ cp "$SRC/external/waybeam-sdr/external/devourer/LICENSE" "$P/licenses/devourer.t
 cp "$SRC/third_party/chakra-petch/OFL.txt" "$P/licenses/ChakraPetch-OFL.txt"
 cp "$SRC/release/licenses-README.md" "$P/licenses/README.md"
 cp "$SRC/release/Install fpvNOW.desktop" "$P/"
+if [ -n "${GAME:-}" ]; then [ -x "$GAME/fpvnow-sim" ] || { echo "no fpvnow-sim in $GAME" >&2; exit 1; }; cp -r "$GAME" "$P/game"; fi
 chmod 755 "$P/Install fpvNOW.desktop" "$P"/{fpvnow,fpvnow-v3,now_link,pci_rx,pcie_direct_run.py,install.sh,fpvnow.sh}
 
 # Each adapter the program knows is in the rule that opens it

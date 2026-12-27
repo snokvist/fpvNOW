@@ -28,7 +28,7 @@ bad() { echo "FIX   $*"; BAD=1; }
 die() { echo "fpvNOW: $*" >&2; exit 1; }
 GUI=
 root() { if [ -n "$GUI" ]; then sudo -A "$@"; else sudo "$@"; fi; }
-running() { pgrep -x 'fpvnow|now_link|pci_rx' >/dev/null; }
+running() { pgrep -x 'fpvnow|now_link|pci_rx|fpvnow-sim' >/dev/null; }
 not_root() { [ "$(id -u)" != 0 ] || die "run this as yourself, not with sudo: it asks for the password itself where it needs it"; }
 
 # The built-in RTL8822CE's PCI address
@@ -47,10 +47,13 @@ install_files() {
   if [ "$SRC" != "$(readlink -f "$DIR")" ]; then
     if [ -e "$DIR/fpvnow" ]; then # the version before, to go back to
       rm -rf "$DIR/previous"; mkdir -p "$DIR/previous"
-      for f in $PROGRAMS gst; do [ -e "$DIR/$f" ] && cp -a "$DIR/$f" "$DIR/previous/"; done
+      for f in $PROGRAMS gst game; do [ -e "$DIR/$f" ] && cp -a "$DIR/$f" "$DIR/previous/"; done
       echo "the version before is in $DIR/previous"
     fi
     for f in $PROGRAMS; do cp "$SRC/$f" "$DIR/.new" && mv "$DIR/.new" "$DIR/$f" || die "could not write $DIR/$f"; done
+    if [ -d "$SRC/game" ]; then # the simulator, in a package that has it (whole: its files belong together)
+      rm -rf "$DIR/game.new" && cp -r "$SRC/game" "$DIR/game.new" && rm -rf "$DIR/game" && mv "$DIR/game.new" "$DIR/game" || die "could not write $DIR/game"
+    fi
     mkdir -p "$DIR/gst" "$DIR/system" "$DIR/art" && cp "$SRC"/gst/* "$DIR/gst/" && cp "$SRC"/art/* "$DIR/art/" && cp "$SRC"/system/* "$DIR/system/" && cp -r "$SRC"/*.md "$SRC/licenses" "$DIR/" || die "could not write to $DIR"
   fi
   mkdir -p "$(dirname "$MENU")"
