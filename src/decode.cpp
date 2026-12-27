@@ -89,8 +89,18 @@ kp::FieldMerge Picture::merge() {
     }
     const uint64_t one = 1;
     [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
-    if (f.finished() && _rec.on()) // (after the last lines are out: the copy is made in the field's blanking)
-      _rec.picture(_newest.px, _newest.width, _newest.height, f.times.t_last);
+    // Recorded: a copy, strip by strip. (Whoever takes the new lines waits for it: all of it after the last ones held those up)
+    if (!_rec.on()) {
+      _rec_px.clear();
+      return;
+    }
+    const size_t stride = static_cast<size_t>(f.width) * 4;
+    if (f.y0 == 0)
+      _rec_px.clear(), _rec_px.reserve(size);
+    if (_rec_px.size() == f.y0 * stride) // (else it was switched on within this field: from the next one)
+      _rec_px.insert(_rec_px.end(), _newest.px.begin() + static_cast<ptrdiff_t>(f.y0 * stride), _newest.px.begin() + static_cast<ptrdiff_t>(f.y1 * stride));
+    if (f.finished() && _rec_px.size() == size)
+      _rec.picture(std::move(_rec_px), _newest.width, _newest.height, f.times.t_last), _rec_px = {};
   });
 }
 

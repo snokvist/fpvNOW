@@ -109,6 +109,7 @@ private:
       _sides[_side++ % _sides.size()] = {f.times.t_first, upper};
   }
   Recorder &_rec;
+  std::vector<uint8_t> _rec_px; // the field being recorded, its lines so far
   Sound &_sound;
   std::atomic<int> _best{0};
   std::atomic<double> _heard{0};
