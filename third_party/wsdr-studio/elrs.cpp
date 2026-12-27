@@ -651,6 +651,14 @@ struct Scanner::Impl {
   void sync(const Packet &pk); // a sync packet's link into links
   void wide(const Packet &pk, const Packet &before); // ... that of two stick packets of one hop, "wide" switches
   void add(const Link &l);
+  // Bursts as short as FLRC's, a second's at a time (unread): how many began in each 20th of a ms, and on each channel
+  struct Beat {
+    double from = 0; // (a position)
+    int all = 0, at[20] = {0}, on[80] = {0};
+  } beat;
+  int beats = 0; // seconds in a row that looked like such a link
+  void short_burst(const Chan &c, double at);
+  void short_done(double now);
   uint64_t missed[sizeof kModes / sizeof kModes[0]] = {0};
   unsigned vain[sizeof kModes / sizeof kModes[0]] = {0}; // bursts in a row that were none of the mode's
   // Runs that ended in the last few blocks. One that gave no packet counts as missed unless a much stronger one
@@ -702,7 +710,9 @@ void Scanner::gap(uint64_t lost) {
     _d->lost += static_cast<int64_t>(lost + _d->fed), _d->fed = (_d->fed + b - 1) / b * b, _d->lost -= static_cast<int64_t>(_d->fed), _d->blocks = _d->fed / b, _d->whole_from = _d->fed;
   if (!lost)
     _d->tracks.clear();
+  _d->beat = {}, _d->beat.from = static_cast<double>(_d->fed) + static_cast<double>(_d->lost); // (its beat is told within a run)
 }
+bool Scanner::unread() const { return _d->beats >= 2; }
 int Scanner::channels() const { return static_cast<int>(_d->ch.size()); }
 
 void Scanner::reset(double fs, double centre_hz) {
@@ -711,6 +721,7 @@ void Scanner::reset(double fs, double centre_hz) {
   d.fs = fs, d.centre = centre_hz;
   d.fed = d.blocks = d.lost = d.whole_from = 0;
   d.tracks.clear();
+  d.beat = {}, d.beats = 0;
   d.seen.clear();
   d.links.clear();
   d.ch.clear();
@@ -847,6 +858,8 @@ void Scanner::Impl::block(std::vector<Packet> &found) {
     }
   }
   follow(found);
+  if (const double now = static_cast<double>(blocks * static_cast<uint64_t>(blk) + static_cast<uint64_t>(lost)); now - beat.from >= fs)
+    short_done(now);
   for (size_t i = 0; i < done.size();) {
     const Done &e = done[i];
     if (blocks < e.last + 16) {
@@ -973,6 +986,8 @@ bool Scanner::Impl::read(size_t mode, uint64_t s0, uint64_t s1, Ears ears, const
 void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
   const uint64_t nblk = c.last - c.first + 1;
   const double dur = static_cast<double>(nblk) * blk / fs;
+  if (dur > 0.28e-3 && dur < 0.48e-3)
+    short_burst(c, static_cast<double>(c.first * static_cast<uint64_t>(blk) + static_cast<uint64_t>(lost)));
   for (size_t mi = 0; mi < demod.size(); mi++) {
     const Mode &m = kModes[mi];
     if (std::abs(dur - m.burst_s()) > 0.12 * m.burst_s())
@@ -1033,6 +1048,24 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
     heard(pk, mi, static_cast<double>(at + lost), p);
     return;
   }
+}
+
+void Scanner::Impl::short_burst(const Chan &c, double at) {
+  const double ms = at / fs * 1e3;
+  beat.all++, beat.at[static_cast<int>((ms - std::floor(ms)) * 20) % 20]++, beat.on[static_cast<int>(std::lround(c.mhz - 2400.4)) % 80]++;
+}
+
+// 80 bursts in the second or more (an F500 link in a quarter of the band has 125), 7 in 10 of them within 0.15 ms of the beat, on
+// 6 channels or more, none with over a third. Bluetooth's slots of 0.625 ms begin at 4 or 8 places of the ms
+void Scanner::Impl::short_done(double now) {
+  int most = 0, used = 0, busiest = 0;
+  for (int i = 0; i < 20; i++)
+    most = std::max(most, beat.at[i] + beat.at[(i + 1) % 20] + beat.at[(i + 2) % 20]);
+  for (const int n : beat.on)
+    used += n > 0, busiest = std::max(busiest, n);
+  const bool is = beat.all >= 80 && most * 10 >= beat.all * 7 && used >= 6 && busiest * 3 <= beat.all;
+  beats = is ? std::min(beats + 1, 3) : std::max(beats - 1, 0);
+  beat = {}, beat.from = now;
 }
 
 // A channel's noise: the level that 3 in 10 sums of kQuiet blocks are under (a link's packets lift it hardly), and what the

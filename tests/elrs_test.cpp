@@ -645,7 +645,50 @@ static void test_elrs_fades(int rate, double db, double least, bool two = false)
     std::printf("fades, %d Hz at %.0f dB: %d of %zu, %d wrong\n", rate, db, right, sent.size(), wrong);
 }
 
+// Bursts of `us`, `every` ms, some of them on a channel before the next: a link at a rate that is not read, or something else
+static bool unread(double us, double every, int hop_every, int channels, double db, double secs = 3.2) {
+  using namespace studio::elrs;
+  const double fs = 20e6, centre = 2441e6;
+  Scanner sc;
+  sc.reset(fs, centre);
+  std::mt19937 rng(41);
+  std::normal_distribution<float> g(0, static_cast<float>(std::sqrt(fs / (2 * kBw))));
+  std::vector<std::complex<float>> x(8192);
+  std::vector<studio::elrs::Packet> got;
+  const float a = static_cast<float>(std::pow(10, db / 20));
+  double t = 1e-3, off = 0, ph = 0, way = 1;
+  long k = 0, chip = -1;
+  for (size_t at = 0; static_cast<double>(at) < secs * fs; at += x.size()) {
+    for (size_t i = 0; i < x.size(); i++) {
+      const double now = static_cast<double>(at + i) / fs;
+      x[i] = {g(rng), g(rng)};
+      if (now >= t + every * 1e-3)
+        t += every * 1e-3, k++, chip = -1;
+      if (now < t || now >= t + us * 1e-6)
+        continue;
+      if (chip < 0 && k % hop_every == 0)
+        off = (static_cast<int>(rng() % static_cast<unsigned>(channels)) - channels / 2) * 1e6 + 0.4e6;
+      if (const long c = static_cast<long>((now - t) * 650e3); c != chip)
+        chip = c, way = rng() % 2 ? 1 : -1;
+      if (std::abs(off) > 9.5e6)
+        continue; // (outside the span)
+      ph += 2 * M_PI * (off + way * 162.5e3) / fs;
+      x[i] += a * std::complex<float>(static_cast<float>(std::cos(ph)), static_cast<float>(std::sin(ph)));
+    }
+    sc.feed(x.data(), x.size(), static_cast<double>(at + x.size()) / fs, 0, got);
+  }
+  CHECK(got.empty());
+  return sc.unread();
+}
+static void test_elrs_unread() {
+  CHECK(unread(389, 1, 2, 40, 14) && unread(389, 2, 2, 40, 14) && unread(389, 1, 4, 80, 30)); // F1000, F500; in a quarter of the band
+  CHECK(!unread(389, 1, 2, 40, -20));                                                     // noise alone
+  CHECK(!unread(366, 1.25, 1, 78, 30) && !unread(366, 0.625, 1, 78, 30));                  // Bluetooth's slots
+  CHECK(!unread(389, 1, 1000000, 40, 30) && !unread(300, 8, 1, 40, 30));                   // it stays on a channel; too few
+}
+
 int main() {
+  test_elrs_unread();
   test_elrs_fades(50, -5, 0.9), test_elrs_fades(150, -2, 0.9), test_elrs_fades(250, 0, 0.85), test_elrs_fades(333, 4, 0.85), test_elrs_fades(500, 7, 0.5);
   test_elrs_fades(50, -8, 0.9, true), test_elrs_fades(250, -3, 0.85, true);
   test_elrs_among_others(333), test_elrs_among_others(500);

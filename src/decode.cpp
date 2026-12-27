@@ -601,7 +601,7 @@ void Adapter::elrs_bank(const Bank &b) {
   const double t_end = m.t_utc + static_cast<double>(_a.size()) / m.fs;
   _pk.clear();
   _es->feed(_a.data(), _a.size(), t_end, t_end, _pk, m.paths > 1 ? _b.data() : nullptr);
-  links->add(_pk, t_end, _es->channels());
+  links->add(_pk, t_end, _es->channels(), _es->unread());
 }
 
 void Adapter::scan() {

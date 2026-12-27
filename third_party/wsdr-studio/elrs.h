@@ -134,6 +134,10 @@ public:
   // (lost: how many, when that is known. When it is not, weak packets are looked for again only after the next strong one)
   void gap(uint64_t lost = 0);
   uint64_t missed(int rate_hz) const; // bursts of that rate's length that gave no packet, since the Scanner was made
+  // Is there a link at one of the rates that are not read (F1000, F500, D500, D250: FLRC, not LoRa)? Told by its bursts of
+  // 0.39 ms, which begin on a beat of 1 ms and hop: at 9 dB over the noise or more, within 2 s. (The idea of telling a link so
+  // is fpvDROID's, its pull request #216)
+  bool unread() const;
   int channels() const;               // of the 80, those inside the span (+-0.4 MHz each)
 
 private:
