@@ -107,9 +107,9 @@ kp::FieldMerge Picture::merge() {
 
 Picture::~Picture() { close(_efd); }
 
-void Picture::sound(const int16_t *s, size_t n, bool silent, double t) {
+void Picture::sound(const int16_t *s, size_t n, bool silent, double t, double carrier) {
   if (!silent)
-    _heard = now_s();
+    _heard = now_s(), _carrier = carrier;
   _sound.samples(s, n, silent);
   _rec.samples(s, n, t);
 }
@@ -775,12 +775,12 @@ void Adapter::decode(const Bank &b) {
   // an 8812BU's runs differed as much among themselves as between the two
   if (_pic.sound_from(_i)) { // (the discriminator's output: 20 MS/s, of 40 or 20; before the Sound filter takes it out)
     _fm.skip(j->d.cut.lost);
-    _fm.feed(j->d.d.data(), j->d.d.size(), [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, j->d.t_end); });
+    _fm.feed(j->d.d.data(), j->d.d.size(), [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, j->d.t_end, _fm.carrier()); });
   }
   // (not while the demodulator follows a weak signal's carrier, which gives d.noisy: this thread has the most to do then,
   // and the stripes are gone from the picture long before)
   if (_pic.sound_trap() && j->d.noisy.empty())
-    _trap.run(j->d.d.data(), j->d.d.size());
+    _trap.tune(_pic.sound_carrier()), _trap.run(j->d.d.data(), j->d.d.size());
   {
     std::lock_guard<std::mutex> l(_jm);
     _jobs.push_back(std::move(j));

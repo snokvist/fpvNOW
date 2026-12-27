@@ -61,7 +61,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   too weak for it. With two adapters, from the one that gives most of the picture.
 - **Picture:** comb filter, smooth lines, fine lines (off by default: cleaner edges in motion, by the graphics chip,
   below), hide static rows (off, or for 1 or 2 frames at most: 1 brings the live picture back sooner, with more static in a dropout), weak signal recovery (each line's carrier followed by the lines before: twice the
-  demodulator's work while the signal is weak), noise filter, sound filter (on by default: the transmitter's 6.5 MHz sound
+  demodulator's work while the signal is weak), noise filter, sound filter (on by default: the transmitter's sound
   carrier taken out of the picture, below), auto levels (off by default), Vsync (off: drawn as decoded, in strips of about 32 lines, merged across adapters as they come).
 - **Signal:** gain (Auto by default, on the OSD with each picture adapter's gain: set from each adapter's level once a second,
   to about -12 dBFS when above -7 dBFS (where the 8812BU starts to saturate: S/N 104 at 0 dB gain, 64 at 18 dB with

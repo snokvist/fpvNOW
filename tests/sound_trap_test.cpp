@@ -15,10 +15,11 @@ void check(bool ok, const char *what, double v) {
 }
 
 // A tone of hz (and an amplitude of 1) through the trap: what is left of it (dB), once it has settled
-double left_of(double hz) {
+double left_of(double hz, double carrier = 6.5e6) {
   std::vector<float> d(40000);
   for (size_t i = 0; i < d.size(); i++) d[i] = static_cast<float>(std::sin(2 * M_PI * std::fmod(hz / 20e6 * static_cast<double>(i), 1.0)));
   fpv::SoundTrap t;
+  t.tune(carrier);
   t.run(d.data(), d.size());
   double p = 0;
   for (size_t i = 20000; i < d.size(); i++) p += d[i] * d[i];
@@ -31,6 +32,18 @@ int main() {
   for (double hz : {6.45e6, 6.5e6, 6.55e6}) check(left_of(hz) < -28, "the sound's carrier, dB", left_of(hz));
   for (double hz : {0.5e6, 3e6, 4.43e6, 5e6}) check(std::fabs(left_of(hz)) < 0.25, "the picture, dB", left_of(hz));
   check(left_of(5.5e6) > -0.6, "its finest detail (5.5 MHz), dB", left_of(5.5e6));
+  // a transmitter with its sound at 6.0 MHz
+  for (double hz : {5.95e6, 6.0e6, 6.05e6}) check(left_of(hz, 6.0e6) < -28, "the carrier at 6.0 MHz, dB", left_of(hz, 6.0e6));
+  for (double hz : {0.5e6, 3e6, 4.43e6, 5e6}) check(std::fabs(left_of(hz, 6.0e6)) < 0.5, "... the picture, dB", left_of(hz, 6.0e6));
+  check(left_of(5.5e6, 6.0e6) > -2, "... its finest detail (5.5 MHz), dB", left_of(5.5e6, 6.0e6));
+  {
+    std::vector<float> flat(4000, 2);
+    fpv::SoundTrap t;
+    t.run(flat.data(), 2000), t.tune(6.0e6), t.run(flat.data() + 2000, 2000);
+    double off = 0;
+    for (size_t i = 1000; i < flat.size(); i++) off = std::max<double>(off, std::fabs(flat[i] - 2));
+    check(off < 0.1, "changed over on the way: how far the level strays", off);
+  }
   // a level step (sync to white, over 0.2 us: about what the picture's band has room for): its levels exact, and soon
   std::vector<float> d(4000, -2.9f), a, b;
   for (size_t i = 2000; i < d.size(); i++) d[i] = i < 2004 ? 0.25f - 3.15f * std::cos(static_cast<float>(M_PI) * static_cast<float>(i - 1999) / 5) : 3.4f;

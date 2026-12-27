@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The video transmitter's sound carrier taken out of the picture. It lies 6.5 MHz above the video's (fm_sound.h) and is in
-// the discriminator's output with it, a steady tone about a seventh of black to white high. The decoder keeps the finest
+// The video transmitter's sound carrier taken out of the picture. It lies 6.5 MHz above the video's, or 6.0 (fm_sound.h),
+// and is in the discriminator's output with it, a steady tone about a seventh of black to white high. The decoder keeps the finest
 // detail of a clean signal, up to its pixels' own limit (6.7 MHz), and the tone with it: every plain area had fine upright
 // stripes that swayed with the sound, and wider bands where the screen's pixels do not fall on the picture's.
 // Two notches side by side, 80 kHz apart: 29 dB and more off the carrier with its sound's swing (+-50 kHz); of the
-// picture, 0.1 dB at the colour (4.43 MHz), 0.4 at 5.5 MHz, 1.4 at 6.
+// picture, 0.1 dB at the colour (4.43 MHz), 0.4 at 5.5 MHz, 1.4 at 6. At 6.0 it costs more of the finest detail: 1.4 dB at 5.5.
 #pragma once
 #include <cmath>
 #include <cstddef>
@@ -14,10 +14,15 @@ namespace fpv {
 
 class SoundTrap {
 public:
-  SoundTrap() {
+  SoundTrap() { tune(6.5e6); }
+  // The carrier to take out (Hz); between two blocks, at any time: what it had of the signal it keeps
+  void tune(double carrier) {
+    if (carrier == _carrier)
+      return;
+    _carrier = carrier;
     constexpr double kFs = 20e6, kPi = 3.14159265358979323846;
     for (int i = 0; i < 2; i++) {
-      const double c = std::cos(2 * kPi * (i ? 6.535e6 : 6.465e6) / kFs), r = 1 - kPi * 0.4e6 / kFs;
+      const double c = std::cos(2 * kPi * (carrier + (i ? 35e3 : -35e3)) / kFs), r = 1 - kPi * 0.4e6 / kFs;
       const double g = (1 - 2 * r * c + r * r) / (2 - 2 * c), a1 = -2 * r * c, a2 = r * r; // (g: 1 at 0 Hz: the levels stay)
       Notch &s = _s[i];
       s.g = static_cast<float>(g), s.gb = static_cast<float>(-2 * c * g);
@@ -66,6 +71,7 @@ private:
       return y;
     }
   } _s[2];
+  double _carrier = 0;
 };
 
 } // namespace fpv
