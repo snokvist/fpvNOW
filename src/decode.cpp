@@ -397,8 +397,13 @@ std::string Adapter::describe() const {
 }
 
 kp::DecoderStats Adapter::stats() const {
-  std::lock_guard<std::mutex> l(_fe_m);
-  return _fe ? _fe->stats() : kp::DecoderStats{};
+  std::lock_guard<std::mutex> l(_stats_m);
+  return _stats;
+}
+
+void Adapter::note_stats(const kp::DecoderStats &s) {
+  std::lock_guard<std::mutex> l(_stats_m);
+  _stats = s;
 }
 
 void Adapter::note_picture() {
@@ -657,6 +662,7 @@ void Adapter::run() {
         drain();
         std::lock_guard<std::mutex> l(_fe_m);
         _fe.reset();
+        note_stats({});
         _level = -999, _picture_db = NAN;
       }
       if (mode == Mode::Scan)
@@ -716,6 +722,7 @@ void Adapter::decode(const Bank &b) {
           strips ? _pic.strip(_i, f, _q, upper) : _pic.field(_i, f, _q, upper);
         },
         kp::DecoderOpts{.clock_hz = clock_hz}, opts);
+    note_stats(_fe->stats());
     _next_seq = m.seq;
   } else if (m.seq != _next_seq) { // banks lost in between
     cut.lost = _fe->outputs((m.seq - _next_seq) * n); // (over a long hole it joins the stream: StreamCut::torn)
@@ -803,6 +810,7 @@ void Adapter::decoder() {
       _lq->feed(j->a.data(), j->a.size(), j->d.t_end);
       _fe->decode(j->d);
       const kp::DecoderStats st = _fe->stats();
+      note_stats(st);
       if (st.acquiring) // (searching gives no fields: the other adapter is not to wait for it)
         _pic.none(_i, j->d.t_end);
       // Following a weak carrier, the decoder can hold on to noise once the signal is gone, or to a wrong start: with

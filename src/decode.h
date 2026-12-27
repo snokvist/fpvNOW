@@ -140,7 +140,7 @@ public:
   ~Adapter();
   std::string describe() const;
   uint64_t lost_banks() const; // the receiver's (the computer collected them too late) and ours
-  kp::DecoderStats stats() const;
+  kp::DecoderStats stats() const; // (never waits for the decoder)
   std::string status() const; // the receiver's state, banks so far, the level of path A (dBFS), the hardware centre
   bool lost() const;          // the adapter is gone or has given up (for good), or is being opened again
   void let_go();              // a lost one's old connection closed: it holds its USB port's lock, whichever adapter is there next
@@ -198,6 +198,7 @@ private:
   void decoder();
   void drain(); // (_thread) wait until _decoder has done every job
   void note_picture(); // (_decoder) picture_db from _q
+  void note_stats(const kp::DecoderStats &s); // stats()
   FmSound _fm; // (_thread)
   SoundTrap _trap; // (_thread)
   std::vector<float> _sorted;
@@ -254,7 +255,9 @@ private:
   std::shared_ptr<kp::Combiner> _comb = std::make_shared<kp::Combiner>();
   std::unique_ptr<kp::LineQuality> _lq;
   std::unique_ptr<kp::FrontEnd> _fe;
-  mutable std::mutex _fe_m; // (stats() from another thread)
+  std::mutex _fe_m;
+  mutable std::mutex _stats_m; // (held for a copy only: _fe_m is held for a whole bank's decoding, and the window asks)
+  kp::DecoderStats _stats;     // the decoder's, after its last bank
   double _fs = 0;
   std::atomic<float> _level{-999}; // the stronger antenna's (dBFS, over about 0.5 s: they share the gain)
   double _gain = 0;                 // set_gain's (under _set_m)
