@@ -86,7 +86,7 @@ bool Link::listen(int sock) {
     }
     s.armed = r.heard && (r.ch[4] > 300 || r.ch[13] > 992); // (CrsfSerial's)
     _heard.push_back({steady(), s});
-    while (_heard.front().at < _heard.back().at - 0.25)
+    while (_heard.size() > 1 && _heard[1].at < _heard.back().at - 0.25) // (the one before a gap stays: until this one it was the last heard)
       _heard.pop_front();
   }
 }

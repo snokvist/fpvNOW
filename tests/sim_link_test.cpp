@@ -149,6 +149,14 @@ int main() {
       c.ch[0] = 1811, card.sticks(c);
       CHECK(within(5, [&] { return game->stick_packets() == before + 202; }));
     }
+    { // a gap in the packets shorter than half a second: armed all through it, also as seen after it
+      std::this_thread::sleep_for(std::chrono::milliseconds(350));
+      const uint64_t n = game->stick_packets();
+      const double t = fpv::steady_s();
+      card.sticks(c);
+      CHECK(within(5, [&] { return game->stick_packets() == n + 1; }));
+      CHECK(game->sticks(t - 0.01).heard && game->sticks(t - 0.01).armed && game->sticks(t - 0.2).armed);
+    }
     card.sticks({});
     CHECK(within(5, [&] { return !game->sticks().heard; }) && !game->sticks().armed && game->sticks().ch[0] == 1);
     c.ch[4] = 191, card.sticks(c);
