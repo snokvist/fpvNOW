@@ -1,0 +1,78 @@
+diff --git a/third_party/fpvdroid/dsp/carrier_strength.cpp b/third_party/fpvdroid/dsp/carrier_strength.cpp
+index 28ea2e2..3759075 100644
+--- a/third_party/fpvdroid/dsp/carrier_strength.cpp
++++ b/third_party/fpvdroid/dsp/carrier_strength.cpp
+@@ -40,6 +40,16 @@ KP_LANE_FN inline CarrierStrength::Power CarrierStrength::power(IqAt<typename N:
+   return p;
+ }
+ 
++// v[whole / 2], were they sorted. By counting those that are less: no branch for the noise to decide. (whole <= 64)
++static float middle_of(const float *v, int whole) {
++  for (int i = 0; i < whole; i++) {
++    int less = 0, same = 0;
++    for (int j = 0; j < whole; j++) less += v[j] < v[i], same += v[j] == v[i];
++    if (less <= whole / 2 && whole / 2 < less + same) return v[i];
++  }
++  return v[whole / 2];  // (not numbers)
++}
++
+ void CarrierStrength::begin() {
+   _lately = 0;
+   _last = {};
+@@ -60,8 +70,7 @@ void CarrierStrength::measure(IqAt<typename N::T> y, IqAt<typename N::T> x, int
+   const auto middle = [&each, whole = std::max(n / kBlock, 1)](auto of) {
+     float v[kMost / kBlock];
+     for (int b = 0; b < whole; b++) v[b] = static_cast<float>(of(each[b]));
+-    std::nth_element(v, v + whole / 2, v + whole);
+-    return static_cast<double>(v[whole / 2]);
++    return static_cast<double>(middle_of(v, whole));
+   };
+   const double in = middle([](const Power &p) { return p.in / p.n; });
+   const double off = middle([](const Power &p) { return p.out / p.n; });
+diff --git a/third_party/fpvdroid/dsp/even_fir.cpp b/third_party/fpvdroid/dsp/even_fir.cpp
+index f93840b..4775c82 100644
+--- a/third_party/fpvdroid/dsp/even_fir.cpp
++++ b/third_party/fpvdroid/dsp/even_fir.cpp
+@@ -3,8 +3,8 @@
+ 
+ namespace kp {
+ 
+-// The middle tap's product, then each pair of taps' (the samples either side added first). Three vectors of outputs side
+-// by side: most of what one's windows are of another's are too, and is loaded once.
++// The middle tap's product, then each pair of taps' (the samples either side added first). kVectors of outputs side by
++// side: most of what one's windows are of another's are too, and is loaded once.
+ template <class N> void EvenFir<N>::run(const T *s, int n, T *out) const {
+   using V = typename N::V;
+   constexpr int kN = N::kN, kMiddle = kFirHistory / 2;
+diff --git a/third_party/fpvdroid/dsp/even_fir.h b/third_party/fpvdroid/dsp/even_fir.h
+index 01b1f82..f764a24 100644
+--- a/third_party/fpvdroid/dsp/even_fir.h
++++ b/third_party/fpvdroid/dsp/even_fir.h
+@@ -11,7 +11,12 @@ constexpr int kFirTaps = 23, kFirHistory = kFirTaps - 1;  // (kFirHistory: the s
+ template <class N> class EvenFir {
+ public:
+   using T = typename N::T;
+-  static constexpr int kVectors = 3;                // of outputs, side by side in a pass
++  // of outputs, side by side in a pass: as many as the registers hold (a PC has 16, and three spill)
++#if defined(__aarch64__)
++  static constexpr int kVectors = 3;
++#else
++  static constexpr int kVectors = 1;
++#endif
+   static constexpr int kOver = kVectors * N::kN;    // so far past a chunk it writes, and reads
+   static constexpr int kFront = 24;                 // samples in front of a chunk it reads: the history, in whole vectors
+   static_assert(kFront >= kFirHistory && kFront % N::kN == 0);
+diff --git a/third_party/fpvdroid/dsp/pixels.h b/third_party/fpvdroid/dsp/pixels.h
+index e551668..1563390 100644
+--- a/third_party/fpvdroid/dsp/pixels.h
++++ b/third_party/fpvdroid/dsp/pixels.h
+@@ -16,7 +16,8 @@ inline v4u byte_of(v4f z) {
+   z = z * 255.f;
+   z = z < lo ? lo : z;
+   z = hi < z ? hi : z;
+-  return __builtin_convertvector(z, v4u);
++  typedef int32_t v4i __attribute__((vector_size(16)));  // (signed: a PC has an instruction for that)
++  return reinterpret_cast<v4u>(__builtin_convertvector(z, v4i));
+ }
+ inline v4u rgb_px(v4f r, v4f g, v4f b) { return 0xff000000u | byte_of(b) << 16 | byte_of(g) << 8 | byte_of(r); }
+ inline v4u grey_px(v4f y) {
