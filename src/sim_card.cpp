@@ -132,10 +132,10 @@ void SimCard::run() {
   double due = steady_s();         // the next bank of noise
   double looked = 0;
 
-  const auto bank = [&](const void *data, double t_utc, double centre) {
+  const auto next = [&] { return _feed->data[_feed->put.load(std::memory_order_relaxed) % PciFeed::kBanks]; };
+  const auto bank = [&](double t_utc, double centre) { // what is in next()
     const uint64_t n = _feed->put.load(std::memory_order_relaxed);
     _feed->meta[n % PciFeed::kBanks] = {seq++, t_utc, centre, gen};
-    std::memcpy(_feed->data[n % PciFeed::kBanks], data, PciFeed::kBytes);
     _feed->put.store(n + 1, std::memory_order_release);
     feed_wake(*_feed);
   };
@@ -187,7 +187,6 @@ void SimCard::run() {
     if (fd >= 0)
       ::close(fd);
   };
-  std::vector<uint8_t> copy(PciFeed::kBytes);
 
   while (!_stop) {
     const double now = steady_s();
@@ -209,7 +208,7 @@ void SimCard::run() {
     if (client.feed) {
       PciFeed &f = *client.feed;
       const double want = _feed->want_hz;
-      f.want_hz = want, f.want_igi = _feed->want_igi.load();
+      f.want_hz = want;
       uint64_t put = f.put.load(std::memory_order_acquire);
       if (put == client.at)
         feed_wait(f, put), put = f.put.load(std::memory_order_acquire);
@@ -218,7 +217,7 @@ void SimCard::run() {
       while (client.at != put) {
         const uint64_t n = client.at++;
         const PciFeed::Meta m = f.meta[n % PciFeed::kBanks];
-        std::memcpy(copy.data(), f.data[n % PciFeed::kBanks], copy.size());
+        std::memcpy(next(), f.data[n % PciFeed::kBanks], PciFeed::kBytes);
         std::atomic_thread_fence(std::memory_order_acquire);
         if (f.put.load(std::memory_order_relaxed) - n > PciFeed::kBanks - 2) // (written over meanwhile: a hole)
           continue;
@@ -229,7 +228,7 @@ void SimCard::run() {
         else
           seq += m.seq - of_seq - 1;
         from_client = true, of_gen = m.gen, of_seq = m.seq, heard = steady_s();
-        bank(copy.data(), m.t_utc, m.centre_hz);
+        bank(m.t_utc, m.centre_hz);
       }
     }
     const double t = steady_s();
@@ -239,8 +238,10 @@ void SimCard::run() {
     }
     if (from_client || t - due > 0.1) // (a new run)
       from_client = false, gen++, seq = 0, due = t;
-    for (; due <= t; due += kBankS)
-      bank(noise.data() + dice() % (noise.size() - PciFeed::kBytes / 8), now_s() - (t - due) - kBankS, _feed->want_hz);
+    for (; due <= t; due += kBankS) {
+      std::memcpy(next(), noise.data() + dice() % (noise.size() - PciFeed::kBytes / 8), PciFeed::kBytes);
+      bank(now_s() - (t - due) - kBankS, _feed->want_hz);
+    }
     if (!client.feed)
       usleep(static_cast<useconds_t>(1e6 * kBankS));
   }

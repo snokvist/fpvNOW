@@ -352,11 +352,13 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       if (watched(f.mhz))
         before = &f;
     }
+    scanning = false;
+    if (s.mode() != 0) // (switched meanwhile: the settings are the other one's)
+      return;
     if (const Scanner::Found *pick = before ? before : best)
       s.watch(pick->mhz);
     if (s.channel_mhz > 0)
       tune();
-    scanning = false;
   };
 
   // The figures, in fpvDROID's words: the channel's on the left (its name, frequency, format, how old the picture is
@@ -468,7 +470,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
                 : !card_rx               ? card->idle_words()
                 : card_job == Job::Elrs ? card_rx->lost() ? stopped() : elrs.adapter_words(card_rx->lost_banks())
                                       : video(*card_rx, card->tag, static_cast<size_t>(card_slot));
-      m.adapters.push_back(o_sim ? AdapterRow{Kind::First, card->name, words} : AdapterRow{Kind::Card, card->title(), words}); // (First: no jobs to choose from)
+      m.adapters.push_back({Kind::Card, card->title(), words});
     }
     if (!adapters.empty() || card_rx)
       m.gain_max = std::max(1, (adapters.empty() ? card_rx : adapters[0])->gain_max());
@@ -535,7 +537,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       o.status = lost;
     if (o_sim) {
       const std::string game = card->game();
-      s.wide = card->wide();
+      if (s.simulator) // (not once it is left: this goes on until the menu shows that)
+        s.wide = card->wide();
       m.sim_note = !o.status.empty() ? o.status : game + (pal ? " \xc2\xb7 PAL" : " \xc2\xb7 NTSC") + (latency.empty() ? "" : " \xc2\xb7 " + latency);
     }
     m.detail = o_sim ? m.sim_note : o.status.empty() ? "Watching " + (ch ? ch->name() + ", " : std::string()) + std::to_string(static_cast<int>(std::lround(mhz))) + " MHz" +

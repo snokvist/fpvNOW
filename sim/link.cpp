@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "link.h"
 
+#include <fcntl.h>
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -40,9 +41,11 @@ Link::~Link() {
 }
 
 void Link::picture(const uint8_t *rgba, int width, int height) {
-  const std::lock_guard l(_m);
-  _next.px.assign(rgba, rgba + static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
-  _next.width = width, _next.height = height, _new = true;
+  const std::lock_guard f(_filling);
+  _fill.px.assign(rgba, rgba + static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+  _fill.width = width, _fill.height = height;
+  const std::lock_guard l(_m); // (only now: the transmitter does not wait for the copy)
+  std::swap(_fill, _next), _new = true;
 }
 
 std::string Link::problem() const {
@@ -86,10 +89,12 @@ bool Link::connect(int &sock, fpv::PciFeed *&feed) {
   std::memcpy(a.sun_path, _socket.data(), n);
   a.sun_path[0] = 0;
   const timeval tv{1, 0}; // (an fpvNOW that hangs)
-  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv), setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv); // (the latter: connect's, too)
+  ucred who{};
+  socklen_t len = sizeof who;
   std::string why;
   int fd = -1;
-  if (sock >= 0 && ::connect(sock, reinterpret_cast<sockaddr *>(&a), static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + n)) == 0) {
+  if (sock >= 0 && ::connect(sock, reinterpret_cast<sockaddr *>(&a), static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + n)) == 0 && getsockopt(sock, SOL_SOCKET, SO_PEERCRED, &who, &len) == 0 && who.uid == geteuid()) { // (another user's is not ours)
     Hello h{};
     std::memcpy(h.magic, kMagic, 4);
     h.version = kVersion, h.video = Video::Analog;
@@ -111,7 +116,7 @@ bool Link::connect(int &sock, fpv::PciFeed *&feed) {
     }
   }
   struct stat st{};
-  void *p = fd >= 0 && fstat(fd, &st) == 0 && st.st_size == sizeof(fpv::PciFeed) ? mmap(nullptr, sizeof(fpv::PciFeed), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+  void *p = fd >= 0 && (fcntl(fd, F_GET_SEALS) & F_SEAL_SHRINK) && fstat(fd, &st) == 0 && st.st_size == sizeof(fpv::PciFeed) ? mmap(nullptr, sizeof(fpv::PciFeed), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
   if (fd >= 0)
     ::close(fd);
   {
@@ -169,8 +174,10 @@ void Link::send(int sock, fpv::PciFeed &feed) {
   int shape = 0; // (as fpvNOW has it)
   while (!_stop) {
     const double want = std::round(feed.want_hz / 5e6) * 5e6;
-    const bool behind = gen && Clock::now() > start + length(since) + std::chrono::milliseconds(50); // (it was stopped, or has too little of the processor)
-    if (!gen || want != centre || behind) { // a new run of the stream
+    const auto now = Clock::now();
+    const bool behind = gen && now > start + length(since) + std::chrono::milliseconds(50); // (it was stopped, or has too little of the processor)
+    const bool set = std::abs(utc() - start_utc - std::chrono::duration<double>(now - start).count()) > 0.1; // (the clock; or the computer slept)
+    if (!gen || want != centre || behind || set) { // a new run of the stream
       _late += behind;
       centre = want, gen++, seq = since = 0, start = Clock::now(), start_utc = utc();
     }

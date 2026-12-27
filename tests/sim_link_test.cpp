@@ -3,9 +3,12 @@
 // a picture once it is, noise again on another channel, when it stands still and when it has gone, a picture when it comes back; and
 // who is turned away.
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
@@ -19,6 +22,14 @@
 #include "../src/recorder.h"
 #include "../src/sim_card.h"
 #include "../src/sound.h"
+
+static std::atomic<int> put_on = 0; // the computer's clock, by so many seconds (as after a sleep)
+extern "C" int clock_gettime(clockid_t c, timespec *t) noexcept {
+  const long r = syscall(SYS_clock_gettime, c, t);
+  if (c == CLOCK_REALTIME)
+    t->tv_sec += put_on;
+  return static_cast<int>(r);
+}
 
 static int failed = 0;
 #define CHECK(x) ((x) ? void() : void((failed++, std::printf("%s:%d: %s\n", __FILE__, __LINE__, #x))))
@@ -88,6 +99,12 @@ int main() {
   CHECK(!locked());
   game->channel(5880e6);
   CHECK(within(20, locked));
+  for (int by : {3600, 0}) { // (the clock is set: still a picture, of that time)
+    put_on = by;
+    CHECK(within(20, [&] { return pic.take(f) && std::abs(fpv::now_s() - f.t_last) < 1; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    CHECK(card.words().empty() && within(20, locked));
+  }
   game->signal(-40, -40); // (out of reach: given up after five seconds of snow at most)
   CHECK(within(30, [&] { return !locked(); }));
   game->signal(40, -40); // (one antenna)
@@ -129,6 +146,21 @@ int main() {
   game.emplace("Game", sim::Transmitter::Standard::Ntsc, 5880e6, socket);
   CHECK(within(20, [&] { return locked() && std::string(rx->stats().std_name) == "NTSC"; }));
   CHECK(!game->sticks().heard && !card.wide());
+  { // one that listens and never answers: its queue fills, and the simulator still ends
+    const std::string dead = socket + "-dead";
+    const int s = ::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    sockaddr_un a{};
+    a.sun_family = AF_UNIX;
+    std::memcpy(a.sun_path + 1, dead.data() + 1, dead.size() - 1);
+    CHECK(bind(s, reinterpret_cast<sockaddr *>(&a), static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + dead.size())) == 0 && listen(s, 0) == 0);
+    std::optional<sim::Link> waits;
+    waits.emplace("Waits", sim::Transmitter::Standard::Pal, 5806e6, dead);
+    std::this_thread::sleep_for(std::chrono::seconds(4));
+    const double t = fpv::steady_s();
+    waits.reset();
+    CHECK(fpv::steady_s() - t < 3);
+    close(s);
+  }
   std::printf("%s; %llu banks lost, the simulator fell behind %llu times\n", failed ? "FAILED" : "ok", static_cast<unsigned long long>(rx->lost_banks()), static_cast<unsigned long long>(game->late()));
   return failed != 0;
 }

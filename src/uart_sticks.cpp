@@ -67,14 +67,13 @@ void UartSticks::tick(double now) {
   _state.wait = _sticks.wait();
   if (const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); link && !link->lost)
     _said_lost = 0;
-  else if (_out && t - _said_lost > 0.1)
-    _said_lost = t, _out({});
+  else if (_port.channels && t - _said_lost > 0.1)
+    _said_lost = t, _port.channels({});
 }
 
 void UartSticks::pass_on(std::function<void(const RcChannels &)> out) {
   const std::lock_guard l(_m);
-  _out = std::move(out), _said_lost = 0;
-  _port.channels = _out;
+  _port.channels = std::move(out), _said_lost = 0;
 }
 
 UartSticks::State UartSticks::look(double now) {

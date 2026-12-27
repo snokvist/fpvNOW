@@ -108,7 +108,7 @@ void Settings::save() const {
   const std::string d = config_dir();
   mkdir(d.substr(0, d.rfind('/')).c_str(), 0700);
   mkdir(d.c_str(), 0700);
-  const Own real = simulator ? _away : own(), sim = simulator ? own() : _away;
+  const OwnSettings &real = simulator ? _away : *this, &sim = simulator ? *this : _away;
   const nlohmann::json j = {{"digital", real.digital}, {"channel_mhz", real.channel_mhz}, {"band", std::string(1, real.band)}, {"sim_sticks", sim.stick_link >= 0},
                             {"wide", real.wide}, {"info", info_name(info)}, {"ground_osd", ground_osd}, {"hud", hud}, {"hud_moves", hud_moves},
                             {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_frames", hold_frames}, {"hold_torn", hold_frames > 0 /* (for a version from before) */},
@@ -167,8 +167,7 @@ const Channel *channel_at(int mhz, char prefer) {
 
 void Settings::set_mode(int m) {
   if ((m == 2) != simulator) {
-    const Own was = own();
-    take(_away), _away = was, simulator = !simulator;
+    std::swap(static_cast<OwnSettings &>(*this), _away), simulator = !simulator;
     if (simulator) // (--mhz was for once)
       channel_mhz = kSimMhz, band = 'R';
   }

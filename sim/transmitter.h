@@ -22,7 +22,7 @@ class Transmitter {
 public:
   enum class Standard { Pal, Ntsc };
   static constexpr double kFs = 20e6;
-  // next: asked at the start of each field (50 or 60 a second) for the picture as it is then, which must stay as it is until
+  // next: asked at the first line of each field's picture (50 or 60 a second) for the picture as it is then, which must stay as it is until
   // the next is asked for; one without pixels: black
   Transmitter(Standard s, std::function<Image()> next);
   // The receiver's next n samples (n a multiple of 8). offset_hz: the transmitter's carrier over the receiver's centre (its
@@ -33,7 +33,7 @@ public:
 private:
   void line();                                    // the next one's video to the end of _video
   void pulse(float *v, int n, double from, double to); // sync, us from the line's start
-  void picture(float *v, int n, const Image &im, int row, bool v_minus);
+  void picture(float *v, int n, int row);
 
   const bool _pal;
   const double _line_n, _fsc; // samples in a line; the colour carrier, turns a sample

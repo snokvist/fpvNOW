@@ -58,6 +58,7 @@ int main(int argc, char **argv) {
   // The settings as the menu left them; the options below change them for this run (and they are kept if the menu
   // then sets anything)
   fpv::Settings s = fpv::Settings::load();
+  const bool digital = s.digital;
   fpv::AnalogOptions analog;
   double seconds = 0;
   bool fullscreen = true, sim = false;
@@ -114,8 +115,8 @@ int main(int argc, char **argv) {
   // handler rather than SIG_IGN: the scripts it starts get the default back
   std::signal(SIGPIPE, [](int) {});
   std::signal(SIGCHLD, SIG_DFL); // (one that starts it may have it ignored: its children would then end unseen)
-  if (sim && analog.replay.empty())
-    s.set_mode(2);
+  if (sim && analog.replay.empty()) // (--mhz is for the simulator then: the real mode stays as it was)
+    s.digital = digital, s.set_mode(2);
   if (analog.mhz > 0) { // (on its channel, if it is one)
     if (const fpv::Channel *ch = fpv::channel_at(static_cast<int>(std::lround(analog.mhz)), s.band))
       s.band = ch->band;

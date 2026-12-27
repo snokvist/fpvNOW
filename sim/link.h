@@ -33,7 +33,7 @@ public:
   Sticks sticks() const; // as of now, any thread
   uint64_t stick_packets() const { return _packets; } // so far
   bool connected() const { return _connected; }
-  uint64_t fields() const { return _fields; } // begun so far: a game that draws one picture for each has none for nothing
+  uint64_t fields() const { return _fields; } // whose picture has begun, so far: a game that draws one picture for each has none for nothing
   uint64_t late() const { return _late; }     // how often it fell behind real time and left out what it had missed
   std::string problem() const;                // why fpvNOW did not take it; "": nothing, or it is not there
 
@@ -48,11 +48,12 @@ private:
   std::array<std::atomic<float>, 2> _cn{40.f, 40.f};
   std::atomic<bool> _stop{false}, _connected{false}, _wide{false};
   std::atomic<uint64_t> _fields{0}, _late{0};
+  std::mutex _filling;
   mutable std::mutex _m; // what follows
   struct Picture {
     std::vector<uint8_t> px;
     int width = 0, height = 0;
-  } _next, _now; // (_now: _thread's)
+  } _fill, _next, _now; // (_fill: picture()'s, by _filling; _now: _thread's)
   bool _new = false;
   std::string _problem;
   Sticks _sticks;

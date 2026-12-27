@@ -41,8 +41,7 @@ private:
   StickNav _sticks;
   State _state;
   double _nav_at = 0;
-  std::function<void(const RcChannels &)> _out;
-  double _said_lost = 0; // (steady_s) to _out
+  double _said_lost = 0; // (steady_s) to _port.channels
   std::thread _thread; // (last: it uses the others)
 };
 

@@ -4,7 +4,7 @@ The menu's **Sim**, beside Analog and Digital (or `fpvnow --sim`), shows a game'
 of its quad's video transmitter, and fpvNOW decodes that as it decodes a real one. So a weak signal has the noise, the sparkles and the torn lines
 that this decoder makes of it, and on another channel there is nothing to see.
 
-There is no game yet, but a test picture:
+The game is [fpvnow-sim](https://github.com/snokvist/fpvnow-sim). To try this without it, there is a moving test picture:
 
 ```
 build/fpvnow --sim --mhz 5806 &
@@ -14,8 +14,8 @@ build/fake_vtx [--ntsc] [--wide] [--bars] [--mhz 5806] [--cn DB | --range] [--se
 `--cn` is the signal over the noise at the receiver, in dB. By eye, both antennas alike: noise is seen from about 12 down, sparkles from 0, and at -6 the
 picture is all but gone. `--range` goes away and back again every 20 s. `--bars` puts colour bars along the top, to check the colours by. Either program can be started first, and again.
 
-It moves by itself until fpvNOW hears your radio. Then, armed, the throttle turns the propellers, and roll and pitch lean the picture. That is no
-flying yet: it shows that the sticks arrive.
+It moves by itself until fpvNOW hears your radio. Then, armed, the throttle moves the ground on, and roll and pitch lean the picture: it shows
+that the sticks arrive.
 
 ## The sticks
 
@@ -45,10 +45,8 @@ const sim::Sticks s = link.sticks(); // the radio as of now: s.ch[0..15] from -1
 if (!s.heard) { /* not heard: motors off */ }
 ```
 
-`sim/props.h` draws the two front propellers as the quad's camera sees them, in the bottom corners, about where the HUD has its panels:
-`step(seconds, throttle)`, then `draw(rgba)` over each frame.
-
-`link.fields()` counts the fields sent, 50 or 60 a second: one frame for each is enough.
+`link.fields()` counts the fields whose picture has begun, 50 or 60 a second: one frame for each is enough. A picture waits for the next one, so
+the later a frame is begun that is still ready by then, the sooner its sticks are seen.
 
 - **`sim/transmitter.h`** makes the samples: PAL or NTSC, FM, the noise of two antennas, 20 MS/s.
 - **`sim/protocol.h`** is how the two meet: a Unix socket, `@fpvnow-sim`. The game says first what it sends, analog or digital (fpvNOW does not

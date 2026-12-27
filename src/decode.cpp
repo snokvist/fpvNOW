@@ -221,7 +221,7 @@ Adapter::Adapter(int index, PciFeed &feed, double gain_db, const kp::PictureOpts
   _feed = &feed, _bind = card;
   _opts = opts;
   _rs.freq = feed.want_hz;
-  _caps.gain_max = wsdr::Receiver::gain_max(true), _caps.chip = card ? "PCIe card" : "Simulator";
+  _caps.gain_max = wsdr::Receiver::gain_max(true), _caps.chip = "PCIe card";
   _rs.gain_db = _gain = std::min(gain_db, _caps.gain_max);
   _caps.min_rate_sel = 1; // (continuous)
   _mode = Mode::Park;

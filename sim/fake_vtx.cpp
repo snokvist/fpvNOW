@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // A transmitter to try fpvNOW's --sim with, no game needed: a moving test picture, sent as analog video.
-//   fake_vtx [--ntsc] [--wide] [--bars] [--mhz 5806] [--cn DB | --range] [--seconds S] [--socket @NAME]
-// With a radio on fpvNOW's UART receiver: armed, the throttle turns the propellers and moves the ground on, roll and pitch
+//   fake_vtx [--ntsc] [--wide] [--bars] [--mhz 5806] [--cn DB | --range] [--seconds S]
+// With a radio on fpvNOW's UART receiver: armed, the throttle moves the ground on, roll and pitch
 // lean the picture. (No flying: the sticks' way to here, to be seen.) Without one it all moves by itself.
 // --cn: the signal over the noise (default 40; under 0 it breaks up). --range: away and back again, every 20 s. --bars: colour bars along the top, to check the colours by
 #include <algorithm>
@@ -16,7 +16,6 @@
 #include <vector>
 
 #include "link.h"
-#include "props.h"
 
 namespace {
 
@@ -60,7 +59,6 @@ int main(int argc, char **argv) {
   Standard standard = Standard::Pal;
   double mhz = 5806, cn = 40, seconds = 0;
   bool range = false, bars = false, wide = false;
-  std::string socket = sim::kSocket;
   for (int i = 1; i < argc; i++) {
     const std::string a = argv[i];
     const bool more = i + 1 < argc;
@@ -71,21 +69,19 @@ int main(int argc, char **argv) {
     else if (a == "--mhz" && more) mhz = std::atof(argv[++i]);
     else if (a == "--cn" && more) cn = std::atof(argv[++i]);
     else if (a == "--seconds" && more) seconds = std::atof(argv[++i]);
-    else if (a == "--socket" && more && argv[i + 1][0] == '@') socket = argv[++i];
     else {
-      std::fprintf(stderr, "usage: fake_vtx [--ntsc] [--wide] [--bars] [--mhz 5806] [--cn DB | --range] [--seconds S] [--socket @NAME]\n");
+      std::fprintf(stderr, "usage: fake_vtx [--ntsc] [--wide] [--bars] [--mhz 5806] [--cn DB | --range] [--seconds S]\n");
       return 2;
     }
   }
   for (int sig : {SIGINT, SIGTERM, SIGHUP})
     std::signal(sig, [](int) { g_stop = true; });
   const int h = standard == Standard::Pal ? 576 : 480;
-  sim::Link link("Test picture", standard, mhz * 1e6, socket);
+  sim::Link link("Test picture", standard, mhz * 1e6);
   link.wide(wide);
   std::vector<uint8_t> px(static_cast<size_t>(kW * h) * 4);
   const auto start = std::chrono::steady_clock::now();
   bool was = false, flown = false, heard = false;
-  sim::Props props(kW, h);
   float throttle = 0;
   double on = 0, last = 0;
   std::string said;
@@ -115,9 +111,7 @@ int main(int argc, char **argv) {
         throttle = r.armed ? (r.ch[2] + 1) / 2 : -1;
       }
       on += dt * (throttle < 0 ? 0 : 1 + 8 * throttle);
-      props.step(dt, throttle);
       draw(px, h, t, roll, pitch, std::fmod(on, 1024), bars);
-      props.draw(px.data());
       link.picture(px.data(), kW, h);
     } else {
       std::this_thread::sleep_for(std::chrono::milliseconds(was ? 1 : 50));

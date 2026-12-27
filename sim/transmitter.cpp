@@ -84,8 +84,6 @@ void Transmitter::pulse(float *v, int n, double from, double to) {
 void Transmitter::line() {
   const int halves = _pal ? 625 : 525, few = _pal ? 5 : 6, first = _pal ? 22 : 18, rows = _pal ? 288 : 242;
   const int second = (halves - 1) / 2; // (the other field's line 0)
-  if (_line == 0 || _line == second)
-    _image = _next();
   const int n = static_cast<int>(std::ceil(_line_n - _start));
   const size_t at = _video.size();
   _video.resize(at + static_cast<size_t>(n));
@@ -113,8 +111,10 @@ void Transmitter::line() {
     }
     const bool upper = _line >= second;
     const int row = _line - (upper ? second : 0) - first;
+    if (row == 0) // (as late as can be)
+      _image = _next();
     if (row >= 0 && row < rows && _image.px)
-      picture(v, n, _image, std::min(_image.height - 1, (4 * row + (upper ? 1 : 3)) * _image.height / (4 * rows)), _v_minus);
+      picture(v, n, std::min(_image.height - 1, (4 * row + (upper ? 1 : 3)) * _image.height / (4 * rows)));
   }
   _start = _start + n - _line_n;
   _colour = std::fmod(_colour + _fsc * n, 1.0);
@@ -123,7 +123,8 @@ void Transmitter::line() {
 }
 
 // (BT.601's line: 720 samples of 13.5 MHz, as many after the sync as the decoder has them: its video_std.h)
-void Transmitter::picture(float *v, int n, const Image &im, int row, bool v_minus) {
+void Transmitter::picture(float *v, int n, int row) {
+  const Image &im = _image;
   constexpr int kLuma = 11, kColour = 13, kPad = 8;
   static const auto luma = low_pass<kLuma>(5.2e6, 3.2);
   static const auto colour = low_pass<kColour>(0, 2.04); // (1.3 MHz)
@@ -158,7 +159,7 @@ void Transmitter::picture(float *v, int n, const Image &im, int row, bool v_minu
   for (int k = 0; k < m; k++)
     v[k0 + k] += _f[k] * _wave[(p0 + static_cast<uint32_t>(k) * step) >> 20].imag();
   smooth<kColour>(w, m, colour, _f.data());
-  const float sign = v_minus ? -1.f : 1.f;
+  const float sign = _v_minus ? -1.f : 1.f;
   for (int k = 0; k < m; k++)
     v[k0 + k] += sign * _f[k] * _wave[(p0 + static_cast<uint32_t>(k) * step) >> 20].real();
 }
