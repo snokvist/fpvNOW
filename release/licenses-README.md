@@ -8,5 +8,5 @@ Built in: waybeam-sdr (its `mediatek/` folder: BSD-3-Clause-Clear and MIT, see `
 LGPL-2.1-or-later: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html. Its source:
 https://gstreamer.freedesktop.org/src/gst-plugins-bad/gst-plugins-bad-1.28.5.tar.xz. You can put another build of it in its place.
 
-`game/`, where the package has it, is fpvnow-sim: GPL-2.0-only (`game/LICENSE.txt`), its source: https://github.com/snokvist/fpvnow-sim. It has the Godot engine
+`game/`, where the package has it, is fpvnow-sim: GPL-2.0-only with an exception for its engine (`game/LICENSE.txt`, `game/LICENSE-EXCEPTION.md`), its source: https://github.com/snokvist/fpvnow-sim. It has the Godot engine
 in it (MIT; that and its parts': `game/GODOT.txt`).

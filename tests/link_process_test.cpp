@@ -211,7 +211,7 @@ double run(const char *name, std::vector<fpv::Plugged> v, const fpv::LinkProcess
 }
 void gone() { std::ofstream(g_dir / "gone"); }
 
-constexpr int kCases = 10;
+constexpr int kCases = 11;
 void file(const char *name) { std::ofstream(g_dir / name); }
 void one(int n) {
   int step = 0;
@@ -305,13 +305,35 @@ void one(int n) {
         step = 3;
       return step == 3 && l.live().second;
     });
-  } else {
+  } else if (n == 9) {
     // Not to be opened yet
     run("not to be opened yet", {at(2), at(8, true, false)}, config(2), [&](double t, fpv::LinkProcess &l) {
       if (t > 3)
         there({at(2), at(8)});
       return t > 3 && l.live().second;
     });
+  } else {
+    // Left at the very moment it is started: it ends at once, it does not go on (and transmit) until it is ended by force
+    g_case = "left as it starts", there({at(2)});
+    signal(SIGTERM, [](int) {}); // (as fpvNOW has one)
+    const std::vector<char> large(200 << 20, 1); // (its size: the fork takes a while)
+    int started = 0;
+    double longest = 0;
+    for (int k = 0; k < 12; k++) {
+      double t = 0;
+      {
+        fpv::LinkProcess link(config(1), "@video");
+        siginfo_t i;
+        const double end = fpv::steady_s() + 3;
+        while (waitid(P_ALL, 0, &i, WEXITED | WNOHANG | WNOWAIT) != 0 && fpv::steady_s() < end) // (until there is a child)
+          link.tick(true, true);
+        started += waitid(P_ALL, 0, &i, WEXITED | WNOHANG | WNOWAIT) == 0;
+        t = fpv::steady_s();
+      }
+      longest = std::max(longest, fpv::steady_s() - t);
+    }
+    std::printf("%s: %d times, the longest end %.2f s\n", g_case, started, longest);
+    CHECK(started == 12 && longest < 1 && large[1]);
   }
 }
 

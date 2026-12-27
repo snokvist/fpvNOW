@@ -418,10 +418,13 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   const int in = open("/dev/null", O_RDONLY | O_CLOEXEC);
   const int out = open((_dir + "/now_link.log").c_str(), O_WRONLY | O_CREAT | O_CLOEXEC | (_first ? O_TRUNC : O_APPEND), 0600);
   const int err = open((_dir + "/now_link.err").c_str(), O_WRONLY | O_CREAT | O_CLOEXEC | O_TRUNC, 0600);
+  sigset_t all, was; // (a SIGTERM before the child has its own handling would only set a flag of this program's, and be lost)
+  sigfillset(&all), pthread_sigmask(SIG_SETMASK, &all, &was);
   const pid_t me = getpid();
   const pid_t pid = fork();
   if (pid == 0) { // (only what is safe after a fork of many threads)
     signal(SIGTERM, SIG_DFL);         // (not this program's handler: one that comes before the exec must end it too)
+    pthread_sigmask(SIG_SETMASK, &was, nullptr);
     prctl(PR_SET_PDEATHSIG, SIGTERM); // (this program gone, however: nothing goes on transmitting)
     if (getppid() != me)
       _exit(127);
@@ -433,6 +436,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
     execv(argv[0], argv.data());
     _exit(127);
   }
+  pthread_sigmask(SIG_SETMASK, &was, nullptr);
   for (const int fd : {in, out, err})
     if (fd >= 0)
       close(fd);
