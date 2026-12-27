@@ -95,7 +95,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   a fifth of a core at 40 MS/s, a third of one on the Steam Deck while the link is weak. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
   "yours" and picks it for the Ground OSD once it is found; it is kept until fpvNOW ends, never saved.
   It reads ExpressLRS 3 at 50, 100, 150, 250, 333 and 500 Hz (not F500, F1000, D250 and D500: the tab says so when it hears one; nor the dual-band ones), with any switch mode. A link has to be heard
-  well once (about 9 dB over the noise). From then on it is followed further down: to about 0 dB at 250 Hz, -6 at 50 Hz, for up to a minute without a packet. An RTL8812BU and an RTL8822CE listen with both antennas. ExpressLRS 4
+  well once (about 9 dB over the noise). From then on it is followed further down: to about 0 dB at 250 Hz, -6 at 50 Hz, for up to a minute without a packet (some seconds only, if it was heard for less than about 10 s before). An RTL8812BU and an RTL8822CE listen with both antennas. ExpressLRS 4
   at the same rates shows after some seconds, without battery and flight mode; at 100 and 333 Hz also without LQ and dBm, and with 12 or 16 channels its
   sticks can be missing (written from its source, not tried on a real link).
 - **Stick control** (ELRS tab, off by default): your radio's sticks move the menu, in Digital too. Pick your link (with UART there is only one), then switch it

@@ -127,6 +127,7 @@ public:
   // fs: 2.5, 5, 10, 20, 40 or 80 MS/s (anything else finds nothing); centre_hz: the samples' centre frequency.
   void reset(double fs, double centre_hz);
   // Contiguous samples, in order; t_end, utc_end: the times (s) just after the last one, on two clocks.
+  // (at 80 MS/s not more than 65536 samples at a time, or weak 50 Hz packets are out of the ring when they are looked for)
   // z: the same from a second antenna, or none (all the time, or never, between two resets). A strong packet is read from the one
   // that hears it better, a weak one from both
   void feed(const std::complex<float> *x, size_t n, double t_end, double utc_end, std::vector<Packet> &out, const std::complex<float> *z = nullptr);
