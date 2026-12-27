@@ -166,6 +166,7 @@ void Link::send(int sock, fpv::PciFeed &feed) {
   uint64_t put = feed.put, seq = 0, gen = 0, since = 0; // since: banks since `start`
   double centre = 0, start_utc = 0;
   Clock::time_point start;
+  int shape = 0; // (as fpvNOW has it)
   while (!_stop) {
     const double want = std::round(feed.want_hz / 5e6) * 5e6;
     const bool behind = gen && Clock::now() > start + length(since) + std::chrono::milliseconds(50); // (it was stopped, or has too little of the processor)
@@ -181,6 +182,8 @@ void Link::send(int sock, fpv::PciFeed &feed) {
     fpv::feed_wake(feed);
     if (!listen(sock)) // (each 0.4 ms)
       return;
+    if (const Shape s{Shape::kKind, _wide}; s.wide != shape && ::send(sock, &s, sizeof s, MSG_NOSIGNAL | MSG_DONTWAIT) == sizeof s)
+      shape = s.wide;
   }
 }
 

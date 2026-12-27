@@ -662,7 +662,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
 void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
   const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
-  if (_s.mode() == 0) { // (digital video says its own shape, a game's is 4:3)
+  if (_s.mode() == 0) { // (digital video says its own shape, so does a game)
     const float cw = dp(56) * 2;
     const float h = setting_row(p, c, y, "Aspect ratio", "The camera's shape", cw);
     segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, {"4:3", "16:9"}, _s.wide ? 1 : 0, [this](int i) {

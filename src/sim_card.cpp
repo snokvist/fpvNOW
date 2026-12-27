@@ -176,7 +176,7 @@ void SimCard::run() {
       client.feed = static_cast<PciFeed *>(m), client.sock = s, client.at = 0;
       client.feed->want_hz = _feed->want_hz.load();
       if (answer(s, sim::Welcome::Yes, fd)) {
-        set(name, "", s);
+        _wide = false, set(name, "", s);
         std::fprintf(stderr, "simulator: %s is there\n", name.c_str());
       } else {
         client.close();
@@ -195,8 +195,12 @@ void SimCard::run() {
       looked = now;
       take_in();
       pollfd p{client.sock, POLLIN, 0};
-      char b[64];
-      if (client.feed && poll(&p, 1, 0) > 0 && ((p.revents & (POLLHUP | POLLERR)) || recv(client.sock, b, sizeof b, MSG_DONTWAIT) == 0)) {
+      sim::Shape b{};
+      const bool says = client.feed && poll(&p, 1, 0) > 0;
+      const ssize_t n = says && !(p.revents & (POLLHUP | POLLERR)) ? recv(client.sock, &b, sizeof b, MSG_DONTWAIT | MSG_TRUNC) : 0;
+      if (n == sizeof b && b.kind == sim::Shape::kKind)
+        _wide = b.wide;
+      if (says && n == 0) {
         set("", ""); // (its socket is used no more)
         client.close();
         std::fprintf(stderr, "simulator: gone\n");

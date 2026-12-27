@@ -8,7 +8,7 @@ There is no game yet, but a test picture:
 
 ```
 build/fpvnow --sim --mhz 5806 &
-build/fake_vtx [--ntsc] [--bars] [--mhz 5806] [--cn DB | --range] [--seconds S]
+build/fake_vtx [--ntsc] [--wide] [--bars] [--mhz 5806] [--cn DB | --range] [--seconds S]
 ```
 
 `--cn` is the signal over the noise at the receiver, in dB. By eye, both antennas alike: noise is seen from about 12 down, sparkles from 0, and at -6 the
@@ -27,7 +27,7 @@ as it comes, all 16 channels. fpvNOW shows them as ever: the HUD, the stick disp
 ## What it keeps to itself
 
 Sim's menu has two tabs: **Sim** (its game, your radio, the ground OSD, stick control) and **View**. It always listens on R5, 5806 MHz (`--mhz` for another, for once)
-and shows 4:3, and has its own **Stick control**; those of Analog and Digital come back as they were. The filters are Analog's, as set in its **Picture** tab. fpvNOW does not start with
+and shows the game's camera's shape, and has its own **Stick control**; those of Analog and Digital come back as they were. The filters are Analog's, as set in its **Picture** tab. fpvNOW does not start with
 it again: it starts with the real one used last. No adapter is opened while it is on.
 
 Not there yet: digital video from the game, a scan (it has no adapter to scan with) and the transmitter's sound. The test picture is not in the release package.
@@ -39,6 +39,7 @@ Not there yet: digital video from the game, a scan (it has no adapter to scan wi
 ```cpp
 sim::Link link("My game", sim::Transmitter::Standard::Pal, 5806e6); // looks for fpvNOW by itself, and again
 link.picture(rgba, 720, 576);  // each frame: copied. 4:3, 720 wide is all PAL and NTSC carry. Its OSD drawn in
+link.wide(true);                // ... or of a 16:9 camera, squeezed into the same: fpvNOW shows it in that shape
 link.signal(18, 12);           // the signal over the noise at each of the two antennas, dB
 const sim::Sticks s = link.sticks(); // the radio as of now: s.ch[0..15] from -1 to 1 (roll, pitch, throttle, yaw, ..), s.armed
 if (!s.heard) { /* not heard: motors off */ }

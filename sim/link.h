@@ -29,6 +29,7 @@ public:
   void picture(const uint8_t *rgba, int width, int height); // copied; goes out from the next field on
   void signal(float cn_a_db, float cn_b_db) { _cn[0] = cn_a_db, _cn[1] = cn_b_db; } // at the receiver's two antennas (Transmitter::make)
   void channel(double hz) { _hz = hz; }
+  void wide(bool w) { _wide = w; } // the pictures are of a 16:9 camera, not of a 4:3 one: fpvNOW shows them so
   Sticks sticks() const; // as of now, any thread
   uint64_t stick_packets() const { return _packets; } // so far
   bool connected() const { return _connected; }
@@ -45,7 +46,7 @@ private:
   const Transmitter::Standard _standard;
   std::atomic<double> _hz;
   std::array<std::atomic<float>, 2> _cn{40.f, 40.f};
-  std::atomic<bool> _stop{false}, _connected{false};
+  std::atomic<bool> _stop{false}, _connected{false}, _wide{false};
   std::atomic<uint64_t> _fields{0}, _late{0};
   mutable std::mutex _m; // what follows
   struct Picture {

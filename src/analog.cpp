@@ -535,6 +535,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       o.status = lost;
     if (o_sim) {
       const std::string game = card->game();
+      s.wide = card->wide();
       m.sim_note = !o.status.empty() ? o.status : game + (pal ? " \xc2\xb7 PAL" : " \xc2\xb7 NTSC") + (latency.empty() ? "" : " \xc2\xb7 " + latency);
     }
     m.detail = o_sim ? m.sim_note : o.status.empty() ? "Watching " + (ch ? ch->name() + ", " : std::string()) + std::to_string(static_cast<int>(std::lround(mhz))) + " MHz" +

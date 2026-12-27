@@ -119,12 +119,16 @@ int main() {
     card.sticks(c); // (the last game's are not the next one's)
   }
 
+  CHECK(!card.wide());
+  game->wide(true);
+  CHECK(within(5, [&] { return card.wide(); }));
+
   game.reset();
   card.sticks({}); // (nobody there)
   CHECK(within(20, [&] { return !card.words().empty() && !locked(); }));
   game.emplace("Game", sim::Transmitter::Standard::Ntsc, 5880e6, socket);
   CHECK(within(20, [&] { return locked() && std::string(rx->stats().std_name) == "NTSC"; }));
-  CHECK(!game->sticks().heard);
+  CHECK(!game->sticks().heard && !card.wide());
   std::printf("%s; %llu banks lost, the simulator fell behind %llu times\n", failed ? "FAILED" : "ok", static_cast<unsigned long long>(rx->lost_banks()), static_cast<unsigned long long>(game->late()));
   return failed != 0;
 }

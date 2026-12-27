@@ -15,7 +15,7 @@ struct Settings {
   bool digital = false; // a waybeam-now camera's video, not an analog channel
   int channel_mhz = 0; // 0: none picked yet
   char band = 'R';
-  // A simulator in place of a receiver (sim_card.h): as analog, always on kSimMhz, 4:3, its sticks from a receiver on a serial
+  // A simulator in place of a receiver (sim_card.h): as analog, always on kSimMhz, in its camera's shape, its sticks from a receiver on a serial
   // port. Not saved: fpvNOW starts with the real ones
   bool simulator = false;
   static constexpr int kSimMhz = 5806; // (R5)

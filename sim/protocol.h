@@ -43,4 +43,13 @@ struct Rc {
 };
 static_assert(sizeof(Rc) == 40);
 
+// The other way: the camera's shape, after the Welcome and when it changes. Until there is one: 4:3. (The signal does not say it:
+// PAL and NTSC carry a 16:9 picture squeezed)
+struct Shape {
+  static constexpr uint16_t kKind = 1;
+  uint16_t kind;
+  uint16_t wide; // 1: 16:9
+};
+static_assert(sizeof(Shape) == 4);
+
 } // namespace sim
