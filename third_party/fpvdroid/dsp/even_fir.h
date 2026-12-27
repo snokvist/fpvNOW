@@ -11,7 +11,12 @@ constexpr int kFirTaps = 23, kFirHistory = kFirTaps - 1;  // (kFirHistory: the s
 template <class N> class EvenFir {
 public:
   using T = typename N::T;
-  static constexpr int kVectors = 3;                // of outputs, side by side in a pass
+  // of outputs, side by side in a pass: as many as the registers hold (a PC has 16, and three spill)
+#if defined(__aarch64__)
+  static constexpr int kVectors = 3;
+#else
+  static constexpr int kVectors = 1;
+#endif
   static constexpr int kOver = kVectors * N::kN;    // so far past a chunk it writes, and reads
   static constexpr int kFront = 24;                 // samples in front of a chunk it reads: the history, in whole vectors
   static_assert(kFront >= kFirHistory && kFront % N::kN == 0);

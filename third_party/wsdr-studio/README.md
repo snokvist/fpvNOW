@@ -8,10 +8,10 @@ From [wsdr-studio](https://github.com/snokvist/wsdr-studio), commit `eb025d79a4c
   filters in two calls and in stretches that stay in the cache (`begin`, `more`: faster, the same to the bit), and a packet's copy on another channel no longer starts
   its link anew (`since`). `dsp.h` is not a copy: the one declaration it needs.
 - `kp/` (`src/kp/`): each line's quality (`line_quality.*`, unchanged) and the merge of several adapters' pictures
-  (`field_merge.*`, **changed here** (2026-12-26, not yet carried over there): `set_back`, for a clock that is set back), against fpvDROID's decoder (`third_party/fpvdroid`). How it was measured: `docs/ANALOG-MERGE.md` there.
+  (`field_merge.*`, **changed here** (2026-12-26, not yet carried over there): `set_back`, for a clock that is set back; `placed`, one adapter's strips copied once, not twice), against fpvDROID's decoder (`third_party/fpvdroid`). How it was measured: `docs/ANALOG-MERGE.md` there.
   The `README.md` their first lines name is `src/kp/README.md` there.
 - `tests/elrs_test.cpp` and `tests/merge_test.cpp` at the top of this project: its tests of these (`tests/test_core.cpp`),
-  and here `test_elrs_family` and `test_field_merge_clock_back` for the changes.
+  and here `test_elrs_family`, `test_field_merge_clock_back` and `test_field_merge_one` for the changes.
 
 What changed there since:
 

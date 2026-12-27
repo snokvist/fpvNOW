@@ -3,8 +3,8 @@
 
 namespace kp {
 
-// The middle tap's product, then each pair of taps' (the samples either side added first). Three vectors of outputs side
-// by side: most of what one's windows are of another's are too, and is loaded once.
+// The middle tap's product, then each pair of taps' (the samples either side added first). kVectors of outputs side by
+// side: most of what one's windows are of another's are too, and is loaded once.
 template <class N> void EvenFir<N>::run(const T *s, int n, T *out) const {
   using V = typename N::V;
   constexpr int kN = N::kN, kMiddle = kFirHistory / 2;
