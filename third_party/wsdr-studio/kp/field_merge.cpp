@@ -49,6 +49,7 @@ FieldMerge::Pending &FieldMerge::moment(double t, double t_last, int width, int 
   p.width = width;
   p.height = height;
   p.out = 0;
+  p.placed = false;
   p.parts.resize(_n);
   for (Part &x : p.parts) x.rows = 0;
   return *_pending.insert(std::find_if(_pending.begin(), _pending.end(), [&](const Pending &o) { return o.t > t; }),
@@ -119,11 +120,15 @@ void FieldMerge::strip(int source, const Frame &f, std::span<const float> q, flo
     Part &part = p->parts[source];
     if (f.y0 == 0) {
       part.weight = weight;
-      part.px.resize(static_cast<size_t>(f.width) * f.height * 4);
+      // (one adapter: straight into the merged picture, as nothing is to be merged; not while a moment before it waits)
+      p->placed = _n == 1 && p == &_pending.front();
+      const size_t size = static_cast<size_t>(f.width) * f.height * 4;
+      if (!p->placed) part.px.resize(size);
+      else if (_out.size() != size) _out.assign(size, 0);
       part.q.assign(f.height, 1e4f);
       part.t0 = f.times.t_first;
     }
-    f.copy_rows(part.px.data(), f.y0, f.y1);
+    f.copy_rows(p->placed ? _out.data() : part.px.data(), f.y0, f.y1);
     for (int r = f.y0; r < f.y1 && r < static_cast<int>(q.size()); r++) part.q[r] = q[r];
     part.rows = f.y1;
     part.t1 = t_last;
@@ -225,7 +230,8 @@ void FieldMerge::emit(Pending &p, int lo, int hi) {
       }
     _rowq[r] = known ? q : LineQuality::kNone;
     uint8_t *o = _out.data() + r * stride;
-    if (_w[best] >= sum * 0.999f) {
+    if (p.placed) {
+    } else if (_w[best] >= sum * 0.999f) {
       std::copy_n(p.parts[best].px.data() + r * stride, stride, o);
     } else {
       // Weighted mean of the adapters with a part (RGB is a fixed matrix of Y, U and V: the mean of either is the

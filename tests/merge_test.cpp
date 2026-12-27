@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The merge of several adapters' pictures and the line quality it goes by (third_party/wsdr-studio/kp): wsdr-studio's own
-// tests of them (tests/test_core.cpp there), unchanged; and test_field_merge_clock_back for the change here.
+// tests of them (tests/test_core.cpp there), unchanged; and test_field_merge_clock_back and test_field_merge_one for the changes here.
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -388,8 +388,67 @@ static void test_field_merge_clock_back() {
     CHECK(got[i] > got[i - 1]);
 }
 
+// One adapter's strips go straight into the merged picture (`placed`). The same, to the bit, as by the way through a part of
+// its own, which a merge for two takes that hears of one only: fields cut anywhere, broken off, with strips missing, of
+// another size, and none(), leave() and a clock set back between them.
+static void test_field_merge_one() {
+  std::mt19937 g(5);
+  const auto upto = [&](int n) { return static_cast<int>(g() % static_cast<unsigned>(n)); };
+  int sizes = 0, strips = 0;
+  for (int seed = 0; seed < 40; seed++) {
+    struct Out {
+      std::vector<uint8_t> px;
+      std::vector<float> q;
+      int w, h, y0, y1;
+      double a, b;
+      bool operator==(const Out &) const = default;
+    };
+    std::vector<Out> got[2];
+    kp::FieldMerge *m[2];
+    const auto sink = [&](int i) {
+      return [&, i](const kp::Frame &f) {
+        got[i].push_back({{f.data, f.data + static_cast<size_t>(f.width) * f.height * 4}, {m[i]->rows().begin(), m[i]->rows().end()}, f.width, f.height, f.y0, f.y1, f.times.t_first, f.times.t_last});
+      };
+    };
+    kp::FieldMerge one(1, sink(0)), two(2, sink(1));
+    m[0] = &one, m[1] = &two;
+    double t = 100;
+    int h = 12;
+    for (int k = 0; k < 300; k++, t += 0.02) {
+      if (upto(12) == 0)
+        h = 8 + 2 * upto(4), sizes++;
+      const int w = h == 8 ? 3 : 5;
+      std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4);
+      std::vector<float> q(h);
+      for (uint8_t &p : px)
+        p = static_cast<uint8_t>(g());
+      for (float &v : q)
+        v = upto(9) == 0 ? kp::LineQuality::kNone : 0.01f * static_cast<float>(1 + upto(200));
+      if (upto(25) == 0)
+        t -= 3;
+      const int end = upto(8) == 0 ? upto(h) : h, miss = upto(10) == 0 ? upto(h) : -1; // (broken off there; a strip not given)
+      for (int y = 0; y < end;) {
+        const int to = std::min(end, y + 1 + upto(5));
+        if (miss < y || miss >= to)
+          for (kp::FieldMerge *x : m)
+            x->strip(0, kp::Frame{px.data(), w, h, y, to, kp::LineTimes{t + 1e-3 * y, t + 1e-3 * (to - 1)}}, q);
+        y = to, strips++;
+      }
+      if (upto(9) == 0)
+        for (kp::FieldMerge *x : m)
+          x->none(0, t + 0.015);
+      if (upto(40) == 0)
+        for (kp::FieldMerge *x : m)
+          x->leave(0);
+    }
+    CHECK(got[0].size() > 300 && got[0] == got[1]);
+  }
+  CHECK(sizes > 100 && strips > 10000);
+}
+
 int main() {
   test_field_merge();
+  test_field_merge_one();
   test_field_merge_strips();
   test_field_merge_clock_back();
   test_line_quality();

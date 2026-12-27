@@ -40,6 +40,16 @@ KP_LANE_FN inline CarrierStrength::Power CarrierStrength::power(IqAt<typename N:
   return p;
 }
 
+// v[whole / 2], were they sorted. By counting those that are less: no branch for the noise to decide. (whole <= 64)
+static float middle_of(const float *v, int whole) {
+  for (int i = 0; i < whole; i++) {
+    int less = 0, same = 0;
+    for (int j = 0; j < whole; j++) less += v[j] < v[i], same += v[j] == v[i];
+    if (less <= whole / 2 && whole / 2 < less + same) return v[i];
+  }
+  return v[whole / 2];  // (not numbers)
+}
+
 void CarrierStrength::begin() {
   _lately = 0;
   _last = {};
@@ -60,8 +70,7 @@ void CarrierStrength::measure(IqAt<typename N::T> y, IqAt<typename N::T> x, int 
   const auto middle = [&each, whole = std::max(n / kBlock, 1)](auto of) {
     float v[kMost / kBlock];
     for (int b = 0; b < whole; b++) v[b] = static_cast<float>(of(each[b]));
-    std::nth_element(v, v + whole / 2, v + whole);
-    return static_cast<double>(v[whole / 2]);
+    return static_cast<double>(middle_of(v, whole));
   };
   const double in = middle([](const Power &p) { return p.in / p.n; });
   const double off = middle([](const Power &p) { return p.out / p.n; });

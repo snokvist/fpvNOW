@@ -147,12 +147,15 @@ void Recorder::run() {
       _queue.pop_front();
       _bytes -= i.data.size();
       l.unlock();
-      if (i.kind != Item::Kind::End)
+      if (i.kind != Item::Kind::End) {
         write(i);
-      else if (_pipe)
-        close();
-      else
-        say("Nothing recorded: no picture came");
+      } else {
+        if (_pipe)
+          close();
+        else
+          say("Nothing recorded: no picture came");
+        _had_sound = false;
+      }
     }
     l.lock();
   }
@@ -217,7 +220,7 @@ bool Recorder::open(const Item &first, std::string &why) {
   bool sound, wide;
   {
     std::lock_guard l(_m);
-    sound = first.t - _sound_at < 1, wide = _wide;
+    sound = _had_sound || first.t - _sound_at < 1, wide = _wide;
   }
   try {
     if (raw && !find_element("vah265enc"))
@@ -264,6 +267,7 @@ bool Recorder::open(const Item &first, std::string &why) {
   }
   _video = gst_bin_get_by_name(GST_BIN(_pipe), "video");
   _sound = sound ? gst_bin_get_by_name(GST_BIN(_pipe), "sound") : nullptr;
+  _had_sound = sound;
   if (!raw) { // some cameras' streams have no frame that says a player can start there: those marked say so
     GstElement *parse = gst_bin_get_by_name(GST_BIN(_pipe), "parse");
     GstPad *pad = gst_element_get_static_pad(parse, "src");
@@ -326,6 +330,7 @@ void Recorder::give_up(const std::string &why) {
   }
   if (_pipe)
     close();
+  _had_sound = false;
   say("Recording stopped: " + why); // (over what close() said)
 }
 

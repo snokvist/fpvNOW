@@ -25,6 +25,7 @@
 #include "sound.h"
 #include "stream88xx.h"
 #include "stream_cu.h"
+#include "unpack.h"
 #include "usb_adapters.h"
 
 namespace fpv {
@@ -89,8 +90,18 @@ kp::FieldMerge Picture::merge() {
     }
     const uint64_t one = 1;
     [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
-    if (f.finished() && _rec.on()) // (after the last lines are out: the copy is made in the field's blanking)
-      _rec.picture(_newest.px, _newest.width, _newest.height, f.times.t_last);
+    // Recorded: a copy, strip by strip. (Whoever takes the new lines waits for it: all of it after the last ones held those up)
+    if (!_rec.on()) {
+      _rec_px.clear();
+      return;
+    }
+    const size_t stride = static_cast<size_t>(f.width) * 4;
+    if (f.y0 == 0)
+      _rec_px.clear(), _rec_px.reserve(size);
+    if (_rec_px.size() == f.y0 * stride) // (else it was switched on within this field: from the next one)
+      _rec_px.insert(_rec_px.end(), _newest.px.begin() + static_cast<ptrdiff_t>(f.y0 * stride), _newest.px.begin() + static_cast<ptrdiff_t>(f.y1 * stride));
+    if (f.finished() && _rec_px.size() == size)
+      _rec.picture(std::move(_rec_px), _newest.width, _newest.height, f.times.t_last), _rec_px = {};
   });
 }
 
@@ -397,8 +408,13 @@ std::string Adapter::describe() const {
 }
 
 kp::DecoderStats Adapter::stats() const {
-  std::lock_guard<std::mutex> l(_fe_m);
-  return _fe ? _fe->stats() : kp::DecoderStats{};
+  std::lock_guard<std::mutex> l(_stats_m);
+  return _stats;
+}
+
+void Adapter::note_stats(const kp::DecoderStats &s) {
+  std::lock_guard<std::mutex> l(_stats_m);
+  _stats = s;
 }
 
 void Adapter::note_picture() {
@@ -657,6 +673,7 @@ void Adapter::run() {
         drain();
         std::lock_guard<std::mutex> l(_fe_m);
         _fe.reset();
+        note_stats({});
         _level = -999, _picture_db = NAN;
       }
       if (mode == Mode::Scan)
@@ -716,6 +733,7 @@ void Adapter::decode(const Bank &b) {
           strips ? _pic.strip(_i, f, _q, upper) : _pic.field(_i, f, _q, upper);
         },
         kp::DecoderOpts{.clock_hz = clock_hz}, opts);
+    note_stats(_fe->stats());
     _next_seq = m.seq;
   } else if (m.seq != _next_seq) { // banks lost in between
     cut.lost = _fe->outputs((m.seq - _next_seq) * n); // (over a long hole it joins the stream: StreamCut::torn)
@@ -724,13 +742,7 @@ void Adapter::decode(const Bank &b) {
   _next_seq = m.seq + 1;
   std::vector<kp::cf> &a = _in.as_floats(n);
   _b.resize(n);
-  const uint8_t *p = b.data.data();
-  for (size_t k = 0; k < n; k++) {
-    uint64_t w;
-    std::memcpy(&w, p + 8 * k, 8);
-    a[k] = {static_cast<float>(wsdr::la_i(w)), static_cast<float>(wsdr::la_q(w))};
-    _b[k] = {static_cast<float>(wsdr::path_b_i(w, m.cu)), static_cast<float>(wsdr::path_b_q(w, m.cu))};
-  }
+  unpack(b.data.data(), n, a.data(), _b.data());
   {
     double pa = 0, pb = 0;
     for (size_t k = 0; k < n; k += 16)
@@ -803,6 +815,7 @@ void Adapter::decoder() {
       _lq->feed(j->a.data(), j->a.size(), j->d.t_end);
       _fe->decode(j->d);
       const kp::DecoderStats st = _fe->stats();
+      note_stats(st);
       if (st.acquiring) // (searching gives no fields: the other adapter is not to wait for it)
         _pic.none(_i, j->d.t_end);
       // Following a weak carrier, the decoder can hold on to noise once the signal is gone, or to a wrong start: with

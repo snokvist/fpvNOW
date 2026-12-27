@@ -73,6 +73,7 @@ private:
   GstElement *_pipe = nullptr, *_video = nullptr, *_sound = nullptr;
   std::string _path, _format;
   double _t0 = 0, _last = 0;           // its first picture, its last
+  bool _had_sound = false;             // this recording's file before had sound: so has the next, which can begin before the sound is back
   std::vector<uint8_t> _silence;       // a piece of its sound without any
   double _piece = 0;                   // ... how long one is (s)
   double _marked = 0, _sound_next = 0; // the last frame marked as one to start from; where its sound is (from _t0)
