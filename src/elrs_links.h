@@ -28,7 +28,7 @@ struct ElrsLink {
   int sticks[4] = {-1, -1, -1, -1}; // channels 1-4 (roll, pitch, throttle, yaw), 0..1023; -1: none yet
   int arm = -1;                     // channel 5: 1 armed, 0 not, -1 not seen yet
   // ... to steer by: each stick's middle one of the last three packets, channel 5 where those agree (else -1), and when
-  // the last came in (now_s)
+  // the last came in (now_s; from a receiver on a serial port: boot_s)
   int steady[4] = {-1, -1, -1, -1}, steady_arm = -1;
   double sticks_at = 0;
   // its receiver's (telemetry), the last of each

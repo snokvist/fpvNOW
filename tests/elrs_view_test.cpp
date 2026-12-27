@@ -1,20 +1,28 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The sticks heard over the air, over a switch between Analog and Digital (src/elrs_view.h): each has an ElrsView of its own,
-// what the sticks were last known to do is kept between them. So a quad armed meanwhile closes the menu.
+// what the sticks were last known to do is kept between them. So a quad armed meanwhile closes the menu. And a receiver on a
+// serial port, whose sticks are on another clock.
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+
 #include <cstdio>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include "../src/decode.h"
 #include "../src/elrs_view.h"
 
 namespace {
-double g_now = 1000;
+double g_now = 1000, g_boot = -960; // (the clock that is never set: as far behind the system clock)
 int g_fail = 0;
 } // namespace
 namespace fpv {
 double now_s() { return g_now; }
 const char *raise_priority() { return ""; }
-double steady_s() { return g_now; }
+double steady_s() { return g_now + g_boot; }
+double boot_s() { return g_now + g_boot; }
 } // namespace fpv
 
 #define CHECK(c)                                                 \
@@ -132,6 +140,50 @@ int main() {
     CHECK(look(true, true, true).menu.elrs_note.find("Looking for links") != std::string::npos);
     v.links.add({}, g_now, 80, true);
     CHECK(look(true, true, true).menu.elrs_note.find("cannot read") != std::string::npos);
+  }
+  { // the receiver on a serial port moves the menu, whatever the system clock says
+    const int radio = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
+    grantpt(radio), unlockpt(radio);
+    const std::string port = ptsname(radio);
+    const int kept = open(port.c_str(), O_RDWR | O_NOCTTY);
+    termios2 t{};
+    ioctl(kept, TCGETS2, &t), t.c_lflag &= ~static_cast<tcflag_t>(ECHO), ioctl(kept, TCSETS2, &t);
+    fpv::UartSticks wired([&] { return std::vector<std::string>{port}; }, false);
+    fpv::StickNav air;
+    fpv::ElrsView v(wired, air);
+    fpv::Settings u;
+    u.uart = true, u.stick_link = 0;
+    const auto say = [&](std::vector<uint8_t> f) { // (type and payload)
+      f.push_back(fpv::crsf_crc(f.data(), f.size())), f.insert(f.begin(), {0xC8, static_cast<uint8_t>(f.size())});
+      CHECK(write(radio, f.data(), f.size()) == static_cast<ssize_t>(f.size()));
+    };
+    const auto hold = [&](bool right, double seconds) { // the throttle low, roll to the right or not: how often it selected
+      int n = 0;
+      for (const double end = g_now + seconds; g_now < end; g_now += 0.025) {
+        const int ch[5] = {right ? 1811 : 992, 992, 172, 992, 191};
+        std::vector<uint8_t> d(23);
+        d[0] = 0x16;
+        for (size_t c = 0; c < 5; c++)
+          for (size_t b = 0; b < 11; b++)
+            if (ch[c] >> b & 1)
+              d[1 + (11 * c + b) / 8] |= static_cast<uint8_t>(1 << (11 * c + b) % 8);
+        say({0x14, 40, 0, 90, 12, 0, 5, 2, 0, 0, 0}), say(d);
+        wired.tick(fpv::boot_s());
+        fpv::Overlay o;
+        v.show(o, u, "");
+        n += o.nav == fpv::Nav::Select;
+      }
+      return n;
+    };
+    CHECK(hold(false, 1) + hold(true, 1) + hold(false, 6) == 0); // (the throttle has to be low for five seconds)
+    CHECK(hold(true, 0.3) == 1 && hold(false, 0.3) == 0);
+    for (const double by : {5.0, -900.0}) { // (set: nothing starts anew)
+      g_now += by, g_boot -= by;
+      CHECK(hold(true, 0.3) == 1 && hold(false, 0.3) == 0);
+    }
+    g_now += 100; // (the computer slept: it does)
+    CHECK(hold(false, 1) + hold(true, 1) == 0);
+    close(kept), close(radio);
   }
   std::printf(g_fail ? "%d failed\n" : "ok\n", g_fail);
   return g_fail ? 1 : 0;

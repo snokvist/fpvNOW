@@ -16,7 +16,7 @@ namespace fpv {
 
 class StickNav {
 public:
-  // As often as the sticks are looked at (40 times a second); l: the link that steers, null: none. now: now_s
+  // As often as the sticks are looked at (40 times a second); l: the link that steers, null: none. now: on the clock of the link's times
   std::optional<Nav> step(const ElrsLink *l, double now);
   int wait() const { return _wait; } // seconds until the sticks count, the throttle low for that long; 0: they do, or something else is missing
   static constexpr int kHoldS = 1, kLandedS = 5; // the opening held; without the flight controller's word: the throttle low for so long first
