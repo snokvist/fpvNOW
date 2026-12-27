@@ -4,11 +4,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace fpv {
 namespace {
 
-constexpr double kIn = 20e6, kCarrier = 6.5e6;
+constexpr double kIn = 20e6;
 constexpr double kWidth = 80e3, kAudio = 15e3; // half the carrier's channel; the sound's band
 constexpr float kFull = 50e3f;                  // the deviation that is full scale
 constexpr float kDeemphasis = 50e-6f;           // (s; PAL's)
@@ -16,6 +17,15 @@ constexpr float kDeemphasis = 50e-6f;           // (s; PAL's)
 // to 0.07, a weak one anything between. Over the first it is shut, and open (again) only under the second: a signal at the
 // edge flickers less
 constexpr double kShut = 0.23, kOpen = 0.15;
+// A sample of the carrier is broken when it is this much weaker or stronger than lately, swings further than any sound does (of
+// kFull), or changes faster: by more than a sound of 15 kHz can and than a noisy signal's do lately. Of noise alone over a
+// tenth are; so with more than that broken, all of a block say whether it is shut. MEASURED on made-up signals, a 1 kHz tone
+// over what else comes out: bursts of noise as strong as the signal, 0.05 ms each 5 ms, 24 dB before and 43 so; 0.3 ms each
+// 20 ms, 18 and 24; steady noise as before (with fewer than kEnough bridged, up to 9 dB worse)
+constexpr float kWeak = 0.35f, kStrong = 2, kSwing = 1.7f, kJump = 0.4f, kJumps = 6, kLately = 1 / 1250.f, kSlower = 0.1f;
+constexpr size_t kEnough = 7;
+constexpr double kFew = 0.1;
+constexpr int kLook = 30; // blocks without a carrier, then the other one is tried
 
 std::vector<double> low_pass(int taps, double cut, double rate) { // (a windowed sinc, its sum 1)
   std::vector<double> h(taps);
@@ -34,23 +44,54 @@ std::vector<double> low_pass(int taps, double cut, double rate) { // (a windowed
 
 FmSound::FmSound() {
   const std::vector<double> h = low_pass(kMixTaps, kWidth, kIn), l = low_pass(kLowTaps, kAudio, kIn / kMix);
-  for (int k = 0; k < kMixTaps; k++) {
-    const double a = 2 * M_PI * kCarrier / kIn * k; // (a step of kMix samples is 26 whole turns: the mixer needs no phase)
-    _mix_i.push_back(static_cast<float>(h[k] * std::cos(a))), _mix_q.push_back(static_cast<float>(-h[k] * std::sin(a)));
-  }
+  for (int m = 0; m < 2; m++)
+    for (int k = 0; k < kMixTaps; k++) {
+      const double a = 2 * M_PI * kCarriers[m] / kIn * k; // (a step of kMix samples is 26 or 24 whole turns: the mixer needs no phase)
+      _mix[m].i.push_back(static_cast<float>(h[k] * std::cos(a))), _mix[m].q.push_back(static_cast<float>(-h[k] * std::sin(a)));
+    }
   _low.assign(l.begin(), l.end());
 }
 
 void FmSound::skip(size_t n) {
   if (n == 0)
     return;
+  // (what waits in _in goes with them, and has its place in the sound as they have)
+  const size_t gone = _in.size() + std::min<size_t>(n - std::min(n, _drop), static_cast<size_t>(kIn / 10)); // (a long loss: a tenth of a second)
+  _drop = n < _drop ? _drop - n : (kMix - gone % kMix) % kMix;
   _in.clear();
-  _fm.insert(_fm.end(), std::min<size_t>(n, static_cast<size_t>(kIn / 10)) / kMix, 0.f); // (a long loss: a tenth of a second)
+  for (size_t k = (gone + kMix - 1) / kMix; k > 0; k--)
+    add(0, false), _bad = kEnough; // (these are none of a noisy signal's)
   _i = _q = 0;
 }
 
+// A broken stretch, and what is beside it, becomes a straight line; one that goes on for longer than kLongest runs out to 0
+void FmSound::add(float v, bool good) {
+  _fm.push_back(std::isfinite(v) ? v : 0.f);
+  const size_t at = _fm.size() - 1;
+  const auto line = [&](size_t to, float end) { // over [_from, to)
+    const float begin = _from > 0 ? _fm[_from - 1] : 0.f;
+    for (size_t k = _from; k < to; k++)
+      _fm[k] = begin + (end - begin) * static_cast<float>(k + 1 - _from) / static_cast<float>(to + 1 - _from);
+  };
+  if (!good) {
+    if (!_broken)
+      _broken = true, _bad = 0, _from = at - std::min(at, kBefore);
+    _good = 0, _bad++;
+  } else if (_broken && ++_good > kAfter) {
+    if (_bad >= kEnough) // (fewer: a noisy signal's, better left as they are)
+      line(at, v);
+    _broken = false;
+  }
+  if (_broken && _fm.size() - _from >= kLongest) {
+    line(_fm.size(), 0);
+    _from = _fm.size();
+  }
+}
+
 void FmSound::feed(const float *d, size_t n, const std::function<void(const std::array<int16_t, kBlock> &, bool)> &out) {
-  _in.insert(_in.end(), d, d + n);
+  const size_t drop = std::min(n, _drop);
+  _drop -= drop;
+  _in.insert(_in.end(), d + drop, d + n);
   size_t at = 0;
   for (; at + kMixTaps <= _in.size(); at += kMix) {
     const float *x = _in.data() + at;
@@ -61,20 +102,29 @@ void FmSound::feed(const float *d, size_t n, const std::function<void(const std:
     for (int k = 0; k < kMixTaps; k += 16)
       for (int j = 0; j < 4; j++) {
         V v, a, b;
-        std::memcpy(&v, x + k + 4 * j, sizeof v), std::memcpy(&a, &_mix_i[k + 4 * j], sizeof a), std::memcpy(&b, &_mix_q[k + 4 * j], sizeof b);
+        std::memcpy(&v, x + k + 4 * j, sizeof v), std::memcpy(&a, &_mix[_at].i[k + 4 * j], sizeof a), std::memcpy(&b, &_mix[_at].q[k + 4 * j], sizeof b);
         si[j] += v * a, sq[j] += v * b;
       }
     const V vi = si[0] + si[1] + (si[2] + si[3]), vq = sq[0] + sq[1] + (sq[2] + sq[3]);
     const float i = vi[0] + vi[1] + vi[2] + vi[3], q = vq[0] + vq[1] + vq[2] + vq[3];
     const bool first = _i == 0 && _q == 0; // (no angle to the one before)
-    _fm.push_back(first ? 0.f : std::atan2(q * _i - i * _q, i * _i + q * _q) * static_cast<float>(kIn / kMix / (2 * M_PI)) / kFull);
+    const float v = first ? 0.f : std::atan2(q * _i - i * _q, i * _i + q * _q) * static_cast<float>(kIn / kMix / (2 * M_PI)) / kFull;
     _i = i, _q = q;
-    const double p = std::sqrt(i * i + q * q);
-    _sum += p, _sum2 += p * p, _count++;
+    const float p = std::sqrt(i * i + q * q);
+    const float jump = std::isfinite(v) ? std::fabs(v - std::exchange(_last, v)) : 1.f;
+    const bool good = !first && std::fabs(v) < kSwing && jump < std::max(kJump, kJumps * _jump) && p > kWeak * _mean && p < kStrong * _mean;
+    _jump += kLately * (_broken ? kSlower : 1.f) * (std::min(jump, 1.f) - _jump); // (slower in a broken stretch: it is not to pass for the usual)
+    if (std::isfinite(p)) // (a much stronger one counts as kStrong: so it soon is the strength, if it stays)
+      _mean = _mean > 0 ? _mean + kLately * (std::min(p, kStrong * _mean) - _mean) : p;
+    add(v, good);
+    _all.add(p);
+    if (good)
+      _whole.add(p);
   }
   _in.erase(_in.begin(), _in.begin() + static_cast<std::ptrdiff_t>(at));
   const float a = 1 - std::exp(-1 / (kRate * kDeemphasis));
-  for (at = 0; at + kLowTaps <= _fm.size(); at += kLow) {
+  const size_t ready = _broken ? _from : _fm.size() - std::min(_fm.size(), kBefore); // (the rest may still change)
+  for (at = 0; at + kLowTaps <= ready; at += kLow) {
     float s = 0;
     for (int k = 0; k < kLowTaps; k++)
       s += _fm[at + k] * _low[k];
@@ -83,16 +133,22 @@ void FmSound::feed(const float *d, size_t n, const std::function<void(const std:
     if (_fill < kBlock)
       continue;
     _fill = 0;
-    const bool silent = !(_sum2 * _count < (1 + (_gain > 0 ? kShut : kOpen)) * _sum * _sum); // (so also if they are not numbers)
+    const Strength &c = _whole.n >= (1 - kFew) * _all.n ? _whole : _all;
+    const bool silent = !(c.n > 0 && c.sum2 * c.n < (1 + (_gain > 0 ? kShut : kOpen)) * c.sum * c.sum); // (so also if they are not numbers)
     const float to = silent ? 0.f : 1.f, step = (to - _gain) / kBlock; // (eased over the block: no click)
     for (int k = 0; k < kBlock; k++)
       _block[k] = static_cast<int16_t>(std::lround(32767 * std::clamp(_raw[k] * (_gain += step), -1.f, 1.f)));
     if (silent)
       _level = 0;
-    _gain = to, _sum = _sum2 = 0, _count = 0;
+    _gain = to, _all = _whole = {};
+    _quiet = silent ? _quiet + 1 : 0;
+    if (_quiet >= kLook) // (from the next samples on)
+      _at = 1 - _at, _quiet = 0, _mean = 0;
     out(_block, silent);
   }
   _fm.erase(_fm.begin(), _fm.begin() + static_cast<std::ptrdiff_t>(at));
+  if (_broken)
+    _from -= at;
 }
 
 } // namespace fpv

@@ -57,7 +57,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start. An
   checks each for a picture; then the channel watched before if it was seen, else the strongest. What it found is
   listed with signal bars (a click watches it); a strong VTX's copy beside it is left out.
 - **View:** aspect ratio (4:3, 16:9), the full-screen picture's figures (None, Minimal, Full) and their style (the HUD, or characters), full screen.
-  **Sound** (on by default): the video transmitter's, from its carrier at 6.5 MHz (no other); silent where it has none or the signal is
+  **Sound** (on by default): the video transmitter's, from its carrier at 6.5 or 6.0 MHz (found by itself); short bursts of interference are bridged; silent where it has none or the signal is
   too weak for it. With two adapters, from the one that gives most of the picture.
 - **Picture:** comb filter, smooth lines, fine lines (off by default: cleaner edges in motion, by the graphics chip,
   below), hide static rows (off, or for 1 or 2 frames at most: 1 brings the live picture back sooner, with more static in a dropout), weak signal recovery (each line's carrier followed by the lines before: twice the
