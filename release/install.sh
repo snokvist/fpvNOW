@@ -45,15 +45,16 @@ install_files() {
   [ -x "$SRC/fpvnow" ] || die "there is no fpvnow beside this script"
   mkdir -p "$DIR" || exit 1
   if [ "$SRC" != "$(readlink -f "$DIR")" ]; then
+    if [ -d "$SRC/game" ]; then # the simulator, in a package that has it (the largest: first, before anything is replaced)
+      rm -rf "$DIR/game.new"; cp -r "$SRC/game" "$DIR/game.new" || { rm -rf "$DIR/game.new"; die "could not write $DIR/game"; }
+    elif [ -d "$DIR/game" ]; then echo "this package has no simulator: the one that is there stays"; fi
     if [ -e "$DIR/fpvnow" ]; then # the version before, to go back to
       rm -rf "$DIR/previous"; mkdir -p "$DIR/previous"
       for f in $PROGRAMS gst game; do [ -e "$DIR/$f" ] && cp -a "$DIR/$f" "$DIR/previous/"; done
       echo "the version before is in $DIR/previous"
     fi
     for f in $PROGRAMS; do cp "$SRC/$f" "$DIR/.new" && mv "$DIR/.new" "$DIR/$f" || die "could not write $DIR/$f"; done
-    if [ -d "$SRC/game" ]; then # the simulator, in a package that has it (whole: its files belong together)
-      rm -rf "$DIR/game.new" && cp -r "$SRC/game" "$DIR/game.new" && rm -rf "$DIR/game" && mv "$DIR/game.new" "$DIR/game" || die "could not write $DIR/game"
-    fi
+    [ ! -d "$DIR/game.new" ] || { rm -rf "$DIR/game" && mv "$DIR/game.new" "$DIR/game"; } || die "could not write $DIR/game"
     mkdir -p "$DIR/gst" "$DIR/system" "$DIR/art" && cp "$SRC"/gst/* "$DIR/gst/" && cp "$SRC"/art/* "$DIR/art/" && cp "$SRC"/system/* "$DIR/system/" && cp -r "$SRC"/*.md "$SRC/licenses" "$DIR/" || die "could not write to $DIR"
   fi
   mkdir -p "$(dirname "$MENU")"
@@ -203,7 +204,7 @@ uninstall() {
   # (sudoers.d can be closed to us: asked for by name all the same)
   [ -n "$there" ] || [ -n "$STEAMOS" ] && { root rm -fv "$RULES" "$BLACKLIST" "$SUDOERS" "$KEEP" && root udevadm control --reload; }
   for f in $PROGRAMS; do rm -f "$DIR/$f"; done
-  rm -rf "$DIR/gst" "$DIR/game" "$DIR/system" "$DIR/art" "$DIR/licenses" "$DIR/previous"; rm -f "$DIR"/{INSTALL,DEPLOY-AI}.md "$DIR"/fpvnow.log{,.old} "$MENU"
+  rm -rf "$DIR/gst" "$DIR/game" "$DIR/game.new" "$DIR/system" "$DIR/art" "$DIR/licenses" "$DIR/previous"; rm -f "$DIR"/{INSTALL,DEPLOY-AI}.md "$DIR"/fpvnow.log{,.old} "$MENU"
   rmdir "$DIR" 2>/dev/null
   echo "gone. Left: your settings (${XDG_CONFIG_HOME:-$HOME/.config}/fpvnow$([ -d "$DIR" ] && echo ", $DIR")) and Videos/fpvNOW."
 }

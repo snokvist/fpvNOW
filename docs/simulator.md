@@ -5,7 +5,7 @@ of its quad's video transmitter, and fpvNOW decodes that as it decodes a real on
 that this decoder makes of it, and on another channel there is nothing to see.
 
 The game is [fpvnow-sim](https://github.com/snokvist/fpvnow-sim). Where it is installed beside fpvNOW (`game/fpvnow-sim`), Sim starts it, with its window out of the way, and ends it
-when you leave Sim. One that you started yourself goes first. To try this without it, there is a moving test picture:
+when you leave Sim. To use one that you start yourself, start it before you pick Sim. To try this without it, there is a moving test picture:
 
 ```
 build/fpvnow --sim --mhz 5806 &

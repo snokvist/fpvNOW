@@ -28,6 +28,7 @@ public:
   bool settle() override; // (the real one's: there is none here)
   std::string words() const override; // "": a simulator is there
   std::string game() const override;  // its name; "": none
+  void waits(std::string words);      // what words() says while there is none
   bool wide() const override { return _wide; }
   void sticks(const RcChannels &c);   // to the simulator, if there is one (any thread; never waits)
 
@@ -39,7 +40,7 @@ private:
   std::atomic<bool> _stop{false}, _wide{false};
   mutable std::mutex _m;
   int _to = -1; // the simulator's socket, for sticks()
-  std::string _game, _said; // (_said: why the last one was not taken)
+  std::string _game, _said, _waits = "Waiting for the game"; // (_said: why the last one was not taken)
   std::thread _thread;
 };
 

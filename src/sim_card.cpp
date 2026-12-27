@@ -110,7 +110,12 @@ bool SimCard::settle() {
 
 std::string SimCard::words() const {
   const std::lock_guard l(_m);
-  return !_game.empty() ? "" : !_said.empty() ? _said : "Waiting for the game";
+  return !_game.empty() ? "" : !_said.empty() ? _said : _waits;
+}
+
+void SimCard::waits(std::string words) {
+  const std::lock_guard l(_m);
+  _waits = std::move(words);
 }
 
 std::string SimCard::game() const {
