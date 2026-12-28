@@ -15,12 +15,13 @@ using namespace studio::elrs;
 static int g_fail = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_fail++; } } while (0)
 
-// weak: once the link is found, its packets are this many times weaker
-static void follow(int rate, float weak, double ppm, bool away) {
+// weak: once the link is found, its packets are this many times weaker. jitter: s, each packet that much early or late, or on time. by: samples a feed
+static void follow(int rate, float weak, double ppm, bool away, const char *phrase = "test phrase", double jitter = 0, size_t by = 8192) {
   const float noise = 0.4f;
   const double fs = 5e6, off = 0.4e6;
   const Mode &m = *mode_for(rate);
-  const Uid uid = uid_of_phrase("test phrase");
+  const Uid uid = uid_of_phrase(phrase);
+  const bool mirrored = !(uid[5] & 1); // (its chirps run the other way)
   const uint16_t seed = static_cast<uint16_t>(((uid[4] << 8 | uid[5]) ^ 3) & 0x3FFF);
   const auto seq = hop_sequence(uid);
   Follower f(uid, fs, off);
@@ -33,7 +34,7 @@ static void follow(int rate, float weak, double ppm, bool away) {
   std::deque<Follower::Hop> todo;
   std::vector<Follower::Slot> slots;
   std::vector<Follower::Hop> hops;
-  std::vector<std::complex<float>> burst, x(8192);
+  std::vector<std::complex<float>> burst, x(by);
   long slot = -1;
   double start = 0;
   int chan = 0, stick = 0;
@@ -44,10 +45,10 @@ static void follow(int rate, float weak, double ppm, bool away) {
     for (size_t i = 0; i < x.size(); i++) {
       const uint64_t now = t + i;
       while (!todo.empty() && todo.front().at <= now) tuned = todo.front().channel, todo.pop_front();
-      if (static_cast<double>(now) >= 1000 + static_cast<double>(slot + 1) * period) { // the transmitter's next slot
+      if (static_cast<double>(now) >= 1000 + (static_cast<double>(slot + 1) - jitter / (m.slot_us * 1e-6)) * period) { // the transmitter's next slot
         slot++;
         const int nonce = static_cast<int>(slot & 255), index = static_cast<int>(slot / m.hop_every % kHopLength);
-        chan = seq[static_cast<size_t>(index)], start = 1000 + static_cast<double>(slot) * period;
+        chan = seq[static_cast<size_t>(index)], start = 1000 + (static_cast<double>(slot) + (slot % 3 - 1) * jitter / (m.slot_us * 1e-6)) * period;
         on = nonce % 8 != 0 && !gone;
         uint8_t b[kBytes] = {0};
         if (chan == kSyncChannel && slot % m.hop_every == m.hop_every - 1) { // a sync packet; telemetry 1:8
@@ -62,7 +63,9 @@ static void follow(int rate, float weak, double ppm, bool away) {
         sticks.push_back(b[0] >> 0 & 3 ? -1 : stick);
         std::vector<int> syms;
         symbols_from_bytes(b, m, syms);
-        burst = elrs_burst(m, syms, fs, off - 30e3, 0, 1, 0);
+        burst = elrs_burst(m, syms, fs, (mirrored ? -1 : 1) * (off - 30e3), 0, 1, 0);
+        if (mirrored)
+          for (auto &v : burst) v = std::conj(v);
       }
       x[i] = hiss[(now + now / hiss.size() * 7919) % hiss.size()];
       const double u = static_cast<double>(now) - start;
@@ -72,15 +75,24 @@ static void follow(int rate, float weak, double ppm, bool away) {
     f.feed(x.data(), x.size(), slots, hops);
     for (const auto &h : hops) {
       if (h.at == 0) todo.clear();
-      CHECK(h.at == 0 || todo.empty() || h.at > todo.back().at);
+      if (h.at && h.at <= t + x.size()) { // a radio is not there at once when it is told late
+        todo.clear(), todo.push_back({t + x.size() + static_cast<uint64_t>(0.015 * fs), h.channel});
+        continue;
+      }
+      CHECK(h.at == 0 || todo.empty() || h.at > todo.back().at || todo.back().at <= t + x.size() + 0.015 * fs);
       todo.push_back(h);
     }
     CHECK(todo.size() <= 32);
     for (const auto &s : slots) {
       const long k = std::lround((static_cast<double>(s.at) - 1000) / period);
-      CHECK(std::abs(static_cast<double>(s.at) - 1000 - static_cast<double>(k) * period) < 0.1e-3 * fs);
+      CHECK(std::abs(static_cast<double>(s.at) - 1000 - static_cast<double>(k) * period) < 0.1e-3 * fs + 0.5 * jitter * fs);
       tlm += s.telemetry;
       if (s.telemetry) CHECK(k % 8 == 0);
+      if (s.ok) { // said right after its end, not when its time is over
+        CHECK(static_cast<double>(t + x.size()) - (1000 + (static_cast<double>(k) + (k % 3 - 1) * jitter / (m.slot_us * 1e-6)) * period + m.burst_s() * fs) < static_cast<double>(x.size()) + 0.1e-3 * fs);
+        CHECK(std::abs(s.dbfs - 10 * std::log10(1 / (weak * weak) + 2 * noise * noise)) < 0.7f);
+        CHECK(std::abs(s.cfo_hz + 30e3f) < 9e3f);
+      }
       if (s.ok && s.type == kSticks) wrong += s.sticks[0] != sticks[static_cast<size_t>(k)] || s.sticks[1] != 512;
     }
   }
@@ -90,8 +102,8 @@ static void follow(int rate, float weak, double ppm, bool away) {
               read, sent, st.quality, st.clock_ppm, st.locks);
   CHECK(st.locked && st.rate_hz == rate && st.tlm_ratio == 8 && tlm > 0 && wrong == 0);
   CHECK(st.locks == (away ? 2u : 1u));
-  CHECK(sent > 0.4 * rate && read == sent); // (packets before its first hop do not count)
-  CHECK(std::abs(st.clock_ppm - ppm) < 8);
+  CHECK(sent > 0.4 * rate && read >= (rate == 500 ? 0.97 * sent : sent)); // (packets before its first hop do not count. 500 Hz is at its limit in this noise)
+  CHECK(jitter > 0 || std::abs(st.clock_ppm - ppm) < 8);
 }
 
 namespace studio {
@@ -111,5 +123,7 @@ int main() {
   for (const int rate : {50, 150, 250}) follow(rate, 1, 0, false);
   follow(50, 4, 20, false); // 7 dB under the noise of the 5 MHz
   follow(50, 1, -20, true);
+  follow(150, 2, 20, false, "other phrase"); // a UID that ends in an even byte
+  follow(250, 1, 0, false, "test phrase", 0.15e-3), follow(500, 1, 0, false, "other phrase", 0, 700);
   return g_fail ? 1 : 0;
 }

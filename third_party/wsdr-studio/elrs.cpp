@@ -2,6 +2,7 @@
 #include "elrs.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -306,8 +307,17 @@ struct Demod::Impl {
   bool two = false;
   bool mirror = false; // the burst's chirps run the other way (see run)
   float weigh = 1;
+  std::vector<std::array<float, 76>> both_taps; // at 5 MS/s: the two filters as one, for each of the 13 phases; each tap twice (more_5)
   fftwf_complex *in = nullptr, *out = nullptr;
   fftwf_plan plan = nullptr;
+  // A burst on its way (open, go_on)
+  size_t n_all = 0, head = 0;
+  double f_off = 0;
+  enum { Find, Place, Read } stage = Find;
+  long coarse = 0, first = 0, start = 0; // the sync word, about; the payload; the sync word
+  int next = 0;                          // the payload symbol to read
+  double cfo = 0, p0 = 0, worst = 1;
+  Way way = Way::Any;
 
   struct Peak {
     double bin = 0;   // 0 .. n, in quarter bins
@@ -329,6 +339,29 @@ struct Demod::Impl {
     q2 = outputs1(nx) / 40 + 1, y1.resize(40 * q2);
     have_x = have_y1 = have_y = 0;
   }
+  // At 5 MS/s the first filter keeps the rate, so both are one of 37 taps, and an output is made alone, four numbers at a time: a
+  // seventh of the time on a small ARM core
+  void more_5(Side &s, size_t nx) {
+    typedef float V __attribute__((vector_size(16)));
+    const size_t n1 = outputs1(nx);
+    const long last = 13L * kTaps2 - 1, reach = 13L * (static_cast<long>(n1) - 1) - last;
+    s.y.resize(n1 && reach >= 0 ? static_cast<size_t>(reach / 40 + 1) : 0);
+    for (size_t j = s.have_y; j < s.y.size(); j++) {
+      const long t = 40L * static_cast<long>(j) + last;
+      const float *h = both_taps[static_cast<size_t>(t % 13)].data(), *p = reinterpret_cast<const float *>(&s.mix[static_cast<size_t>(t / 13 - (kTaps2 - 1))]);
+      V a{}, b{};
+      for (int k = 0; k < 72; k += 8) {
+        V u, v, g, e;
+        std::memcpy(&u, p + k, 16), std::memcpy(&v, p + k + 4, 16), std::memcpy(&g, h + k, 16), std::memcpy(&e, h + k + 4, 16);
+        a += u * g, b += v * e;
+      }
+      V u{}, g;
+      std::memcpy(&u, p + 72, 8), std::memcpy(&g, h + 72, 16);
+      a += u * g, a += b;
+      s.y[j] = {a[0] + a[2], a[1] + a[3]};
+    }
+    s.have_y = s.y.size();
+  }
   void more(Side &s, const std::complex<float> *x, size_t nx, double f_off) { // (x, f_off: the same in each call)
     auto &[mix, y1, y, q1, q2, have_x, have_y1, have_y] = s;
     const size_t d1 = static_cast<size_t>(dec1);
@@ -349,6 +382,8 @@ struct Demod::Impl {
           to[j] = x[at + j * d1] * (tab[j] * w);
       }
     have_x = nx;
+    if (dec1 == 1)
+      return more_5(s, nx);
     // y1[i] = sum over k of mix[d1 * i + k] * h1[k]
     const size_t l1 = h1.size(), n1 = outputs1(nx);
     for (size_t i0 = have_y1; i0 < n1; i0 += kRun) {
@@ -406,18 +441,32 @@ struct Demod::Impl {
         both[i] = weigh * (out[i][0] * out[i][0] + out[i][1] * out[i][1]);
     }
     spectrum(side[0].y, at, down);
-    double best = -1, sum = 0;
+    // (in stretches, so that the compiler can do four at a time)
+    sums.resize(static_cast<size_t>(nfft / 2));
+    float *const a = sums.data();
+    const float *const u = out[0], *const v = out[nfft / 2];
+    if (two)
+      for (int i = 0; i < nfft / 2; i++) // the tone or its copy one bandwidth away: the two halves together
+        a[i] = std::sqrt(u[2 * i] * u[2 * i] + u[2 * i + 1] * u[2 * i + 1] + both[static_cast<size_t>(i)]) + std::sqrt(v[2 * i] * v[2 * i] + v[2 * i + 1] * v[2 * i + 1] + both[static_cast<size_t>(i + nfft / 2)]);
+    else
+      for (int i = 0; i < nfft / 2; i++)
+        a[i] = std::sqrt(u[2 * i] * u[2 * i] + u[2 * i + 1] * u[2 * i + 1]) + std::sqrt(v[2 * i] * v[2 * i] + v[2 * i + 1] * v[2 * i + 1]);
+    double sum = 0;
+    float best = -1;
     int where = 0;
-    for (int i = 0; i < nfft / 2; i++) { // the tone or its copy one bandwidth away: the two halves together
-      const float *u = out[i], *v = out[i + nfft / 2];
-      const float also = two ? both[static_cast<size_t>(i)] : 0, also_v = two ? both[static_cast<size_t>(i + nfft / 2)] : 0;
-      const double a = std::sqrt(u[0] * u[0] + u[1] * u[1] + also) + std::sqrt(v[0] * v[0] + v[1] * v[1] + also_v);
-      sum += a;
-      if (a > best)
-        best = a, where = i;
+    for (int i = 0; i < nfft / 2; i += 8) { // (nfft / 2 is a multiple of 128)
+      float part = 0, most = a[i];
+      for (int k = i; k < i + 8; k++)
+        part += a[k], most = std::max(most, a[k]);
+      sum += part;
+      if (most > best) {
+        best = most;
+        for (where = i; a[where] != most;)
+          where++;
+      }
     }
     p.bin = where / 4.0;
-    p.sharp = sum > 0 ? best / sum : 0;
+    p.sharp = sum > 0 ? static_cast<double>(best) / sum : 0;
     return true;
   }
   double off(double bin, double from) const { // bin - from, wrapped to -n/2 .. n/2
@@ -428,6 +477,27 @@ struct Demod::Impl {
       d += n;
     return d;
   }
+  // The sync word in the windows of a grid that are there: its window, or -1. seen: those worked out so far; j: how far it has been looked for
+  long find(long grid, std::vector<Peak> &seen, size_t &j) {
+    const long whole = (static_cast<long>(side[0].y.size()) - grid) / win; // windows in y on this grid
+    for (; static_cast<long>(j) + 1 < whole; j++) {
+      while (seen.size() < j + 2) { // (a window is worked out when the search comes to it: those past the sync word never)
+        Peak p;
+        symbol(grid + static_cast<long>(seen.size()) * win, false, p);
+        seen.push_back(p);
+      }
+      const double from = seen[j - 1].bin;
+      bool steady = true;
+      for (size_t b = 2; b <= 4; b++)
+        steady = steady && std::abs(off(seen[j - b].bin, from)) < 1.5;
+      if (steady && std::abs(off(seen[j].bin, from + 8)) < 1.5 && std::abs(off(seen[j + 1].bin, from + 16)) < 1.5) // (16 is half way round at SF 5)
+        return static_cast<long>(j);
+    }
+    return -1;
+  }
+  std::vector<Peak> seen; // the first grid's, while the burst comes in
+  size_t seen_to = 4;
+  std::vector<float> sums; // (nfft / 2)
   bool mean(long at, int count, double &bin) { // of `count` windows back from `at`: the preamble's value there
     double re = 0, im = 0;
     for (int b = 1; b <= count; b++) {
@@ -452,6 +522,14 @@ Demod::Demod(const Mode &m, double fs) : _d(new Impl) {
   d.h2 = lowpass(13 * kTaps2, 1.0e6 / (5e6 * 13)); // 1.625 MS/s: flat to 0.56 MHz, down by 1.45 MHz
   for (float &v : d.h2)
     v *= 13;
+  if (d.dec1 == 1) {
+    d.both_taps.assign(13, {});
+    for (int r = 0; r < 13; r++)
+      for (int q = 0; q < kTaps2; q++)
+        for (size_t k = 0; k < d.h1.size(); k++)
+          for (size_t two = 0; two < 2; two++)
+            d.both_taps[static_cast<size_t>(r)][2 * (static_cast<size_t>(kTaps2 - 1 - q) + k) + two] += d.h2[static_cast<size_t>(r + 13 * q)] * d.h1[k];
+  }
   d.both.resize(static_cast<size_t>(d.nfft));
   d.up.resize(static_cast<size_t>(d.win));
   for (int k = 0; k < d.win; k++) {
@@ -474,102 +552,121 @@ bool Demod::run(const std::complex<float> *x, size_t n, double f_off_hz, std::ve
 }
 
 bool Demod::run(const std::complex<float> *x, const std::complex<float> *z, float weigh, size_t n, double f_off_hz, std::vector<int> &syms, Info *info, size_t head) {
+  open(n, f_off_hz, head);
   Impl &d = *_d;
-  const Mode &m = d.m;
-  const bool part = head > 0 && head < n;
   d.two = z != nullptr, d.weigh = weigh;
-  const auto more = [&](size_t upto) {
-    d.more(d.side[0], x, upto, f_off_hz);
-    if (z)
-      d.more(d.side[1], z, upto, f_off_hz);
-  };
-  d.begin(d.side[0], n);
   if (z)
     d.begin(d.side[1], n);
-  more(part ? head : n);
-  // 1. On any grid the preamble reads one steady value, and the sync word 8 and 16 above it, in the windows
-  //    that hold more than half of each; on a grid half a symbol off both halves tie, so two grids are tried.
-  //    An ExpressLRS link whose UID ends in an even byte has all of its chirps mirrored ("InvertIQ"; what the SX1280 calls
-  //    normal). The channel is at 0 Hz here, so such a burst is the complex conjugate of the other kind: looked for second.
-  long grid = 0, sync = -1;
-  for (int look = 0; look < 4 && sync < 0; look++) {
-    const int half = look & 1;
-    d.mirror = look >= 2;
-    grid = static_cast<long>(half) * d.n;
-    const long whole = (static_cast<long>(d.side[0].y.size()) - grid) / d.win; // windows in y on this grid
-    std::vector<Impl::Peak> pk;
-    for (size_t j = 4; static_cast<long>(j) + 1 < whole && sync < 0; j++) {
-      while (pk.size() < j + 2) { // (a window is worked out when the search comes to it: those past the sync word never)
-        Impl::Peak p;
-        d.symbol(grid + static_cast<long>(pk.size()) * d.win, false, p);
-        pk.push_back(p);
-      }
-      const double p0 = pk[j - 1].bin;
-      bool steady = true;
-      for (size_t b = 2; b <= 4; b++)
-        steady = steady && std::abs(d.off(pk[j - b].bin, p0)) < 1.5;
-      if (steady && std::abs(d.off(pk[j].bin, p0 + 8)) < 1.5 && std::abs(d.off(pk[j + 1].bin, p0 + 16)) < 1.5) // (16 is half way round at SF 5)
-        sync = static_cast<long>(j);
+  return go_on(x, z, n, syms, info) == Step::Read;
+}
+
+void Demod::open(size_t n, double f_off_hz, size_t head, Way way) {
+  Impl &d = *_d;
+  d.n_all = n, d.head = head > 0 && head < n ? head : n, d.f_off = f_off_hz;
+  d.two = false, d.weigh = 1, d.stage = Impl::Find, d.way = way, d.seen.clear(), d.seen_to = 4;
+  d.begin(d.side[0], n);
+}
+
+Demod::Step Demod::go_on(const std::complex<float> *x, size_t have, std::vector<int> &syms, Info *info) { return go_on(x, nullptr, have, syms, info); }
+
+Demod::Step Demod::go_on(const std::complex<float> *x, const std::complex<float> *z, size_t have, std::vector<int> &syms, Info *info) {
+  Impl &d = *_d;
+  const Mode &m = d.m;
+  have = std::min(have, d.n_all);
+  const auto more = [&](size_t upto) {
+    d.more(d.side[0], x, upto, d.f_off);
+    if (z)
+      d.more(d.side[1], z, upto, d.f_off);
+  };
+  const Step wait = have < d.n_all ? Step::More : Step::No; // for what is not there yet
+  if (d.stage == Impl::Find) {
+    if (have < d.head && d.way == Way::Any)
+      return Step::More;
+    more(std::min(have, d.head));
+    // 1. On any grid the preamble reads one steady value, and the sync word 8 and 16 above it, in the windows
+    //    that hold more than half of each; on a grid half a symbol off both halves tie, so two grids are tried.
+    //    An ExpressLRS link whose UID ends in an even byte has all of its chirps mirrored ("InvertIQ"; what the SX1280 calls
+    //    normal). The channel is at 0 Hz here, so such a burst is the complex conjugate of the other kind: looked for second.
+    d.mirror = d.way == Way::Mirrored;
+    long grid = 0, sync = d.find(0, d.seen, d.seen_to);
+    if (sync < 0 && have < d.head)
+      return Step::More;
+    for (int look = 1; look < (d.way == Way::Any ? 4 : 2) && sync < 0; look++) {
+      d.mirror = d.way == Way::Any ? look >= 2 : d.mirror;
+      grid = static_cast<long>(look & 1) * d.n;
+      std::vector<Impl::Peak> seen;
+      size_t to = 4;
+      sync = d.find(grid, seen, to);
     }
+    if (sync < 0)
+      return Step::No;
+    d.coarse = grid + sync * d.win; // within half a symbol of the sync word's start
+    d.stage = Impl::Place;
   }
-  if (sync < 0)
-    return false;
-  if (part)
-    more(n);
-  const long coarse = grid + sync * d.win; // within half a symbol of the sync word's start
-  // 2. How late that is: preamble value = offset + lateness, down-chirp value = offset - lateness (in chips).
-  //    One of the two windows after the sync word lies wholly in the 2.25 down-chirps: the sharper one.
-  double p0;
-  Impl::Peak d2, d3;
-  if (!d.mean(coarse, 4, p0) || !d.symbol(coarse + 2 * d.win, true, d2) || !d.symbol(coarse + 3 * d.win, true, d3))
-    return false;
-  const double dn = d2.sharp > d3.sharp ? d2.bin : d3.bin;
-  double late = d.off(p0, dn) / 2;                        // or half a symbol from it
-  if (std::abs(d.off(p0 - late, 0)) > d.n / 4.0)          // the carrier offset that goes with it: take the small one
-    late += late > 0 ? -d.n / 2.0 : d.n / 2.0;
-  long start = coarse - std::lround(2 * late);            // the sync word's first sample, or a symbol from it:
-  // 3. Check it there (lateness is known to a whole symbol only when the coarse window held more than half of
-  //    the sync word's first symbol; near a tie it may be the one before or after), then read the payload
-  //    after the sync word, the 2.25 down-chirps and the fine symbols
-  Impl::Peak s1, s2;
-  double cfo = 0;
-  for (int tries = 0;; tries++) {
-    if (!d.mean(start, 4, p0) || !d.symbol(start, false, s1) || !d.symbol(start + d.win, false, s2))
-      return false;
-    cfo = (d.mirror ? -1 : 1) * d.off(p0, 0) * kBw / d.n;
-    const auto is = [&](const Impl::Peak &s, double v, double by) { return std::abs(d.off(s.bin, p0 + v)) < by; };
-    if (is(s1, 8, 1.5) && is(s2, 16, 1.5))
-      break;
-    if (tries == 1)
-      return false;
-    if (is(s1, 0, 1.5) && is(s2, 8, 1.5))
-      start += d.win;
-    else if (is(s1, 15, 3)) // (16, or down to 14: the mean then has the sync word's first symbol in it)
-      start -= d.win;
-    else
-      return false;
+  if (have > d.side[0].have_x)
+    more(have);
+  const long there = static_cast<long>(d.side[0].y.size());
+  if (d.stage == Impl::Place) {
+    const long coarse = d.coarse;
+    if (wait == Step::More && there < coarse + 5 * d.win) // (as far as the windows below can lie)
+      return wait;
+    // 2. How late that is: preamble value = offset + lateness, down-chirp value = offset - lateness (in chips).
+    //    One of the two windows after the sync word lies wholly in the 2.25 down-chirps: the sharper one.
+    double &p0 = d.p0, &cfo = d.cfo;
+    Impl::Peak d2, d3;
+    if (!d.mean(coarse, 4, p0) || !d.symbol(coarse + 2 * d.win, true, d2) || !d.symbol(coarse + 3 * d.win, true, d3))
+      return Step::No;
+    const double dn = d2.sharp > d3.sharp ? d2.bin : d3.bin;
+    double late = d.off(p0, dn) / 2;                        // or half a symbol from it
+    if (std::abs(d.off(p0 - late, 0)) > d.n / 4.0)          // the carrier offset that goes with it: take the small one
+      late += late > 0 ? -d.n / 2.0 : d.n / 2.0;
+    long &start = d.start;
+    start = coarse - std::lround(2 * late);            // the sync word's first sample, or a symbol from it:
+    // 3. Check it there (lateness is known to a whole symbol only when the coarse window held more than half of
+    //    the sync word's first symbol; near a tie it may be the one before or after), then read the payload
+    //    after the sync word, the 2.25 down-chirps and the fine symbols
+    Impl::Peak s1, s2;
+    for (int tries = 0;; tries++) {
+      if (!d.mean(start, 4, p0) || !d.symbol(start, false, s1) || !d.symbol(start + d.win, false, s2))
+        return Step::No;
+      cfo = (d.mirror ? -1 : 1) * d.off(p0, 0) * kBw / d.n;
+      const auto is = [&](const Impl::Peak &s, double v, double by) { return std::abs(d.off(s.bin, p0 + v)) < by; };
+      if (is(s1, 8, 1.5) && is(s2, 16, 1.5))
+        break;
+      if (tries == 1)
+        return Step::No;
+      if (is(s1, 0, 1.5) && is(s2, 8, 1.5))
+        start += d.win;
+      else if (is(s1, 15, 3)) // (16, or down to 14: the mean then has the sync word's first symbol in it)
+        start -= d.win;
+      else
+        return Step::No;
+    }
+    if (std::abs(cfo) > kMaxCfo)
+      return Step::No;
+    d.first = start + (2 + m.fine_syms) * d.win + (9 * d.win) / 4;
+    d.next = 0, d.worst = 1, d.stage = Impl::Read;
   }
-  if (std::abs(cfo) > kMaxCfo)
-    return false;
   syms.resize(static_cast<size_t>(m.payload_syms));
-  const long first = start + (2 + m.fine_syms) * d.win + (9 * d.win) / 4;
-  double worst = 1;
-  for (int i = 0; i < m.payload_syms; i++) {
+  for (; d.next < m.payload_syms; d.next++) {
     Impl::Peak p;
-    if (!d.symbol(first + static_cast<long>(i) * d.win, false, p))
-      return false;
-    syms[static_cast<size_t>(i)] = ((static_cast<int>(std::lround(d.off(p.bin, p0))) % d.n) + d.n) % d.n;
-    worst = std::min(worst, p.sharp);
+    const long at = d.first + static_cast<long>(d.next) * d.win;
+    if (at + d.win > there)
+      return wait;
+    if (!d.symbol(at, false, p))
+      return Step::No;
+    syms[static_cast<size_t>(d.next)] = ((static_cast<int>(std::lround(d.off(p.bin, d.p0))) % d.n) + d.n) % d.n;
+    d.worst = std::min(d.worst, p.sharp);
   }
   if (info) {
     // y[j] sits at x[(40 * j + (13 * kTaps2 - 1) / 2) / 13 * dec1 + (h1.size() - 1) / 2], the filters' delays undone
-    const double j = static_cast<double>(start - static_cast<long>(m.preamble) * d.win);
+    const double j = static_cast<double>(d.start - static_cast<long>(m.preamble) * d.win);
     info->first_sample = ((40 * j + (13 * kTaps2 - 1) / 2.0) / 13) * d.dec1 + (static_cast<double>(d.h1.size()) - 1) / 2;
-    info->cfo_hz = cfo;
-    info->sharp = static_cast<float>(worst);
+    info->cfo_hz = d.cfo;
+    info->sharp = static_cast<float>(d.worst);
     info->mirrored = d.mirror;
   }
-  return true;
+  return Step::Read;
 }
 
 // ---- a span to packets ------------------------------------------------------------------------------------------
