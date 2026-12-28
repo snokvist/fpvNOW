@@ -11,8 +11,7 @@ build/fpvnow --sim --mhz 5806                                    # analog video 
 ## The screen
 
 The screen is laid out as fpvDROID's with its menu closed: full screen, the picture filling the height, and the notice
-at the top left while there is something to say, beside a turning propeller. Beside the picture's right edge,
-each line's quality (green good, yellow fair, red poor). With no picture for half a second, fpvDROID's NO SIGNAL card,
+at the top left while there is something to say, beside a turning propeller. With no picture for half a second, fpvDROID's NO SIGNAL card,
 with the channel's name.
 
 **The HUD** shows the figures on two orange panels in the bottom corners, turned away from you as fpvOS's are: the quad's
