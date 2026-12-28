@@ -4,7 +4,8 @@
 // to tune where, and reads the packet of every slot. No radio in here: samples in, hops out.
 //
 // Made for wsdr-pocket (the M5Stack Cardputer Zero's own Wi-Fi chip hears 5 MHz at a time); fpvNOW's adapters hear a whole span
-// and need none of it. Live at 50 Hz there; 100, 150 and 250 Hz differ only in the numbers of their Mode: made packets only so far.
+// and need none of it. Live there at 50, 100, 250, 333 and 500 Hz
+// (30 s each with one radio, 2026-12-28); 150 Hz differs only in the numbers of its Mode: made packets only so far.
 #pragma once
 
 #include <array>
@@ -38,6 +39,7 @@ public:
     bool ok = false;   // read, and it is this link's; the rest only then
     int type = 0;      // kSticks ..
     uint8_t bytes[kBytes] = {0};
+    uint8_t full[kFullBytes] = {0}; // as it was sent, at an 8-channel rate (100 and 333 Hz): it has more channels than bytes can say
     int sticks[4] = {0};    // 0..1023; a stick packet's
     int fixed = 0;     // bits corrected
     float cfo_hz = 0, dbfs = 0; // carrier offset; the packet's power (0: a full-scale carrier)
@@ -49,6 +51,7 @@ public:
     uint64_t sent = 0, read = 0; // since it locked; telemetry slots do not count
     double clock_ppm = 0;    // the link's clock against the samples'
     unsigned locks = 0;      // times it found the link
+    int switches = 0;        // the last sync packet's switch mode: 0 "wide" (at 100 and 333 Hz 8 or 12 channels), 1 "hybrid" (16 channels)
   };
   // fs: 5e6 (what Demod and Scanner take). off_hz: where a channel's centre is in the samples while tuned to it.
   Follower(const Uid &uid, double fs, double off_hz);
