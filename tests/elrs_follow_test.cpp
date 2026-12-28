@@ -52,6 +52,7 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
         on = nonce % 8 != 0 && !gone;
         uint8_t b[kFullBytes] = {0};
         const bool full = m.bytes == kFullBytes;
+        bool strange = false;
         if (chan == kSyncChannel && slot % m.hop_every == m.hop_every - 1) { // a sync packet; telemetry 1:8
           const uint8_t s[kBytes] = {kSync, static_cast<uint8_t>(index), static_cast<uint8_t>(nonce), static_cast<uint8_t>(5 << 1 | (rate == 333)), uid[3], uid[4], uid[5], 0};
           std::copy(s, s + kBytes, b), b[7] = 0;
@@ -64,10 +65,11 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
           else set_crc(b, static_cast<uint16_t>(seed ^ (slot % m.hop_every + 1) << 8)); // "wide" switches
         }
         if (full) { // (its CRC takes all 16 bits of the seed)
-          const uint16_t c = crc16(b, 11, static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3));
+          strange = slot % 97 == 96; // (one of a link whose seed differs in the first bit only)
+          const uint16_t c = crc16(b, 11, static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3 ^ strange << 15));
           b[11] = static_cast<uint8_t>(c), b[12] = static_cast<uint8_t>(c >> 8);
         }
-        sticks.push_back(b[0] >> 0 & 3 ? -1 : stick);
+        sticks.push_back(strange ? -2 : b[0] >> 0 & 3 ? -1 : stick);
         std::vector<int> syms;
         symbols_from_bytes(b, m, syms);
         burst = elrs_burst(m, syms, fs, (mirrored ? -1 : 1) * (off - 30e3), 0, 1, 0);
@@ -100,6 +102,7 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
         CHECK(std::abs(s.dbfs - 10 * std::log10(1 / (weak * weak) + 2 * noise * noise)) < 0.7f);
         CHECK(std::abs(s.cfo_hz + 30e3f) < 9e3f);
       }
+      CHECK(!s.ok || sticks[static_cast<size_t>(k)] != -2);
       if (s.ok && s.type == kSticks && m.bytes == kBytes) wrong += s.sticks[0] != sticks[static_cast<size_t>(k)] || s.sticks[1] != 512;
       if (s.ok && s.type == kSticks && m.bytes == kFullBytes) {
         int ch[4];
@@ -114,7 +117,8 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
               read, sent, st.quality, st.clock_ppm, st.locks);
   CHECK(st.locked && st.rate_hz == rate && st.tlm_ratio == 8 && st.switches == (rate == 333) && tlm > 0 && wrong == 0);
   CHECK(st.locks == (away ? 2u : 1u));
-  CHECK(sent > 0.4 * rate && read >= (rate >= 333 ? 0.97 * sent : sent)); // (packets before its first hop do not count. 333 and 500 Hz are at their limit in this noise)
+  CHECK(sent > 0.4 * rate && read >= (rate >= 333 || m.bytes == kFullBytes ? 0.97 * sent : sent)); // (packets before its first hop do not count. 333 and 500 Hz are at their limit in
+  // this noise; and at 100 and 333 Hz some are not this link's)
   CHECK(jitter > 0 || std::abs(st.clock_ppm - ppm) < 8);
 }
 

@@ -131,7 +131,8 @@ struct Follower::Impl {
     const bool full = m->bytes == kFullBytes;
     if (step != Demod::Step::Read || !bytes_from_symbols(syms.data(), *m, full ? s.full : s.bytes, &s.fixed))
       return false;
-    if (full && from_full(s.full, s.bytes) != seed)
+    // (13 bytes: the CRC begins with all 16 bits of the seed, of which from_full says 14)
+    if (full && (from_full(s.full, s.bytes) != seed || crc16(s.full, 11, static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3)) != (s.full[11] | s.full[12] << 8)))
       return false;
     // "wide" switches: a stick packet's CRC takes in its place in the hop, from 1 on
     const int place = (nonce0 + k) % m->hop_every + 1;
