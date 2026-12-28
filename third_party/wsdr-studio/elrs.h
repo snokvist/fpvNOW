@@ -68,6 +68,7 @@ public:
     double first_sample = 0; // where in x the preamble begins
     double cfo_hz = 0;       // the burst's carrier against f_off_hz
     float sharp = 0;         // the weakest payload symbol's peak, as its share of that symbol's spectrum
+    bool mirrored = false;   // its chirps run the other way: a link whose UID ends in an even byte
   };
   Demod(const Mode &m, double fs); // fs: 20, 40 or 80 MS/s (a multiple of 5); throws std::invalid_argument
   ~Demod();
