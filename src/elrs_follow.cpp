@@ -111,6 +111,8 @@ struct Follower::Impl {
     if (step != Demod::Step::More || have <= from + got)
       return;
     const size_t to = static_cast<size_t>(std::min<uint64_t>(have - from, x.size()));
+    if (to - got < 1024 && to < x.size() - static_cast<size_t>(spare)) // (some 0.2 ms at a time until its end: each step costs a little of its own)
+      return;
     for (; got < to; got++)
       x[got] = ring[(from + got) & (ring.size() - 1)];
     for (const size_t end = std::min(got, inside_to); summed < end;) { // (256 at a time in single precision)

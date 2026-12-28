@@ -335,7 +335,7 @@ struct Demod::Impl {
   void begin(Side &s, size_t nx) {
     auto &[mix, y1, y, q1, q2, have_x, have_y1, have_y] = s;
     const size_t d1 = static_cast<size_t>(dec1);
-    q1 = nx / d1 + 1, mix.resize(d1 * q1 + 8); // (8: more_5 reads one past the last)
+    q1 = nx / d1 + 1, mix.resize(d1 * q1);
     q2 = outputs1(nx) / 40 + 1, y1.resize(40 * q2);
     have_x = have_y1 = have_y = 0;
   }
@@ -355,8 +355,8 @@ struct Demod::Impl {
         std::memcpy(&u, p + k, 16), std::memcpy(&v, p + k + 4, 16), std::memcpy(&g, h + k, 16), std::memcpy(&e, h + k + 4, 16);
         a += u * g, b += v * e;
       }
-      V u, g;
-      std::memcpy(&u, p + 72, 16), std::memcpy(&g, h + 72, 16);
+      V u{}, g;
+      std::memcpy(&u, p + 72, 8), std::memcpy(&g, h + 72, 16);
       a += u * g, a += b;
       s.y[j] = {a[0] + a[2], a[1] + a[3]};
     }

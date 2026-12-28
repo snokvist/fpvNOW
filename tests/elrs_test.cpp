@@ -256,14 +256,20 @@ static void test_elrs_steps() {
           CHECK(read && a == syms);
         if (k % 8 == 6)
           CHECK(!read);
+        Demod fresh(m, fs); // (nothing before it: what is left of another burst would be the same in the two above)
+        Demod::Info in;
+        std::vector<int> c;
+        CHECK(fresh.run(x.data(), n, 0.4e6, c, &in, head) == read && (!read || (a == c && in.first_sample == ia.first_sample && in.sharp == ia.sharp)));
         for (const size_t by : {size_t{1000}, size_t{8192}, n / 2 + 1, n}) {
+          if (k % 6 == 5) // two antennas before it
+            steps.run(x.data(), x.data(), 1, n, 0.4e6, b);
           steps.open(n, 0.4e6, head, k % 5 == 4 ? Demod::Way::Any : mirrored ? Demod::Way::Mirrored : Demod::Way::Usual);
           Step s = Step::More;
           size_t have = 0;
           while (s == Step::More && have < n) {
             have = std::min(n, have + by);
             const std::vector<std::complex<float>> there(x.begin(), x.begin() + static_cast<long>(have)); // (no more than that: for -fsanitize=address)
-            s = steps.go_on(there.data(), have, b, &ib);
+            s = steps.go_on(there.data(), have == n ? n + 5000 : have, b, &ib); // (it takes no more than there are to be)
             if (s == Step::More && have < n)
               CHECK(steps.go_on(there.data(), have, b, &ib) == Step::More); // nothing new
           }
