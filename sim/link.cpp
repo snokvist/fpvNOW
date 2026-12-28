@@ -33,7 +33,8 @@ double steady() { return std::chrono::duration<double>(Clock::now().time_since_e
 
 } // namespace
 
-Link::Link(std::string name, Transmitter::Standard s, double hz, std::string socket) : _name(std::move(name)), _socket(std::move(socket)), _standard(s), _hz(hz), _thread([this] { run(); }) {}
+Link::Link(std::string name, Transmitter::Standard s, double hz, std::string socket, Air air)
+    : _name(std::move(name)), _socket(std::move(socket)), _standard(s), _hz(hz), _air(std::move(air)), _thread([this] { run(); }) {}
 
 Link::~Link() {
   _stop = true;
@@ -41,11 +42,22 @@ Link::~Link() {
 }
 
 void Link::picture(const uint8_t *rgba, int width, int height) {
+  picture(width, height, [&](uint8_t *to) { std::memcpy(to, rgba, static_cast<size_t>(width) * static_cast<size_t>(height) * 4); });
+}
+
+void Link::picture(int width, int height, const std::function<void(uint8_t *)> &put) {
   const std::lock_guard f(_filling);
-  _fill.px.assign(rgba, rgba + static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+  _fill.px.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+  put(_fill.px.data());
   _fill.width = width, _fill.height = height;
   const std::lock_guard l(_m); // (only now: the transmitter does not wait for the copy)
   std::swap(_fill, _next), _new = true;
+}
+
+uint64_t Link::wait_field(uint64_t was, Clock::time_point until) {
+  std::unique_lock l(_m);
+  _begun.wait_until(l, until, [&] { return _fields != was; });
+  return _fields;
 }
 
 std::string Link::problem() const {
@@ -170,8 +182,8 @@ void Link::send(int sock, fpv::PciFeed &feed) {
   if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) != 0)
     setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), -10);
   Transmitter tx(_standard, [this] { // (each field)
-    _fields++;
     const std::lock_guard l(_m);
+    _fields++, _begun.notify_all();
     if (std::exchange(_new, false))
       std::swap(_next, _now);
     return _now.px.empty() ? Image{} : Image{_now.px.data(), _now.width, _now.height};
@@ -193,7 +205,7 @@ void Link::send(int sock, fpv::PciFeed &feed) {
     }
     fpv::PciFeed::Meta &m = feed.meta[put % fpv::PciFeed::kBanks];
     m = {seq++, start_utc + static_cast<double>(since * kN) / fpv::PciFeed::kFs, centre, gen};
-    tx.make(kN, _hz - centre, {_cn[0].load(), _cn[1].load()}, feed.data[put % fpv::PciFeed::kBanks]);
+    tx.make(kN, _hz - centre, _air ? _air() : std::array{_cn[0].load(), _cn[1].load()}, feed.data[put % fpv::PciFeed::kBanks]);
     std::this_thread::sleep_until(start + length(++since)); // (a receiver has a bank once its last sample came)
     feed.put.store(++put, std::memory_order_release);
     fpv::feed_wake(feed);

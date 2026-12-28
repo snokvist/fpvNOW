@@ -5,7 +5,10 @@
 #pragma once
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -25,9 +28,13 @@ struct Sticks { // the radio's, as last heard by fpvNOW's receiver on UART
 
 class Link {
 public:
-  Link(std::string name, Transmitter::Standard s, double hz, std::string socket = kSocket); // hz: the transmitter's channel, 5806e6
+  // air: signal()'s two, asked for from the link's own thread each 0.4 ms of the stream (kBank); none: as signal() has them
+  using Air = std::function<std::array<float, 2>()>;
+  static constexpr double kBank = fpv::PciFeed::kBytes / 8 / fpv::PciFeed::kFs; // s
+  Link(std::string name, Transmitter::Standard s, double hz, std::string socket = kSocket, Air air = {}); // hz: the transmitter's channel, 5806e6
   ~Link();
   void picture(const uint8_t *rgba, int width, int height); // copied; goes out from the next field on
+  void picture(int width, int height, const std::function<void(uint8_t *)> &put); // the same, put there by the caller: a copy less
   void signal(float cn_a_db, float cn_b_db) { _cn[0] = cn_a_db, _cn[1] = cn_b_db; } // at the receiver's two antennas (Transmitter::make)
   void channel(double hz) { _hz = hz; }
   void wide(bool w) { _wide = w; } // the pictures are of a 16:9 camera, not of a 4:3 one: fpvNOW shows them so
@@ -36,6 +43,7 @@ public:
   uint64_t stick_packets() const { return _packets; } // so far
   bool connected() const { return _connected; }
   uint64_t fields() const { return _fields; } // whose picture has begun, so far: a game that draws one picture for each has none for nothing
+  uint64_t wait_field(uint64_t was, std::chrono::steady_clock::time_point until); // until there are more than that, or then
   uint64_t late() const { return _late; }     // how often it fell behind real time and left out what it had missed
   std::string problem() const;                // why fpvNOW did not take it; "": nothing, or it is not there
 
@@ -50,7 +58,9 @@ private:
   std::array<std::atomic<float>, 2> _cn{40.f, 40.f};
   std::atomic<bool> _stop{false}, _connected{false}, _wide{false};
   std::atomic<uint64_t> _fields{0}, _late{0};
+  const Air _air;
   std::mutex _filling;
+  std::condition_variable _begun; // a field, with _m
   mutable std::mutex _m; // what follows
   struct Picture {
     std::vector<uint8_t> px;

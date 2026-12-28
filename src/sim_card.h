@@ -16,6 +16,7 @@
 namespace fpv {
 
 struct PciFeed;
+struct BankSink;
 
 class SimCard : public Card {
 public:
@@ -36,7 +37,8 @@ private:
   void run();
   Card *const _real;
   int _listen = -1;
-  std::unique_ptr<PciFeed> _feed; // the decoder's
+  std::unique_ptr<PciFeed> _feed; // the decoder's: what it wants, and the count of its banks (none of them in there)
+  std::shared_ptr<BankSink> _sink; // ... which go straight to it
   std::atomic<bool> _stop{false}, _wide{false};
   mutable std::mutex _m;
   int _to = -1; // the simulator's socket, for sticks()

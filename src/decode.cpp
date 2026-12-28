@@ -235,6 +235,21 @@ Adapter::Adapter(int index, PciFeed &feed, double gain_db, const kp::PictureOpts
   _player = std::thread([this] { read_feed(); });
 }
 
+Adapter::Adapter(int index, PciFeed &feed, std::shared_ptr<BankSink> from, double gain_db, const kp::PictureOpts &opts, Picture &pic)
+    : _from(std::move(from)), _i(index), _freq(0), _pic(pic), _rx(std::make_shared<Logger>()) {
+  _feed = &feed;
+  _opts = opts;
+  _rs.freq = feed.want_hz;
+  _caps.gain_max = wsdr::Receiver::gain_max(true), _caps.chip = "PCIe card";
+  _rs.gain_db = _gain = std::min(gain_db, _caps.gain_max);
+  _caps.min_rate_sel = 1; // (continuous)
+  _mode = Mode::Park;
+  _thread = std::thread([this] { run(); });
+  _decoder_thread = std::thread([this] { decoder(); });
+  std::lock_guard<std::mutex> l(_from->m);
+  _from->to = this;
+}
+
 namespace {
 struct RecBank { // wsdr-studio's .banks record
   uint64_t seq;
@@ -330,7 +345,6 @@ void Adapter::replay(std::string path, double start, double base, double span) {
 // The feed's banks as they come, each looked at again after it was copied: not written over meanwhile
 void Adapter::read_feed() {
   raise_priority();
-  std::vector<uint8_t> bank(PciFeed::kBytes);
   uint64_t at = _feed->put.load(std::memory_order_acquire);
   for (;;) {
     {
@@ -344,46 +358,46 @@ void Adapter::read_feed() {
       continue;
     }
     const PciFeed::Meta x = _feed->meta[at % PciFeed::kBanks];
-    std::memcpy(bank.data(), _feed->data[at % PciFeed::kBanks], bank.size());
-    std::atomic_thread_fence(std::memory_order_acquire);
-    if (_feed->put.load(std::memory_order_relaxed) - at++ > PciFeed::kBanks - 2) { // (the decoder sees the hole in seq)
-      _lost++;
-      continue;
-    }
     wsdr::BankMeta m;
     m.fs = PciFeed::kFs, m.centre_hz = x.centre_hz, m.paths = 2, m.seq = x.seq, m.gen = static_cast<uint32_t>(x.gen), m.t_utc = x.t_utc;
-    push(bank.data(), bank.size(), m);
+    if (!bank(_feed->data[at % PciFeed::kBanks], PciFeed::kBytes, m, [&] {
+          std::atomic_thread_fence(std::memory_order_acquire);
+          return _feed->put.load(std::memory_order_relaxed) - at <= PciFeed::kBanks - 2;
+        })) // (the decoder sees the hole in seq)
+      _lost++;
+    at++;
   }
 }
 
-void Adapter::push(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) {
-    std::unique_ptr<Bank> b;
-    {
-      std::lock_guard<std::mutex> l(_m);
-      if (_queue.size() >= 1024) { // (200 ms behind at 40 MS/s: the oldest goes, the decoder is told)
-        _spare.push_back(std::move(_queue.front()));
-        _queue.pop_front();
-        _lost++;
-      }
-      if (!_spare.empty()) {
-        b = std::move(_spare.back());
-        _spare.pop_back();
-      }
-    }
-    if (!b)
-      b = std::make_unique<Bank>();
-    b->data.resize(bytes);
-    std::memcpy(b->data.data(), bank, bytes);
-    b->bytes = bytes;
-    b->meta = m;
-    {
-      std::lock_guard<std::mutex> l(_m);
-      _queue.push_back(std::move(b));
-    }
+std::unique_ptr<Adapter::Bank> Adapter::spare() {
+  std::lock_guard<std::mutex> l(_m);
+  if (_queue.size() >= 1024) { // (200 ms behind at 40 MS/s: the oldest goes, the decoder is told)
+    _spare.push_back(std::move(_queue.front()));
+    _queue.pop_front();
+    _lost++;
+  }
+  if (_spare.empty())
+    return std::make_unique<Bank>();
+  std::unique_ptr<Bank> b = std::move(_spare.back());
+  _spare.pop_back();
+  return b;
+}
+
+void Adapter::give(std::unique_ptr<Bank> b, bool whole) {
+  {
+    std::lock_guard<std::mutex> l(_m);
+    (whole ? _queue : _spare).push_back(std::move(b));
+  }
+  if (whole)
     _cv.notify_one();
 }
 
 Adapter::~Adapter() {
+  if (_from) { // (no bank() from here on)
+    std::lock_guard<std::mutex> l(_from->m);
+    if (_from->to == this)
+      _from->to = nullptr;
+  }
   _rx.stop(); // (one never opened: nothing)
   {
     std::lock_guard<std::mutex> l(_m);
@@ -775,19 +789,19 @@ void Adapter::decode(const Bank &b) {
   }
   if (!j)
     j = std::make_unique<Job>();
-  j->a.assign(a.begin(), a.end());
   _fe->demod(_in, j->d, cut);
+  j->a.swap(a); // (demod() has read them; the next bank is written over all of what is there now)
   j->d.t_end = m.t_utc + static_cast<double>(n) / _fs; // the capture time of the bank's last sample
   // The sound, and the Sound filter after it, on this thread. MEASURED on a Steam Deck: with the filter on _decoder its own
   // card's strips came late (6 to 8 % over 5 ms, under 1 % so); on a weak signal, where this thread has the most to do,
   // an 8812BU's runs differed as much among themselves as between the two
-  if (_pic.sound_from(_i)) { // (the discriminator's output: 20 MS/s, of 40 or 20; before the Sound filter takes it out)
+  if (!_from && _pic.sound_from(_i)) { // (the discriminator's output: 20 MS/s, of 40 or 20; before the Sound filter takes it out)
     _fm.skip(j->d.cut.lost);
     _fm.feed(j->d.d.data(), j->d.d.size(), [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, j->d.t_end, _fm.carrier()); });
   }
   // (not while the demodulator follows a weak signal's carrier, which gives d.noisy: this thread has the most to do then,
   // and the stripes are gone from the picture long before)
-  if (_pic.sound_trap() && j->d.noisy.empty())
+  if (!_from && _pic.sound_trap() && j->d.noisy.empty())
     _trap.tune(_pic.sound_carrier()), _trap.run(j->d.d.data(), j->d.d.size());
   {
     std::lock_guard<std::mutex> l(_jm);

@@ -593,6 +593,7 @@ constexpr double kForget = 60;     // s without a packet, then a link is not fol
 
 struct Scanner::Impl {
   double fs = 0, centre = 0;
+  int expected = -1; // expect()
   int blk = 0; // samples a block (25.6 us)
   std::vector<std::complex<float>> ring, ring_z; // (ring_z: the second antenna's; empty: there is none)
   float weigh = 1;                              // its power times this has the first one's noise
@@ -734,6 +735,8 @@ void Scanner::gap(uint64_t lost) {
 }
 bool Scanner::unread() const { return _d->beats >= 2; }
 int Scanner::channels() const { return static_cast<int>(_d->ch.size()); }
+
+void Scanner::expect(uint16_t seed) { _d->expected = seed; }
 
 void Scanner::reset(double fs, double centre_hz) {
   Impl &d = *_d;
@@ -1079,7 +1082,7 @@ void Scanner::Impl::ended(Chan &c, std::vector<Packet> &found) {
       sn->n = 0;
     sn->n = std::min(sn->n + 1, 3);
     sn->last = std::max(sn->last, at), sn->sticks = sticks && !known;
-    if (sn->n < 3 || family) {
+    if ((sn->n < 3 || family) && pk.seed != expected) {
       missed[mi]++;
       return;
     }

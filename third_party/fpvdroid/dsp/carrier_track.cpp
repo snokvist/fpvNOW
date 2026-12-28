@@ -53,8 +53,54 @@ template <class N> void CarrierTrack<N>::tuned(double by, const float taps[kFirT
 
 // n samples from y on, each turned back by all the steps up to its own, into (zr, zq). (Four vectors side by side, as the
 // discriminator has them.)
+#if defined(KP_EIGHTS)
+// (turn_back with eight to a vector; the phase after the last)
+static uint32_t turn_back8(const float *yr, const float *yq, int n, uint32_t from, const uint32_t *steps, float *zr, float *zq) {
+  constexpr int kSide = 2, kPass = 8 * kSide;
+  uint32_t ends[kPass];
+  const v8f s1 = all8(1.570796f), s3 = all8(-0.64357f), s5 = all8(0.072775f);
+  const v8f one = all8(1), c2 = all8(-1.22556f), c4 = all8(0.225564f);
+  const v8u half = v8u{} + 0x80000000u, quarter = half / 2;
+  v8u at = v8u{} + from;
+  for (int i = 0; i < n; i += kPass) {
+    v8u p[kSide], size[kSide];
+    v8f y1[kSide], s[kSide], c[kSide];
+    std::memcpy(p, steps + i, sizeof p);
+    for (int v = 0; v < kSide; v++) {
+      const v8u a = p[v] + __builtin_shufflevector(v8u{}, p[v], 0, 8, 9, 10, 4, 12, 13, 14); // (in each half: from the one before)
+      const v8u b = a + __builtin_shufflevector(v8u{}, a, 0, 1, 8, 9, 4, 5, 12, 13);
+      p[v] = b + __builtin_shufflevector(v8u{}, b, 0, 1, 2, 3, 11, 11, 11, 11) + at;
+      at = __builtin_shufflevector(p[v], p[v], 7, 7, 7, 7, 7, 7, 7, 7);
+    }
+    for (int v = 0; v < kSide; v++) {
+      size[v] = reinterpret_cast<v8i>(p[v]) < 0 ? -p[v] : p[v];
+      const v8u rest = half - size[v];
+      y1[v] = __builtin_convertvector(reinterpret_cast<v8i>(size[v] < rest ? size[v] : rest), v8f) * all8(0x1p-30f);
+    }
+    for (int v = 0; v < kSide; v++) {
+      const v8f y2 = y1[v] * y1[v];
+      s[v] = Angle8::signed_as(y1[v] * (s1 + y2 * (s3 + y2 * s5)), reinterpret_cast<v8f>(p[v]));
+      c[v] = Angle8::signed_as(one + y2 * (c2 + y2 * c4), reinterpret_cast<v8f>(quarter - size[v]));
+    }
+    for (int v = 0; v < kSide; v++) {
+      const v8f r = load8(yr + i + 8 * v), q = load8(yq + i + 8 * v);
+      store8(zr + i + 8 * v, r * c[v] + q * s[v]);
+      store8(zq + i + 8 * v, q * c[v] - r * s[v]);
+    }
+    if (i + kPass >= n) std::memcpy(ends, p, sizeof p);
+  }
+  return ends[(n - 1) % kPass];
+}
+#endif
+
 template <class N>
 void CarrierTrack<N>::turn_back(IqAt<T> y, int n, const typename N::Whole *steps, T *zr, T *zq) {
+#if defined(KP_EIGHTS)
+  if constexpr (N::kN == 4) {
+    if (n > 0) _phase = turn_back8(y.r, y.q, n, _phase, steps, zr, zq);
+    return;
+  }
+#endif
   using V = typename N::V;
   using W = typename Turns<N>::W;
   using S = typename Turns<N>::S;

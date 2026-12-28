@@ -127,6 +127,8 @@ public:
   Scanner &operator=(const Scanner &) = delete;
   // fs: 2.5, 5, 10, 20, 40 or 80 MS/s (anything else finds nothing); centre_hz: the samples' centre frequency.
   void reset(double fs, double centre_hz);
+  // A link expected by its phrase (the seed of its sync packets): it counts from its first packet, not its third. Kept over a reset.
+  void expect(uint16_t seed);
   // Contiguous samples, in order; t_end, utc_end: the times (s) just after the last one, on two clocks.
   // (at 80 MS/s not more than 65536 samples at a time, or weak 50 Hz packets are out of the ring when they are looked for)
   // z: the same from a second antenna, or none (all the time, or never, between two resets). A strong packet is read from the one

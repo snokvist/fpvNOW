@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "lanes.h"
+#include "vec8.h"
 
 namespace kp {
 
@@ -18,6 +19,23 @@ KP_LANE_FN inline CarrierStrength::Power CarrierStrength::power(IqAt<typename N:
   const V most = N::all(N::kHalf ? 6e4f : 1e30f);
   v4f in = {}, out = {}, squares[2] = {};
   int i = 0;
+#if defined(KP_EIGHTS)
+  if constexpr (kN == 4) {
+    v8f both = {};
+    for (; i + 16 <= n; i += 16) {
+      v8f a[2], b[2];
+      for (int v = 0; v < 2; v++) {
+        const int at = i + 8 * v;
+        const v8f r = load8(y.r + at), q = load8(y.q + at), dr = load8(x.r + at) - r, dq = load8(x.q + at) - q;
+        a[v] = r * r + q * q, b[v] = dr * dr + dq * dq;
+      }
+      both += a[0] * a[0], both += a[1] * a[1];
+      in += vmin((low4(a[0]) + high4(a[0])) + (low4(a[1]) + high4(a[1])), most);
+      out += vmin((low4(b[0]) + high4(b[0])) + (low4(b[1]) + high4(b[1])), most);
+    }
+    squares[0] = low4(both), squares[1] = high4(both);
+  }
+#endif
   for (; i + kSide * kN <= n; i += kSide * kN) {
     V a[kSide], b[kSide];
     for (int v = 0; v < kSide; v++) {

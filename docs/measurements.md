@@ -132,7 +132,20 @@ own card at 20 MS/s, a weak signal, four runs each: the first decoder thread 34 
 a clear signal 28.6 to 22.8, 22.9 to 18.2 and 0.55 to 0.47. The whole program with a recording at 40 MS/s: a median of 0.41 to 0.34 ms and about an eighth less of the processor; the 99th percentile
 was a little worse, 0.82 to 0.91, in three runs of each. The pictures are not the same to the bit, but as near to the ones sent: within 0.003 dB of PSNR at 30, 12, 8 and 5 dB carrier to noise. ExpressLRS: the same packets but for one to three
 at the edge of what is received, of 174 to 631.
-Eight values at a time on top of it (fpvDROID's lanes are four wide on a PC): 27 to 23 % and 18 to 17 on a weak signal, but only 0.02 ms, and nothing on a clear one. Not taken: it changes more than ten files of the decoder's copy.
+Eight values at a time on top of it (fpvDROID's lanes are four wide on a PC): 27 to 23 % and 18 to 17 on a weak signal, but only 0.02 ms, and nothing on a clear one. Not taken then, throughout: it changes more than ten files of the decoder's copy. (For the busiest loops alone: below)
+
+**Less work in Sim and in the decoder, 2026-12-28**: Sim with the game's demo on a Steam Deck LCD, three runs of 14 s each in turn, share of one core (median):
+
+| | before | all but the last | eight floats to a vector too |
+|---|---|---|---|
+| fpvNOW | 122 % | 100 % | 90 % |
+| the game | 94 % | 54 % | 54 % |
+| from capture to decoded, median and 90 % | 0.7, 0.9 ms | 0.6, 0.8 ms | 0.6, 0.7 ms |
+| ... to swapped | 1.2, 2.4 ms | 1.1, 1.4 ms | 1.1, 1.4 ms |
+
+The chip took 7.5 W before and 6.3 W with all of it (2.3 W with neither running). Only the rows that are new are drawn again (`EGL_EXT_buffer_age`): on a PC 8.9 to 5.5 % of the
+graphics chip, on the Deck 19 to 17 %. Its graphics clock goes up and down between 200 and 1040 MHz, so there the power says more than the percentage. Partly drawn windows against whole ones,
+some 16,600 draws in all states: none more than 6 of 255 apart. With eight floats, reception at 8, 3, 0 and -3 dB is the same to 0.0001 dB of PSNR; in a fading signal a few pixels differ.
 
 **Fine lines, 2026-12-24** (`src/fine_lines.h`): a field has every second line of the picture. Smooth lines makes the others up
 along one of five directions; Fine lines has a small neural network do it (NNEDI3's smallest, GPL-2.0-or-later,
