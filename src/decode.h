@@ -21,7 +21,9 @@
 #include "../third_party/wsdr-studio/kp/field_merge.h"
 #include "../third_party/wsdr-studio/kp/line_quality.h"
 #include "receiver.h"
+#include "stream88xx.h"
 #include "elrs_links.h"
+#include "elrs_window.h"
 #include "fm_sound.h"
 #include "scan.h"
 #include "sound_trap.h"
@@ -185,7 +187,9 @@ public:
   void set_picture(const kp::PictureOpts &o); // the decoder anew with these (strips: the Picture's)
   void park();                                // no decoding (another adapter scans): the merge is not to wait for it
   void scan();                                // scan with this adapter, then parked until tune() (a recording: nothing found)
-  void listen_elrs(ElrsLinks *to);            // ExpressLRS: the 2.4 GHz band's centre, its links to `to`; until tune()
+  // ExpressLRS: the 2.4 GHz band's centre, its links to `to`; until tune(). An 8812BU then moves along with one (ElrsLinks::wanted) over the whole
+  // band. rate_sel: how much of it is heard at once, 1: 40 MHz, 2: 20, 3: 10 (an 8812BU)
+  void listen_elrs(ElrsLinks *to, int rate_sel = 1);
   struct ScanState {
     bool done = false; // a scan has ended (since the last scan())
     int step = 0, steps = 0;
@@ -261,6 +265,12 @@ private:
   uint64_t _es_next = 0;
   std::atomic<bool> _es_fresh{false};
   std::atomic<ElrsLinks *> _elrs{nullptr};
+  // An 8812BU goes along with a link (ElrsWindow): what its chip is to do and when, and its clock (REG 0x568, s, which goes on where that turns over)
+  bool goes_along() const { return _bu && !_replaying && _caps.min_rate_sel <= 1; } // (under _set_m, or once open)
+  wsdr::LiveHops _orders;
+  ElrsWindow _window;
+  std::vector<ElrsWindow::Move> _to_move;
+  uint64_t _chip_us = 0;
   std::vector<studio::elrs::Packet> _pk;
   // The step's banks: at its hardware centre (the chip's 5 MHz grid), and of its own retune (past the settings generation
   // before it) unless the centre did not change (then waybeam-sdr goes on streaming: the run is the step's)

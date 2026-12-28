@@ -122,6 +122,8 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
   if (t_utc < _scanned - 0.1) // (the clock was set back: what was before is not to come)
     for (auto &[id, l] : _links)
       l.recent.clear(), l.last = std::min(l.last, t_utc);
+  if (tap && !pk.empty())
+    tap(pk);
   _scanned = t_utc, _fed_at = now_s(), _channels = channels, _unread = unread;
   for (const studio::elrs::Packet &p : pk) {
     auto [it, fresh] = _links.try_emplace(p.seed);
@@ -153,7 +155,7 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
 void ElrsLinks::clear() {
   std::lock_guard<std::mutex> g(_m);
   _links.clear(), _order.clear();
-  _channels = 0, _unread = false;
+  _channels = 0, _unread = false, followed = -1;
 }
 
 bool ElrsLinks::unread() const {

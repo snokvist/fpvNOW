@@ -89,7 +89,9 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
   use another serial device at the same time, and some boards restart when their port is opened. Your user must be allowed to open them: the
   installer sees to it ([install.md](install.md)). An adapter that cannot do 420000 baud is named (an older CP2102).
   An adapter shows the ExpressLRS 2.4 GHz links it hears (wsdr-studio's ELRS decoder):
-  a MediaTek card at 80 MS/s hears the whole band, an RTL8822CE a quarter, RX2 at 40 MS/s the middle half (about half of each link's packets). A
+  a MediaTek card at 80 MS/s hears the whole band, an RTL8822CE a quarter, RX2 at 40 MS/s half of it at a time. **RX2 moves along with one link**: the one
+  you picked, or the one heard most. It hops with it over the whole band, and so hears nearly all of its packets, and its quad's answers. It needs no binding phrase, but has to hear one of the
+  link's sync packets first (some seconds); until then, and with ExpressLRS 4, it stays in the middle and hears about half. The other links are heard in between, less well. A
   click puts a link on the picture, with the **Ground OSD** on (its default; an analog quad's own OSD is in the video) (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
   a sixth of a core at 40 MS/s with both antennas, on the Steam Deck a fifth to a quarter; more with several links on the air. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link

@@ -505,6 +505,7 @@ std::string Adapter::status() const {
 // its 6 GHz band, or past an MT7921's end. Not at USB 2: too narrow a stream. A PCIe card 3 to 7 MHz: its stream is 20 MHz wide
 wsdr::RxSettings Adapter::for_chip() const {
   wsdr::RxSettings s = _rs;
+  s.hops = _mode == Mode::Elrs && goes_along() ? const_cast<wsdr::LiveHops *>(&_orders) : nullptr;
   if (_mode == Mode::Watch && _mt)
     s.freq = std::floor((s.freq - 4e6) / 5e6) * 5e6;
   else if (_mode == Mode::Watch && _caps.min_rate_sel <= 1)
@@ -579,11 +580,16 @@ void Adapter::set_picture(const kp::PictureOpts &o) {
 
 void Adapter::park() { set_mode(Mode::Park); }
 
-void Adapter::listen_elrs(ElrsLinks *to) {
+void Adapter::listen_elrs(ElrsLinks *to, int rate_sel) {
   _elrs = to;
   _es_fresh = true;
   set_mode(Mode::Elrs);
-  retune(kElrsHz, _mt ? 0 : 1); // (a MediaTek card: 80 MS/s, one chain, the whole band; a PCIe card: its 20)
+  bool along;
+  {
+    std::lock_guard<std::mutex> l(_set_m);
+    along = goes_along();
+  }
+  retune(along ? ElrsWindow::step_mhz(ElrsWindow::kHome) * 1e6 : kElrsHz, _mt ? 0 : rate_sel); // (a MediaTek card: 80 MS/s, one chain, the whole band; a PCIe card: its 20)
 }
 
 void Adapter::unpack_a(const Bank &b) {
@@ -601,7 +607,7 @@ void Adapter::unpack_a(const Bank &b) {
 void Adapter::elrs_bank(const Bank &b) {
   const wsdr::BankMeta &m = b.meta;
   ElrsLinks *links = _elrs;
-  if (!links || std::abs(m.centre_hz - kElrsHz) > 20e6) // (the chip's channel nearest: 2437 or 2442 MHz on an 8812BU)
+  if (!links || std::abs(m.centre_hz - kElrsHz) > 40e6) // (the chip's channel nearest: 2437 or 2442 MHz on an 8812BU; or where it went along with a link)
     return;
   _centre = m.centre_hz;
   if (!_es)
@@ -609,6 +615,8 @@ void Adapter::elrs_bank(const Bank &b) {
   if (_es_fresh.exchange(false) || m.gen != _es_gen) {
     _es->reset(m.fs, m.centre_hz);
     _es_gen = m.gen;
+    _window.reset(m.fs, static_cast<int>(std::lround((m.centre_hz / 1e6 - 2407) / 5)));
+    _to_move.clear(), links->followed = -1, _chip_us = m.chip_us;
   } else if (m.seq != _es_next) {
     _es->gap(m.seq > _es_next ? (m.seq - _es_next) * (b.bytes / 8) : 0);
   }
@@ -619,7 +627,22 @@ void Adapter::elrs_bank(const Bank &b) {
     unpack_a(b);
   const double t_end = m.t_utc + static_cast<double>(_a.size()) / m.fs;
   _pk.clear();
-  _es->feed(_a.data(), _a.size(), t_end, t_end, _pk, m.paths > 1 ? _b.data() : nullptr);
+  _chip_us += static_cast<uint32_t>(m.chip_us - static_cast<uint32_t>(_chip_us));
+  if (m.hop_hz > 0)
+    _es->move(m.hop_at, m.hop_hz);
+  const double chip_end = static_cast<double>(_chip_us) * 1e-6 + static_cast<double>(_a.size()) / m.fs;
+  const bool along = goes_along() && m.chip_us;
+  _es->feed(_a.data(), _a.size(), along ? chip_end : t_end, t_end, _pk, m.paths > 1 ? _b.data() : nullptr);
+  if (along) {
+    _to_move.clear();
+    _window.packets(_pk, links->wanted, chip_end), _window.plan(chip_end, _to_move);
+    if (!_to_move.empty()) {
+      std::lock_guard<std::mutex> l(_orders.m);
+      for (const ElrsWindow::Move &v : _to_move)
+        _orders.q.push_back({static_cast<uint32_t>(static_cast<uint64_t>(v.t * 1e6)), static_cast<uint8_t>(v.step)});
+    }
+    links->followed = _window.follows() ? _window.link() : -1;
+  }
   links->add(_pk, t_end, _es->channels(), _es->unread());
 }
 

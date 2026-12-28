@@ -4,9 +4,11 @@
 // (CRSF frames in chunks). The part of wsdr-studio's web/src/look/elrs.ts that one stream needs.
 #pragma once
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -62,6 +64,10 @@ public:
   std::vector<ElrsLink> list(); // in the order found; one gone a minute is left out
   bool unread() const;          // there is one at a rate that is not read (Scanner::unread)
   int channels() const;         // (0: nothing scanned yet)
+  // The link its adapter is to go along with over the whole band, if it can (Settings::elrs_link; -1: the one heard most), and the one it does
+  // go along with (-1: none, it stays where it is)
+  std::atomic<int> wanted{-1}, followed{-1};
+  std::function<void(const std::vector<studio::elrs::Packet> &)> tap; // (for a test: each batch of packets, on the adapter's thread)
 
 private:
   struct Recent {
