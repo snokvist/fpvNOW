@@ -304,6 +304,7 @@ struct Demod::Impl {
     size_t have_x = 0, have_y1 = 0, have_y = 0;  // done so far: inputs, and outputs of the two filters
   } side[2];
   bool two = false;
+  bool mirror = false; // the burst's chirps run the other way (see run)
   float weigh = 1;
   fftwf_complex *in = nullptr, *out = nullptr;
   fftwf_plan plan = nullptr;
@@ -390,7 +391,7 @@ struct Demod::Impl {
   void spectrum(const std::vector<std::complex<float>> &of, long at, bool down) {
     std::memset(in, 0, sizeof(fftwf_complex) * static_cast<size_t>(nfft));
     for (int o = 0; o < win; o++) {
-      const std::complex<float> v = of[static_cast<size_t>(at + o)] * (down ? up[static_cast<size_t>(o)] : std::conj(up[static_cast<size_t>(o)]));
+      const std::complex<float> s = of[static_cast<size_t>(at + o)], v = (mirror ? std::conj(s) : s) * (down ? up[static_cast<size_t>(o)] : std::conj(up[static_cast<size_t>(o)]));
       in[o][0] = v.real(), in[o][1] = v.imag();
     }
     fftwf_execute(plan);
@@ -488,8 +489,12 @@ bool Demod::run(const std::complex<float> *x, const std::complex<float> *z, floa
   more(part ? head : n);
   // 1. On any grid the preamble reads one steady value, and the sync word 8 and 16 above it, in the windows
   //    that hold more than half of each; on a grid half a symbol off both halves tie, so two grids are tried.
+  //    An ExpressLRS link whose UID ends in an even byte has all of its chirps mirrored ("InvertIQ"; what the SX1280 calls
+  //    normal). The channel is at 0 Hz here, so such a burst is the complex conjugate of the other kind: looked for second.
   long grid = 0, sync = -1;
-  for (int half = 0; half < 2 && sync < 0; half++) {
+  for (int look = 0; look < 4 && sync < 0; look++) {
+    const int half = look & 1;
+    d.mirror = look >= 2;
     grid = static_cast<long>(half) * d.n;
     const long whole = (static_cast<long>(d.side[0].y.size()) - grid) / d.win; // windows in y on this grid
     std::vector<Impl::Peak> pk;
@@ -531,7 +536,7 @@ bool Demod::run(const std::complex<float> *x, const std::complex<float> *z, floa
   for (int tries = 0;; tries++) {
     if (!d.mean(start, 4, p0) || !d.symbol(start, false, s1) || !d.symbol(start + d.win, false, s2))
       return false;
-    cfo = d.off(p0, 0) * kBw / d.n;
+    cfo = (d.mirror ? -1 : 1) * d.off(p0, 0) * kBw / d.n;
     const auto is = [&](const Impl::Peak &s, double v, double by) { return std::abs(d.off(s.bin, p0 + v)) < by; };
     if (is(s1, 8, 1.5) && is(s2, 16, 1.5))
       break;
@@ -562,6 +567,7 @@ bool Demod::run(const std::complex<float> *x, const std::complex<float> *z, floa
     info->first_sample = ((40 * j + (13 * kTaps2 - 1) / 2.0) / 13) * d.dec1 + (static_cast<double>(d.h1.size()) - 1) / 2;
     info->cfo_hz = cfo;
     info->sharp = static_cast<float>(worst);
+    info->mirrored = d.mirror;
   }
   return true;
 }
@@ -1233,7 +1239,10 @@ void Scanner::Impl::follow(std::vector<Packet> &found) {
         const auto others = [&](const Chan &c) {
           const uint64_t s = kEvery * b0, e = kEvery * b1;
           const auto covers = [&](uint64_t first, uint64_t last) { return std::min(last, e) > std::max(first, s) + (e - s) / 2; };
-          return (covers(c.run_first, c.run_last) && (c.run_read || (c.run_firm && (c.run_first > s + 10 || c.run_last + 10 < e)))) || (c.on && covers(c.first, c.last) && c.first > s + 10 && c.firm());
+          // (one that shares the packet's beginning or its end is the packet itself, cut by a Wi-Fi burst over it)
+          const auto near = [](uint64_t x, uint64_t y) { return std::max(x, y) - std::min(x, y) <= 6; };
+          const bool cut = near(c.run_first, s) || near(c.run_last, e);
+          return (covers(c.run_first, c.run_last) && (c.run_read || (!cut && c.run_firm && (c.run_first > s + 10 || c.run_last + 10 < e)))) || (c.on && covers(c.first, c.last) && c.first > s + 10 && c.firm());
         };
         for (size_t i = 0; i < ch.size(); i++) {
           if (ch[i].quiet <= 0)

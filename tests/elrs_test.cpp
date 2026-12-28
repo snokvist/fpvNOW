@@ -126,6 +126,13 @@ static void test_elrs() {
       else
         CHECK(head < x.size() - 1);
     }
+    // the same packet of a link whose UID ends in an even byte: every chirp mirrored
+    x = elrs_burst(*m, syms, 40e6, -7.4e6 - 55e3, 1.0f, 9u + static_cast<uint32_t>(rate));
+    for (auto &v : x)
+      v = std::conj(v);
+    CHECK(!info.mirrored);
+    CHECK(dm.run(x.data(), x.size(), 7.4e6, rx, &info) && info.mirrored && rx == syms);
+    CHECK(std::abs(info.cfo_hz - 55e3) < 7e3 && std::abs(info.first_sample - 0.4e-3 * 40e6) < 60);
     // wherever the burst begins against the buffer (a symbol in 64 steps), and with the carrier 140 kHz either way
     int good = 0;
     for (int k = 0; k < 64; k++) {
@@ -659,6 +666,8 @@ enum class Followed {
   Zeros,      // the samples begin with 2 ms of nothing
   Away,       // not heard at all from 1.2 to 1.8 s, and its clock 90 ppm off
   Restart,    // from 1.2 s on its receiver answers in other places than before (the transmitter began anew)
+  Mirrored,   // its chirps the other way: a UID that ends in an even byte
+  Cut,        // strong, but a wide burst lies over the preamble of every other packet from 1.2 s on
   Broken,     // at 8 dB, where a packet stands out by itself, but in pieces
 };
 static void test_elrs_followed(Followed what) {
@@ -696,9 +705,12 @@ static void test_elrs_followed(Followed what) {
     }
     std::vector<int> syms;
     symbols_from_bytes(b, m, syms);
-    const auto y = elrs_burst(m, syms, fs, mhz * 1e6 - centre + 20e3, 0, 1, 0);
+    const bool mirrored = what == Followed::Mirrored;
+    auto y = elrs_burst(m, syms, fs, (mirrored ? -1 : 1) * (mhz * 1e6 - centre + 20e3), 0, 1, 0);
+    for (auto &v : y)
+      v = mirrored ? std::conj(v) : v;
     const size_t at = static_cast<size_t>(t * fs), end = at + static_cast<size_t>(m.burst_s() * fs);
-    const float a = !far ? 10.f : what == Followed::Away && begins < 1.8 ? 0.f : what == Followed::Broken ? 2.51f : 1.41f;
+    const float a = !far || what == Followed::Cut ? 10.f : what == Followed::Away && begins < 1.8 ? 0.f : what == Followed::Broken ? 2.51f : 1.41f;
     for (size_t i = 0; i < y.size() && at + i < x.size(); i++)
       x[at + i] += a * y[i];
     std::complex<float> n{};
@@ -706,6 +718,9 @@ static void test_elrs_followed(Followed what) {
       n += 0.2f * (std::complex<float>(g(rng), g(rng)) - n);
       x[i] += 4 * a * n * std::complex<float>(std::polar(1.0, 2 * M_PI * (mhz * 1e6 - centre) * static_cast<double>(i) / fs));
     }
+    if (what == Followed::Cut && begins > 1.2 && k % 2) // the packet stands out by itself only after it, too short for one
+      for (size_t i = at + static_cast<size_t>(0.2e-3 * fs); i < at + static_cast<size_t>(0.6e-3 * fs) && i < x.size(); i++)
+        x[i] += 30.f * std::complex<float>(g(rng), g(rng));
     sent.push_back({t});
   }
   if (what == Followed::Zeros)
@@ -780,7 +795,7 @@ static void test_elrs_three() {
 }
 
 int main() {
-  for (const Followed what : {Followed::Version4, Followed::Quiet, Followed::Tail, Followed::Zeros, Followed::Away, Followed::Restart, Followed::Broken})
+  for (const Followed what : {Followed::Version4, Followed::Quiet, Followed::Tail, Followed::Zeros, Followed::Away, Followed::Restart, Followed::Mirrored, Followed::Cut, Followed::Broken})
     test_elrs_followed(what);
   test_elrs_three();
   test_elrs_unread();
