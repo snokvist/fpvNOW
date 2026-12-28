@@ -37,7 +37,7 @@ runs the adapters without the kernel.
 
 1. Plug the adapter in, on a USB 3 port, and start **fpvNOW**.
 2. Click the picture, or press **M**: the menu.
-3. **Analog:** Channel, then yours, or **Scan**. **Digital:** Find camera, **Scan**, then your camera.
+3. **Analog:** Channel, then yours, or **Scan**. **Digital:** Find camera, **Scan**, then your camera. **Sim:** it starts by itself; take the battery out of your real quad first.
 
 | Analog: channels | Digital: the link |
 |---|---|
@@ -78,6 +78,7 @@ radio, over the air also click your link, then switch on **Stick control**.
 - **[Digital](docs/using.md#digital):** H.265 decoded by the graphics chip, lost video sent again, the camera's settings and channel from the menu.
 - **[Several receivers](docs/how-it-works.md):** two adapters, or one and the built-in card, make one picture.
 - **[ELRS](docs/using.md#analog):** an ExpressLRS link's figures and sticks over the video, heard over the air or from a receiver on USB.
+- **[Sim](docs/simulator.md):** a race game in the package, flown with your own ExpressLRS radio and a receiver on USB. It sends its camera's picture as analog video, so it breaks up as a real one does. No video adapter needed.
 - **Without a mouse:** a keyboard, a gamepad, the Steam Deck's own controls or your radio's sticks move the menu too.
 - **[Recording](docs/using.md#the-menu):** to an MKV file, with sound.
 - **[Low latency](docs/measurements.md):** measured, with how it was measured.
@@ -96,4 +97,4 @@ Everything is in [`docs/`](docs/README.md).
 ## License
 
 GPL-2.0-only. The parts by others, with their origin: [fpvDROID](third_party/fpvdroid/README.md), [wsdr-studio](third_party/wsdr-studio/README.md),
-[the OSD font](third_party/fpvdroid-osd/README.md), [the HUD's font](third_party/chakra-petch/README.md).
+[the OSD font](third_party/fpvdroid-osd/README.md), [the HUD's font](third_party/chakra-petch/README.md). The package's game is [fpvnow-sim](https://github.com/snokvist/fpvnow-sim), made with the Godot engine (MIT).
