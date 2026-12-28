@@ -75,7 +75,7 @@ bool answer(int sock, sim::Welcome::Answer a, int fd) {
 
 } // namespace
 
-SimCard::SimCard(const std::string &socket, Card *real) : Card("Simulator", "SIM", ""), _real(real), _feed(new PciFeed()) {
+SimCard::SimCard(const std::string &socket, Card *real) : Card("Simulator", "SIM", ""), _real(real), _feed(new PciFeed), _sink(std::make_shared<BankSink>()) { // (not cleared: its room for banks is never touched)
   sockaddr_un a{};
   if (socket.size() < 2 || socket[0] != '@' || socket.size() >= sizeof a.sun_path)
     throw std::runtime_error("socket " + socket + ": want @name");
@@ -99,7 +99,7 @@ SimCard::~SimCard() {
 }
 
 std::unique_ptr<Adapter> SimCard::open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) {
-  return std::make_unique<Adapter>(slot, *_feed, gain_db, opts, pic, false);
+  return std::make_unique<Adapter>(slot, *_feed, _sink, gain_db, opts, pic);
 }
 
 bool SimCard::settle() {
@@ -143,12 +143,14 @@ void SimCard::run() {
   double due = steady_s();         // the next bank of noise
   double looked = 0;
 
-  const auto next = [&] { return _feed->data[_feed->put.load(std::memory_order_relaxed) % PciFeed::kBanks]; };
-  const auto bank = [&](double t_utc, double centre) { // what is in next()
-    const uint64_t n = _feed->put.load(std::memory_order_relaxed);
-    _feed->meta[n % PciFeed::kBanks] = {seq++, t_utc, centre, gen};
-    _feed->put.store(n + 1, std::memory_order_release);
-    feed_wake(*_feed);
+  const auto bank = [&](const uint8_t *data, double t_utc, double centre, const auto &whole) { // to the decoder; whole(): as Adapter::bank
+    wsdr::BankMeta m;
+    m.fs = PciFeed::kFs, m.centre_hz = centre, m.paths = 2, m.seq = seq, m.gen = static_cast<uint32_t>(gen), m.t_utc = t_utc;
+    const std::lock_guard l(_sink->m);
+    const bool ok = _sink->to ? _sink->to->bank(data, PciFeed::kBytes, m, whole) : whole();
+    if (ok)
+      seq++, _feed->put.fetch_add(1, std::memory_order_relaxed);
+    return ok;
   };
   const auto set = [&](const std::string &game, const std::string &said, int to = -1) {
     const std::lock_guard l(_m);
@@ -230,18 +232,20 @@ void SimCard::run() {
       while (client.at != put) {
         const uint64_t n = client.at++;
         const PciFeed::Meta m = f.meta[n % PciFeed::kBanks];
-        std::memcpy(next(), f.data[n % PciFeed::kBanks], PciFeed::kBytes);
-        std::atomic_thread_fence(std::memory_order_acquire);
-        if (f.put.load(std::memory_order_relaxed) - n > PciFeed::kBanks - 2) // (written over meanwhile: a hole)
-          continue;
         if (!(std::abs(m.centre_hz - want) < 1e6) || !(std::abs(m.t_utc - now_s()) < 1)) // (of before a retune; or nonsense)
           continue;
         if (!from_client || m.gen != of_gen || m.seq <= of_seq || m.seq - of_seq > 1000)
           gen++, seq = 0;
         else
           seq += m.seq - of_seq - 1;
-        from_client = true, of_gen = m.gen, of_seq = m.seq, heard = steady_s();
-        bank(m.t_utc, m.centre_hz);
+        from_client = true, of_gen = m.gen, of_seq = m.seq;
+        if (bank(f.data[n % PciFeed::kBanks], m.t_utc, m.centre_hz, [&] {
+              std::atomic_thread_fence(std::memory_order_acquire);
+              return f.put.load(std::memory_order_relaxed) - n <= PciFeed::kBanks - 2;
+            }))
+          heard = steady_s();
+        else
+          seq++; // (written over meanwhile: a hole)
       }
     }
     const double t = steady_s();
@@ -252,8 +256,7 @@ void SimCard::run() {
     if (from_client || t - due > 0.1) // (a new run)
       from_client = false, gen++, seq = 0, due = t;
     for (; due <= t; due += kBankS) {
-      std::memcpy(next(), noise.data() + dice() % (noise.size() - PciFeed::kBytes / 8), PciFeed::kBytes);
-      bank(now_s() - (t - due) - kBankS, _feed->want_hz);
+      bank(reinterpret_cast<const uint8_t *>(noise.data() + dice() % (noise.size() - PciFeed::kBytes / 8)), now_s() - (t - due) - kBankS, _feed->want_hz, [] { return true; });
     }
     if (!client.feed)
       usleep(static_cast<useconds_t>(1e6 * kBankS));

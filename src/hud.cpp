@@ -373,6 +373,21 @@ Hud::Mat Hud::wing(int side, float w, float h) const {
   return m;
 }
 
+bool Hud::lean(const Overlay &ov, double t) {
+  const HudMotion::Pose was = _motion.pose();
+  _motion.step(ov.lean, t);
+  const HudMotion::Pose is = _motion.pose();
+  return is.x != was.x || is.y != was.y || is.roll != was.roll || is.turn != was.turn;
+}
+
+int Hud::rows(int, int h) const { // (what stands nearest is a third larger, leaning takes it up by some 40 units, and in a tall window the inner ends rise)
+  float top = 0;
+  for (size_t i = 1; i < _v.size(); i += kFloats)
+    top = std::min(top, _v[i]);
+  const float k = std::min(static_cast<float>(h) / 720.f, static_cast<float>(_w) / kLeast);
+  return std::min(h, static_cast<int>((45 - 1.4f * top + 0.11f * (static_cast<float>(h) / k - 720)) * k) + 2);
+}
+
 void Hud::draw(const Overlay &ov, int w, int h, double t) {
   _motion.step(ov.lean, t);
   const float scale = std::min(static_cast<float>(h) / 720.f, static_cast<float>(w) / kLeast);

@@ -22,11 +22,12 @@ namespace {
 
 constexpr int kW = 720, kH = 576;
 // Eight colour bars; from row 384 on grey, on it a white block (x 180 .. 220, y 432 .. 480) and a line one row high
-std::vector<uint8_t> card(int line_row) {
-  std::vector<uint8_t> px(kW * kH * 4, 255);
+std::vector<uint8_t> card(int line_row, int by = 1) { // (by: so many pixels for each)
+  std::vector<uint8_t> px(static_cast<size_t>(kW * by) * kH * 4, 255);
   for (int y = 0; y < kH; y++)
-    for (int x = 0; x < kW; x++) {
-      uint8_t *p = &px[(static_cast<size_t>(y) * kW + x) * 4];
+    for (int at = 0; at < kW * by; at++) {
+      const int x = at / by;
+      uint8_t *p = &px[(static_cast<size_t>(y) * kW * by + at) * 4];
       const int bar = 7 - x / 90;
       if (y < 384)
         p[0] = bar & 2 ? 191 : 0, p[1] = bar & 4 ? 191 : 0, p[2] = bar & 1 ? 191 : 0;
@@ -45,9 +46,9 @@ struct Seen {
   const uint8_t *at(double x, double y) const { return &px[(static_cast<size_t>(y * h) * w + static_cast<size_t>(x * w)) * 4]; } // (0 .. 1)
 };
 
-Seen watch(Transmitter::Standard s, double offset, float cn, double seconds, int line_row = -1, const char *out = nullptr) {
-  const std::vector<uint8_t> px = card(line_row);
-  Transmitter tx(s, [&] { return sim::Image{px.data(), kW, kH}; });
+Seen watch(Transmitter::Standard s, double offset, float cn, double seconds, int line_row = -1, const char *out = nullptr, int by = 1) {
+  const std::vector<uint8_t> px = card(line_row, by);
+  Transmitter tx(s, [&] { return sim::Image{px.data(), kW * by, kH}; });
   Seen r;
   kp::Combiner comb(kp::Combiner::Stream{20e6, -4e6});
   kp::FrontEnd fe(20e6, -4e6, [&](const kp::Frame &f) { r.w = f.width, r.h = f.height, r.px.resize(static_cast<size_t>(f.width) * f.height * 4), f.copy_rows(r.px.data(), f.y0, f.y1); },
@@ -98,9 +99,40 @@ int main(int argc, char **argv) {
     return std::async(std::launch::async, [=] { return watch(s, offset, cn, seconds, row, dir.empty() ? nullptr : (dir + "/" + name + ".ppm").c_str()); });
   };
   using enum Transmitter::Standard;
+  { // however many samples are asked for at a time, they are the same (the noise, at 60 dB, is less than one step)
+    const std::vector<uint8_t> px = card(520);
+    const auto made = [&](size_t n) {
+      Transmitter tx(Pal, [&] { return sim::Image{px.data(), kW, kH}; });
+      std::vector<uint8_t> all;
+      for (std::vector<uint8_t> w(n * 8); all.size() < 200000 * 8; all.insert(all.end(), w.begin(), w.end()))
+        tx.make(n, -4e6, {60, 60}, w.data());
+      std::vector<std::complex<float>> a(200000), b(200000);
+      fpv::unpack(all.data(), a.size(), a.data(), b.data());
+      return a;
+    };
+    const auto whole = made(8192);
+    for (const size_t n : {8, 264, 1000}) {
+      const auto parts = made(n);
+      float off = 0;
+      for (size_t i = 0; i < whole.size(); i++)
+        off = std::max(off, std::abs(parts[i] - whole[i]));
+      std::printf("%zu samples at a time: at most %.1f off\n", n, off);
+      CHECK(off < 8);
+    }
+  }
+  auto wide = std::async(std::launch::async, [] { return watch(Pal, -4e6, 35, 0.8, 520, nullptr, 2); });
   auto pal = run(Pal, -4e6, 35, 0.8, 520, "pal"), ntsc = run(Ntsc, -4e6, 35, 0.8, 520, "ntsc"), odd = run(Pal, -4e6, 35, 0.8, 521, "pal-odd");
   std::vector<Seen> good;
   good.push_back(pal.get()), good.push_back(ntsc.get()), good.push_back(odd.get());
+  { // more pixels than the line has samples: the same picture
+    const Seen w = wide.get();
+    double off = 0;
+    for (size_t i = 0; i < std::min(w.px.size(), good[0].px.size()); i++)
+      off += std::abs(w.px[i] - good[0].px[i]);
+    off /= static_cast<double>(std::max<size_t>(1, w.px.size()));
+    std::printf("1440 pixels wide: %.2f of 255 from 720\n", off);
+    CHECK(w.px.size() == good[0].px.size() && !w.px.empty() && off < 2);
+  }
   for (int i = 0; i < 3; i++) {
     const Seen &r = good[i];
     say(i == 1 ? "NTSC" : "PAL", r);

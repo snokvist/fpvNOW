@@ -15,6 +15,7 @@
 #include "lanes.h"
 #include "noise_filter.h"
 #include "pixels.h"
+#include "vec8.h"
 
 namespace kp {
 
@@ -388,6 +389,30 @@ template <typename N> template <bool LOW> void Separator<N>::bands(Line &l, int 
       }
     };
     int x = x0;
+#if defined(KP_EIGHTS)
+    if constexpr (kN == 4)
+      for (; x + 16 <= x1; x += 16) {
+        v8f r[2], i[2], y[2];
+        for (int g = 0; g < 2; g++) {
+          const v8f v = load8(even + x + 8 * g);
+          r[g] = all8(tr[0]) * v, i[g] = all8(0.f), y[g] = all8(ty[0]) * v;
+        }
+        each_of<kCT / 2>([&](auto tap) KP_LANE_FN {
+          constexpr int k = decltype(tap)::value + 1;
+          const T *after = (k % 2 ? odd : even) + k / 2 + x, *before = (k % 2 ? odd - 1 : even) - k / 2 + x;
+          for (int g = 0; g < 2; g++) {
+            const v8f a = load8(after + 8 * g), b = load8(before + 8 * g), sum = a + b;
+            r[g] += all8(tr[k]) * sum;
+            i[g] += all8(ti[k]) * (a - b);
+            if constexpr (LOW && k <= kYT / 2) y[g] += all8(ty[k]) * sum;
+          }
+        });
+        for (int g = 0; g < 2; g++) {
+          store8(qr + x + 8 * g, r[g]), store8(qi + x + 8 * g, i[g]);
+          if constexpr (LOW) store8(yl + x + 8 * g, y[g]);
+        }
+      }
+#endif
     for (; x + 3 * kN <= x1; x += 3 * kN) pass.template operator()<3>(x);
     for (; x < x1; x += kN) pass.template operator()<1>(x);
   });
@@ -447,6 +472,23 @@ template <typename N> void Separator<N>::onto_grid(Line &l, const float *ring, d
       for (int g = 0; g < VECTORS; g++) N::store(s0 + x + kN * g, a[g]), N::store(s1 + x + kN * g, b[g]);
     };
     int x = 0;
+#if defined(KP_EIGHTS)
+    if constexpr (kN == 4)
+      for (; x + 16 <= kEntries; x += 16) {
+        v8f a[2], b[2];
+        for (int g = 0; g < 2; g++) a[g] = b[g] = all8(zero);
+        each_of<kTaps + ODD_ON>([&](auto sample) KP_LANE_FN {
+          constexpr int K = decltype(sample)::value;
+          const T *in = (K % 3 == 0 ? t0 : K % 3 == 1 ? t1 : t2) + K / 3 + x;
+          for (int g = 0; g < 2; g++) {
+            const v8f v = load8(in + 8 * g);
+            if constexpr (K < kTaps) a[g] += all8(even[K]) * v;
+            if constexpr (constexpr int k = K - ODD_ON; k >= 0 && k < kTaps) b[g] += all8(odd[k]) * v;
+          }
+        });
+        for (int g = 0; g < 2; g++) store8(s0 + x + 8 * g, a[g]), store8(s1 + x + 8 * g, b[g]);
+      }
+#endif
     for (; x + 4 * kN <= kEntries; x += 4 * kN) pass.template operator()<4>(x);
     for (; x < kEntries; x += kN) pass.template operator()<1>(x);
   };
@@ -573,6 +615,17 @@ template <typename N> void Separator<N>::fir(const T *in, T *out, const T *h, in
     V hv[k + 1];
     for (int t = 0; t <= k; t++) hv[t] = N::all(N::value(h[t]));
     int x = 0;
+#if defined(KP_EIGHTS)
+    if constexpr (kN == 4)
+      for (; x + 16 <= n; x += 16) {
+        v8f a = all8(h[0]) * load8(in + x), b = all8(h[0]) * load8(in + x + 8);
+        for (int t = 1; t <= k; t++) {
+          const v8f by = all8(h[t]);
+          a += by * (load8(in + x - t) + load8(in + x + t)), b += by * (load8(in + x + 8 - t) + load8(in + x + 8 + t));
+        }
+        store8(out + x, a), store8(out + x + 8, b);
+      }
+#endif
     for (; x + kN * kMost <= n; x += kN * kMost) pass.template operator()<kMost>(hv, x);
     for (; x < n; x += kN) pass.template operator()<1>(hv, x);
   });

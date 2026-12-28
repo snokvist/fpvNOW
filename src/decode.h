@@ -10,6 +10,7 @@
 #include <complex>
 #include <condition_variable>
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -119,6 +120,13 @@ private:
   int _efd;
 };
 
+class Adapter;
+// Where a simulator's banks go: to the adapter that shows them, while there is one (sim_card.h)
+struct BankSink {
+  std::mutex m;
+  Adapter *to = nullptr;
+};
+
 // One adapter: its receiver and its decoder on two threads of their own (the receiver's sink only copies the banks:
 // its thread is the USB one).
 class Adapter {
@@ -139,6 +147,18 @@ public:
   // Or a PCIe card, whose samples another program puts in `feed` (pci_card.h): 20 MS/s, both antennas; parked until tune()
   // card: beside pci_rx, whose core is kept free (bind_to_core); else from a simulator (sim_card.h)
   Adapter(int index, PciFeed &feed, double gain_db, const kp::PictureOpts &opts, Picture &pic, bool card = true);
+  // Or a simulator (sim_card.h), which calls bank() by way of `from`; it sends no sound. feed: its frequency and gain alone
+  Adapter(int index, PciFeed &feed, std::shared_ptr<BankSink> from, double gain_db, const kp::PictureOpts &opts, Picture &pic);
+  // A bank for the decoder, copied; false: it was written over meanwhile (whole() is asked after the copy), and is left out
+  template <class Whole> bool bank(const uint8_t *data, size_t bytes, const wsdr::BankMeta &m, Whole whole) {
+    std::unique_ptr<Bank> b = spare();
+    b->data.resize(bytes);
+    std::memcpy(b->data.data(), data, bytes);
+    b->bytes = bytes, b->meta = m;
+    const bool ok = whole();
+    give(std::move(b), ok);
+    return ok;
+  }
   static double first_time(const std::string &replay); // the recording's first bank's capture time (0: none)
   static double last_time(const std::string &replay);  // ... and its last sample's
   ~Adapter();
@@ -181,7 +201,12 @@ private:
     wsdr::BankMeta meta;
   };
   void run();
-  void push(const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m); // (the receiver's sink: copies only)
+  void push(const uint8_t *data, size_t bytes, const wsdr::BankMeta &m) { // (the receiver's sink: copies only)
+    bank(data, bytes, m, [] { return true; });
+  }
+  std::unique_ptr<Bank> spare();                 // bank(): room for one,
+  void give(std::unique_ptr<Bank> b, bool whole); // ... and to the decoder with it (or back, not whole)
+  std::shared_ptr<BankSink> _from; // (a simulator's)
   void replay(std::string path, double start, double base, double span);
   void read_feed(); // (_player)
   bool _replaying = false;

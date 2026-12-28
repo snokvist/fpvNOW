@@ -17,7 +17,7 @@ public:
 #else
   static constexpr int kVectors = 1;
 #endif
-  static constexpr int kOver = kVectors * N::kN;    // so far past a chunk it writes, and reads
+  static constexpr int kOver = 16 > kVectors * N::kN ? 16 : kVectors * N::kN;  // so far past a chunk it writes, and reads
   static constexpr int kFront = 24;                 // samples in front of a chunk it reads: the history, in whole vectors
   static_assert(kFront >= kFirHistory && kFront % N::kN == 0);
 

@@ -59,7 +59,7 @@ if (!s.heard) { /* not heard: motors off */ }
 A world in steps shorter than its frames asks for the sticks of each step's own moment, `link.sticks(at)`: with one value for a whole frame,
 the same flick turns the quad further or less far, by where in the frame it falls.
 
-`link.fields()` counts the fields whose picture has begun, 50 or 60 a second: one frame for each is enough. A picture waits for the next one, so
+`link.fields()` counts the fields whose picture has begun, 50 or 60 a second: one frame for each is enough, and `link.wait_field()` waits for the next. A picture waits for the next one, so
 the later a frame is begun that is still ready by then, the sooner its sticks are seen.
 
 - **`sim/transmitter.h`** makes the samples: PAL or NTSC, FM, the noise of two antennas, 20 MS/s.
@@ -67,4 +67,5 @@ the later a frame is begun that is still ready by then, the sooner its sticks ar
   guess, and turns digital away for now), and gets shared memory for the samples, laid out as the built-in card's (`src/pci_feed.h`). The sticks come over the socket.
 - **`src/sim_card.h`** is fpvNOW's end. It gives noise while there is no game, or while the game stands still.
 
-Measured on a cloud machine (Xeon, 2.1 GHz): the transmitter takes about a third of one core. On a Steam Deck: not measured.
+The transmitter has a second build of its busy functions for AVX2 and FMA, chosen as the program starts (GCC only). On a Steam Deck our whole game takes about half
+of one core with it (docs/measurements.md).

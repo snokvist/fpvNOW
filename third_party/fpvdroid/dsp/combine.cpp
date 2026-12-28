@@ -14,6 +14,7 @@
 #include "bank_paths.h"
 #include "combine_half.h"
 #include "vec.h"
+#include "vec8.h"
 
 namespace kp {
 
@@ -439,12 +440,27 @@ void Combiner::combine_block(cf *a, const cf *b, size_t n, bool hole) {
   const std::array<AdapterLines::Places, 2> sums = {AdapterLines::sum(a, n), AdapterLines::sum(b, n)};
   static_assert(kStill % AdapterLines::kPlaces == 0);
   const v4f krs[2] = {load4(w.k.re), load4(w.k.re + 4)}, kis[2] = {load4(w.k.im), load4(w.k.im + 4)};
+#if defined(KP_EIGHTS)
+  v8f kpairs[2];
+  for (size_t j = 0; j < 2; j++)
+    for (size_t p = 0; p < 4; p++) kpairs[j][2 * p] = w.k.re[4 * j + p], kpairs[j][2 * p + 1] = w.k.im[4 * j + p];
+#endif
   for (size_t from = 0; from < n; from += kStill) {
     const float t = static_cast<float>(from) + 0.5f * (kStill + 1);
     const cf va = w.a + t * w.da, vb = w.b + t * w.db;
     const float ar = va.real(), ai = va.imag(), br = vb.real(), bi = vb.imag();
     const size_t end = std::min(from + kStill, n);
     size_t i = from;
+#if defined(KP_EIGHTS)
+    // Four samples to a vector as they lie (real, imaginary, ...), eight a step: as many as the lines have places
+    const v8f xs = all8(ar), ys = all8(br), xt = {-ai, ai, -ai, ai, -ai, ai, -ai, ai}, yt = {-bi, bi, -bi, bi, -bi, bi, -bi, bi};
+    for (; i + 8 <= end; i += 8)
+      for (size_t j = 0; j < 2; j++) {
+        const v8f u = load8(x + 2 * i + 8 * j), v = load8(y + 2 * i + 8 * j);
+        store8(x + 2 * i + 8 * j, kpairs[j] + xs * u + xt * __builtin_shufflevector(u, u, 1, 0, 3, 2, 5, 4, 7, 6) + ys * v +
+                                      yt * __builtin_shufflevector(v, v, 1, 0, 3, 2, 5, 4, 7, 6));
+      }
+#endif
     for (; i + 4 <= end; i += 4) {  // (written out: the compilers made less of the samples one by one)
       const v4f kr = krs[i / 4 % 2], ki = kis[i / 4 % 2];
       const v4f x0 = load4(x + 2 * i), x1 = load4(x + 2 * i + 4), y0 = load4(y + 2 * i), y1 = load4(y + 2 * i + 4);

@@ -5,6 +5,7 @@
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -72,6 +73,17 @@ struct Window::Impl {
   kp::OsdLayer osd_layer;
   std::shared_ptr<const kp::PictureLayer> osd_shown;
   uint64_t osd_seen = 0;
+  // What each of the last draws changed of the window, rows from the top [from, to), newest first: a buffer that was shown
+  // `age` draws ago lacks only that (EGL_EXT_buffer_age), and only that is drawn again
+  struct Rows {
+    int from = 0, to = 1 << 30;
+  };
+  struct Changed {
+    Rows picture, hud{0, 0}; // (all of it to begin with)
+  };
+  static constexpr int kAges = 6;
+  std::array<Changed, kAges> changed;
+  bool ages = false; // the driver says how old a buffer is
   std::unique_ptr<Hud> hud; // the figures as the HUD's panels instead (made when first asked for)
   std::unique_ptr<Painter> paint;
   const std::function<void(const Shown &)> *shown = nullptr;
