@@ -112,20 +112,6 @@ bool Window::Impl::import(std::shared_ptr<GpuFrame> f) {
   return true;
 }
 
-namespace {
-
-// A row's colour in the line-quality strip, from its noise over carrier (LineQuality: kNone unknown): as wsdr-studio's
-// strip, red at 5 dB S/N and below, through yellow at 9, green from 13 up; grey unknown. Muted and half see-through,
-// so that it does not draw the eye from the picture
-Rgba quality_colour(float q) {
-  if (!(q > 0) || q >= 100)
-    return {70 / 255.f, 70 / 255.f, 70 / 255.f, 0.5f};
-  const float t = std::clamp((-10.f * std::log10(q) - 5.f) / 8.f, 0.f, 1.f);
-  return {0.2f + 0.45f * std::min(1.f, 2 - 2 * t), 0.2f + 0.45f * std::min(1.f, 2 * t), 0.2f, 0.55f};
-}
-
-} // namespace
-
 Window::Window(Settings &s, bool fullscreen) : _p(new Impl) {
   Impl &p = *_p;
   p.vsync = s.vsync, p.fullscreen = fullscreen, p.s = &s;
@@ -233,9 +219,9 @@ namespace {
 
 constexpr float kNoticePropDp = 52.5f, kNoticeDp = 15.5f;
 
-// The sticks, the notice and the strip over a window w wide and h high whose picture is at (px, py, pw, ph) (the figures:
-// OSD characters, osd.h, or the HUD's, hud.h). q: each row's quality as its colour; of those what is in the window's rows [from, to) at least
-void lay_out(Painter &pt, const Overlay &ov, bool hud, const std::vector<Rgba> *q, int w, int h, int px, int py, int pw, int ph, float dp, double now, int from, int to) {
+// The sticks and the notice over a window w wide and h high whose picture is at (px, py, pw, ph) (the figures:
+// OSD characters, osd.h, or the HUD's, hud.h)
+void lay_out(Painter &pt, const Overlay &ov, bool hud, int w, int h, int px, int py, int pw, int ph, float dp, double now) {
   const int em_px = static_cast<int>(std::lround(12.5f * dp));
   const float em = static_cast<float>(em_px);
   const float m = std::round(em * 0.9f);
@@ -277,21 +263,6 @@ void lay_out(Painter &pt, const Overlay &ov, bool hud, const std::vector<Rgba> *
       for (size_t i = 0; i < lines.size(); i++)
         pt.text(x, y + step * static_cast<float>(i), lines[i], size, colour, face);
   }
-  if (q && !q->empty()) { // each row's quality beside the picture's right edge (over it where there is no bar)
-    const float sw = std::max(3.f, std::round(em * 0.3f));
-    const float x = static_cast<float>(px + pw) + (static_cast<float>(w - px - pw) >= sw ? 0.f : -sw);
-    const float rh = static_cast<float>(ph) / static_cast<float>(q->size());
-    for (size_t r = 0; r < q->size();) { // (runs of one colour, one rectangle)
-      const Rgba c = (*q)[r];
-      size_t e = r + 1;
-      while (e < q->size() && (*q)[e] == c)
-        e++;
-      const float y0 = static_cast<float>(py) + rh * static_cast<float>(r), y1 = static_cast<float>(py) + rh * static_cast<float>(e);
-      if (y1 + 2 >= static_cast<float>(from) && y0 - 2 <= static_cast<float>(to))
-        pt.rect(x, y0, sw, rh * static_cast<float>(e - r), c);
-      r = e;
-    }
-  }
 }
 
 } // namespace
@@ -321,11 +292,10 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   // time, longer than from one field to the next
   constexpr double kNextFieldS = 0.025;
   bool held = false; // (one is waiting so)
-  std::vector<Rgba> shades; // each row's quality (Field::q) as its colour
   Window::Impl::Rows fresh{1 << 30, 0}; // the picture's rows that came since the last draw
   std::array<int, 7> laid{};            // where things were in it
 
-  // One frame: the picture (the field, or the card), the strip and the figures; with the field's record for shown()
+  // One frame: the picture (the field, or the card) and the figures; with the field's record for shown()
   const auto draw = [&](bool field) {
     const double at = steady_s();
     if (p.pend_w > 0 && (p.pend_w != p.w || p.pend_h != p.h)) {
@@ -424,14 +394,14 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
           picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph), 0);
         // fpvDROID's sizes by a dp that fits its 470 dp menu to the window
         const float dp = std::clamp(static_cast<float>(p.h) / 560.f, 0.8f, 3.f);
-        lay_out(*p.paint, ov, p.s->hud, card || at - last_field > kFrozenS ? nullptr : &shades, p.w, p.h, px, py, pw, ph, dp, at, whole ? 0 : band[n].from, whole ? p.h : band[n].to);
+        lay_out(*p.paint, ov, p.s->hud, p.w, p.h, px, py, pw, ph, dp, at);
         p.paint->draw(p.w, p.h);
         if (p.s->hud) { // the figures as the HUD's panels
           if (!p.hud)
             p.hud = std::make_unique<Hud>();
           if (whole || band[n].to > p.h - p.hud->rows(p.w, p.h)) // (else none of it is in there)
             p.hud->draw(ov, p.w, p.h, at);
-        } else { // ... as OSD characters, over the screen's 16:9 middle (the goggles' screen), last: over the strip
+        } else { // ... as OSD characters, over the screen's 16:9 middle (the goggles' screen), last
           constexpr int kW = kp::OsdPainter::kScreenW; // (the layer: the goggles' screen, smoothed to this one by the shader)
           const int sw = std::min(p.w, p.h * 16 / 9), sh = sw * 9 / 16;
           if (auto layer = p.osd_layer.update(osd::painter(), p.osd_grid)) {
@@ -561,10 +531,6 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       }
       if (card || full_upload || !have_field)
         dirty = true;
-      const bool all = shades.size() != f.q.size() || full_upload;
-      shades.resize(f.q.size());
-      for (size_t i = all ? 0 : static_cast<size_t>(f.y0); i < (all ? shades.size() : std::min(shades.size(), static_cast<size_t>(f.y1))); i++)
-        shades[i] = quality_colour(f.q[i]);
       fresh.from = std::min(fresh.from, f.y0 - (p.fine ? 4 : 0)), fresh.to = std::max(fresh.to, f.y1);
       have_field = true, card = false, full_upload = false, last_field = now;
       if (p.vsync && now - moved < move_s()) { // (the display may still have that draw)
