@@ -30,7 +30,7 @@ public:
     uint64_t at;  // be on it from this sample on (counted from the first one fed); 0: now
     int channel;
   };
-  struct Slot {        // one of the link's slots, as its time is over
+  struct Slot {        // one of the link's slots, as soon as its packet is read, or its time is over
     uint64_t at = 0;   // the sample where its packet begins, or should have
     int channel = 0;
     uint8_t nonce = 0; // the link's packet counter

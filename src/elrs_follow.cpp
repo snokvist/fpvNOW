@@ -68,7 +68,7 @@ struct Follower::Impl {
     demod = std::make_unique<Demod>(*m, fs);
     seed = p.seed, index0 = p.bytes[1], nonce0 = p.bytes[2];
     set_ratio(p.bytes);
-    period = m->slot_us * 1e-6 * fs, at = p.t * fs + period, k = 1, planned = 0, heard = have, there = 0;
+    period = m->slot_us * 1e-6 * fs, at = p.t * fs + period, k = 1, begun = false, planned = 0, heard = have, there = 0;
     last.reset(), in_last = 0;
     st = {true, p.rate_hz, ratio, 0, 0, 0, 0, st.locks + 1};
   }
@@ -89,16 +89,41 @@ struct Follower::Impl {
     }
   }
 
-  bool read(Slot &s) {
-    const double spare = 0.5e-3 * fs;
-    const uint64_t from = static_cast<uint64_t>(std::max(0.0, at - spare));
-    const size_t n = static_cast<size_t>(m->burst_s() * fs + 2 * spare);
-    x.resize(n);
-    for (size_t i = 0; i < n; i++)
-      x[i] = ring[(from + i) & (ring.size() - 1)];
-    Demod::Info in;
-    const size_t head = static_cast<size_t>((m->preamble + 5) * m->symbol_s() * fs + 2 * spare);
-    if (!demod->run(x.data(), n, off, syms, &in, std::min(head, n)) || !bytes_from_symbols(syms.data(), *m, s.bytes, &s.fixed))
+  // Slot k's packet while it comes in: the demodulator goes along with it, so that it is read right after its end
+  static constexpr double kSpare = 0.5e-3; // s, before it and after
+  bool begun = false;
+  uint64_t from = 0; // the first sample taken
+  size_t got = 0;
+  size_t inside = 0, inside_to = 0, summed = 0; // the samples that are surely the packet's: their power
+  double power = 0;
+  Demod::Step step = Demod::Step::More;
+  Demod::Info in;
+  void take() {
+    const double spare = kSpare * fs;
+    if (!begun) {
+      const double before = std::ceil(kSpare / m->symbol_s()) * m->symbol_s() * fs; // (whole symbols: Demod's windows lie on the preamble's then)
+      from = static_cast<uint64_t>(std::max(0.0, at - before));
+      const size_t n = static_cast<size_t>(m->burst_s() * fs + before + spare), head = static_cast<size_t>((m->preamble + 5) * m->symbol_s() * fs + before + spare);
+      begun = true, got = 0, step = Demod::Step::More;
+      inside = summed = static_cast<size_t>(1.5 * spare), inside_to = static_cast<size_t>(m->burst_s() * fs), power = 0;
+      x.resize(n), demod->open(n, off, std::min(head, n), uid[5] & 1 ? Demod::Way::Usual : Demod::Way::Mirrored);
+    }
+    if (step != Demod::Step::More || have <= from + got)
+      return;
+    const size_t to = static_cast<size_t>(std::min<uint64_t>(have - from, x.size()));
+    for (; got < to; got++)
+      x[got] = ring[(from + got) & (ring.size() - 1)];
+    for (const size_t end = std::min(got, inside_to); summed < end;) { // (256 at a time in single precision)
+      float p = 0;
+      for (const size_t stop = std::min(end, summed + 256); summed < stop; summed++)
+        p += std::norm(x[summed]);
+      power += static_cast<double>(p);
+    }
+    step = demod->go_on(x.data(), got, syms, &in);
+  }
+
+  bool read(Slot &s) { // what take() came to
+    if (step != Demod::Step::Read || !bytes_from_symbols(syms.data(), *m, s.bytes, &s.fixed))
       return false;
     // "wide" switches: a stick packet's CRC takes in its place in the hop, from 1 on
     const int place = (nonce0 + k) % m->hop_every + 1;
@@ -112,11 +137,7 @@ struct Follower::Impl {
     s.type = packet_type(s.bytes), s.cfo_hz = static_cast<float>(in.cfo_hz);
     if (s.type == kSticks)
       sticks_of(s.bytes, s.sticks);
-    double p = 0;
-    const size_t a = static_cast<size_t>(1.5 * spare), b = n - 2 * static_cast<size_t>(spare);
-    for (size_t i = a; i < b; i++)
-      p += std::norm(x[i]);
-    s.dbfs = static_cast<float>(10 * std::log10(p / static_cast<double>(b - a) + 1e-12));
+    s.dbfs = static_cast<float>(10 * std::log10(power / static_cast<double>(inside_to - inside) + 1e-12));
     if (s.type == kSync && is_ours(s.bytes))
       set_ratio(s.bytes);
     return true;
@@ -135,13 +156,18 @@ struct Follower::Impl {
       if (!m)
         return;
     }
-    while (static_cast<double>(have) >= at + (m->burst_s() + 0.5e-3) * fs + 1) {
+    for (;;) {
       Slot s;
       s.channel = channel(hop_of(k)), s.nonce = static_cast<uint8_t>(nonce0 + k);
       s.telemetry = ratio && s.nonce % ratio == 0;
       s.at = static_cast<uint64_t>(at);
-      const bool tuned = at >= there && (planned >= hop_of(k) || hop_of(k) == 0);
-      if (tuned && !s.telemetry) {
+      const bool tuned = at >= there && (planned >= hop_of(k) || hop_of(k) == 0), look = tuned && !s.telemetry;
+      if (look && static_cast<double>(have) >= at)
+        take();
+      // (its time is over, or it is there already)
+      if (static_cast<double>(have) < at + (m->burst_s() + kSpare) * fs + 1 && !(look && begun && step == Demod::Step::Read))
+        break;
+      if (look) {
         s.ok = read(s);
         if (s.ok)
           heard = have;
@@ -150,7 +176,7 @@ struct Follower::Impl {
       }
       if (tuned)
         slots.push_back(s);
-      at += period, k++;
+      at += period, k++, begun = false;
     }
     if (static_cast<double>(have - heard) > kLostS * fs) {
       search();
