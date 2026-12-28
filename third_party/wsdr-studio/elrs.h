@@ -84,8 +84,10 @@ public:
   bool run(const std::complex<float> *x, const std::complex<float> *z, float weigh, size_t n, double f_off_hz, std::vector<int> &syms, Info *info = nullptr, size_t head = 0);
   // The same while the burst still comes in: open() once, then go_on() each time there is more of it, x[0..have) of the n samples it is to
   // have in the end. Each symbol is read as soon as it is there, so little is left to do after the last one. To the same result as run(), which is one step.
+  // syms: the same one each time, it holds what has been read so far.
   // way: how the link's chirps run, where that is known (by the last bit of its UID): the others are not looked for, and the sync word is
   // looked for along the way too. That goes best when the preamble begins a whole number of symbols into x.
+  // With Way::Any nothing is done before `head` samples are there: without a head, all of it at the end.
   enum class Step { More, No, Read };
   enum class Way { Any, Usual, Mirrored };
   void open(size_t n, double f_off_hz, size_t head = 0, Way way = Way::Any);

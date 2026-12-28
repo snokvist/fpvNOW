@@ -644,10 +644,10 @@ Demod::Step Demod::go_on(const std::complex<float> *x, const std::complex<float>
     }
     if (std::abs(cfo) > kMaxCfo)
       return Step::No;
-    syms.resize(static_cast<size_t>(m.payload_syms));
     d.first = start + (2 + m.fine_syms) * d.win + (9 * d.win) / 4;
     d.next = 0, d.worst = 1, d.stage = Impl::Read;
   }
+  syms.resize(static_cast<size_t>(m.payload_syms));
   for (; d.next < m.payload_syms; d.next++) {
     Impl::Peak p;
     const long at = d.first + static_cast<long>(d.next) * d.win;

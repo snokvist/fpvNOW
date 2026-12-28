@@ -16,11 +16,12 @@ static int g_fail = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_fail++; } } while (0)
 
 // weak: once the link is found, its packets are this many times weaker
-static void follow(int rate, float weak, double ppm, bool away) {
+static void follow(int rate, float weak, double ppm, bool away, const char *phrase = "test phrase") {
   const float noise = 0.4f;
   const double fs = 5e6, off = 0.4e6;
   const Mode &m = *mode_for(rate);
-  const Uid uid = uid_of_phrase("test phrase");
+  const Uid uid = uid_of_phrase(phrase);
+  const bool mirrored = !(uid[5] & 1); // (its chirps run the other way)
   const uint16_t seed = static_cast<uint16_t>(((uid[4] << 8 | uid[5]) ^ 3) & 0x3FFF);
   const auto seq = hop_sequence(uid);
   Follower f(uid, fs, off);
@@ -62,7 +63,9 @@ static void follow(int rate, float weak, double ppm, bool away) {
         sticks.push_back(b[0] >> 0 & 3 ? -1 : stick);
         std::vector<int> syms;
         symbols_from_bytes(b, m, syms);
-        burst = elrs_burst(m, syms, fs, off - 30e3, 0, 1, 0);
+        burst = elrs_burst(m, syms, fs, (mirrored ? -1 : 1) * (off - 30e3), 0, 1, 0);
+        if (mirrored)
+          for (auto &v : burst) v = std::conj(v);
       }
       x[i] = hiss[(now + now / hiss.size() * 7919) % hiss.size()];
       const double u = static_cast<double>(now) - start;
@@ -111,5 +114,6 @@ int main() {
   for (const int rate : {50, 150, 250}) follow(rate, 1, 0, false);
   follow(50, 4, 20, false); // 7 dB under the noise of the 5 MHz
   follow(50, 1, -20, true);
+  follow(150, 2, 20, false, "other phrase"); // a UID that ends in an even byte
   return g_fail ? 1 : 0;
 }

@@ -222,6 +222,62 @@ static void test_elrs_narrow(double fs, int channels) {
   }
 }
 
+// A burst read while it comes in: go_on() comes to what run() does, whatever the steps, and as soon as it is all there
+static void test_elrs_steps() {
+  using namespace studio::elrs;
+  using Step = Demod::Step;
+  std::mt19937 rng(17);
+  for (const double fs : {5e6, 20e6})
+    for (const int rate : {50, 100, 150, 250, 333, 500}) {
+      const Mode &m = *mode_for(rate);
+      Demod whole(m, fs), steps(m, fs); // (both kept: what one burst leaves behind must not matter to the next)
+      for (int k = 0; k < 24; k++) {
+        const bool mirrored = k & 1;
+        std::vector<int> syms(static_cast<size_t>(m.payload_syms)), a, b;
+        for (int &s : syms)
+          s = static_cast<int>(rng() % (1u << m.sf));
+        const float noise = (k % 3 == 2 ? 2.2f : 0.3f) * static_cast<float>(std::sqrt(fs / 5e6)); // (some too weak to be read each time)
+        const double lead = 0.3e-3 + k / 24.0 * m.symbol_s(), f = mirrored ? -0.43e6 : 0.43e6;
+        auto x = elrs_burst(m, syms, fs, f, noise, 300u + static_cast<uint32_t>(k), lead);
+        if (mirrored)
+          for (auto &v : x)
+            v = std::conj(v);
+        const size_t end = x.size() - static_cast<size_t>(0.3e-3 * fs); // the last symbol's
+        if (k % 8 == 6)
+          x.resize(x.size() * 3 / 4); // cut
+        const size_t n = x.size(), head = static_cast<size_t>((m.preamble + 5) * m.symbol_s() * fs + 2 * lead * fs);
+        if (k % 4 == 3) { // one given up half way
+          steps.open(n, 0.4e6, head, mirrored ? Demod::Way::Usual : Demod::Way::Mirrored);
+          steps.go_on(x.data(), n / 2, b);
+        }
+        Demod::Info ia, ib;
+        const bool read = whole.run(x.data(), n, 0.4e6, a, &ia, head);
+        if (k % 8 != 6 && k % 3 != 2)
+          CHECK(read && a == syms);
+        if (k % 8 == 6)
+          CHECK(!read);
+        for (const size_t by : {size_t{1000}, size_t{8192}, n / 2 + 1, n}) {
+          steps.open(n, 0.4e6, head, k % 5 == 4 ? Demod::Way::Any : mirrored ? Demod::Way::Mirrored : Demod::Way::Usual);
+          Step s = Step::More;
+          size_t have = 0;
+          while (s == Step::More && have < n) {
+            have = std::min(n, have + by);
+            const std::vector<std::complex<float>> there(x.begin(), x.begin() + static_cast<long>(have)); // (no more than that: for -fsanitize=address)
+            s = steps.go_on(there.data(), have, b, &ib);
+            if (s == Step::More && have < n)
+              CHECK(steps.go_on(there.data(), have, b, &ib) == Step::More); // nothing new
+          }
+          CHECK(s != Step::More); // all of it was there
+          CHECK((s == Step::Read) == read);
+          if (read && s == Step::Read) {
+            CHECK(a == b && ia.first_sample == ib.first_sample && ia.cfo_hz == ib.cfo_hz && ia.sharp == ib.sharp && ia.mirrored == ib.mirrored);
+            CHECK(have <= end + by + static_cast<size_t>(20e-6 * fs)); // right after its last symbol
+          }
+        }
+      }
+    }
+}
+
 // A strong burst, its samples given from every place within a symbol on
 static void test_elrs_starts() {
   using namespace studio::elrs;
@@ -804,6 +860,7 @@ int main() {
   test_elrs_among_others(333), test_elrs_among_others(500);
   test_elrs();
   test_elrs_starts();
+  test_elrs_steps();
   test_elrs_copy();
   test_elrs_narrow(2.5e6, 2); // an 8812BU on a slow USB 2 host
   test_elrs_narrow(5e6, 4);
