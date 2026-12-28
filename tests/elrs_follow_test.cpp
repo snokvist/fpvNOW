@@ -50,15 +50,22 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
         const int nonce = static_cast<int>(slot & 255), index = static_cast<int>(slot / m.hop_every % kHopLength);
         chan = seq[static_cast<size_t>(index)], start = 1000 + (static_cast<double>(slot) + (slot % 3 - 1) * jitter / (m.slot_us * 1e-6)) * period;
         on = nonce % 8 != 0 && !gone;
-        uint8_t b[kBytes] = {0};
+        uint8_t b[kFullBytes] = {0};
+        const bool full = m.bytes == kFullBytes;
         if (chan == kSyncChannel && slot % m.hop_every == m.hop_every - 1) { // a sync packet; telemetry 1:8
-          const uint8_t s[kBytes] = {kSync, static_cast<uint8_t>(index), static_cast<uint8_t>(nonce), 5 << 1, uid[3], uid[4], uid[5], 0};
-          std::copy(s, s + kBytes, b), set_crc(b, seed);
+          const uint8_t s[kBytes] = {kSync, static_cast<uint8_t>(index), static_cast<uint8_t>(nonce), static_cast<uint8_t>(5 << 1 | (rate == 333)), uid[3], uid[4], uid[5], 0};
+          std::copy(s, s + kBytes, b), b[7] = 0;
+          if (!full) set_crc(b, seed);
         } else {
           stick = static_cast<int>(rng() % 1024);
           const uint64_t w = static_cast<uint64_t>(stick) | 512ull << 10 | 100ull << 20 | 900ull << 30;
           for (int j = 0; j < 5; j++) b[1 + j] = static_cast<uint8_t>(w >> (8 * j));
-          set_crc(b, static_cast<uint16_t>(seed ^ (slot % m.hop_every + 1) << 8)); // "wide" switches
+          if (full) b[6] = static_cast<uint8_t>(stick >> 2), b[10] = 77;
+          else set_crc(b, static_cast<uint16_t>(seed ^ (slot % m.hop_every + 1) << 8)); // "wide" switches
+        }
+        if (full) { // (its CRC takes all 16 bits of the seed)
+          const uint16_t c = crc16(b, 11, static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3));
+          b[11] = static_cast<uint8_t>(c), b[12] = static_cast<uint8_t>(c >> 8);
         }
         sticks.push_back(b[0] >> 0 & 3 ? -1 : stick);
         std::vector<int> syms;
@@ -93,16 +100,21 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
         CHECK(std::abs(s.dbfs - 10 * std::log10(1 / (weak * weak) + 2 * noise * noise)) < 0.7f);
         CHECK(std::abs(s.cfo_hz + 30e3f) < 9e3f);
       }
-      if (s.ok && s.type == kSticks) wrong += s.sticks[0] != sticks[static_cast<size_t>(k)] || s.sticks[1] != 512;
+      if (s.ok && s.type == kSticks && m.bytes == kBytes) wrong += s.sticks[0] != sticks[static_cast<size_t>(k)] || s.sticks[1] != 512;
+      if (s.ok && s.type == kSticks && m.bytes == kFullBytes) {
+        int ch[4];
+        sticks_of(s.full, ch);
+        wrong += ch[0] != sticks[static_cast<size_t>(k)] || ch[1] != 512 || s.full[6] != ch[0] >> 2 || s.full[10] != 77;
+      }
     }
   }
   const auto st = f.status();
   sent = static_cast<int>(st.sent), read = static_cast<int>(st.read);
   std::printf("%3d Hz, %.0f times weaker, %+.0f ppm%s: %d of %d read, quality %d %%, clock %+.1f ppm, locks %u\n", rate, static_cast<double>(weak), ppm, away ? ", away for 2.5 s" : "",
               read, sent, st.quality, st.clock_ppm, st.locks);
-  CHECK(st.locked && st.rate_hz == rate && st.tlm_ratio == 8 && tlm > 0 && wrong == 0);
+  CHECK(st.locked && st.rate_hz == rate && st.tlm_ratio == 8 && st.switches == (rate == 333) && tlm > 0 && wrong == 0);
   CHECK(st.locks == (away ? 2u : 1u));
-  CHECK(sent > 0.4 * rate && read >= (rate == 500 ? 0.97 * sent : sent)); // (packets before its first hop do not count. 500 Hz is at its limit in this noise)
+  CHECK(sent > 0.4 * rate && read >= (rate >= 333 ? 0.97 * sent : sent)); // (packets before its first hop do not count. 333 and 500 Hz are at their limit in this noise)
   CHECK(jitter > 0 || std::abs(st.clock_ppm - ppm) < 8);
 }
 
@@ -120,7 +132,7 @@ int main() {
     for (int i = 0; i < kChannels; i++) seen[q[static_cast<size_t>(b + i)] / 64] |= 1ull << q[static_cast<size_t>(b + i)] % 64;
     CHECK(q[static_cast<size_t>(b)] == kSyncChannel && seen[0] == ~0ull && seen[1] == 0xFFFF);
   }
-  for (const int rate : {50, 150, 250}) follow(rate, 1, 0, false);
+  for (const int rate : {50, 100, 150, 250, 333}) follow(rate, 1, 0, false);
   follow(50, 4, 20, false); // 7 dB under the noise of the 5 MHz
   follow(50, 1, -20, true);
   follow(150, 2, 20, false, "other phrase"); // a UID that ends in an even byte

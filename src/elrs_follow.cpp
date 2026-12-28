@@ -38,7 +38,7 @@ struct Follower::Impl {
   std::unique_ptr<Demod> demod;
   std::vector<int> syms;
   uint16_t seed = 0;
-  int nonce0 = 0, index0 = 0, ratio = 0;
+  int nonce0 = 0, index0 = 0, ratio = 0, switches = 0;
   long k = 0;                 // the next slot, counted from the sync packet's
   double at = 0, period = 0;  // where slot k begins, in samples; from one to the next
   long planned = 0;           // the last hop given, counted from the sync packet's channel
@@ -49,6 +49,9 @@ struct Follower::Impl {
   Status st;
 
   Impl(const Uid &u, double f, double o) : uid(u), fs(f), off(o), seq(hop_sequence(u)), ring(size_t{1} << 20) {
+    const uint8_t none[kFullBytes] = {0};
+    uint8_t some[kBytes];
+    from_full(none, some); // (its table takes some 0.1 s the first time: not while packets come in)
     scan.expect(static_cast<uint16_t>(((u[4] << 8 | u[5]) ^ 3) & 0x3FFF)); // (ExpressLRS 3's)
     search();
   }
@@ -61,7 +64,7 @@ struct Follower::Impl {
   long hop_of(long slot) const { return (nonce0 + slot) / m->hop_every - nonce0 / m->hop_every; }
   int channel(long hop) const { return seq[static_cast<size_t>((index0 + hop) % kHopLength)]; }
   bool is_ours(const uint8_t *b) const { return b[4] == uid[3] && b[5] == uid[4] && b[6] == uid[5]; }
-  void set_ratio(const uint8_t *b) { const int r = b[3] >> 1 & 7; ratio = r ? 1 << (8 - r) : 0; }
+  void set_ratio(const uint8_t *b) { const int r = b[3] >> 1 & 7; ratio = r ? 1 << (8 - r) : 0, switches = b[3] & 1; }
 
   void lock(const Packet &p) {
     m = mode_for(p.rate_hz);
@@ -125,7 +128,10 @@ struct Follower::Impl {
   }
 
   bool read(Slot &s) { // what take() came to
-    if (step != Demod::Step::Read || !bytes_from_symbols(syms.data(), *m, s.bytes, &s.fixed))
+    const bool full = m->bytes == kFullBytes;
+    if (step != Demod::Step::Read || !bytes_from_symbols(syms.data(), *m, full ? s.full : s.bytes, &s.fixed))
+      return false;
+    if (full && from_full(s.full, s.bytes) != seed)
       return false;
     // "wide" switches: a stick packet's CRC takes in its place in the hop, from 1 on
     const int place = (nonce0 + k) % m->hop_every + 1;
@@ -153,7 +159,7 @@ struct Follower::Impl {
       found.clear();
       scan.feed(y, n, static_cast<double>(have) / fs, 0, found);
       for (const Packet &p : found)
-        if (p.type == kSync && is_ours(p.bytes) && mode_for(p.rate_hz)->bytes == kBytes)
+        if (p.type == kSync && is_ours(p.bytes))
           lock(p);
       if (!m)
         return;
@@ -199,7 +205,7 @@ void Follower::feed(const std::complex<float> *x, size_t n, std::vector<Slot> &s
 }
 Follower::Status Follower::status() const {
   Status s = _d->st;
-  s.tlm_ratio = _d->ratio;
+  s.tlm_ratio = _d->ratio, s.switches = _d->switches;
   s.quality = _d->in_last ? static_cast<int>(100 * _d->last.count() / _d->in_last) : 0;
   s.clock_ppm = _d->m ? (_d->period / (_d->m->slot_us * 1e-6 * _d->fs) - 1) * 1e6 : 0;
   return s;
