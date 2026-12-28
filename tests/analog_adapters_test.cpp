@@ -24,6 +24,7 @@
 #include "../src/card.h"
 #include "../src/decode.h"
 #include "../src/recorder.h"
+#include "mt_card.h" // (Receiver has one: its constructor here wants to know what it is)
 #include "../src/sound.h"
 #include "../src/stick_nav.h"
 #include "session.h"
