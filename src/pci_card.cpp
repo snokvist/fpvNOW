@@ -59,7 +59,7 @@ std::string PciCard::find() {
   return "";
 }
 
-PciCard::PciCard(std::string address) : Card("RTL8822CE", "RTL", "20 MHz of the band at a time: it goes along with one link"), _address(std::move(address)), _fd(memfd_create("fpvnow-pci", MFD_CLOEXEC)) {
+PciCard::PciCard(std::string address) : Card("RTL8822CE", "RTL", "the whole band"), _address(std::move(address)), _fd(memfd_create("fpvnow-pci", MFD_CLOEXEC)) {
   void *m = _fd >= 0 && ftruncate(_fd, sizeof(PciFeed)) == 0 ? mmap(nullptr, sizeof(PciFeed), PROT_READ | PROT_WRITE, MAP_SHARED, _fd, 0) : MAP_FAILED;
   if (m == MAP_FAILED)
     throw std::runtime_error("no shared memory for the RTL8822CE");

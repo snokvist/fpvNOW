@@ -437,7 +437,7 @@ std::string Adapter::describe() const {
   const wsdr::RxCaps &c = _caps;
   if (_feed || wsdr::mt_pid(c.pid))
     return c.chip;
-  return "8812BU " + c.mac.substr(c.mac.size() > 5 ? c.mac.size() - 5 : 0) + ", " + std::to_string(c.paths) + " antennas";
+  return std::string(c.cu ? "8812CU " : "8812BU ") + c.mac.substr(c.mac.size() > 5 ? c.mac.size() - 5 : 0) + ", " + std::to_string(c.paths) + " antennas";
 }
 
 kp::DecoderStats Adapter::stats() const {

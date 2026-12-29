@@ -169,6 +169,12 @@ int main() {
     b.s.uart = false, b.s.save();
     CHECK(Settings::load().stick_link == -1);
   }
+  { // one for ExpressLRS only: it is a source, and the second one stays on the picture
+    Bench b(false, 4);
+    b.st.elrs_tab = true, b.st.adapters = {{AdapterRow::Kind::First, "a", ""}, {AdapterRow::Kind::Elrs, "RTL8812CU", ""}}, b.m.show(4), b.draw();
+    b.go("SS");
+    CHECK(b.s.rx2 == Job::Elrs && b.s.card == Job::Off);
+  }
   { // sources go while the mark is on them: the next step chooses nothing
     Bench b(false, 4);
     b.st.elrs_tab = b.st.uart = true, b.st.adapters = {{AdapterRow::Kind::Second, "b", ""}, {AdapterRow::Kind::Card, "Card", ""}}, b.m.show(4), b.draw();

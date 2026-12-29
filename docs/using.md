@@ -74,13 +74,13 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
   submodule, run directly as root or by `sudo -n` (passwordless sudo; it never prompts). In SDR mode the PC has no
   Wi-Fi or Bluetooth. (Passwordless sudo for just these two scripts protects nothing: whoever can change them, in your
   checkout, has root.)
-  An **RTL8822CE** (Steam Deck) has the same jobs, but cannot scan, and on ELRS it hears a quarter of the band at a time: it moves along with one link, as RX2 does. While it has the job there is no Wi-Fi and
+  An **RTL8822CE** (Steam Deck) has the same jobs, but cannot scan. While it has the job there is no Wi-Fi and
   the computer does not sleep; it goes back to Wi-Fi at Off or when fpvNOW ends, also after a crash. Needs root or passwordless
   sudo. **Nothing limits which memory the card writes to.** If its row says that it could not be given back, restart the computer.
 - **With no 8812BU** the card alone gives the picture: give it the job, and pick the channel. An 8812BU plugged in later is
   used once the card is Off, or at the next start.
 - **ELRS** (with a second adapter, the computer's own card or a receiver on USB). **Source** offers what is there: **Off**; **Built-in**, the
-  computer's own card (not while it carries the digital link; it goes back to Wi-Fi at Off); **RX2**, the second adapter, which then does not help the video; **UART**, an ELRS receiver of your own on a USB serial
+  computer's own card (not while it carries the digital link; it goes back to Wi-Fi at Off); **RX2**, the second adapter, which then does not help the video; **USB** in its place when an **RTL8812CU** is plugged in: it does only this (a USB 2 port will do), and the 8812BUs stay on the video; **UART**, an ELRS receiver of your own on a USB serial
   adapter, or on a board that passes its UART on (CRSF at 420000 baud, only read). With UART no adapter is needed for ELRS, and every kind of
   ExpressLRS works, 900 MHz and F1000 too. Bind it with your phrase and **turn its telemetry off**, or it answers together with the quad's
   receiver. **It knows no battery and no flight mode**, so for stick control only channel 5 says that the quad is armed (off means right at its low end: one
@@ -89,12 +89,12 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
   use another serial device at the same time, and some boards restart when their port is opened. Your user must be allowed to open them: the
   installer sees to it ([install.md](install.md)). An adapter that cannot do 420000 baud is named (an older CP2102).
   An adapter shows the ExpressLRS 2.4 GHz links it hears (wsdr-studio's ELRS decoder):
-  a MediaTek card at 80 MS/s hears the whole band, an RTL8822CE a quarter, RX2 at 40 MS/s half of it at a time. **RX2 and the RTL8822CE move along with one link**: the one
-  you picked, or the one heard most. They hop with it over the whole band (the RTL8822CE not onto its lowest two channels of 80), and so hear nearly all of its packets, and its quad's answers. They need no binding phrase, but have to hear one of the
-  link's sync packets first (some seconds); until then, and with ExpressLRS 4, they stay in the middle and hear a half or a quarter. The other links are heard in between, less well. A
+  all of them hear the whole band, a MediaTek card as it is, the others folded into a sixteenth of the samples. **Of one link these read every packet at the moment it is due**: the one
+  you picked, or the one heard most. They need no binding phrase, but have to hear one of the link's sync packets and some of its hops first (some seconds). The other links, the quads' answers and
+  ExpressLRS 4 are read when they are strong enough to be seen by themselves. Everything on the band lies under the link there, so a strong 2.4 GHz Wi-Fi nearby costs packets. A
   click puts a link on the picture, with the **Ground OSD** on (its default; an analog quad's own OSD is in the video) (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
-  a sixth of a core at 40 MS/s with both antennas, on the Steam Deck a fifth to a quarter; more with several links on the air. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
+  a sixth of a core with both antennas; more with several links on the air. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
   "yours" and picks it for the Ground OSD once it is found; it is kept until fpvNOW ends, never saved.
   It reads ExpressLRS 3 at 50, 100, 150, 250, 333 and 500 Hz (not F500, F1000, D250 and D500: the tab says so when it hears one; nor the dual-band ones), with any switch mode. A link has to be heard
   well once (about 9 dB over the noise). From then on it is followed further down: to about 0 dB at 250 Hz, -6 at 50 Hz, for up to a minute without a packet (some seconds only, if it was heard for less than about 10 s before). An RTL8812BU and an RTL8822CE listen with both antennas. ExpressLRS 4
@@ -130,7 +130,7 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
   **Adapter power**, in dB under its full power. **TX adapter** (two or more, a built-in RTL8822CE too): which one transmits
   (two of a kind: by USB port), not one on ELRS. If it cannot be used, or the link on the RTL8822CE ends, another one does. The **Second adapter**, on USB: **Off** or **Video** (helps to
-  receive: one that is unplugged and comes back, or is plugged in later, joins by itself within some seconds, and the picture goes on); or on ELRS by the ELRS tab (an 8812BU, on a USB port of its own as in analog: not two behind one hub). A change of either starts the link
+  receive: one that is unplugged and comes back, or is plugged in later, joins by itself within some seconds, and the picture goes on); or on ELRS by the ELRS tab (an 8812CU if there is one, else an 8812BU, on a USB port of its own as in analog: not two behind one hub). A change of either starts the link
   again: no picture for some seconds, so on the ground. The computer's own card has a row of its own:
   Off, or on ELRS. An RTL8822CE can
   also be on **Video** (the same setting as analog's; **Spare** while one is on USB): as the TX adapter, or with no USB adapter plugged in, it carries the

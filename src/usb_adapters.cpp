@@ -19,6 +19,7 @@ namespace fpv {
 namespace {
 
 const char *bu_model(uint16_t vid, uint16_t pid) { return wsdr::realtek_pid(vid, pid) == wsdr::kPid8812bu ? "RTL8812BU" : ""; }
+const char *cu_model(uint16_t vid, uint16_t pid) { return wsdr::realtek_pid(vid, pid) == wsdr::kPid8812cu ? "RTL8812CU" : ""; }
 
 std::vector<Plugged> plugged(const char *(*model)(uint16_t vid, uint16_t pid), bool check_open) {
   std::vector<Plugged> v;
@@ -71,6 +72,7 @@ const char *digital_model(uint16_t vid, uint16_t pid) {
 }
 
 std::vector<Plugged> plugged_8812bus(bool check_open) { return plugged(bu_model, check_open); }
+std::vector<Plugged> plugged_8812cus(bool check_open) { return plugged(cu_model, check_open); }
 std::vector<Plugged> plugged_digital(bool check_open) { return plugged(digital_model, check_open); }
 
 const Plugged *link_adapter(const std::vector<Plugged> &there, const std::string &chosen) {

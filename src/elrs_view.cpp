@@ -11,7 +11,7 @@
 namespace fpv {
 
 std::string ElrsView::adapter_words(uint64_t dropped) const {
-  return "Listens to " + std::to_string(links.channels()) + " of the 80 channels" + (links.followed >= 0 ? ", moving along with a link" : "") + (dropped ? ", " + std::to_string(dropped) + " banks dropped" : "");
+  return "Listens to " + std::to_string(links.channels()) + " of the 80 channels" + (links.followed >= 0 ? ", reads one link packet by packet" : "") + (dropped ? ", " + std::to_string(dropped) + " banks dropped" : "");
 }
 
 std::string ElrsView::deaf(const Settings &s) {
@@ -74,7 +74,7 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   links.wanted = s.elrs_link;
   m.elrs_note = s.uart ? uart.words : listening ? listens : deaf(s);
   if (const int f = links.followed; listening && f >= 0) {
-    std::snprintf(b, sizeof b, "Follows link %04X over the whole band.", f);
+    std::snprintf(b, sizeof b, "Reads link %04X packet by packet.", f);
     m.elrs_note = b;
   }
   const std::vector<ElrsLink> ls = listening ? links.list() : std::vector<ElrsLink>{};

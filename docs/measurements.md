@@ -175,7 +175,7 @@ Cardputer Zero with elrs-pocket as the transmitter in the same room (about 45 dB
 side took 33 to 45 % of a core. Heard on 78 channels: the lowest two are out of reach. How a retune goes was measured with a carrier (`pci_rx/steps.cpp`): steady
 within 30 us in 25 of 25 moves of each kind but where a Wi-Fi packet covered it. Not tried: a weak link, a quad's answers, the battery.
 
-**The whole ELRS band folded into 5 MS/s, 2026-12-29** (`tests/elrs_fold.cpp`, not in fpvNOW yet): under its channel filter an 8812BU's sample tap only selects, so with an 80 MHz
+**The whole ELRS band folded into 5 MS/s, 2026-12-29** (`tests/elrs_fold.cpp`): under its channel filter an 8812BU's sample tap only selects, so with an 80 MHz
 channel at 2442 MHz all of the band lies in 5 MHz of samples, each 5 channels on top of the next. No hopping, no sync packet needed, an eighth of the USB data of 40 MS/s. The same
 transmitter as above, 6 to 10 s each: 500 Hz 90.0 % of the packets, 333 Hz 85.0 %, 250 Hz 90.4 %, 50 Hz 80.0 %; 13 % of a core with the start of the adapter. With a 40 MHz channel 54.5 %, 20 MHz
 29.3 % (500 Hz). The price: the noise and the Wi-Fi of the whole band. 5.4 dB less over the noise at 80 than at 20 MHz (6 expected), so about 12 dB less than a window that is not
@@ -183,6 +183,14 @@ folded: some quarter of its range. Which channel a packet was on is known but fo
 Later the same day an 8812CU on USB 2 read 56 to 77 %, an RTL8822CE (Steam Deck) 91.7 % once, the same 8812BU 56 to 80 %: it changes from minute to minute. An 8812BU and an 8812CU at once miss the
 same packets: both read 66.7 %, one alone 1.6 and 1.9 %, neither 29.9 %. So what is on the air covers them, not the receiver. At 5 MS/s an 8822C hears nothing at a gain of 10 dB and
 less (IGI 64 and 72; well at 56).
+
+**... read slot by slot, 2026-12-29** (`src/elrs_slots.cpp`, what fpvNOW does): where a link is known, each packet is read where it has to be, from both antennas, without a detector. Live through
+fpvNOW's own code, both at once, the sender in the same room, of all packets with the telemetry's silent slots counted as missing: 8812BU 98.6 % at 500 Hz, 98.9 at 333, 98.2 at 250, 95.8 at 150, 94.7 at 100,
+92.6 at 50; 8812CU at USB 2 95.3, 95.8, 94.7, 94.4, 96.4, 88.7; 14 to 19 % of a core. 9 to 16 s each: the first seconds, before the link is known, weigh most at the slow rates. On four older recordings with more
+under the link 89.5 to 95.7 % of the slots. Made links: all packets at 0 and at -4 dB over the 5 MHz (500 Hz) and at -9 dB (50 Hz). Not tried: the RTL8822CE with it, a real radio, a quad's answers, a far link.
+
+**A switch of an 8812BU between ELRS and the picture, 2026-12-29:** 146 to 154 ms (54 times, a link on the air). Before, 380 to 530 ms after 5 MS/s: the chip's CPU was switched off at the end of a run, and with it off the
+calibration's mailbox does not answer: the TX calibration failed in 52 of 102 (after 40 MS/s in 7 of 82). It now rests and stays on: none failed of 189.
 
 **Between ELRS and the picture on one adapter, 2026-12-29** (`tests/elrs_live.cpp --switch`; an analog transmitter on 5843 MHz, a 500 Hz link beside it). RTL8812BU, 12 times: 135 to 165 ms to the
 picture's channel, locked 60 to 65 ms later; back 182 to 436 ms, the first packet 7 to 48 ms later. RTL8822CE on a Steam Deck, 9 times: 37 to 62 ms, locked 62 to 65 ms later; back 46 to 51 ms, 6 to 57 ms.
