@@ -54,6 +54,13 @@ void MtMode::start(bool sdr) {
     _state = State::Failed;
     return;
   }
+  // An MT7921AU's Wi-Fi driver holds a part of the card's: the script would stop half way, with Wi-Fi and Bluetooth off
+  if (sdr && std::filesystem::exists("/sys/module/mt7921u", ec)) {
+    std::lock_guard<std::mutex> l(_m);
+    _message = "the driver of a USB MT7921AU is in its way. Unplug that adapter, then: sudo modprobe -r mt7921u";
+    _state = State::Failed;
+    return;
+  }
   _state = State::Running;
   _t = std::thread([this, script] {
     // (without passwordless sudo: "a password is required", the last line; the submodule's path: no quote)

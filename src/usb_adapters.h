@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The adapters on USB: the RTL8812BUs, each at USB 3, and all that digital video can use.
+// The adapters on USB: those for analog video (RTL8812BUs, each at USB 3, and MT7921AUs), and all that digital video can use.
 #pragma once
 #include <atomic>
 #include <cstdint>
@@ -17,8 +17,10 @@ struct Plugged {
   bool usb3, can_open;
   std::string model; // "RTL8812BU"
   std::string place() const { return std::to_string(bus) + "-" + port; } // "2-1": another one at USB 2 than at USB 3
+  uint16_t chip() const { return vid == 0x0e8d && pid == 0x7961 ? 0x7961 : 0xb812; } // of one for analog, as waybeam-sdr's open takes it: kPidMt7921, kPid8812bu
 };
 std::vector<Plugged> plugged_8812bus(bool check_open = false);
+std::vector<Plugged> plugged_analog(bool check_open = false); // ... and the MT7921AUs, after them
 std::vector<Plugged> plugged_8812cus(bool check_open = false); // (for ExpressLRS: elrs_listener.h)
 
 inline constexpr const char *kCardPlace = "card"; // the computer's own card, where a place() is chosen
@@ -41,5 +43,7 @@ const Plugged *helper_adapter(const std::vector<Plugged> &there, const std::stri
 // even if its chip says it has tried (one that kept its power and fell back to USB 2 says so, and would go to USB 3 in
 // the middle of the open). in_use: the places (Plugged::place) of those left alone, not listed; stop: ends the wait.
 std::vector<Plugged> usb3_8812bus(const std::vector<std::string> &in_use, const std::atomic<bool> &stop);
+// ... and the MT7921AUs after them, so that an 8812BU is RX1 where there is one. They come up at USB 3 by themselves
+std::vector<Plugged> analog_adapters(const std::vector<std::string> &in_use, const std::atomic<bool> &stop);
 
 } // namespace fpv

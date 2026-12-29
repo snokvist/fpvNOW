@@ -10,6 +10,7 @@ fpvNOW shows analog and digital (waybeam-now) FPV video with little delay. This 
   | Adapter | Analog | Digital |
   |---|---|---|
   | RTL8812BU (such as TP-Link Archer T3U, T3U Plus) | yes, at USB 3 | yes |
+  | MT7921AU (USB ID `0e8d:7961`, such as EDUP AX3000) | yes, at USB 3, one of them at a time; not tried with fpvNOW yet | no |
   | RTL8812AU, 8812CU, 8812EU, 8733BU, MT7612U | no | yes; of these only the 8812CU has been tried here |
 
 - **Or a built-in card:** the Steam Deck **LCD**'s RTL8822CE works without a USB adapter, after an extra step (below). The Deck **OLED**
@@ -110,6 +111,8 @@ The log is `fpvnow.log` in fpvNOW's folder. **Settings** are in `~/.config/fpvno
 - **Start with a USB adapter** and add the built-in card later. It is easier to see what is wrong.
 - **Too close is as bad as too far:** within a metre or two the transmitter overloads the receiver, and the picture gets waves and lines.
 - **An 8812BU is reserved for fpvNOW on the Deck:** the installer stops SteamOS from using it for ordinary Wi-Fi.
+- **An MT7921AU that is the computer's Wi-Fi is taken for analog video:** as RX1, or as RX2 beside one 8812BU. Its network is gone until fpvNOW ends.
+  Unplug it first, or start with `fpvnow --adapters 1` beside an 8812BU.
 - **One viewer transmits to a camera.** A second one watches with Retransmission off.
 
 ## What has not been tried

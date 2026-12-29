@@ -20,6 +20,7 @@
 #include <nlohmann/json.hpp>
 
 #include "logger.h"
+#include "mt_chip.h"
 #include "pci_feed.h"
 #include "recorder.h"
 #include "sound.h"
@@ -178,11 +179,11 @@ Adapter::Adapter(int index, uint16_t pid, const Plugged *at, double freq_hz, boo
                  Picture &pic)
     : _i(index), _freq(freq_hz), _pic(pic), _rx(std::make_shared<Logger>()) {
   _opts = opts;
-  _mt = wsdr::mt_pid(pid), _bu = pid == wsdr::kPid8812bu;
+  _pid = pid, _mt = wsdr::mt_pid(pid), _bu = pid == wsdr::kPid8812bu;
   _rs.freq = freq_hz > 0 ? freq_hz : 5806e6;
   _rs.rate_sel = 1; // 40 MS/s, 40 MHz channel (an MT7922's or MT7921's: both chains)
   _rs.wide = true;
-  _rs.agc = agc && _mt;
+  _rs.agc = agc && _mt && !at; // (an MT7921AU's: steer_gain, as an 8812BU's)
   _rs.gain_db = _gain = gain_db;
   if (freq_hz <= 0)
     _mode = Mode::Park;
@@ -197,11 +198,11 @@ Adapter::Adapter(int index, uint16_t pid, const Plugged *at, double freq_hz, boo
   _rx.start([this](const uint8_t *bank, size_t bytes, const wsdr::BankMeta &m) { push(bank, bytes, m); });
 }
 
-Adapter::Adapter(int index, double freq_hz, double gain_db, const kp::PictureOpts &opts, Picture &pic)
+Adapter::Adapter(int index, uint16_t pid, double freq_hz, double gain_db, const kp::PictureOpts &opts, Picture &pic)
     : _i(index), _freq(freq_hz), _pic(pic), _rx(std::make_shared<Logger>()) {
   _opts = opts;
-  _bu = _away = true;
-  _caps.gain_max = wsdr::Receiver::gain_max(false), _caps.min_rate_sel = 1; // (an 8812BU's, at USB 3)
+  _pid = pid, _mt = wsdr::mt_pid(pid), _bu = !_mt, _away = true;
+  _caps.gain_max = _mt ? wsdr::mt_chip(pid).gain_max() : wsdr::Receiver::gain_max(false), _caps.min_rate_sel = 1; // (at USB 3)
   _rs.freq = freq_hz > 0 ? freq_hz : 5806e6;
   _rs.rate_sel = 1, _rs.wide = true, _rs.agc = false; // (as above)
   _rs.gain_db = _gain = gain_db;
@@ -435,8 +436,10 @@ std::string Adapter::describe() const {
     return "recording";
   std::lock_guard<std::mutex> l(_set_m);
   const wsdr::RxCaps &c = _caps;
-  if (_feed || wsdr::mt_pid(c.pid))
+  if (_feed || (_mt && _rs.agc))
     return c.chip;
+  if (_mt)
+    return std::string(model()) + ", " + std::to_string(c.paths) + " antennas";
   return std::string(c.cu ? "8812CU " : "8812BU ") + c.mac.substr(c.mac.size() > 5 ? c.mac.size() - 5 : 0) + ", " + std::to_string(c.paths) + " antennas";
 }
 
@@ -479,7 +482,7 @@ void Adapter::let_go() {
 }
 
 // (its threads idle meanwhile: no banks; the new stream is a new run, so the decoder is made anew)
-void Adapter::reopen(const Plugged &at) { reopen(wsdr::kPid8812bu, at.bus, at.port); }
+void Adapter::reopen(const Plugged &at) { reopen(_pid, at.bus, at.port); }
 void Adapter::reopen() { reopen(_caps.pid, -1, ""); }
 
 void Adapter::reopen(uint16_t pid, int bus, const std::string &port) {
@@ -520,6 +523,7 @@ std::string Adapter::status() const {
 wsdr::RxSettings Adapter::for_chip() const {
   wsdr::RxSettings s = _rs;
   s.folds = _mode == Mode::Elrs && _folds;
+  s.agc |= _mt && _mode == Mode::Elrs; // (an MT7921AU's too: the gain set is the picture's)
   if (s.folds) // (the picture's may be low for a strong transmitter near by. Folded, an 8822C hears nothing at 10 dB; MEASURED only at 20)
     s.gain_db = std::max(s.gain_db, 20.0);
   s.rest_us = _mode == Mode::Elrs ? 1000 : 0; // (not for a picture: it would be so much later)
@@ -563,9 +567,9 @@ void Adapter::tune(double hz) {
 }
 
 void Adapter::set_gain(double db) {
-  if (_mt)
-    return;
   std::lock_guard<std::mutex> l(_set_m);
+  if (_rs.agc)
+    return;
   _rs.gain_db = _gain = std::min(db, _caps.gain_max);
   apply();
 }
@@ -578,7 +582,7 @@ int Adapter::gain_now() const {
 void Adapter::steer_gain() {
   std::lock_guard<std::mutex> l(_set_m);
   const float lv = _level;
-  if (_replaying || _mt || lost() || _mode != Mode::Watch || lv < -150 || (lv >= -22 && lv <= -7)) // (-150: no level yet)
+  if (_replaying || _rs.agc || lost() || _mode != Mode::Watch || lv < -150 || (lv >= -22 && lv <= -7)) // (-150: no level yet)
     return;
   // (saturated, above -5 dBFS, the level says too little: 20 dB down)
   const double g = std::clamp(_rs.gain_db - (lv > -5 ? 20 : std::round(lv + 12)), 0.0, _caps.gain_max);
@@ -731,7 +735,9 @@ Adapter::ScanState Adapter::scan_state() const {
 
 // (under _scan_m) the scan's next step: its retune, or the end (parked; a recording does not retune: nothing found)
 void Adapter::next_step(const wsdr::BankMeta &now) {
-  const double hz = _scanner.next();
+  double hz = _scanner.next();
+  if (_mt) // (the plan's last step is past its end, 5945 MHz: no bank would come. From there it still sees E8 whole)
+    hz = std::min(hz, wsdr::mt_chip(_pid).bands.back().hi * 1e6);
   _scan_st.step = _scanner.step(), _scan_st.steps = _scanner.steps();
   _scan_st.found = _scanner.found();
   if (hz <= 0 || _replaying) {

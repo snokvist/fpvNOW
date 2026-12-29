@@ -115,6 +115,7 @@ check() {
     [ -r "$d/idVendor" ] || continue; id=$(cat "$d/idVendor"):$(cat "$d/idProduct")
     case $id in
       0bda:b812 | 2357:012d | 2357:0138 | 2357:0115 | 2357:0116) t="RTL8812BU: analog and digital" ;;
+      0e8d:7961) t="MT7921AU: analog only, at USB 3" ;;
       0bda:8812 | 0bda:c812 | 0bda:a81a | 0bda:f72b | 0e8d:7612) t="digital only" ;;
       *) continue ;;
     esac
