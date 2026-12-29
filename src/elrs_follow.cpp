@@ -8,14 +8,15 @@
 
 namespace studio::elrs {
 
-std::array<uint8_t, kHopLength> hop_sequence(const Uid &u) {
+std::array<uint8_t, kHopLength> hop_sequence(const Uid &u, int ota) {
   // The firmware's: three blocks of all channels, each beginning with the sync channel and otherwise shuffled by its
   // generator, seeded with the UID's last four bytes and the OTA version
-  uint32_t s = static_cast<uint32_t>(u[2]) << 24 | static_cast<uint32_t>(u[3]) << 16 | static_cast<uint32_t>(u[4]) << 8 | (u[5] ^ 3u);
+  uint32_t s = static_cast<uint32_t>(u[2]) << 24 | static_cast<uint32_t>(u[3]) << 16 | static_cast<uint32_t>(u[4]) << 8 | (u[5] ^ static_cast<uint32_t>(ota));
+  const int sync = ota == 4 ? kSyncChannel4 : kSyncChannel;
   std::array<uint8_t, kHopLength> q;
   for (int i = 0; i < kHopLength; i++) {
     const int k = i % kChannels;
-    q[static_cast<size_t>(i)] = static_cast<uint8_t>(k == 0 ? kSyncChannel : k == kSyncChannel ? 0 : k);
+    q[static_cast<size_t>(i)] = static_cast<uint8_t>(k == 0 ? sync : k == sync ? 0 : k);
   }
   for (int i = 0; i < kHopLength; i++)
     if (i % kChannels) {
@@ -25,10 +26,24 @@ std::array<uint8_t, kHopLength> hop_sequence(const Uid &u) {
   return q;
 }
 
+// ExpressLRS 4's numbers of the rates, in a sync packet
+static int number4(int rate_hz) {
+  switch (rate_hz) {
+  case 50: return 21;
+  case 100: return 23;
+  case 150: return 24;
+  case 250: return 27;
+  case 333: return 28;
+  case 500: return 29;
+  default: return -1;
+  }
+}
+
 struct Follower::Impl {
   Uid uid;
   double fs, off;
-  std::array<uint8_t, kHopLength> seq;
+  const std::array<uint8_t, kHopLength> seq3, seq4;
+  int ota = 3; // the link's version
   std::vector<std::complex<float>> ring, x;
   uint64_t have = 0;
   Scanner scan;
@@ -37,7 +52,7 @@ struct Follower::Impl {
   const Mode *m = nullptr; // the link's rate; none: not locked
   std::unique_ptr<Demod> demod;
   std::vector<int> syms;
-  const uint16_t own; // the phrase's seed (ExpressLRS 3's)
+  const uint16_t own16_3, own16_4, own3, own4; // the phrase's seeds in both versions: all 16 bits, and the 14 of the packets of 8 bytes
   uint16_t seed = 0;
   int nonce0 = 0, index0 = 0, ratio = 0, switches = 0, model = -1;
   long k = 0;                 // the next slot, counted from the sync packet's
@@ -49,11 +64,12 @@ struct Follower::Impl {
   size_t in_last = 0;
   Status st;
 
-  Impl(const Uid &u, double f, double o) : uid(u), fs(f), off(o), seq(hop_sequence(u)), ring(size_t{1} << 20), own(static_cast<uint16_t>(((u[4] << 8 | u[5]) ^ 3) & 0x3FFF)) {
+  Impl(const Uid &u, double f, double o) : uid(u), fs(f), off(o), seq3(hop_sequence(u, 3)), seq4(hop_sequence(u, 4)), ring(size_t{1} << 20),
+    own16_3(static_cast<uint16_t>((u[4] << 8 | u[5]) ^ 3)), own16_4(static_cast<uint16_t>((u[4] << 8 | u[5]) ^ 4 << 8)), own3(own16_3 & 0x3FFF), own4(own16_4 & 0x3FFF) {
     const uint8_t none[kFullBytes] = {0};
     uint8_t some[kBytes];
     from_full(none, some); // (its table takes some 0.1 s the first time: not while packets come in)
-    scan.expect(own);
+    scan.expect(own3, own4);
     search();
   }
 
@@ -63,22 +79,36 @@ struct Follower::Impl {
     scan.gap();
   }
   long hop_of(long slot) const { return (nonce0 + slot) / m->hop_every - nonce0 / m->hop_every; }
-  int channel(long hop) const { return seq[static_cast<size_t>((index0 + hop) % kHopLength)]; }
+  int channel(long hop) const { return (ota == 4 ? seq4 : seq3)[static_cast<size_t>((index0 + hop) % kHopLength)]; }
   // (The low 6 bits of the UID's last byte are changed by the radio's model match. The seed, which is made of the same byte, is not: it says whose it is)
-  bool is_ours(const uint8_t *b, uint16_t q) const { return q == own && b[4] == uid[3] && b[5] == uid[4] && ((b[6] ^ uid[5]) & 0xC0) == 0; }
+  // The version it is a sync packet of this link in; 0: it is none. (ExpressLRS 4 does not say the UID's byte 3)
+  int ours(const uint8_t *b, uint16_t q) const {
+    if (b[5] != uid[4] || ((b[6] ^ uid[5]) & 0xC0))
+      return 0;
+    return q == own3 && b[4] == uid[3] ? 3 : q == own4 ? 4 : 0;
+  }
+  // One to begin with: one of 4 also has to say the rate and the channel it was heard at. (Before the radio goes to another rate its sync packets
+  // name that one: they are not begun with, and it goes on with the next ones)
+  int begins(const Packet &p) const {
+    const int v = p.type == kSync ? ours(p.bytes, p.seed) : 0;
+    if (v && p.bytes[1] >= kHopLength)
+      return 0;
+    return v == 4 && (p.bytes[3] != number4(p.rate_hz) || seq4[p.bytes[1]] != std::lround(p.mhz - channel_mhz(0))) ? 0 : v;
+  }
   void take_sync(const uint8_t *b) {
-    const int r = b[3] >> 1 & 7, changed = b[6] ^ uid[5];
-    ratio = r ? 1 << (8 - r) : 0, switches = b[3] & 1, model = changed ? ~changed & 63 : -1;
+    const uint8_t how = b[ota == 4 ? 4 : 3];
+    const int r = how >> 1 & 7, changed = b[6] ^ uid[5];
+    ratio = r ? 1 << (8 - r) : 0, switches = (how & 1) | (ota == 4 ? how >> 7 << 1 : 0), model = changed ? ~changed & 63 : -1;
   }
 
-  void lock(const Packet &p) {
-    m = mode_for(p.rate_hz);
+  void lock(const Packet &p, int version) {
+    ota = version, m = mode_for(p.rate_hz);
     demod = std::make_unique<Demod>(*m, fs);
     seed = p.seed, index0 = p.bytes[1], nonce0 = p.bytes[2];
     take_sync(p.bytes);
     period = m->slot_us * 1e-6 * fs, at = p.t * fs + period, k = 1, begun = false, planned = 0, heard = have, there = 0;
     last.reset(), in_last = 0;
-    st = {true, p.rate_hz, ratio, 0, 0, 0, 0, st.locks + 1};
+    st = {true, ota, p.rate_hz, ratio, 0, 0, 0, 0, st.locks + 1};
   }
 
   // Hops to come: from the last one already due on. In the middle of the silence before the packet, at most 2 ms ahead of it
@@ -137,12 +167,14 @@ struct Follower::Impl {
     if (step != Demod::Step::Read || !bytes_from_symbols(syms.data(), *m, full ? s.full : s.bytes, &s.fixed))
       return false;
     // (13 bytes: the CRC begins with all 16 bits of the seed, of which from_full says 14)
-    if (full && (from_full(s.full, s.bytes) != seed || crc16(s.full, 11, static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3)) != (s.full[11] | s.full[12] << 8)))
+    // ExpressLRS 4: with the packet counter in it, but for a sync packet's
+    const int counter = ota == 4 && packet_type(full ? s.full : s.bytes) != kSync ? s.nonce : 0;
+    if (full && (from_full(s.full, s.bytes), crc16(s.full, 11, static_cast<uint16_t>((ota == 4 ? own16_4 : own16_3) ^ counter)) != (s.full[11] | s.full[12] << 8)))
       return false;
-    // "wide" switches: a stick packet's CRC takes in its place in the hop, from 1 on
+    // ExpressLRS 3 with "wide" switches: a stick packet's CRC takes in its place in the hop, from 1 on
     const int place = (nonce0 + k) % m->hop_every + 1;
-    const uint16_t q = seed_of(s.bytes) ^ seed;
-    if (q != 0 && q != place << 8)
+    const uint16_t q = seed_of(s.bytes) ^ seed ^ counter;
+    if (q != 0 && (ota == 4 || q != place << 8))
       return false;
     const double err = static_cast<double>(from) + in.first_sample - at;
     if (std::abs(err) > 0.3e-3 * fs) // (another one's with this phrase, or chance)
@@ -152,7 +184,7 @@ struct Follower::Impl {
     if (s.type == kSticks)
       sticks_of(s.bytes, s.sticks);
     s.dbfs = static_cast<float>(10 * std::log10(power / static_cast<double>(inside_to - inside) + 1e-12));
-    if (s.type == kSync && is_ours(s.bytes, seed ^ q))
+    if (s.type == kSync && ours(s.bytes, seed ^ q) == ota)
       take_sync(s.bytes);
     s.model = model;
     return true;
@@ -166,8 +198,8 @@ struct Follower::Impl {
       found.clear();
       scan.feed(y, n, static_cast<double>(have) / fs, 0, found);
       for (const Packet &p : found)
-        if (p.type == kSync && is_ours(p.bytes, p.seed))
-          lock(p);
+        if (const int v = begins(p))
+          lock(p, v);
       if (!m)
         return;
     }

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// One ExpressLRS 3.x link, followed through its hops by a receiver that hears one channel at a time. It waits on the sync
+// One ExpressLRS link, 3.x or 4, followed through its hops by a receiver that hears one channel at a time. It waits on the sync
 // channel for a sync packet of the binding phrase, which says where in the hop order the link is; from then on it says when
 // to tune where, and reads the packet of every slot. No radio in here: samples in, hops out.
+// Which version it is, its sync packet says: the two sync channels are 1 MHz apart, and both are heard from the one it waits on.
 //
 // Made for wsdr-pocket (the M5Stack Cardputer Zero's own Wi-Fi chip hears 5 MHz at a time); fpvNOW's adapters hear the whole band
 // and need only its hop order (hop_sequence). Live there at 50, 100, 250, 333 and 500 Hz
 // (30 s each with one radio, 2026-12-28); 150 Hz differs only in the numbers of its Mode: made packets only so far.
+// ExpressLRS 4: from its source, and tried on made packets only.
 #pragma once
 
 #include <array>
@@ -20,10 +22,11 @@
 namespace studio::elrs {
 
 constexpr int kChannels = 80, kSyncChannel = 41, kHopLength = 240; // channel k: 2400.4 + k MHz
+constexpr int kSyncChannel4 = 40;                                  // ExpressLRS 4's
 inline double channel_mhz(int k) { return 2400.4 + k; }
 using Uid = std::array<uint8_t, 6>;
-// The order in which the link with this UID uses the channels (ExpressLRS 3.x)
-std::array<uint8_t, kHopLength> hop_sequence(const Uid &uid);
+// The order in which the link with this UID uses the channels. ota: ExpressLRS 3 or 4
+std::array<uint8_t, kHopLength> hop_sequence(const Uid &uid, int ota = 3);
 
 class Follower {
 public:
@@ -47,6 +50,7 @@ public:
   };
   struct Status {
     bool locked = false;
+    int ota = 3;             // ExpressLRS 3 or 4: the link's, or the last one's
     int rate_hz = 0, tlm_ratio = 0; // 1 slot in tlm_ratio is telemetry; 0: none
     int quality = 0;         // % of the last 100 packets that were read
     uint64_t sent = 0, read = 0; // since it locked; telemetry slots do not count
@@ -55,7 +59,8 @@ public:
     // The radio's Model Match, as the last sync packet had it: the number of the model that is to obey, 0 to 62; -1: it is off (or the model is
     // number 63: ExpressLRS sends the same then). A receiver of another number hears the link, and must not hand on its sticks: that is the caller's to see to
     int model = -1;
-    int switches = 0;        // the last sync packet's switch mode: 0 "wide" (at 100 and 333 Hz 8 or 12 channels), 1 "hybrid" (16 channels)
+    int switches = 0;        // the last sync packet's switch mode: 0 "wide" (at 100 and 333 Hz 8 channels; in ExpressLRS 3 it may also be 12), 1 "hybrid" (16 channels),
+                             // 2 (ExpressLRS 4 only) 12 channels
   };
   // fs: 5e6 (what Demod and Scanner take). off_hz: where a channel's centre is in the samples while tuned to it.
   Follower(const Uid &uid, double fs, double off_hz);
