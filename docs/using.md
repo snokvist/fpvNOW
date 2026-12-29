@@ -89,12 +89,12 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
   use another serial device at the same time, and some boards restart when their port is opened. Your user must be allowed to open them: the
   installer sees to it ([install.md](install.md)). An adapter that cannot do 420000 baud is named (an older CP2102).
   An adapter shows the ExpressLRS 2.4 GHz links it hears (wsdr-studio's ELRS decoder):
-  all of them hear the whole band, a MediaTek card as it is, the others folded into a sixteenth of the samples. **Of one link these read every packet at the moment it is due**: the one
+  all of them hear the whole band, a MediaTek card as it is, the others folded into a sixteenth of the samples. **Of one link they read every packet at the moment it is due**: the one
   you picked, or the one heard most. They need no binding phrase, but have to hear one of the link's sync packets and some of its hops first (some seconds). The other links, the quads' answers and
-  ExpressLRS 4 are read when they are strong enough to be seen by themselves. Everything on the band lies under the link there, so a strong 2.4 GHz Wi-Fi nearby costs packets. A
+  ExpressLRS 4 are read when they are strong enough to be seen by themselves. Folded, everything on the band lies under the link, so a strong 2.4 GHz Wi-Fi nearby costs packets. A
   click puts a link on the picture, with the **Ground OSD** on (its default; an analog quad's own OSD is in the video) (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
-  a sixth of a core with both antennas; more with several links on the air. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
+  a sixth of a core with both antennas, two thirds on a MediaTek card; more with several links on the air. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
   "yours" and picks it for the Ground OSD once it is found; it is kept until fpvNOW ends, never saved.
   It reads ExpressLRS 3 at 50, 100, 150, 250, 333 and 500 Hz (not F500, F1000, D250 and D500: the tab says so when it hears one; nor the dual-band ones), with any switch mode. A link has to be heard
   well once (about 9 dB over the noise). From then on it is followed further down: to about 0 dB at 250 Hz, -6 at 50 Hz, for up to a minute without a packet (some seconds only, if it was heard for less than about 10 s before). An RTL8812BU and an RTL8822CE listen with both antennas. ExpressLRS 4

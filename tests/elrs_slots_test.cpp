@@ -32,6 +32,7 @@ struct Case {
   bool hole = false;      // 60 ms lost in the middle
   bool retune = false;    // away for a second in the middle, the clock of the samples anew
   bool wide = false;      // "wide" switches
+  bool whole = false;     // 80 MS/s, one antenna, not folded
   double least = 0.97;    // of the packets from the time on when it is known
   // out
   int sent = 0, read = 0, wrong = 0, twice = 0, alone = 0;
@@ -39,7 +40,7 @@ struct Case {
 };
 
 static void run(Case &c) {
-  constexpr double fs = fpv::kFoldFs;
+  const double fs = c.whole ? 80e6 : fpv::kFoldFs, centre = c.whole ? 2442e6 : fpv::ElrsSlots::kCentre;
   const Mode &m = *mode_for(c.rate);
   const Uid uid = uid_of_phrase(c.phrase);
   const uint16_t seed = static_cast<uint16_t>(((uid[4] << 8 | uid[5]) ^ 3) & 0x3FFF), seed16 = static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3);
@@ -51,12 +52,12 @@ static void run(Case &c) {
   constexpr int kRatio = 64;
   Scanner sc;
   fpv::ElrsSlots sl;
-  sc.reset(fs, fpv::ElrsSlots::kCentre), sl.reset();
+  sc.reset(fs, centre), sl.reset(fs, centre);
   std::map<long, std::array<uint8_t, kFullBytes>> truth;
-  std::vector<cf> late_a(8192 * 16), late_b(late_a.size()); // (what bursts put beyond the bank in hand)
+  const size_t n = c.whole ? 65536 : 8192;
+  std::vector<cf> late_a(n * 16), late_b(late_a.size()); // (what bursts put beyond the bank in hand)
   std::map<long, int> got;
   long next = 0;
-  constexpr size_t n = 8192;
   double away = 0;
   bool was = false;
   std::vector<cf> a(n), b(n);
@@ -88,7 +89,7 @@ static void run(Case &c) {
       std::copy(p, p + kFullBytes, truth[next].begin());
       std::vector<int> sy;
       symbols_from_bytes(p, m, sy);
-      const double f = channel_mhz(ch) * 1e6 - fpv::ElrsSlots::kCentre + cfo; // (folds by itself)
+      const double f = channel_mhz(ch) * 1e6 - centre + cfo; // (folds by itself)
       // (the burst's own time falls between two samples: its samples are taken there)
       const double when = begin + static_cast<double>(next) * T - t, whole = std::floor(when * fs) / fs;
       std::vector<cf> x = elrs_burst(m, sy, fs, mirrored ? -f : f, 0, 1, when - whole + 1e-9);
@@ -101,8 +102,8 @@ static void run(Case &c) {
     const float up = c.later > 0 && t > c.seconds / 2 ? c.later / c.noise : 1;
     for (size_t i = 0; i < n; i++)
       a[i] = late_a[i] + up * cf(g(rng), g(rng)), b[i] = late_b[i] + up * cf(g(rng), g(rng));
-    std::copy(late_a.begin() + n, late_a.end(), late_a.begin()), std::copy(late_b.begin() + n, late_b.end(), late_b.begin());
-    std::fill(late_a.end() - n, late_a.end(), cf(0)), std::fill(late_b.end() - n, late_b.end(), cf(0));
+    std::copy(late_a.begin() + static_cast<long>(n), late_a.end(), late_a.begin()), std::copy(late_b.begin() + static_cast<long>(n), late_b.end(), late_b.begin());
+    std::fill(late_a.end() - static_cast<long>(n), late_a.end(), cf(0)), std::fill(late_b.end() - static_cast<long>(n), late_b.end(), cf(0));
     if (c.emitter && (at / n) % 6 == 5) {
       std::normal_distribution<float> loud(0, 7);
       for (size_t i = 1000; i < n; i++) {
@@ -119,11 +120,11 @@ static void run(Case &c) {
       continue;
     }
     if (c.retune && away > 0 && away == t)
-      sc.reset(fs, fpv::ElrsSlots::kCentre), sl.reset();
+      sc.reset(fs, centre), sl.reset(fs, centre);
     pk.clear();
     const double utc = 1000 + e + (away > 0 ? 0.4e-3 : 0); // (a new run's stamps are not quite the old one's)
-    sc.feed(a.data(), n, e - away, utc, pk, b.data());
-    sl.feed(a.data(), b.data(), n, e - away, utc, pk, -1);
+    sc.feed(a.data(), n, e - away, utc, pk, c.whole ? nullptr : b.data());
+    sl.feed(a.data(), c.whole ? nullptr : b.data(), n, e - away, utc, pk, -1);
     if (!was && sl.follows() >= 0)
       (away > 0 ? c.back : c.from) = e - away;
     was = sl.follows() >= 0;
@@ -165,6 +166,9 @@ int main() {
   cases.push_back({.name = "retune", .rate = 500, .phrase = odd, .retune = true});
   cases.push_back({.name = "retune", .rate = 100, .phrase = odd, .seconds = 7, .retune = true});
   cases.push_back({.name = "wide switches", .rate = 250, .phrase = odd, .wide = true});
+  cases.push_back({.name = "whole band", .rate = 500, .phrase = odd, .seconds = 2, .whole = true});
+  cases.push_back({.name = "whole band, mirrored", .rate = 333, .phrase = even, .seconds = 3, .retune = true, .whole = true});
+  cases.push_back({.name = "whole band, weak later: -4 dB in 5 MHz", .rate = 500, .phrase = odd, .seconds = 2, .later = 4.5F, .whole = true});
   {
     std::vector<std::thread> t;
     for (size_t k = 0; k < 4; k++)

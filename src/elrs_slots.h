@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// One ExpressLRS 3 link read slot by slot from the whole 2.4 GHz band folded into 5 MHz (Adapter::listen_elrs): once it is known
+// One ExpressLRS 3 link read slot by slot from the whole 2.4 GHz band, folded into 5 MHz (a Realtek adapter: Adapter::listen_elrs) or as it is
+// (a MediaTek card: 80 MS/s, one antenna; the link's channel alone is brought to 5 MS/s, for each packet): once it is known
 // when it sends and on which channel, each packet is read where it has to be. elrs::Scanner finds the link and shows the others.
 // It needs no binding phrase: a sync packet (each some seconds) says where in the hop order the link is and all but 7 bits of what the
 // order is made from, and the packets of the next hops tell which of the 128 orders it is.
@@ -33,9 +34,9 @@ public:
   static double offset(int channel) { return (channel % 5 - 2.1) * 1e6; }
   static constexpr double kShift = -0.5e6, kCentre = kFoldHz - kShift; // (for Scanner::reset)
 
-  // The samples begin anew (a retune). A link that was followed is found again by its clock, without a sync packet
-  void reset();
-  // Contiguous samples of both antennas, shifted; t_end, utc_end: just after the last one. pk: what the Scanner found in them; comes
+  // The samples begin anew (a retune): folded, or 80 MS/s of the band as it is around centre_hz. A link that was followed is found again by its clock, without a sync packet
+  void reset(double fs = kFoldFs, double centre_hz = kCentre);
+  // Contiguous samples of both antennas (b: null where there is one), shifted if folded, a multiple of 16 at 80 MS/s; t_end, utc_end: just after the last one. pk: what the Scanner found in them; comes
   // back with this link's packets, each once. link: the one to follow (Packet::seed), -1: the one heard most
   void feed(const cf *a, const cf *b, size_t n, double t_end, double utc_end, std::vector<studio::elrs::Packet> &pk, int link);
   // Samples were lost before the next feed: how many

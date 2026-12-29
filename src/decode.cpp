@@ -631,18 +631,24 @@ void Adapter::elrs_bank(const Bank &b) {
   if (!links || std::abs(m.centre_hz - kElrsHz) > 40e6) // (the chip's channel nearest: 2437 or 2442 MHz on an 8812BU; or where it went along with a link)
     return;
   _centre = m.centre_hz;
+  const bool whole = _mt && m.fs == 80e6; // (all of the band, not folded)
   if (!_es)
     _es = std::make_unique<studio::elrs::Scanner>();
   if (_es_fresh.exchange(false) || m.gen != _es_gen) {
     if (_folds && m.fs != kFoldFs)
       return void(_es_fresh = true); // (a bank from before the retune)
-    _es->reset(m.fs, _folds ? ElrsSlots::kCentre : m.centre_hz), _slots.reset(), _turn = 0;
+    _es->reset(m.fs, _folds ? ElrsSlots::kCentre : m.centre_hz), _turn = 0;
+    if (_folds || whole)
+      _slots.reset(m.fs, _folds ? ElrsSlots::kCentre : m.centre_hz);
     _es_gen = m.gen;
     _window.reset(m.fs, static_cast<int>(std::lround((m.centre_hz / 1e6 - 2407) / 5)));
     _to_move.clear(), links->followed = -1, _chip_us = m.chip_us;
   } else if (m.seq != _es_next) {
     const uint64_t lost = m.seq > _es_next ? (m.seq - _es_next) * (b.bytes / 8) : 0;
-    _es->gap(lost), _slots.gap(lost), _turn = static_cast<unsigned>((_turn + lost) % 10);
+    _es->gap(lost);
+    if (_folds || whole)
+      _slots.gap(lost);
+    _turn = static_cast<unsigned>((_turn + lost) % 10);
   }
   _es_next = m.seq + 1;
   if (m.paths > 1)
@@ -664,6 +670,14 @@ void Adapter::elrs_bank(const Bank &b) {
     _slots.feed(_a.data(), _b.data(), _a.size(), t_end, t_end, _pk, links->wanted);
     links->followed = _slots.follows();
     links->add(_pk, t_end, studio::elrs::kChannels, _es->unread());
+    return;
+  }
+  if (whole) {
+    const std::complex<float> *z = m.paths > 1 ? _b.data() : nullptr;
+    _es->feed(_a.data(), _a.size(), t_end, t_end, _pk, z);
+    _slots.feed(_a.data(), nullptr, _a.size(), t_end, t_end, _pk, links->wanted);
+    links->followed = _slots.follows();
+    links->add(_pk, t_end, _es->channels(), _es->unread());
     return;
   }
   _chip_us += static_cast<uint32_t>(m.chip_us - static_cast<uint32_t>(_chip_us));

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // By hand: an RTL8812BU listening for ExpressLRS as fpvNOW has it, and what comes of it. Receives only.
 //   elrs_live --bus B --port P [--seconds 10] [--gain 20] [--rate-sel 1|2|3: not folded, moving along] [--pid c812] [--stay 1: does not go along] [--log F: each packet]
-//   elrs_live --card 1 ...: this computer's RTL8822CE instead (as fpvNOW: from the kernel driver and back; no Wi-Fi meanwhile)
+//   elrs_live --card 1 ...: this computer's own card instead (as fpvNOW: from the kernel driver and back; no Wi-Fi meanwhile)
 //   ... --switch 6 [--hold MS]: between ELRS and a picture's channel (--mhz, else 5806) and back, so many times: how long each takes
 //   ... --scan 1: the picture channels on the air
 //   ... --mhz 5806: on a video channel instead, for its banks lost and restarts
@@ -17,7 +17,7 @@
 #include <thread>
 
 #include "../src/decode.h"
-#include "../src/pci_card.h"
+#include "../src/card.h"
 #include "../src/recorder.h"
 #include "../src/sound.h"
 #include "../src/usb_adapters.h"
@@ -66,13 +66,12 @@ int main(int argc, char **argv) {
     fpv::Recorder rec;
     fpv::Sound sound;
     fpv::Picture pic(1, true, rec, sound);
-    std::unique_ptr<fpv::PciCard> own;
+    std::unique_ptr<fpv::Card> own;
     if (card) {
-      if (fpv::PciCard::find().empty())
-        return std::fprintf(stderr, "no RTL8822CE, or not all it needs is beside this program\n"), 1;
-      own = std::make_unique<fpv::PciCard>(fpv::PciCard::find());
+      if (own = fpv::find_card(); !own)
+        return std::fprintf(stderr, "no card fpvNOW knows, or not all it needs is beside this program\n"), 1;
       own->want(true);
-      for (int k = 0; k < 300 && !own->on(); k++)
+      for (int k = 0; k < 900 && !own->settle() && !own->on(); k++)
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
       if (!own->on())
         return std::fprintf(stderr, "the card did not start: %s\n", own->words().c_str()), 1;
