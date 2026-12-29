@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// A made link that hops over the whole band, folded into 5 MS/s, heard by elrs::Scanner and ElrsSlots as an Adapter has them: how many of its
+// packets are read at each rate, plain and mirrored, under noise, under a strong emitter, over a hole and over a retune.
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <set>
+#include <thread>
+
+#include "../src/elrs_slots.h"
+#include "elrs_burst.h"
+
+namespace studio {
+std::mutex &fftw_plan_mutex() {
+  static std::mutex m;
+  return m;
+}
+} // namespace studio
+using namespace studio::elrs;
+using cf = std::complex<float>;
+
+struct Case {
+  const char *name;
+  int rate;
+  const char *phrase;
+  double seconds = 4;
+  float noise = 0.1F;     // of 5 MHz, a component; a packet's level is 1
+  float later = 0;        // ... from the middle on
+  bool emitter = false;   // 20 dB over the link, a sixth of the time, in both antennas with one direction
+  bool hole = false;      // 60 ms lost in the middle
+  bool retune = false;    // away for a second in the middle, the clock of the samples anew
+  bool wide = false;      // "wide" switches
+  double least = 0.97;    // of the packets from the time on when it is known
+  // out
+  int sent = 0, read = 0, wrong = 0, twice = 0, alone = 0;
+  double from = 0, back = 0, db = 0;
+};
+
+static void run(Case &c) {
+  constexpr double fs = fpv::kFoldFs;
+  const Mode &m = *mode_for(c.rate);
+  const Uid uid = uid_of_phrase(c.phrase);
+  const uint16_t seed = static_cast<uint16_t>(((uid[4] << 8 | uid[5]) ^ 3) & 0x3FFF), seed16 = static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3);
+  const bool mirrored = !(uid[5] & 1);
+  const auto order = hop_sequence(uid);
+  std::mt19937 rng(7);
+  std::normal_distribution<float> g(0, c.noise);
+  const double T = m.slot_us * 1e-6 * (1 + 15e-6), begin = 0.0123, cfo = 23e3;
+  constexpr int kRatio = 64;
+  Scanner sc;
+  fpv::ElrsSlots sl;
+  sc.reset(fs, fpv::ElrsSlots::kCentre), sl.reset();
+  std::map<long, std::array<uint8_t, kFullBytes>> truth;
+  std::vector<cf> late_a(8192 * 16), late_b(late_a.size()); // (what bursts put beyond the bank in hand)
+  std::map<long, int> got;
+  long next = 0;
+  constexpr size_t n = 8192;
+  double away = 0;
+  bool was = false;
+  std::vector<cf> a(n), b(n);
+  std::vector<Packet> pk;
+  int sum = 0;
+  for (uint64_t at = 0;; at += n) {
+    const double t = static_cast<double>(at) / fs, e = t + static_cast<double>(n) / fs;
+    if (t > c.seconds)
+      break;
+    for (; begin + static_cast<double>(next) * T < e; next++) { // its packets that begin in this bank
+      const int hop = static_cast<int>(next / m.hop_every), ch = order[static_cast<size_t>(hop % kHopLength)], in = static_cast<int>(next % m.hop_every);
+      if (next % kRatio == 0 && next) // (its receiver's slot: silent)
+        continue;
+      uint8_t p[kFullBytes] = {0};
+      if (hop % 40 == 0 && in == 1) {
+        const uint8_t y[7] = {kSync, static_cast<uint8_t>(hop % kHopLength), static_cast<uint8_t>(next), 2 << 1 | 1, uid[3], uid[4], uid[5]};
+        std::copy(y, y + 7, p);
+      } else {
+        p[0] = kSticks;
+        for (int i = 1; i < (m.bytes == kFullBytes ? 11 : 7); i++)
+          p[i] = static_cast<uint8_t>(next * 37 + i * 11);
+      }
+      if (m.bytes == kFullBytes) {
+        const uint16_t q = crc16(p, 11, seed16);
+        p[11] = static_cast<uint8_t>(q), p[12] = static_cast<uint8_t>(q >> 8);
+      } else {
+        set_crc(p, c.wide && p[0] == kSticks ? seed ^ (in + 1) << 8 : seed);
+      }
+      std::copy(p, p + kFullBytes, truth[next].begin());
+      std::vector<int> sy;
+      symbols_from_bytes(p, m, sy);
+      const double f = channel_mhz(ch) * 1e6 - fpv::ElrsSlots::kCentre + cfo; // (folds by itself)
+      // (the burst's own time falls between two samples: its samples are taken there)
+      const double when = begin + static_cast<double>(next) * T - t, whole = std::floor(when * fs) / fs;
+      std::vector<cf> x = elrs_burst(m, sy, fs, mirrored ? -f : f, 0, 1, when - whole + 1e-9);
+      const size_t o = static_cast<size_t>(std::lround(whole * fs));
+      for (size_t i = 0; i < x.size() && o + i < late_a.size(); i++) {
+        const cf v = mirrored ? std::conj(x[i]) : x[i];
+        late_a[o + i] += v, late_b[o + i] += v * cf(0.2F, 0.7F);
+      }
+    }
+    const float up = c.later > 0 && t > c.seconds / 2 ? c.later / c.noise : 1;
+    for (size_t i = 0; i < n; i++)
+      a[i] = late_a[i] + up * cf(g(rng), g(rng)), b[i] = late_b[i] + up * cf(g(rng), g(rng));
+    std::copy(late_a.begin() + n, late_a.end(), late_a.begin()), std::copy(late_b.begin() + n, late_b.end(), late_b.begin());
+    std::fill(late_a.end() - n, late_a.end(), cf(0)), std::fill(late_b.end() - n, late_b.end(), cf(0));
+    if (c.emitter && (at / n) % 6 == 5) {
+      std::normal_distribution<float> loud(0, 7);
+      for (size_t i = 1000; i < n; i++) {
+        const cf v(loud(rng), loud(rng));
+        a[i] += v, b[i] += v * cf(-0.6F, 0.5F);
+      }
+    }
+    if (c.hole && t > c.seconds / 2 && t < c.seconds / 2 + 0.06) {
+      sc.gap(n), sl.gap(n);
+      continue;
+    }
+    if (c.retune && t > c.seconds / 2 && t < c.seconds / 2 + 1) {
+      away = e;
+      continue;
+    }
+    if (c.retune && away > 0 && away == t)
+      sc.reset(fs, fpv::ElrsSlots::kCentre), sl.reset();
+    pk.clear();
+    const double utc = 1000 + e + (away > 0 ? 0.4e-3 : 0); // (a new run's stamps are not quite the old one's)
+    sc.feed(a.data(), n, e - away, utc, pk, b.data());
+    sl.feed(a.data(), b.data(), n, e - away, utc, pk, -1);
+    if (!was && sl.follows() >= 0)
+      (away > 0 ? c.back : c.from) = e - away;
+    was = sl.follows() >= 0;
+    for (const Packet &p : pk) {
+      const double x = (p.t + away - begin) / T;
+      const long k = std::lround(x);
+      const auto it = truth.find(k);
+      if (std::abs(x - static_cast<double>(k)) * T > 0.1e-3 || it == truth.end() || p.seed != seed || p.rate_hz != c.rate || std::memcmp(it->second.data(), m.bytes == kFullBytes ? p.full : p.bytes, static_cast<size_t>(m.bytes)))
+        c.wrong++;
+      else if (got[k]++)
+        c.twice++;
+      c.alone += sl.follows() < 0, c.db += static_cast<double>(p.db), sum++;
+    }
+  }
+  c.db /= std::max(sum, 1);
+  for (const auto &[k, p] : truth) {
+    const double t = begin + static_cast<double>(k) * T;
+    if (t < (c.later > 0 ? c.seconds / 2 : c.from + 0.1) || t > c.seconds - 0.05 || (c.hole && std::abs(t - c.seconds / 2 - 0.03) < 0.06) || (c.retune && t > c.seconds / 2 - 0.05 && t < c.seconds / 2 + 1.05 + c.back))
+      continue;
+    c.sent++, c.read += got.count(k) > 0;
+  }
+}
+
+int main() {
+  // ("test phrase": its UID ends in an odd byte or an even one, as said by what follows)
+  std::vector<Case> cases;
+  const char *odd = nullptr, *even = nullptr;
+  for (const char *p : {"test phrase", "other bench b", "a third one", "bench four", "number five"})
+    (uid_of_phrase(p)[5] & 1 ? odd : even) = p;
+  for (const int rate : {500, 333, 250, 150, 100, 50})
+    cases.push_back({.name = "plain", .rate = rate, .phrase = rate % 100 ? odd : even, .seconds = rate == 50 ? 7. : 4.});
+  cases.push_back({.name = "mirrored", .rate = 500, .phrase = even});
+  cases.push_back({.name = "not mirrored", .rate = 500, .phrase = odd});
+  cases.push_back({.name = "weak later: 0 dB over 5 MHz of noise", .rate = 500, .phrase = odd, .later = 0.7F, .least = 0.97});
+  cases.push_back({.name = "weaker later: -4 dB", .rate = 500, .phrase = odd, .later = 1.12F, .least = 0.5});
+  cases.push_back({.name = "weak later: -9 dB", .rate = 50, .phrase = odd, .seconds = 9, .later = 2.F, .least = 0.9});
+  cases.push_back({.name = "emitter", .rate = 500, .phrase = odd, .emitter = true, .least = 0.78});
+  cases.push_back({.name = "hole", .rate = 500, .phrase = even, .hole = true});
+  cases.push_back({.name = "retune", .rate = 500, .phrase = odd, .retune = true});
+  cases.push_back({.name = "retune", .rate = 100, .phrase = odd, .seconds = 7, .retune = true});
+  cases.push_back({.name = "wide switches", .rate = 250, .phrase = odd, .wide = true});
+  {
+    std::vector<std::thread> t;
+    for (size_t k = 0; k < 4; k++)
+      t.emplace_back([&, k] {
+        for (size_t i = k; i < cases.size(); i += 4)
+          run(cases[i]);
+      });
+    for (std::thread &x : t)
+      x.join();
+  }
+  int failed = 0;
+  for (const Case &c : cases) {
+    const bool ok = c.from > 0 && c.sent > 50 && c.read >= c.least * c.sent && c.wrong == 0 && c.twice == 0 && (!c.retune || (c.back > 0 && c.back < 1));
+    failed += !ok;
+    std::printf("%s %3d Hz, %s: %d of %d read (%.1f %%), %d wrong, %d twice, %.0f dB; known from %.2f s", ok ? "ok  " : "FAIL", c.rate, c.name, c.read, c.sent, 100. * c.read / std::max(c.sent, 1), c.wrong, c.twice, c.db, c.from);
+    std::printf(c.retune ? ", again %.2f s after the retune\n" : "\n", c.back);
+  }
+  std::printf(failed ? "%d FAILED\n" : "ok\n", failed);
+  return failed != 0;
+}

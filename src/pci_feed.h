@@ -21,6 +21,9 @@ namespace fpv {
 struct PciFeed {
   static constexpr uint32_t kBanks = 512, kBytes = 65536; // 210 ms at 20 MS/s
   static constexpr double kFs = 20e6;
+  // A run at 2442 MHz has the whole 2.4 GHz band folded into 5 MS/s (an 80 MHz channel, nothing filtered: ExpressLRS, elrs_slots.h)
+  static constexpr double kFoldHz = 2442e6, kFoldFs = 5e6;
+  static double fs(double began_hz) { return began_hz == kFoldHz ? kFoldFs : kFs; } // (of a run, by where its first bank was)
   struct Meta {
     uint64_t seq;     // within gen
     double t_utc;     // of its first sample

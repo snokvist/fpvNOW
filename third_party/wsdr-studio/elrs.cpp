@@ -1217,7 +1217,7 @@ bool Scanner::Impl::read(size_t mode, uint64_t s0, uint64_t s1, Ears ears, const
     std::memcpy(pk.bytes, raw, kBytes), pk.seed = seed_of(raw);
   pk.type = packet_type(pk.bytes);
   pk.rate_hz = m.rate_hz;
-  pk.mhz = c.mhz;
+  pk.mhz = c.mhz, pk.cfo_hz = info.cfo_hz;
   return true;
 }
 

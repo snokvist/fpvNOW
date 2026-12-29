@@ -178,7 +178,7 @@ Adapter::Adapter(int index, uint16_t pid, const Plugged *at, double freq_hz, boo
                  Picture &pic)
     : _i(index), _freq(freq_hz), _pic(pic), _rx(std::make_shared<Logger>()) {
   _opts = opts;
-  _mt = wsdr::mt_pid(pid), _bu = !_mt;
+  _mt = wsdr::mt_pid(pid), _bu = pid == wsdr::kPid8812bu;
   _rs.freq = freq_hz > 0 ? freq_hz : 5806e6;
   _rs.rate_sel = 1; // 40 MS/s, 40 MHz channel (an MT7922's or MT7921's: both chains)
   _rs.wide = true;
@@ -346,7 +346,7 @@ void Adapter::replay(std::string path, double start, double base, double span) {
 void Adapter::read_feed() {
   raise_priority();
   uint64_t at = _feed->put.load(std::memory_order_acquire), moved = 0, gen = 0;
-  double centre = 0;
+  double centre = 0, fs = PciFeed::kFs;
   for (;;) {
     {
       std::lock_guard<std::mutex> l(_m);
@@ -360,18 +360,19 @@ void Adapter::read_feed() {
     }
     const PciFeed::Meta x = _feed->meta[at % PciFeed::kBanks];
     wsdr::BankMeta m;
-    m.fs = PciFeed::kFs, m.centre_hz = x.centre_hz, m.paths = 2, m.seq = x.seq, m.gen = static_cast<uint32_t>(x.gen), m.t_utc = x.t_utc;
+    m.centre_hz = x.centre_hz, m.paths = 2, m.seq = x.seq, m.gen = static_cast<uint32_t>(x.gen), m.t_utc = x.t_utc;
     if (x.gen != gen)
-      gen = x.gen, centre = x.centre_hz;
+      gen = x.gen, centre = x.centre_hz, fs = PciFeed::fs(centre);
+    m.fs = fs;
     // The synthesizer's moves in it, or since the last one: where the last of them went, and when (one a bank, but after a hole)
     m.centre_hz = centre, m.chip_us = static_cast<uint32_t>(static_cast<uint64_t>(x.t_utc * 1e6)) | 1u;
     const uint64_t moves = _feed->moved.load(std::memory_order_acquire);
     for (moved = std::max(moved, moves - std::min<uint64_t>(moves, PciFeed::kMoves)); moved < moves; moved++) {
       const PciFeed::Move v = _feed->done[moved % PciFeed::kMoves];
-      if (v.gen > gen || (v.gen == gen && v.t_utc >= x.t_utc + PciFeed::kBytes / 8 / PciFeed::kFs))
+      if (v.gen > gen || (v.gen == gen && v.t_utc >= x.t_utc + PciFeed::kBytes / 8 / fs))
         break;
       if (v.gen == gen)
-        centre = m.hop_hz = v.hz, m.hop_at = static_cast<size_t>(std::max(0.0, v.t_utc - x.t_utc) * PciFeed::kFs);
+        centre = m.hop_hz = v.hz, m.hop_at = static_cast<size_t>(std::max(0.0, v.t_utc - x.t_utc) * fs);
     }
     if (!bank(_feed->data[at % PciFeed::kBanks], PciFeed::kBytes, m, [&] {
           std::atomic_thread_fence(std::memory_order_acquire);
@@ -518,6 +519,7 @@ std::string Adapter::status() const {
 // its 6 GHz band, or past an MT7921's end. Not at USB 2: too narrow a stream. A PCIe card 3 to 7 MHz: its stream is 20 MHz wide
 wsdr::RxSettings Adapter::for_chip() const {
   wsdr::RxSettings s = _rs;
+  s.folds = _mode == Mode::Elrs && _folds;
   s.hops = _mode == Mode::Elrs && goes_along() ? const_cast<wsdr::LiveHops *>(&_orders) : nullptr;
   if (_mode == Mode::Watch && _mt)
     s.freq = std::floor((s.freq - 4e6) / 5e6) * 5e6;
@@ -600,10 +602,15 @@ void Adapter::listen_elrs(ElrsLinks *to, int rate_sel) {
   bool along;
   {
     std::lock_guard<std::mutex> l(_set_m);
-    along = goes_along();
+    _folds = rate_sel == 0 && can_fold();
+    along = goes_along() && rate_sel > 0;
   }
-  const double fs = _feed ? PciFeed::kFs : 80e6 / (1 << rate_sel);
-  retune(along ? ElrsWindow::step_mhz(ElrsWindow::home(fs)) * 1e6 : kElrsHz, _mt ? 0 : rate_sel); // (a MediaTek card: 80 MS/s, one chain, the whole band; a PCIe card: its 20)
+  if (_folds)
+    retune(kFoldHz, 4);
+  else if (_mt || !along)
+    retune(kElrsHz, _mt ? 0 : 1); // (a MediaTek card: 80 MS/s, one chain, the whole band)
+  else
+    retune(ElrsWindow::step_mhz(ElrsWindow::home(_feed ? PciFeed::kFs : 80e6 / (1 << rate_sel))) * 1e6, rate_sel);
 }
 
 void Adapter::unpack_a(const Bank &b) {
@@ -627,12 +634,15 @@ void Adapter::elrs_bank(const Bank &b) {
   if (!_es)
     _es = std::make_unique<studio::elrs::Scanner>();
   if (_es_fresh.exchange(false) || m.gen != _es_gen) {
-    _es->reset(m.fs, m.centre_hz);
+    if (_folds && m.fs != kFoldFs)
+      return void(_es_fresh = true); // (a bank from before the retune)
+    _es->reset(m.fs, _folds ? ElrsSlots::kCentre : m.centre_hz), _slots.reset(), _turn = 0;
     _es_gen = m.gen;
     _window.reset(m.fs, static_cast<int>(std::lround((m.centre_hz / 1e6 - 2407) / 5)));
     _to_move.clear(), links->followed = -1, _chip_us = m.chip_us;
   } else if (m.seq != _es_next) {
-    _es->gap(m.seq > _es_next ? (m.seq - _es_next) * (b.bytes / 8) : 0);
+    const uint64_t lost = m.seq > _es_next ? (m.seq - _es_next) * (b.bytes / 8) : 0;
+    _es->gap(lost), _slots.gap(lost), _turn = static_cast<unsigned>((_turn + lost) % 10);
   }
   _es_next = m.seq + 1;
   if (m.paths > 1)
@@ -641,6 +651,21 @@ void Adapter::elrs_bank(const Bank &b) {
     unpack_a(b);
   const double t_end = m.t_utc + static_cast<double>(_a.size()) / m.fs;
   _pk.clear();
+  if (_folds) {
+    static const auto turns = [] {
+      std::array<std::complex<float>, 10> t;
+      for (size_t k = 0; k < t.size(); k++)
+        t[k] = std::complex<float>(std::polar(1.0, 2 * M_PI * static_cast<double>(k) * ElrsSlots::kShift / kFoldFs));
+      return t;
+    }();
+    for (size_t k = 0; k < _a.size(); k++, _turn = _turn == 9 ? 0 : _turn + 1)
+      _a[k] *= turns[_turn], _b[k] *= turns[_turn];
+    _es->feed(_a.data(), _a.size(), t_end, t_end, _pk, _b.data());
+    _slots.feed(_a.data(), _b.data(), _a.size(), t_end, t_end, _pk, links->wanted);
+    links->followed = _slots.follows();
+    links->add(_pk, t_end, studio::elrs::kChannels, _es->unread());
+    return;
+  }
   _chip_us += static_cast<uint32_t>(m.chip_us - static_cast<uint32_t>(_chip_us));
   if (m.hop_hz > 0)
     _es->move(m.hop_at, m.hop_hz);

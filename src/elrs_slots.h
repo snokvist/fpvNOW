@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// One ExpressLRS 3 link read slot by slot from the whole 2.4 GHz band folded into 5 MHz (Adapter::listen_elrs): once it is known
+// when it sends and on which channel, each packet is read where it has to be. elrs::Scanner finds the link and shows the others.
+// It needs no binding phrase: a sync packet (each some seconds) says where in the hop order the link is and all but 7 bits of what the
+// order is made from, and the packets of the next hops tell which of the 128 orders it is.
+//
+// The fold: channels 5 MHz apart lie on each other. Only one of them is the link's at a time, but the noise and the Wi-Fi of
+// the whole band lie under it. Against that: no detector and no sync word to be found; each symbol from both antennas, weighed by what is under
+// it (one strong emitter's direction taken out); the code read from the symbols' energies, not from the likeliest ones; the CRC with the
+// link's own seed decides. (The idea and its first program: a review of 2026-12-29. MEASURED: docs/measurements.md)
+#pragma once
+
+#include <array>
+#include <complex>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include "elrs_follow.h"
+
+namespace fpv {
+
+constexpr double kFoldHz = 2442e6, kFoldFs = 5e6; // the tuner's centre, 80 MHz wide; the samples a second
+
+class ElrsSlots {
+public:
+  using cf = std::complex<float>;
+  ElrsSlots();
+  ~ElrsSlots();
+  ElrsSlots(const ElrsSlots &) = delete;
+  ElrsSlots &operator=(const ElrsSlots &) = delete;
+  // Where a channel is in the samples (Hz). They are to be shifted by -0.5 MHz first: then none lies over the edge of the 5 MHz
+  static double offset(int channel) { return (channel % 5 - 2.1) * 1e6; }
+  static constexpr double kShift = -0.5e6, kCentre = kFoldHz - kShift; // (for Scanner::reset)
+
+  // The samples begin anew (a retune). A link that was followed is found again by its clock, without a sync packet
+  void reset();
+  // Contiguous samples of both antennas, shifted; t_end, utc_end: just after the last one. pk: what the Scanner found in them; comes
+  // back with this link's packets, each once. link: the one to follow (Packet::seed), -1: the one heard most
+  void feed(const cf *a, const cf *b, size_t n, double t_end, double utc_end, std::vector<studio::elrs::Packet> &pk, int link);
+  // Samples were lost before the next feed: how many
+  void gap(uint64_t lost);
+  int follows() const; // the link; -1: none yet
+
+  struct Counts {
+    uint64_t slots = 0, read = 0; // of the link's packets that were due (its telemetry's slots left out)
+    uint64_t again = 0;           // read at the second try, a strong emitter's direction left out
+  };
+  Counts counts() const;
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> _d;
+};
+
+} // namespace fpv

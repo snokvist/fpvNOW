@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// pci_rx BDF PID FD: an RTL8822CE's samples (20 MS/s, both antennas) into the PciFeed that process PID (fpvNOW) has open as
+// pci_rx BDF PID FD: an RTL8822CE's samples (20 MS/s, or 5 with the ExpressLRS band folded in: PciFeed::kFoldHz; both antennas) into the PciFeed that process PID (fpvNOW) has open as
 // FD, until that asks for the end or is gone. As root, and never by itself: the card has no IOMMU to confine it, so only
 // under pcie_direct_run.py, which takes it from the kernel driver and gives it back however this ends.
 // Frequency and gain as the feed asks, live: a gain change without a gap, a frequency by a new run of the stream; but at
@@ -77,7 +77,12 @@ int channel(double hz) {
   const auto step = [hz](double from, int lo, int hi) { return std::clamp(static_cast<int>(std::lround((hz / 1e6 - from) / 5)), lo, hi); };
   return hz < 3e9 ? step(2407, 1, 13) : step(5000, 16, 233);
 }
-double centre(int ch) { return ((ch < 16 ? 2407 : 5000) + 5 * ch) * 1e6; }
+constexpr int kFold = 0; // (as a channel: PciFeed::kFoldHz)
+double centre(int ch) {
+  if (ch == kFold)
+    return PciFeed::kFoldHz;
+  return ((ch < 16 ? 2407 : 5000) + 5 * ch) * 1e6;
+}
 
 // The synthesizer from one 5 MHz step at 2.4 GHz to another while the samples go on: one register for each antenna, its low
 // byte the step. Nothing else has to follow at the same width. MEASURED on a Steam Deck with a carrier (steps.cpp):
@@ -201,21 +206,25 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "the card did not open\n");
     return 1;
   }
-  const auto select = [](int ch) { return SelectedChannel{.Channel = static_cast<uint8_t>(ch), .ChannelOffset = 0, .ChannelWidth = CHANNEL_WIDTH_20}; };
-  const auto wanted = [&] { return channel(f->want_hz); };
-  int ch = wanted();
+  const auto select = [](int ch) {
+    if (ch == kFold) // (80 MHz wide with channel 1 as its lowest quarter: 2442 MHz in the middle)
+      return SelectedChannel{.Channel = 1, .ChannelOffset = 1, .ChannelWidth = CHANNEL_WIDTH_80};
+    return SelectedChannel{.Channel = static_cast<uint8_t>(ch), .ChannelOffset = 0, .ChannelWidth = CHANNEL_WIDTH_20};
+  };
+  const auto wanted = [&] { const double hz = f->want_hz; return hz == PciFeed::kFoldHz ? kFold : channel(hz); };
+  int ch = wanted() == kFold ? 161 : wanted(); // (the bring-up at 20 MHz, at 5 GHz: it is calibrated there)
   dev->InitWrite(select(ch));
   share_with_bluetooth(*t);
 
-  constexpr double kBank = wsdr::Stream8822c::kBankSamples / PciFeed::kFs; // s
   wsdr::Session session(*t);
   Mover mover(*t, *f);
   int fails = 0;
   for (uint64_t gen = 1; fails < 20 && !ends() && !t->dma_fault(); gen++) {
     if (const int to = wanted(); to != ch)
       dev->SetMonitorChannel(select(ch = to));
+    const double kBank = wsdr::Stream8822c::kBankSamples / PciFeed::fs(centre(ch)); // s
     wsdr::StreamCfg c;
-    c.la.rate_sel = 2, c.la.dma_type = 4, c.la.no_cca = true; // 20 MS/s, both antennas
+    c.la.rate_sel = ch == kFold ? 4 : 2, c.la.dma_type = 4, c.la.no_cca = true; // 20 or 5 MS/s, both antennas
     c.la.igi = f->want_igi & 0x7F, c.live_igi = &f->want_igi;
     c.guard_us = 5;
     wsdr::Stream8822c stream(session, c);
@@ -237,12 +246,12 @@ int main(int argc, char **argv) {
             f->put.store(p + 1, std::memory_order_release);
             fpv::feed_wake(*f);
           }
-          return ++banks % 64 != 0 || (!ends() && wanted() == ch); // (every 26 ms)
+          return ++banks % (ch == kFold ? 16 : 64) != 0 || (!ends() && wanted() == ch); // (every 26 ms)
         },
         &g_stop);
     mover.halt();
     // (one that ran for a second and then failed is not one that keeps failing)
-    fails = r.error.empty() || banks > 2441 ? 0 : fails + 1;
+    fails = r.error.empty() || static_cast<double>(banks) * kBank > 1 ? 0 : fails + 1;
     std::fprintf(stderr, "channel %d: %llu banks, %llu stale%s%s\n", ch, static_cast<unsigned long long>(banks), static_cast<unsigned long long>(r.stale),
                  r.error.empty() ? "" : ", ", r.error.c_str());
   }
