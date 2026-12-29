@@ -134,7 +134,7 @@ struct BankSink {
 class Adapter {
 public:
   // pid: the USB adapter's `at` (Plugged::chip), or the MediaTek card's (wsdr::mt_card_pid). 40 MS/s, both antennas; for ExpressLRS
-  // a MediaTek card 80 MS/s, one chain. freq_hz 0: none yet (parked until tune()); agc: automatic gain (one on USB:
+  // a MediaTek card 80 MS/s, one chain, or 20 of both (listen_elrs). freq_hz 0: none yet (parked until tune()); agc: automatic gain (one on USB:
   // steer_gain() from gain_db, as its chip's own control streaks analog video; a MediaTek card: its chip's), else
   // gain_db; opts: the decoder's
   Adapter(int index, uint16_t pid, const Plugged *at, double freq_hz, bool agc, double gain_db, const kp::PictureOpts &opts, Picture &pic);
