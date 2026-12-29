@@ -188,6 +188,8 @@ less (IGI 64 and 72; well at 56).
 fpvNOW's own code, both at once, the sender in the same room, of all packets with the telemetry's silent slots counted as missing: 8812BU 98.6 % at 500 Hz, 98.9 at 333, 98.2 at 250, 95.8 at 150, 94.7 at 100,
 92.6 at 50; 8812CU at USB 2 95.3, 95.8, 94.7, 94.4, 96.4, 88.7; 14 to 19 % of a core. 9 to 16 s each: the first seconds, before the link is known, weigh most at the slow rates. On four older recordings with more
 under the link 89.5 to 95.7 % of the slots. Made links: all packets at 0 and at -4 dB over the 5 MHz (500 Hz) and at -9 dB (50 Hz). Not tried: the RTL8822CE with it, a real radio, a quad's answers, a far link.
+**A real radio does not send evenly, 2026-12-30** (one with "Wide" switches, 1 answer in 4, no receiver, next to the PC): the packet after a slot left to the receiver comes 55 us later than the others, at all six
+rates, and all of them now and then 9 us late. The slot reader took 2 us at most and read 2 to 18 % of the slots at 500 Hz (the detector the rest: 98 to 100 % in all); now it learns the delay: 99.3 to 99.5 % (8812BU and 8812CU).
 
 **... and on an MT7922, 2026-12-29** (80 MS/s, one antenna, not folded; the same reader): live, the same sender, 500 Hz 97.7 % (12 s; the detector alone, just after it: 90.8), 333 98.4, 250 97.6, 150 96.8, 100 96.0,
 50 91.2. All 80 channels: the lowest two lie just outside the span and fold back into it. 66 % of a core (48 with the detector alone; 31 since: below). To the picture 55 to 59 ms, back 54 to 55 (8 times), the link followed 18 to 25 ms later.

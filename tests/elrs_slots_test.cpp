@@ -37,6 +37,8 @@ struct Case {
   bool holes = false;     // from the middle on 0.1 ms lost just before most packets, where the noise is measured (80 MS/s)
   bool retune = false;    // away for a second in the middle, the clock of the samples anew
   bool wide = false;      // "wide" switches
+  double after = 0;       // s: as a real radio (MEASURED: 55 us): the packet after a slot left to the receiver so much later, and all of them now and then 9 us;
+                          // its receiver answers at `ratio` from the start
   double beside = 0;      // from the middle on so many packets a second of another link, as the Scanner gives them (0.4: its sync packets)
   const char *other = nullptr; // from the middle on another transmitter instead, with this phrase
   int ratio = 64;         // from the middle on the receiver answers in every so many-th slot (before: every 64th)
@@ -51,6 +53,7 @@ struct Case {
   int asked = 0, answers = 0;
   int sent = 0, read = 0, wrong = 0, twice = 0, alone = 0;
   double from = 0, back = 0, db = 0;
+  double slots = 0;       // the share of the slots read by the slot reader itself in the second half
   float db_first = 0, db_last = 0; // the last packet's of each half
 };
 
@@ -65,6 +68,7 @@ static void run(Case &c) {
   auto order = hop_sequence(uid);
   std::mt19937 rng(7);
   std::normal_distribution<float> g(0, c.noise);
+  std::uniform_real_distribution<float> wobble(0, 1);
   const double T = m.slot_us * 1e-6 * (1 + 15e-6), begin = 0.0123, cfo = 23e3;
   constexpr int kRatio = 64;
   Scanner sc;
@@ -78,6 +82,7 @@ static void run(Case &c) {
   long next = 0;
   double away = 0;
   bool was = false;
+  fpv::ElrsSlots::Counts half{};
   std::vector<cf> a(n), b(n);
   std::vector<Packet> pk;
   double due = c.seconds / 2; // (the other link's next packet)
@@ -98,7 +103,8 @@ static void run(Case &c) {
     for (; begin + static_cast<double>(next) * T < e; next++) { // its packets that begin in this bank
       const int hop = static_cast<int>(next / m.hop_every), ch = order[static_cast<size_t>(hop % kHopLength)], in = static_cast<int>(next % m.hop_every);
       const bool later = t > c.seconds / 2;
-      const int ratio = later ? c.ratio : kRatio;
+      const int ratio = later || c.after > 0 ? c.ratio : kRatio;
+      const double odd = c.after > 0 ? ((next - 1) % ratio == 0 ? c.after : 0) + (wobble(rng) < 0.35F ? 9e-6 : 0) + 2e-6 * static_cast<double>(wobble(rng)) : 0;
       const bool answers = next % ratio == 0 && next; // (its receiver's: 60 us late, on a carrier of its own)
       uint8_t p[kFullBytes] = {0};
       if (answers) {
@@ -126,7 +132,7 @@ static void run(Case &c) {
       symbols_from_bytes(p, m, sy);
       const double f = channel_mhz(ch) * 1e6 - centre + (answers ? -31e3 : cfo); // (folds by itself)
       // (the burst's own time falls between two samples: its samples are taken there)
-      const double when = begin + static_cast<double>(next) * T - t + (answers ? 60e-6 : 0), whole = std::floor(when * fs) / fs;
+      const double when = begin + static_cast<double>(next) * T - t + (answers ? 60e-6 : odd), whole = std::floor(when * fs) / fs;
       std::vector<cf> x = elrs_burst(m, sy, fs, mirrored ? -f : f, 0, 1, when - whole + 1e-9);
       const size_t o = static_cast<size_t>(std::lround(whole * fs));
       for (size_t i = 0; i < x.size() && o + i < late_a.size(); i++) {
@@ -134,6 +140,8 @@ static void run(Case &c) {
         late_a[o + i] += v, late_b[o + i] += v * cf(0.2F, 0.7F);
       }
     }
+    if (t <= c.seconds / 2)
+      half = sl.counts();
     const float up = c.later > 0 && t > c.seconds / 2 ? c.later / c.noise : 1;
     for (size_t i = 0; i < n; i++)
       a[i] = late_a[i] + up * cf(g(rng), g(rng)), b[i] = late_b[i] + up * cf(g(rng), g(rng));
@@ -201,6 +209,7 @@ static void run(Case &c) {
     }
   }
   c.db /= std::max(sum, 1);
+  c.slots = static_cast<double>(sl.counts().read - half.read) / static_cast<double>(std::max<uint64_t>(sl.counts().slots - half.slots, 1));
   for (const auto &[k, p] : truth) {
     const double t = begin + static_cast<double>(k) * T;
     if (c.ratio != kRatio && std::abs(t - c.seconds / 2 - 0.25) < 0.3) // (it says so in its next sync packet)
@@ -233,6 +242,12 @@ int main() {
   cases.push_back({.name = "another transmitter later", .rate = 100, .phrase = even, .seconds = 18, .other = odd});
   cases.push_back({.name = "folded 4 times, another transmitter later", .rate = 250, .phrase = odd, .seconds = 16, .other = even, .whole = true, .both = true});
   cases.push_back({.name = "wide switches", .rate = 250, .phrase = odd, .wide = true});
+  cases.push_back({.name = "uneven as a real radio, weak later: 0 dB", .rate = 500, .phrase = odd, .later = 0.7F, .wide = true, .after = 55e-6, .ratio = 4, .least = 0.95});
+  cases.push_back({.name = "uneven, 1 in 2 answers, weak later: 0 dB", .rate = 500, .phrase = odd, .later = 0.7F, .after = 55e-6, .ratio = 2, .least = 0.95});
+  cases.push_back({.name = "uneven, mirrored, weak later: -4 dB", .rate = 250, .phrase = even, .later = 1.12F, .wide = true, .after = 55e-6, .ratio = 4, .least = 0.9});
+  cases.push_back({.name = "uneven, weak later: -4 dB", .rate = 100, .phrase = odd, .seconds = 7, .later = 1.12F, .after = 55e-6, .ratio = 4, .least = 0.9});
+  cases.push_back({.name = "uneven, weak later: -9 dB", .rate = 50, .phrase = odd, .seconds = 14, .later = 2.F, .after = 55e-6, .ratio = 4, .least = 0.85});
+  cases.push_back({.name = "uneven, folded 4 times, weak later", .rate = 500, .phrase = odd, .seconds = 3, .later = 1.4F, .after = 55e-6, .ratio = 4, .whole = true, .both = true, .least = 0.95});
   cases.push_back({.name = "answers in every second slot later", .rate = 500, .phrase = odd, .ratio = 2});
   cases.push_back({.name = "12 dB louder later", .rate = 500, .phrase = odd, .louder = 4});
   cases.push_back({.name = "answers 7 dB under the noise of 5 MHz", .rate = 500, .phrase = odd, .answer = 0.063F, .answers_least = 0.8});
@@ -264,10 +279,10 @@ int main() {
   }
   int failed = 0;
   for (const Case &c : cases) {
-    const bool ok = c.from > 0 && c.sent > 50 && c.read >= c.least * c.sent && c.wrong == 0 && c.twice == 0 && c.answers >= c.answers_least * c.asked && std::abs(c.db_last - c.db_first - 20 * std::log10(c.louder)) < (c.later > 0 ? 99 : 2) && (!c.retune || (c.back > 0 && c.back < 1)) && (!c.other || (c.back > 0 && c.back < 7));
+    const bool ok = c.from > 0 && c.sent > 50 && c.read >= c.least * c.sent && c.wrong == 0 && c.twice == 0 && (c.after <= 0 || c.slots >= c.least) && c.answers >= c.answers_least * c.asked && std::abs(c.db_last - c.db_first - 20 * std::log10(c.louder)) < (c.later > 0 ? 99 : 2) && (!c.retune || (c.back > 0 && c.back < 1)) && (!c.other || (c.back > 0 && c.back < 7));
     failed += !ok;
     std::printf("%s %3d Hz, %s: %d of %d read (%.1f %%), %d wrong, %d twice, %.0f dB; known from %.2f s", ok ? "ok  " : "FAIL", c.rate, c.name, c.read, c.sent, 100. * c.read / std::max(c.sent, 1), c.wrong, c.twice, c.db, c.from);
-    std::printf("; answers %d of %d (the Scanner alone %d)", c.answers, c.asked, c.found);
+    std::printf("; answers %d of %d (the Scanner alone %d); by slots %.1f %%", c.answers, c.asked, c.found, 100 * c.slots);
     std::printf(c.retune ? ", again %.2f s after the retune\n" : c.other ? ", the other one %.2f s after the change\n" : "\n", c.back);
   }
   std::printf(failed ? "%d FAILED\n" : "ok\n", failed);
