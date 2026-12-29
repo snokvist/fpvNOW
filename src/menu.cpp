@@ -792,7 +792,7 @@ float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
   for (const AdapterRow &r : st.adapters) {
     p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
     const bool card = r.kind == AdapterRow::Kind::Card, tx = card && r.video && _s.tx_port == kCardPlace;
-    const Job job = r.kind == AdapterRow::Kind::First ? Job::Picture : !card ? (_s.digital || _s.rx2 == Job::Elrs ? _s.rx2 : Job::Picture) : tx ? Job::Picture : _s.card;
+    const Job job = r.kind == AdapterRow::Kind::First ? Job::Picture : r.kind == AdapterRow::Kind::Elrs ? (_s.rx2 == Job::Elrs ? Job::Elrs : Job::Off) : !card ? (_s.digital || _s.rx2 == Job::Elrs ? _s.rx2 : Job::Picture) : tx ? Job::Picture : _s.card;
     const std::string video = card && !st.tx_ports.empty() ? "Spare" : "Video"; // (Spare: beside one on USB)
     const bool choice = job != Job::Elrs && (card ? !_s.digital || r.video : _s.digital && r.kind == AdapterRow::Kind::Second);
     const std::string words = job == Job::Elrs ? "ELRS" : job == Job::Off || (card && !choice) ? "Off" : video;
@@ -826,14 +826,14 @@ float Menu::elrs_source(Painter &p, Rect c, float y, const MenuState &st) {
     if (there || now == what)
       of.push_back(what), words.push_back(word);
   };
-  bool card = false, rx2 = false;
+  bool card = false, rx2 = false, only = false;
   for (const AdapterRow &r : st.adapters) {
-    rx2 |= r.kind == AdapterRow::Kind::Second;
+    rx2 |= r.kind == AdapterRow::Kind::Second, only |= r.kind == AdapterRow::Kind::Elrs;
     // (not while it carries the digital link: that would be gone)
     card |= r.kind == AdapterRow::Kind::Card && !(_s.digital && r.video && (_s.tx_port == kCardPlace || st.tx_port == kCardPlace || (_s.card == Job::Picture && st.tx_ports.empty())));
   }
   offer(kCard, "Built-in", card);
-  offer(kRx2, "RX2", rx2);
+  offer(kRx2, only ? "USB" : "RX2", rx2 || only);
   offer(kUart, "UART", st.uart);
   const float cw = dp(74) * static_cast<float>(of.size()), h = setting_row(p, c, y, "Source", st.elrs_note + (_s.digital && rx2 ? "\nOn the ground: RX2 on or off can stop the picture for about 10 s" : ""), cw);
   const int at = static_cast<int>(std::find(of.begin(), of.end(), now) - of.begin());

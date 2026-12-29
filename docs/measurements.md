@@ -168,3 +168,58 @@ with neither, the graphics chip busy 27 % and 20 %, and no delay to be measured.
 
 For comparison, wsdr-studio's page had the field on its canvas 12.4 ms (median) after capture, live, before
 Chromium's compositor.
+
+**The Steam Deck's own card goes along with an ExpressLRS link, 2026-12-29** (`pci_rx/main.cpp`, `src/elrs_window.h`): one Deck (LCD), an M5Stack
+Cardputer Zero with elrs-pocket as the transmitter in the same room (about 45 dB over the noise, disarmed), 10 s each, the packets counted by their time slots from
+2 s on, telemetry's slots among those missing. 500 Hz: 95.6 % (staying where it was: 34.3 %), 333 Hz 97.9 %, 250 Hz 98.0 %, 50 Hz 88.8 %. No bank lost, no restart. fpvNOW's
+side took 33 to 45 % of a core. Heard on 78 channels: the lowest two are out of reach. How a retune goes was measured with a carrier (`pci_rx/steps.cpp`): steady
+within 30 us in 25 of 25 moves of each kind but where a Wi-Fi packet covered it. Not tried: a weak link, a quad's answers, the battery.
+
+**The whole ELRS band folded into 5 MS/s, 2026-12-29** (`tests/elrs_fold.cpp`): under its channel filter an 8812BU's sample tap only selects, so with an 80 MHz
+channel at 2442 MHz all of the band lies in 5 MHz of samples, each 5 channels on top of the next. No hopping, no sync packet needed, an eighth of the USB data of 40 MS/s. The same
+transmitter as above, 6 to 10 s each: 500 Hz 90.0 % of the packets, 333 Hz 85.0 %, 250 Hz 90.4 %, 50 Hz 80.0 %; 13 % of a core with the start of the adapter. With a 40 MHz channel 54.5 %, 20 MHz
+29.3 % (500 Hz). The price: the noise and the Wi-Fi of the whole band. 5.4 dB less over the noise at 80 than at 20 MHz (6 expected), so about 12 dB less than a window that is not
+folded: some quarter of its range. Which channel a packet was on is known but for a multiple of 5 MHz. Not tried: a weak link.
+Later the same day an 8812CU on USB 2 read 56 to 77 %, an RTL8822CE (Steam Deck) 91.7 % once, the same 8812BU 56 to 80 %: it changes from minute to minute. An 8812BU and an 8812CU at once miss the
+same packets: both read 66.7 %, one alone 1.6 and 1.9 %, neither 29.9 %. So what is on the air covers them, not the receiver. At 5 MS/s an 8822C hears nothing at a gain of 10 dB and
+less (IGI 64 and 72; well at 56).
+
+**... read slot by slot, 2026-12-29** (`src/elrs_slots.cpp`, what fpvNOW does): where a link is known, each packet is read where it has to be, from both antennas, without a detector. Live through
+fpvNOW's own code, both at once, the sender in the same room, of all packets with the telemetry's silent slots counted as missing: 8812BU 98.6 % at 500 Hz, 98.9 at 333, 98.2 at 250, 95.8 at 150, 94.7 at 100,
+92.6 at 50; 8812CU at USB 2 95.3, 95.8, 94.7, 94.4, 96.4, 88.7; 14 to 19 % of a core. 9 to 16 s each: the first seconds, before the link is known, weigh most at the slow rates. On four older recordings with more
+under the link 89.5 to 95.7 % of the slots. Made links: all packets at 0 and at -4 dB over the 5 MHz (500 Hz) and at -9 dB (50 Hz). Not tried: the RTL8822CE with it, a real radio, a quad's answers, a far link.
+
+**... and on an MT7922, 2026-12-29** (80 MS/s, one antenna, not folded; the same reader): live, the same sender, 500 Hz 97.7 % (12 s; the detector alone, just after it: 90.8), 333 98.4, 250 97.6, 150 96.8, 100 96.0,
+50 91.2. All 80 channels: the lowest two lie just outside the span and fold back into it. 66 % of a core (48 with the detector alone; 31 since: below). To the picture 55 to 59 ms, back 54 to 55 (8 times), the link followed 18 to 25 ms later.
+
+**... for less CPU, 2026-12-29:** all threads on a 500 Hz link, MT7922: 51 % of a core with the detector alone, 70 with the reader added, 33 now. The detector has every fourth sample (10 % of a core for 30; on one recording it
+finds 993 of 1159 packets; every eighth: 852 for 6 %), only what is around a due packet is unpacked, and the samples come in batches of 1 ms (the receiving thread 16 -> 8 %; for ExpressLRS only). All three at once on one sender:
+MT7922 98.3 % at 500 Hz, 98.5 at 333, 92.1 at 50; 8812BU 97.5, 97.7, 92.7; 8812CU 94.4, 95.9, 86.2. The receiver's answers are read in their slots too: made ones 7 dB under the noise of 5 MHz (500 Hz) 26 of 27, the detector
+none of them. Not tried with a real receiver.
+
+**... with both antennas and half the data, 2026-12-29:** an MT7922 whose SDR driver can (`MT7921_SDR_LOWEST`; an older one, or an MT7921: as above) sends both antennas at 20 MS/s, the band folded four times. The process on a 500 Hz link:
+18 to 23 % of a core for 33; the kernel's part of the whole PC 7 to 9 % for 22. The detector has every second sample. The share of the slots read (the sender is silent in 0.8 % at 500 Hz):
+
+| Packets a second | 500 | 333 | 250 | 150 | 100 | 50 |
+|---|---|---|---|---|---|---|
+| both at 20 | 99.2 % | 99.2 | 98.4 | 96.2 | 95.7 | 91.1 |
+| one at 80 | 97.8 % | 98.5 | 97.6 | 96.2 | 96.0 | 92.5 |
+
+(100 and 50: 20 s each, by turns; at both the difference is within the scatter.) To the picture's channel 54 to 59 ms and back 55 to 56, 8 of 8, followed 18 to 45 ms later. **A weak link is where it loses:** made links with the receiver's own
+noise alone fail about 4 to 5 dB sooner than with one antenna at 80 MS/s (the fold costs 6 dB, the second antenna, 3 dB weaker there, gives some back). The Realtek adapters fold 16 times: by the same reckoning 6 dB more. No distant link was tried.
+On the air the MT7922 is nevertheless the least sensitive of the three: the same transmitter in the same room at 14 dB there, 20 at the 8812CU and 24 at the 8812BU (2026-12-29, 9 to 12 o'clock, always within 1 dB). With 6 dB less
+power the 8812BU read 96.5 and 94.6 % at 500 Hz, the 8812CU 94.0 and 93.1 %, the MT7922 nothing in 14 of 14 runs, whatever its gain and with one antenna at 80 MS/s too. To be found a link has to be about 9 dB over the noise of its channel; known once, it is
+followed further down (made links: found at noise 0.5 but not at 0.7, folded 16 times; followed at 2.0 with nothing lost).
+Another transmitter in place of the first, with a phrase of its own: its packets are read from the start, slot by slot after 4 to 6 s (made links of the same rate; a slower one after a faster one takes longer). Before 2026-12-29 the slots stayed with the first one for up to two minutes.
+
+**... on adapters it was not made on, 2026-12-29:** an 8812BU at USB 2 heard nothing and said nothing: its link ships a bank in 1553 to 1584 us of the 1638 it lasts, waybeam-sdr's margin of 8 % then gave 2.5 MS/s, and nothing folds there. Folded it
+has 5 MS/s now on every link of an 8812BU: 98.9 and 98.4 % at 500 Hz. An 8812CU on a link that slow says so (not tried). An RTL8822C keeps two fields of its receive filters (0x810, 0x88C) as at 80 MHz when it goes back to 20 (read on an 8812CU);
+the Steam Deck's program puts them back (not run). An MT7921, and an MT7922 with the older driver: one antenna at 80 MS/s, 97.6 % on the MT7922. An RTL8812EU's module has no reception at 2.4 GHz: not offered.
+
+**A switch of an 8812BU between ELRS and the picture, 2026-12-29:** 146 to 154 ms (54 times, a link on the air). Before, 380 to 530 ms after 5 MS/s: the chip's CPU was switched off at the end of a run, and with it off the
+calibration's mailbox does not answer: the TX calibration failed in 52 of 102 (after 40 MS/s in 7 of 82). It now rests and stays on: none failed of 189.
+
+**Between ELRS and the picture on one adapter, 2026-12-29** (`tests/elrs_live.cpp --switch`; an analog transmitter on 5843 MHz, a 500 Hz link beside it). RTL8812BU, 12 times: 135 to 165 ms to the
+picture's channel, locked 60 to 65 ms later; back 182 to 436 ms, the first packet 7 to 48 ms later. RTL8822CE on a Steam Deck, 9 times: 37 to 62 ms, locked 62 to 65 ms later; back 46 to 51 ms, 6 to 57 ms.
+The 8812BU had 2 restarts and lost 1993 banks (0.4 s) meanwhile, on a computer busy with other work; the Deck none. Before a fix in devourer (`Halrf8822b.cpp`, ltec_wait) an 8812BU hung in the calibration of
+such a switch after 3 to 18 of them, with fpvNOW 0.3.1's way of listening too; since then 70 of 70 (in 8 of them the transmit half of the calibration failed; receiving does not need it).

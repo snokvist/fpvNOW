@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// pci_rx BDF PID FD: an RTL8822CE's samples (20 MS/s, both antennas) into the PciFeed that process PID (fpvNOW) has open as
+// pci_rx BDF PID FD: an RTL8822CE's samples (20 MS/s, or 5 with the ExpressLRS band folded in: PciFeed::kFoldHz; both antennas) into the PciFeed that process PID (fpvNOW) has open as
 // FD, until that asks for the end or is gone. As root, and never by itself: the card has no IOMMU to confine it, so only
 // under pcie_direct_run.py, which takes it from the kernel driver and gives it back however this ends.
-// Frequency and gain as the feed asks, live: a gain change without a gap, a frequency by a new run of the stream.
+// Frequency and gain as the feed asks, live: a gain change without a gap, a frequency by a new run of the stream; but at
+// 2.4 GHz from one to the next in the middle of a run, at the time asked for (PciFeed::ask).
 // Exit: 0 asked to end, 1 it did not start, keeps failing, or the card reached for memory it should not, 2 usage.
 #include <fcntl.h>
 #include <libusb.h>
@@ -21,7 +22,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
+#include <thread>
 
 #include "../src/pci_feed.h"
 #include "PcieTransport.h"
@@ -74,7 +77,75 @@ int channel(double hz) {
   const auto step = [hz](double from, int lo, int hi) { return std::clamp(static_cast<int>(std::lround((hz / 1e6 - from) / 5)), lo, hi); };
   return hz < 3e9 ? step(2407, 1, 13) : step(5000, 16, 233);
 }
-double centre(int ch) { return ((ch < 16 ? 2407 : 5000) + 5 * ch) * 1e6; }
+constexpr int kFold = 0; // (as a channel: PciFeed::kFoldHz)
+double centre(int ch) {
+  if (ch == kFold)
+    return PciFeed::kFoldHz;
+  return ((ch < 16 ? 2407 : 5000) + 5 * ch) * 1e6;
+}
+
+// The synthesizer from one 5 MHz step at 2.4 GHz to another while the samples go on: one register for each antenna, its low
+// byte the step. Nothing else has to follow at the same width. MEASURED on a Steam Deck with a carrier (steps.cpp):
+// steady within 30 us, 448 moves, no bank lost; with devourer's fast retune, which also resets the baseband, a sixth of the banks
+// after it were stale.
+class Mover {
+public:
+  Mover(devourer::PcieTransport &t, PciFeed &f) : _t(t), _f(f), _th([this] { run(); }) {}
+  ~Mover() { _over = true, _th.join(); }
+  // From here on (a run begins, its step set by the driver), until halt()
+  void begin(uint64_t gen) {
+    std::lock_guard<std::mutex> l(_m);
+    _a = _t.mmio_read<uint32_t>(kA), _b = _t.mmio_read<uint32_t>(kB), _gen = gen, _away = false;
+  }
+  // The run is over: back to where it began
+  void halt() {
+    std::lock_guard<std::mutex> l(_m);
+    if (_away)
+      _t.mmio_write<uint32_t>(kA, _a), _t.mmio_write<uint32_t>(kB, _b);
+    _gen = 0, _away = false;
+  }
+
+private:
+  static constexpr uint16_t kA = 0x3C00 + 0x18 * 4, kB = 0x4C00 + 0x18 * 4;
+  devourer::PcieTransport &_t;
+  PciFeed &_f;
+  std::mutex _m;
+  uint64_t _gen = 0;
+  uint32_t _a = 0, _b = 0;
+  bool _away = false;
+  std::atomic<bool> _over{false};
+  std::thread _th; // (last: the rest is there when it begins)
+
+  void run() {
+    const sched_param rt{41}; // (before the one that empties the card's ring: a move takes 4 us)
+    sched_setscheduler(0, SCHED_FIFO, &rt);
+    for (uint64_t n = _f.asked.load(std::memory_order_acquire); !_over;) {
+      const double now = now_s();
+      if (n == _f.asked.load(std::memory_order_acquire)) {
+        usleep(1000);
+        continue;
+      }
+      const PciFeed::Move o = _f.ask[n % PciFeed::kMoves];
+      if (const double wait = o.t_utc - now; wait > 0) {
+        const double to = std::min(o.t_utc, now + 2e-3);
+        const timespec at{static_cast<time_t>(to), static_cast<long>((to - std::floor(to)) * 1e9)};
+        clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, &at, nullptr);
+        if (to < o.t_utc)
+          continue; // (the run may be over meanwhile)
+      }
+      n++;
+      const long step = std::lround((o.hz / 1e6 - 2407) / 5);
+      std::lock_guard<std::mutex> l(_m);
+      if (o.gen != _gen || step < 1 || step > 13 || (_a & 0xFF) > 13) // (at 5 GHz: none)
+        continue;
+      const uint64_t k = _f.moved.load(std::memory_order_relaxed);
+      _f.done[k % PciFeed::kMoves] = {now_s(), o.hz, o.gen};
+      _t.mmio_write<uint32_t>(kA, (_a & ~0xFFu) | static_cast<uint32_t>(step));
+      _t.mmio_write<uint32_t>(kB, (_b & ~0xFFu) | static_cast<uint32_t>(step));
+      _f.moved.store(k + 1, std::memory_order_release), _away = true;
+    }
+  }
+};
 
 // Bluetooth shares the 2.4 GHz side of the chip: the driver's own setting for Wi-Fi on 5 GHz (its coex_run_5g), without
 // which a controller loses its link about 2 s into the stream
@@ -135,40 +206,63 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "the card did not open\n");
     return 1;
   }
-  const auto select = [](int ch) { return SelectedChannel{.Channel = static_cast<uint8_t>(ch), .ChannelOffset = 0, .ChannelWidth = CHANNEL_WIDTH_20}; };
-  const auto wanted = [&] { return channel(f->want_hz); };
-  int ch = wanted();
+  const auto select = [](int ch) {
+    if (ch == kFold) // (80 MHz wide with channel 1 as its lowest quarter: 2442 MHz in the middle)
+      return SelectedChannel{.Channel = 1, .ChannelOffset = 1, .ChannelWidth = CHANNEL_WIDTH_80};
+    return SelectedChannel{.Channel = static_cast<uint8_t>(ch), .ChannelOffset = 0, .ChannelWidth = CHANNEL_WIDTH_20};
+  };
+  const auto wanted = [&] { const double hz = f->want_hz; return hz == PciFeed::kFoldHz ? kFold : channel(hz); };
+  int ch = wanted() == kFold ? 161 : wanted(); // (the bring-up at 20 MHz, at 5 GHz: it is calibrated there)
   dev->InitWrite(select(ch));
   share_with_bluetooth(*t);
+  // What devourer's change to 80 MHz sets in the receive filters and its change back to 20 leaves as it is (MEASURED on an RTL8812CU, the same chip family)
+  struct Field {
+    uint16_t reg;
+    uint32_t mask, value;
+  } narrow[] = {{0x810, 0xF000F, 0}, {0x88C, 0x30000, 0}};
+  for (Field &x : narrow)
+    x.value = t->mmio_read<uint32_t>(x.reg) & x.mask;
 
-  constexpr double kBank = wsdr::Stream8822c::kBankSamples / PciFeed::kFs; // s
   wsdr::Session session(*t);
+  Mover mover(*t, *f);
   int fails = 0;
   for (uint64_t gen = 1; fails < 20 && !ends() && !t->dma_fault(); gen++) {
-    if (const int to = wanted(); to != ch)
+    if (const int to = wanted(); to != ch) {
       dev->SetMonitorChannel(select(ch = to));
+      for (const Field &x : narrow)
+        if (ch != kFold)
+          t->mmio_write<uint32_t>(x.reg, (t->mmio_read<uint32_t>(x.reg) & ~x.mask) | x.value);
+    }
+    const double kBank = wsdr::Stream8822c::kBankSamples / PciFeed::fs(centre(ch)); // s
     wsdr::StreamCfg c;
-    c.la.rate_sel = 2, c.la.dma_type = 4, c.la.no_cca = true; // 20 MS/s, both antennas
+    c.la.rate_sel = ch == kFold ? 4 : 2, c.la.dma_type = 4, c.la.no_cca = true; // 20 or 5 MS/s, both antennas
     c.la.igi = f->want_igi & 0x7F, c.live_igi = &f->want_igi;
     c.guard_us = 5;
     wsdr::Stream8822c stream(session, c);
+    mover.begin(gen);
+    double at_hz = centre(ch); // where the bank began
+    uint64_t moved = f->moved.load(std::memory_order_acquire);
     double start = 1e300; // when the run's first sample came: the earliest any bank says (with 50 ppm for the clocks)
     uint64_t banks = 0;
     const auto r = stream.run(
         [&](const uint8_t *b, const wsdr::BankInfo &bi) {
           start = std::min(start + kBank * 50e-6, now_s() - bi.end_us * 1e-6 - (static_cast<double>(bi.seq) + 1) * kBank);
+          const double from = start + static_cast<double>(bi.seq) * kBank;
+          for (; moved != f->moved.load(std::memory_order_acquire) && f->done[moved % PciFeed::kMoves].t_utc < from; moved++)
+            at_hz = f->done[moved % PciFeed::kMoves].hz;
           if (!bi.stale) { // (else: partly the ring's old contents. The reader sees the hole)
             const uint64_t p = f->put.load(std::memory_order_relaxed);
-            f->meta[p % PciFeed::kBanks] = {bi.seq, start + static_cast<double>(bi.seq) * kBank, centre(ch), gen};
+            f->meta[p % PciFeed::kBanks] = {bi.seq, from, at_hz, gen};
             std::memcpy(f->data[p % PciFeed::kBanks], b, PciFeed::kBytes);
             f->put.store(p + 1, std::memory_order_release);
             fpv::feed_wake(*f);
           }
-          return ++banks % 64 != 0 || (!ends() && wanted() == ch); // (every 26 ms)
+          return ++banks % (ch == kFold ? 16 : 64) != 0 || (!ends() && wanted() == ch); // (every 26 ms)
         },
         &g_stop);
+    mover.halt();
     // (one that ran for a second and then failed is not one that keeps failing)
-    fails = r.error.empty() || banks > 2441 ? 0 : fails + 1;
+    fails = r.error.empty() || static_cast<double>(banks) * kBank > 1 ? 0 : fails + 1;
     std::fprintf(stderr, "channel %d: %llu banks, %llu stale%s%s\n", ch, static_cast<unsigned long long>(banks), static_cast<unsigned long long>(r.stale),
                  r.error.empty() ? "" : ", ", r.error.c_str());
   }

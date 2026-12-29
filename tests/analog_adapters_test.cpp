@@ -2,6 +2,8 @@
 // The analog viewer (src/analog.cpp) with 8812BUs that are not there: libusb's list, the receiver, the window, sound and the
 // recorder are made up here. Two on one USB bus are both opened; one that does not open takes nothing from the other, and
 // joins it once it can be opened; one that was unplugged comes back.
+#include <dirent.h>
+#include <dlfcn.h>
 #include <libusb.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -45,6 +47,7 @@ const char *g_case = "";
 // The adapters plugged in, in libusb's order; who has each: a Receiver, or another program (g_others)
 struct Dev {
   uint8_t bus, port;
+  bool cu = false; // an 8812CU, else an 8812BU
   std::string place() const { return std::to_string(bus) + "-" + std::to_string(port); }
 };
 std::mutex g_m;
@@ -57,6 +60,7 @@ std::set<const void *> g_streams;   // receivers that run
 uint64_t g_drops = 0;               // the banks they say they dropped, since they were opened
 std::set<const void *> g_cards;     // receivers that have the card open
 bool g_hung = false, g_card_shut = false, g_dead = false; // its stream has given up; it cannot be opened; it hangs: gives up each time, slow to close
+bool g_slow = false;               // an 8812CU takes a second to close
 int g_closes = 0;                  // how often that was begun
 std::set<const void *> g_lost;      // ... whose adapter went away: until they are opened again
 
@@ -77,9 +81,9 @@ void libusb_free_device_list(libusb_device **l, int) {
     delete reinterpret_cast<Dev *>(*p);
   delete[] l;
 }
-int libusb_get_device_descriptor(libusb_device *, libusb_device_descriptor *d) {
+int libusb_get_device_descriptor(libusb_device *dev, libusb_device_descriptor *d) {
   std::memset(d, 0, sizeof *d);
-  return d->idVendor = 0x0bda, d->idProduct = 0xb812, 0;
+  return d->idVendor = 0x0bda, d->idProduct = reinterpret_cast<Dev *>(dev)->cu ? 0xc812 : 0xb812, 0;
 }
 uint8_t libusb_get_bus_number(libusb_device *d) { return reinterpret_cast<Dev *>(d)->bus; }
 uint8_t libusb_get_device_address(libusb_device *d) { return reinterpret_cast<Dev *>(d)->port; }
@@ -92,6 +96,16 @@ int libusb_open(libusb_device *d, libusb_device_handle **h) {
   return *h = reinterpret_cast<libusb_device_handle *>(d), 0;
 }
 void libusb_close(libusb_device_handle *) {}
+// What is on USB for usb_devices(): a folder of ours, with a file more for each change (usb_changed)
+std::string g_usb;
+DIR *opendir(const char *path) {
+  static const auto real = reinterpret_cast<DIR *(*)(const char *)>(dlsym(RTLD_NEXT, "opendir"));
+  return real(!g_usb.empty() && std::strcmp(path, "/sys/bus/usb/devices") == 0 ? g_usb.c_str() : path);
+}
+}
+void usb_changed() {
+  static int n = 0;
+  std::ofstream(g_usb + "/" + std::to_string(n++));
 }
 
 // The receiver: it opens the first adapter on the bus (and the port, where one is given), as Session::open does
@@ -118,6 +132,7 @@ void Receiver::open(uint16_t pid, const RxSettings &rs, int bus, const std::stri
     g_held[d.place()] = this, g_opens[d.place()]++, g_lost.erase(this), g_drops = 0;
     _open = true, _set = rs, _st = {}, _caps = {};
     _caps.pid = pid, _caps.superspeed = true, _caps.min_rate_sel = 1, _caps.paths = 2, _caps.gain_max = 49, _caps.chip = "RTL8822B";
+    _caps.cu = pid == kPid8812cu;
     _caps.mac = "00:00:00:00:0" + std::to_string(d.bus) + ":0" + std::to_string(d.port);
     return;
   }
@@ -126,6 +141,8 @@ void Receiver::open(uint16_t pid, const RxSettings &rs, int bus, const std::stri
 void Receiver::close() {
   if (std::unique_lock g(g_m); g_dead && g_cards.count(this))
     g_closes++, g.unlock(), usleep(1500000);
+  if (g_slow && _open && _caps.cu)
+    sleep(1);
   const std::lock_guard g(g_m);
   std::erase_if(g_held, [this](const auto &h) { return h.second == this; });
   g_streams.erase(this), g_cards.erase(this), _open = false;
@@ -331,6 +348,63 @@ void elrs_busy() { // ExpressLRS is the second one's job, and it is not open: sa
     return t > 0.2;
   }, nullptr, fpv::Job::Elrs);
   CHECK(why.empty());
+}
+
+// An 8812CU has the ExpressLRS of two 8812BUs: they stay on the picture, also while it is gone; back, it listens again
+const std::vector<Dev> kWithCu{{2, 1}, {2, 2}, {1, 5, true}};
+void cu_gone() {
+  int step = 0;
+  double at = 0;
+  const std::string why = run("an 8812CU gone and back", kWithCu, {}, 2, [&](double t, const fpv::Overlay &o) {
+    CHECK(has(o, "RX1 searching") && has(o, "RX2 searching"));
+    const auto &rows = o.menu.adapters;
+    CHECK(rows.size() == 3 && rows[2].title == "RTL8812CU");
+    const std::lock_guard g(g_m);
+    if (step == 0 && g_held.count("1-5"))
+      step = 1, at = t;
+    else if (step == 1 && t > at + 0.5)
+      step = 2, at = t, g_devs = kOneBus, usb_changed();
+    else if (step == 2 && t > at + 3) {
+      CHECK(rows.size() == 3 && rows[2].detail.find("gone") != std::string::npos && g_opens["2-2"] == 1);
+      step = 3, g_devs = kWithCu, usb_changed();
+    } else if (step == 3 && g_opens["1-5"] == 2)
+      step = 4;
+    return step == 4 || t > 12;
+  }, nullptr, fpv::Job::Elrs);
+  CHECK(why.empty() && step == 4);
+}
+
+void cu_shut() { // one that may not be opened leaves ExpressLRS to RX2, until it may
+  int step = 0;
+  g_shut = {"1-5"};
+  const std::string why = run("an 8812CU not to be opened", kWithCu, {}, 2, [&](double t, const fpv::Overlay &o) {
+    if (step == 0 && t > 1.5) {
+      CHECK(!has(o, "RX2 searching") && o.menu.adapters.size() == 2);
+      const std::lock_guard g(g_m);
+      step = 1, g_shut.clear();
+    } else if (step == 1 && has(o, "RX2 searching") && opens("1-5") == 1)
+      step = 2;
+    return step == 2 || t > 8;
+  }, nullptr, fpv::Job::Elrs);
+  CHECK(why.empty() && step == 2);
+}
+
+void cu_slow() { // slow to close: the picture does not wait for it
+  int step = 0;
+  double at = 0, longest = 0, last = 0;
+  g_slow = true;
+  const std::string why = run("an 8812CU slow to close", kWithCu, {}, 2, [&](double t, const fpv::Overlay &) {
+    longest = std::max(longest, t - std::exchange(last, t));
+    const auto held = [] { const std::lock_guard g(g_m); return g_held.count("1-5") > 0; };
+    if (step == 0 && held() && t > 1.5)
+      step = 1, at = t, longest = 0, fpv::g_set->rx2 = fpv::Job::Picture, fpv::g_menu.jobs();
+    else if (step == 1 && !held())
+      step = 2, fpv::g_set->rx2 = fpv::Job::Elrs, fpv::g_menu.jobs();
+    else if (step == 2 && held())
+      step = 3;
+    return step == 3 || t > 10;
+  }, nullptr, fpv::Job::Elrs);
+  CHECK(why.empty() && step == 3 && longest < 0.5);
 }
 
 void unplugged() { // and back in another port of the same bus: opened again, the other left alone
@@ -622,11 +696,20 @@ int main() {
     cases.push_back([d] { one_busy(d[0], d[1], true); });
     cases.push_back([d] { one_busy(d[1], d[0], false); });
   }
+  cases.push_back(cu_gone);
+  cases.push_back(cu_shut);
+  cases.push_back(cu_slow);
   // Each in a process of its own, all at once: they only wait
   std::vector<pid_t> all;
   for (const auto &c : cases)
     if (const pid_t p = fork(); p == 0) {
+      char dir[] = "/tmp/fpvnow-usb-XXXXXX";
+      if (mkdtemp(dir))
+        g_usb = dir;
       c();
+      std::error_code ec;
+      if (!g_usb.empty())
+        std::filesystem::remove_all(g_usb, ec);
       std::fflush(stdout);
       _exit(g_fail ? 1 : 0);
     } else {

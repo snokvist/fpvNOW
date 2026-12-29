@@ -11,6 +11,7 @@
 
 #include "card.h"
 #include "decode.h"
+#include "elrs_listener.h"
 #include "elrs_view.h"
 #include "recorder.h"
 #include "session.h"
@@ -43,6 +44,20 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   sound_on();
   ElrsView elrs(uart, air); // ExpressLRS: the second 8812BU's job, or the card's
   bool rx2_elrs = false;
+  // An RTL8812CU is there: RX2's ExpressLRS is its job, and the 8812BUs stay on the picture, also when it goes away while it has the job (a loose
+  // cable is not to cost the picture an adapter). Looked for when something on USB changes. One that may not be opened: as if it were not there
+  Listener listener(sound, recorder, elrs.links);
+  std::string usb_was = replay.empty() && !o.sim ? usb_devices() : "";
+  bool cu_there = false, cu_shut = false;
+  double usb_at = steady_s(); // (changed last)
+  const auto look_for_cu = [&] {
+    const std::vector<Plugged> v = plugged_8812cus(true);
+    cu_there = std::any_of(v.begin(), v.end(), [](const Plugged &p) { return p.can_open; }), cu_shut = !cu_there && !v.empty();
+  };
+  if (replay.empty() && !o.sim)
+    look_for_cu();
+  bool has_cu = cu_there;
+  const auto cu_elrs = [&] { return has_cu && s.rx2 == Job::Elrs; };
   std::unique_ptr<Adapter> card_rx; // (open while it has a job)
   Job card_job = Job::Off;
   std::string card_error;
@@ -153,9 +168,12 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       a.park();
   };
   actions.jobs = [&] {
-    const bool rx2 = replay.empty() && adapters.size() >= 2 && s.rx2 == Job::Elrs;
+    const bool rx2 = replay.empty() && adapters.size() >= 2 && s.rx2 == Job::Elrs && !has_cu;
     const Job own = card && card->on() ? o.sim ? Job::Picture : s.card : Job::Off;
-    if (rx2 != rx2_elrs || own != card_job)
+    const bool other = rx2 != rx2_elrs || own != card_job || (listener.on() && !cu_elrs());
+    if (!cu_elrs())
+      listener.leave(); // (first: its thread adds links)
+    if (other)
       elrs.links.clear();
     if (rx2 != rx2_elrs) {
       rx2_elrs = rx2;
@@ -331,6 +349,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       a->set_gain(s.gain_db);
     if (card_rx)
       card_rx->set_gain(s.gain_db);
+    listener.set_gain(s.gain_db);
   };
   // A scan over: less a strong VTX's copies (a signal within 15 MHz of one at least 2 dB stronger, but for the channel
   // watched: fpvDROID's Pilots), then the channel watched before if it saw video there, else the strongest it saw;
@@ -454,9 +473,11 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     for (size_t i = 0; i < adapters.size(); i++) {
       const std::string name = "RX" + std::to_string(i + 1);
       const bool closed = i < not_open.size() && !not_open[i].empty();
-      m.adapters.push_back({i == 1 ? Kind::Second : Kind::First, name + " \xc2\xb7 " + (closed ? "RTL8812BU" : adapters[i]->describe()),
+      m.adapters.push_back({i == 1 && !has_cu ? Kind::Second : Kind::First, name + " \xc2\xb7 " + (closed ? "RTL8812BU" : adapters[i]->describe()),
                             takes(i) && !closed ? elrs.adapter_words(adapters[i]->lost_banks()) : video(*adapters[i], name, i)});
     }
+    if (has_cu)
+      m.adapters.push_back({Kind::Elrs, "RTL8812CU", cu_elrs() ? listener.words(elrs) : "For ELRS only"});
     if (card) { // the card: its job, or its mode
       if (card->settle()) { // (failed: tried again when the job is set again)
         actions.jobs();
@@ -475,8 +496,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     if (!adapters.empty() || card_rx)
       m.gain_max = std::max(1, (adapters.empty() ? card_rx : adapters[0])->gain_max());
     m.can_scan = !adapters.empty();
-    m.elrs_tab = replay.empty() && (adapters.size() >= 2 || card);
-    elrs.show(o, s, rx2_elrs && not_open[1].empty() ? ElrsView::rx2() : card_job == Job::Elrs ? ElrsView::card(*card) : "");
+    m.elrs_tab = replay.empty() && (adapters.size() >= 2 || has_cu || card);
+    elrs.show(o, s, (rx2_elrs && not_open[1].empty()) || (cu_elrs() && listener.on()) ? ElrsView::rx2() : card_job == Job::Elrs ? ElrsView::card(*card) : "");
     std::string latency;
     if (lock >= 0) {
       left.push_back({pal ? "PAL" : "NTSC"});
@@ -607,6 +628,20 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
             next_gain = now + 1;
             reconnect();
             restart_card();
+            if (replay.empty() && !o.sim) {
+              if (std::string usb = usb_devices(); usb != usb_was || (cu_shut && now < usb_at + 10)) { // (just plugged in: not to be opened yet)
+                if (usb != usb_was)
+                  listener.soon(), usb_at = now;
+                usb_was = std::move(usb);
+                look_for_cu();
+              }
+              if (const bool cu = cu_there || cu_elrs(); cu != has_cu)
+                has_cu = cu, actions.jobs();
+              if (listener.left() && !rx2_elrs && !cu_elrs() && card_job != Job::Elrs)
+                elrs.links.clear(); // (what came in as it was let go)
+            }
+            if (cu_elrs())
+              listener.run(nullptr, "", s.gain_db, true);
             if (adapters.empty() && card_job == Job::Off && seconds <= 0) { // (one plugged in now, or again; one that did not open: every 30 s)
               const std::vector<Plugged> now_there = plugged_8812bus(true);
               std::erase_if(places, [&](const Plugged &b) { return std::none_of(now_there.begin(), now_there.end(), [&](const Plugged &p) { return p.place() == b.place(); }); });
@@ -630,7 +665,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
               line("adapter " + std::to_string(i), *adapters[i]);
             if (card_job == Job::Picture)
               line(card->name, *card_rx);
-            if (rx2_elrs || card_job == Job::Elrs)
+            if (rx2_elrs || cu_elrs() || card_job == Job::Elrs)
               elrs.log(now - t0);
           }
           return stop.load() || !why.empty() || s.mode() != (o.sim ? 2 : 0) || (seconds > 0 && now > t0 + seconds);

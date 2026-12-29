@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <string>
@@ -20,11 +21,21 @@ namespace fpv {
 struct PciFeed {
   static constexpr uint32_t kBanks = 512, kBytes = 65536; // 210 ms at 20 MS/s
   static constexpr double kFs = 20e6;
+  // A run at 2442 MHz has the whole 2.4 GHz band folded into 5 MS/s (an 80 MHz channel, nothing filtered: ExpressLRS, elrs_slots.h)
+  static constexpr double kFoldHz = 2442e6, kFoldFs = 5e6;
+  static double fs(double began_hz) { return began_hz == kFoldHz ? kFoldFs : kFs; } // (of a run, by where its first bank was)
   struct Meta {
     uint64_t seq;     // within gen
     double t_utc;     // of its first sample
     double centre_hz; // the hardware's
     uint64_t gen;     // the run of the stream (a new one for each frequency)
+  };
+  // Moves of the synthesizer while the run goes on (at 2.4 GHz: with an ExpressLRS link)
+  static constexpr uint32_t kMoves = 64;
+  struct Move {
+    double t_utc;
+    double hz;    // one of the 5 MHz steps from 2412 to 2472 MHz
+    uint64_t gen; // the run it is for (another one's: left out)
   };
   // fpvNOW's
   std::atomic<double> want_hz; // the hardware centre (the 5 MHz step nearest to it)
@@ -33,8 +44,14 @@ struct PciFeed {
   // pci_rx's
   alignas(64) std::atomic<uint64_t> put; // banks so far; bank n is at n % kBanks
   alignas(64) Meta meta[kBanks];
+  // (between the two, where there was nothing: the places of the rest are the simulator's too)
+  alignas(64) std::atomic<uint64_t> asked; // fpvNOW's: moves asked for so far, in the order of their time; n is at n % kMoves
+  Move ask[kMoves];
+  alignas(64) std::atomic<uint64_t> moved; // pci_rx's: those made, with the time each really began. In before the bank it is in
+  Move done[kMoves];
   alignas(4096) uint8_t data[kBanks][kBytes]; // both antennas in a word, as the 8812BU's (LA dma_type 4)
 };
+static_assert(offsetof(PciFeed, meta) == 128 && offsetof(PciFeed, data) == 20480 && sizeof(PciFeed) == 20480 + size_t{PciFeed::kBanks} * PciFeed::kBytes);
 static_assert(std::atomic<double>::is_always_lock_free && std::atomic<uint64_t>::is_always_lock_free);
 
 // A bank is in (pci_rx, after each change of put), and until one is (fpvNOW, which has seen put at `at`): the kernel wakes

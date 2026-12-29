@@ -19,6 +19,7 @@ struct Plugged {
   std::string place() const { return std::to_string(bus) + "-" + port; } // "2-1": another one at USB 2 than at USB 3
 };
 std::vector<Plugged> plugged_8812bus(bool check_open = false);
+std::vector<Plugged> plugged_8812cus(bool check_open = false); // (for ExpressLRS: elrs_listener.h)
 
 inline constexpr const char *kCardPlace = "card"; // the computer's own card, where a place() is chosen
 

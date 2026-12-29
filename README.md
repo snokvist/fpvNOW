@@ -63,7 +63,7 @@ radio, over the air also click your link, then switch on **Stick control**.
 | Source | What it needs |
 |---|---|
 | **UART** | An ExpressLRS receiver of your own on a USB serial adapter; any ExpressLRS, 900 MHz too. Bind it with your phrase and **turn its telemetry off**, or it answers together with your quad's |
-| **RX2** | A second **RTL8812BU**. It then does not help the video. ExpressLRS on 2.4 GHz only, not F500 or F1000 |
+| **RX2** or **USB** | A second **RTL8812BU**, which then does not help the video, or an **RTL8812CU**, also on USB 2. ExpressLRS on 2.4 GHz only, not F500 or F1000 |
 | **Built-in** | The Steam Deck LCD's own card (not the OLED's), after [an extra step](docs/install.md#the-built-in-card-lcd-only), and a USB adapter for the video. Same ExpressLRS as RX2. It hears the sticks; moving the menu with it is untried. On a PC, [only with a driver built for that very card](docs/build.md#a-mediatek-card) |
 
 > [!IMPORTANT]

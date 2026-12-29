@@ -3,8 +3,8 @@
 // channel for a sync packet of the binding phrase, which says where in the hop order the link is; from then on it says when
 // to tune where, and reads the packet of every slot. No radio in here: samples in, hops out.
 //
-// Made for wsdr-pocket (the M5Stack Cardputer Zero's own Wi-Fi chip hears 5 MHz at a time); fpvNOW's adapters hear a whole span
-// and need none of it. Live there at 50, 100, 250, 333 and 500 Hz
+// Made for wsdr-pocket (the M5Stack Cardputer Zero's own Wi-Fi chip hears 5 MHz at a time); fpvNOW's adapters hear the whole band
+// and need only its hop order (hop_sequence). Live there at 50, 100, 250, 333 and 500 Hz
 // (30 s each with one radio, 2026-12-28); 150 Hz differs only in the numbers of its Mode: made packets only so far.
 #pragma once
 
