@@ -56,6 +56,11 @@ struct Follower::Impl {
   uint16_t seed = 0;
   int nonce0 = 0, index0 = 0, ratio = 0, switches = 0, model = -1;
   long k = 0;                 // the next slot, counted from the sync packet's
+  // ExpressLRS 4, whose answers have no type of their own:
+  bool sure = true;            // no sync packet can have been missed since the last one read: `ratio` holds
+  int was = 0;                 // the ratio before, if its receiver answered more often then: it may not know yet
+  double was_until = 0;        // ... until this sample
+  bool restarted = false;      // a sync packet that says another place in the order: the radio began anew
   double at = 0, period = 0;  // where slot k begins, in samples; from one to the next
   long planned = 0;           // the last hop given, counted from the sync packet's channel
   uint64_t heard = 0;
@@ -98,15 +103,23 @@ struct Follower::Impl {
   void take_sync(const uint8_t *b) {
     const uint8_t how = b[ota == 4 ? 4 : 3];
     const int r = how >> 1 & 7, changed = b[6] ^ uid[5];
-    ratio = r ? 1 << (8 - r) : 0, switches = (how & 1) | (ota == 4 ? how >> 7 << 1 : 0), model = changed ? ~changed & 63 : -1;
+    const int before = ratio;
+    ratio = r ? 1 << (8 - r) : 0, model = changed ? ~changed & 63 : -1;
+    // (4: before the radio goes to another rate, it says that one's switch mode already. 3 is none)
+    if (const int to = (how & 1) | (ota == 4 ? how >> 7 << 1 : 0); ota == 3 || (to < 3 && b[3] == number4(m->rate_hz)))
+      switches = to;
+    if (sure = true; before && (!ratio || ratio > before))
+      was = before, was_until = at + kWas * fs;
   }
 
   void lock(const Packet &p, int version) {
     ota = version, m = mode_for(p.rate_hz);
     demod = std::make_unique<Demod>(*m, fs);
     seed = p.seed, index0 = p.bytes[1], nonce0 = p.bytes[2];
+    ratio = switches = was = 0, restarted = false;
     take_sync(p.bytes);
-    period = m->slot_us * 1e-6 * fs, at = p.t * fs + period, k = 1, begun = false, planned = 0, heard = have, there = 0;
+    period = m->slot_us * 1e-6 * fs, at = p.t * fs + period, k = 1, begun = false, heard = have, there = 0;
+    planned = ota == 4 && channel(0) != kSyncChannel ? -1 : 0; // (4: it is still beside this hop's channel)
     last.reset(), in_last = 0;
     st = {true, ota, p.rate_hz, ratio, 0, 0, 0, 0, st.locks + 1};
   }
@@ -127,8 +140,14 @@ struct Follower::Impl {
     }
   }
 
+  // ExpressLRS 4: can the radio have sent a sync packet in slot k? As a rule on the sync channel, but one that says a new ratio on any, in a
+  // hop's second or third slot
+  bool may_be_sync() const { return ota == 4 && ((nonce0 + k) % m->hop_every == 1 || (nonce0 + k) % m->hop_every == 2 || channel(hop_of(k)) == kSyncChannel4); }
+
   // Slot k's packet while it comes in: the demodulator goes along with it, so that it is read right after its end
   static constexpr double kSpare = 0.5e-3; // s, before it and after
+  static constexpr double kEarly = 0.1e-3; // s: a receiver begins its answer earlier than this before the slot's time (0.2 ms after the packet before)
+  static constexpr double kWas = 6;        // s in which a receiver surely has heard of a new ratio
   bool begun = false;
   uint64_t from = 0; // the first sample taken
   size_t got = 0;
@@ -179,14 +198,31 @@ struct Follower::Impl {
     const double err = static_cast<double>(from) + in.first_sample - at;
     if (std::abs(err) > 0.3e-3 * fs) // (another one's with this phrase, or chance)
       return false;
-    at += 0.2 * err, period += 0.005 * err;
-    s.type = packet_type(s.bytes), s.cfo_hz = static_cast<float>(in.cfo_hz);
+    s.type = packet_type(s.bytes);
+    bool doubtful = false; // may it be its receiver's?
+    if (ota == 4 && s.type == kSync) {
+      // (it does not take in the counter, so it has to say what is known: ExpressLRS's receivers begin anew too when it does not)
+      if (s.bytes[2] != s.nonce || s.bytes[1] != (index0 + hop_of(k)) % kHopLength) {
+        restarted = ours(s.bytes, seed ^ q) == 4 && s.bytes[3] == number4(m->rate_hz) && s.bytes[1] < kHopLength && seq4[s.bytes[1]] == s.channel;
+        return false;
+      }
+    } else if (ota == 4 && s.nonce % 2 == 0) {
+      if (std::abs(err) > kEarly * fs) { // (its receiver's: the ratio is another than thought)
+        s.telemetry = true, sure = false;
+        return false;
+      }
+      if (doubtful = !sure || (was && at < was_until && s.nonce % was == 0); doubtful && s.type == kSticks)
+        s.type = kData;
+    }
+    if (!doubtful)
+      at += 0.2 * err, period += 0.005 * err;
+    s.cfo_hz = static_cast<float>(in.cfo_hz);
     if (s.type == kSticks)
       sticks_of(s.bytes, s.sticks);
     s.dbfs = static_cast<float>(10 * std::log10(power / static_cast<double>(inside_to - inside) + 1e-12));
     if (s.type == kSync && ours(s.bytes, seed ^ q) == ota)
       take_sync(s.bytes);
-    s.model = model;
+    s.model = model, s.switches = switches;
     return true;
   }
 
@@ -208,7 +244,7 @@ struct Follower::Impl {
       s.channel = channel(hop_of(k)), s.nonce = static_cast<uint8_t>(nonce0 + k);
       s.telemetry = ratio && s.nonce % ratio == 0;
       s.at = static_cast<uint64_t>(at);
-      const bool tuned = at >= there && (planned >= hop_of(k) || hop_of(k) == 0), look = tuned && !s.telemetry;
+      const bool tuned = at >= there && planned >= hop_of(k), look = tuned && !s.telemetry;
       if (look && static_cast<double>(have) >= at)
         take();
       // (its time is over, or it is there already)
@@ -216,16 +252,23 @@ struct Follower::Impl {
         break;
       if (look) {
         s.ok = read(s);
-        if (s.ok)
+        if (s.ok && (sure || s.nonce % 2)) // (not by what may be its receiver's)
           heard = have;
-        st.sent++, st.read += s.ok;
-        last <<= 1, last[0] = s.ok, in_last = std::min<size_t>(in_last + 1, 100);
+        if (!s.telemetry) {
+          st.sent++, st.read += s.ok;
+          last <<= 1, last[0] = s.ok, in_last = std::min<size_t>(in_last + 1, 100);
+        }
       }
+      if (!s.ok && !s.telemetry && may_be_sync())
+        sure = false;
       if (tuned)
         slots.push_back(s);
+      if (restarted)
+        break;
       at += period, k++, begun = false;
     }
-    if (static_cast<double>(have - heard) > kLostS * fs) {
+    if (static_cast<double>(have - heard) > kLostS * fs || restarted) {
+      restarted = false;
       search();
       hops.push_back({0, kSyncChannel});
       return;
