@@ -1,22 +1,31 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Offline: a made ExpressLRS transmitter that hops, and a receiver that hears only the channel the Follower had it tune to.
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <deque>
+#include <functional>
+#include <future>
 #include <mutex>
 #include <random>
+#include <semaphore>
 
 #include "elrs_burst.h"
 #include "../src/elrs_follow.h"
 
 using namespace studio::elrs;
 
-static int g_fail = 0;
+static std::atomic<int> g_fail{0};
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_fail++; } } while (0)
 
+// The radio's Model Match: for model n a sync packet's last byte is changed by ~n in its low 6 bits; -1: it is off
+struct Models {
+  int first = -1, then = -1; // then: from 2.5 s on
+};
+
 // weak: once the link is found, its packets are this many times weaker. jitter: s, each packet that much early or late, or on time. by: samples a feed
-static void follow(int rate, float weak, double ppm, bool away, const char *phrase = "test phrase", double jitter = 0, size_t by = 8192) {
+static void follow(int rate, float weak, double ppm, bool away, const char *phrase = "test phrase", double jitter = 0, size_t by = 8192, Models models = {}) {
   const float noise = 0.4f;
   const double fs = 5e6, off = 0.4e6;
   const Mode &m = *mode_for(rate);
@@ -37,7 +46,8 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
   std::vector<std::complex<float>> burst, x(by);
   long slot = -1;
   double start = 0;
-  int chan = 0, stick = 0;
+  int chan = 0, stick = 0, model = models.first; // model: the last sync packet's
+  std::vector<int> told;
   bool on = false;
   std::vector<int> sticks;
   for (uint64_t t = 0; static_cast<double>(t) < secs * fs; t += x.size()) {
@@ -54,7 +64,8 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
         const bool full = m.bytes == kFullBytes;
         bool strange = false;
         if (chan == kSyncChannel && slot % m.hop_every == m.hop_every - 1) { // a sync packet; telemetry 1:8
-          const uint8_t s[kBytes] = {kSync, static_cast<uint8_t>(index), static_cast<uint8_t>(nonce), static_cast<uint8_t>(5 << 1 | (rate == 333)), uid[3], uid[4], uid[5], 0};
+          model = static_cast<double>(t) < 2.5 * fs ? models.first : models.then;
+          const uint8_t s[kBytes] = {kSync, static_cast<uint8_t>(index), static_cast<uint8_t>(nonce), static_cast<uint8_t>(5 << 1 | (rate == 333)), uid[3], uid[4], static_cast<uint8_t>(uid[5] ^ (model < 0 ? 0 : ~model & 63)), 0};
           std::copy(s, s + kBytes, b), b[7] = 0;
           if (!full) set_crc(b, seed);
         } else {
@@ -70,6 +81,7 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
           b[11] = static_cast<uint8_t>(c), b[12] = static_cast<uint8_t>(c >> 8);
         }
         sticks.push_back(strange ? -2 : b[0] >> 0 & 3 ? -1 : stick);
+        told.push_back(on ? model : -9);
         std::vector<int> syms;
         symbols_from_bytes(b, m, syms);
         burst = elrs_burst(m, syms, fs, (mirrored ? -1 : 1) * (off - 30e3), 0, 1, 0);
@@ -103,6 +115,7 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
         CHECK(std::abs(s.cfo_hz + 30e3f) < 9e3f);
       }
       CHECK(!s.ok || sticks[static_cast<size_t>(k)] != -2);
+      if (s.ok) CHECK(s.model == told[static_cast<size_t>(k)]); // (from the sync packet itself on)
       if (s.ok && s.type == kSticks && m.bytes == kBytes) wrong += s.sticks[0] != sticks[static_cast<size_t>(k)] || s.sticks[1] != 512;
       if (s.ok && s.type == kSticks && m.bytes == kFullBytes) {
         int ch[4];
@@ -116,6 +129,7 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
   std::printf("%3d Hz, %.0f times weaker, %+.0f ppm%s: %d of %d read, quality %d %%, clock %+.1f ppm, locks %u\n", rate, static_cast<double>(weak), ppm, away ? ", away for 2.5 s" : "",
               read, sent, st.quality, st.clock_ppm, st.locks);
   CHECK(st.locked && st.rate_hz == rate && st.tlm_ratio == 8 && st.switches == (rate == 333) && tlm > 0 && wrong == 0);
+  CHECK(st.model == models.then);
   CHECK(st.locks == (away ? 2u : 1u));
   CHECK(sent > 0.4 * rate && read >= (rate >= 333 || m.bytes == kFullBytes ? 0.97 * sent : sent)); // (packets before its first hop do not count. 333 and 500 Hz are at their limit in
   // this noise; and at 100 and 333 Hz some are not this link's)
@@ -129,6 +143,32 @@ std::mutex &fftw_plan_mutex() { // (in fpvnow: src/elrs_links.cpp)
 }
 } // namespace studio
 
+// Another link whose UID differs in the bits that a model match may change: it is not taken for ours
+static void neighbour(int rate) {
+  const Uid uid = uid_of_phrase("test phrase");
+  const Mode &m = *mode_for(rate);
+  std::vector<Follower::Slot> slots;
+  std::vector<Follower::Hop> hops;
+  for (const int other : {0, 2}) { // (0: ours, so that this says something)
+    const uint8_t last = static_cast<uint8_t>(uid[5] ^ other);
+    uint8_t b[kFullBytes] = {kSync, 0, 7, 5 << 1, uid[3], uid[4], last, 0};
+    if (m.bytes == kFullBytes) {
+      const uint16_t c = crc16(b, 11, static_cast<uint16_t>((uid[4] << 8 | last) ^ 3));
+      b[11] = static_cast<uint8_t>(c), b[12] = static_cast<uint8_t>(c >> 8);
+    } else {
+      set_crc(b, static_cast<uint16_t>(((uid[4] << 8 | last) ^ 3) & 0x3FFF));
+    }
+    std::vector<int> syms;
+    symbols_from_bytes(b, m, syms);
+    Follower g(uid, 5e6, 0.4e6);
+    for (unsigned i = 0; i < 4 && !g.status().locked; i++) {
+      auto x = elrs_burst(m, syms, 5e6, 0.4e6, 0.4f, i, 5e-3);
+      g.feed(x.data(), x.size(), slots, hops);
+    }
+    CHECK(g.status().locked == !other);
+  }
+}
+
 int main() {
   const auto q = hop_sequence(uid_of_phrase("test phrase"));
   for (int b = 0; b < kHopLength; b += kChannels) { // every channel once a block, the sync channel first
@@ -136,10 +176,20 @@ int main() {
     for (int i = 0; i < kChannels; i++) seen[q[static_cast<size_t>(b + i)] / 64] |= 1ull << q[static_cast<size_t>(b + i)] % 64;
     CHECK(q[static_cast<size_t>(b)] == kSyncChannel && seen[0] == ~0ull && seen[1] == 0xFFFF);
   }
-  for (const int rate : {50, 100, 150, 250, 333}) follow(rate, 1, 0, false);
-  follow(50, 4, 20, false); // 7 dB under the noise of the 5 MHz
-  follow(50, 1, -20, true);
-  follow(150, 2, 20, false, "other phrase"); // a UID that ends in an even byte
-  follow(250, 1, 0, false, "test phrase", 0.15e-3), follow(500, 1, 0, false, "other phrase", 0, 700);
+  std::vector<std::future<void>> all; // (four at a time: other tests may run meanwhile, and measure times)
+  std::counting_semaphore<4> room(4);
+  const auto run = [&](std::function<void()> f) { all.push_back(std::async(std::launch::async, [&room, f = std::move(f)] { room.acquire(), f(), room.release(); })); };
+  for (const int rate : {50, 100, 150, 250, 333}) run([=] { follow(rate, 1, 0, false); });
+  run([] { follow(50, 4, 20, false); }); // 7 dB under the noise of the 5 MHz
+  run([] { follow(50, 1, -20, true); });
+  run([] { follow(150, 2, 20, false, "other phrase"); }); // a UID that ends in an even byte
+  run([] { follow(250, 1, 0, false, "test phrase", 0.15e-3); }), run([] { follow(500, 1, 0, false, "other phrase", 0, 700); });
+  // The radio's Model Match, of model 0, 5 and 62, and changed while linked
+  for (const int rate : {50, 100, 150, 250, 333, 500})
+    for (const int model : {0, 5}) run([=] { follow(rate, 1, 0, false, "test phrase", 0, 8192, {model, model}); });
+  run([] { follow(250, 1, 0, false, "test phrase", 0, 8192, {-1, 5}); }), run([] { follow(333, 1, 0, false, "test phrase", 0, 8192, {5, -1}); });
+  run([] { follow(150, 1, 0, true, "other phrase", 0, 8192, {62, 5}); });
+  for (const int rate : {250, 333, 500}) run([=] { neighbour(rate); });
+  for (auto &f : all) f.get();
   return g_fail ? 1 : 0;
 }
