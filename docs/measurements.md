@@ -174,3 +174,9 @@ Cardputer Zero with elrs-pocket as the transmitter in the same room (about 45 dB
 2 s on, telemetry's slots among those missing. 500 Hz: 95.6 % (staying where it was: 34.3 %), 333 Hz 97.9 %, 250 Hz 98.0 %, 50 Hz 88.8 %. No bank lost, no restart. fpvNOW's
 side took 33 to 45 % of a core. Heard on 78 channels: the lowest two are out of reach. How a retune goes was measured with a carrier (`pci_rx/steps.cpp`): steady
 within 30 us in 25 of 25 moves of each kind but where a Wi-Fi packet covered it. Not tried: a weak link, a quad's answers, the battery.
+
+**The whole ELRS band folded into 5 MS/s, 2026-12-29** (`tests/elrs_fold.cpp`, not in fpvNOW yet): under its channel filter an 8812BU's sample tap only selects, so with an 80 MHz
+channel at 2442 MHz all of the band lies in 5 MHz of samples, each 5 channels on top of the next. No hopping, no sync packet needed, an eighth of the USB data of 40 MS/s. The same
+transmitter as above, 6 to 10 s each: 500 Hz 90.0 % of the packets, 333 Hz 85.0 %, 250 Hz 90.4 %, 50 Hz 80.0 %; 13 % of a core with the start of the adapter. With a 40 MHz channel 54.5 %, 20 MHz
+29.3 % (500 Hz). The price: the noise and the Wi-Fi of the whole band. 5.4 dB less over the noise at 80 than at 20 MHz (6 expected), so about 12 dB less than a window that is not
+folded: some quarter of its range. Which channel a packet was on is known but for a multiple of 5 MHz. Not tried: an 8812CU (hung by a mistake of the test's), an RTL8822CE, a weak link.

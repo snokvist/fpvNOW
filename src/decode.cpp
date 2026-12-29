@@ -602,7 +602,8 @@ void Adapter::listen_elrs(ElrsLinks *to, int rate_sel) {
     std::lock_guard<std::mutex> l(_set_m);
     along = goes_along();
   }
-  retune(along ? ElrsWindow::step_mhz(ElrsWindow::kHome) * 1e6 : kElrsHz, _mt ? 0 : rate_sel); // (a MediaTek card: 80 MS/s, one chain, the whole band; a PCIe card: its 20)
+  const double fs = _feed ? PciFeed::kFs : 80e6 / (1 << rate_sel);
+  retune(along ? ElrsWindow::step_mhz(ElrsWindow::home(fs)) * 1e6 : kElrsHz, _mt ? 0 : rate_sel); // (a MediaTek card: 80 MS/s, one chain, the whole band; a PCIe card: its 20)
 }
 
 void Adapter::unpack_a(const Bank &b) {

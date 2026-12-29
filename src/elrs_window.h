@@ -16,7 +16,8 @@ namespace fpv {
 class ElrsWindow {
 public:
   // One of the synthesizer's steps: 2407 + 5 * step MHz
-  static constexpr int kFirst = 1, kLast = 13, kHome = 6; // (home: the sync channel, 2441.4 MHz, is well beside the carrier)
+  static constexpr int kFirst = 1, kLast = 13;
+  static constexpr int home(double fs) { return fs < 8e6 ? 7 : 6; } // (the sync channel, 2441.4 MHz, is well beside the carrier; in 5 MHz only just)
   static double step_mhz(int step) { return 2407 + 5 * step; }
   struct Move {
     double t; // on the packets' clock (Packet::t)
@@ -36,8 +37,8 @@ public:
 
 private:
   enum class State { Waits, Learns, Follows } _state = State::Waits;
-  double _reach = 17;
-  int _link = -1, _step = kHome;
+  double _reach = 17, _beside = 1;
+  int _link = -1, _home = 6, _step = 6;
   bool _homing = false;
   unsigned _moves = 0;
   const studio::elrs::Mode *_m = nullptr;

@@ -8,14 +8,15 @@ namespace fpv {
 using namespace studio::elrs;
 
 void ElrsWindow::reset(double fs, int step) {
-  _reach = fs / 2e6 - (fs > 15e6 ? 2.5 : 0.8); // (flat to 17 MHz at 40 MS/s)
+  _reach = fs / 2e6 - (fs > 15e6 ? 2.5 : fs > 8e6 ? 0.8 : 0.4); // (flat to 17 MHz at 40 MS/s)
+  _beside = fs > 8e6 ? 1 : 0.35, _home = home(fs); // (5 MHz: four channels of each five, and no choice)
   _state = State::Waits, _link = -1, _step = step, _homing = false, _moves = 0, _count.fill(0), _orders.clear();
 }
 
 // (a channel at the very middle has the receiver's own carrier in it)
 bool ElrsWindow::hears(int step, double mhz) const {
   const double d = std::abs(mhz - step_mhz(step));
-  return d >= 1 && d <= _reach;
+  return d >= _beside && d <= _reach + 1e-3;
 }
 
 void ElrsWindow::leave(double) { _state = State::Waits, _homing = true, _orders.clear(); }
@@ -114,8 +115,8 @@ void ElrsWindow::packets(const std::vector<Packet> &pk, int link, double now) {
 
 void ElrsWindow::plan(double now, std::vector<Move> &out) {
   if (_state != State::Follows) {
-    if (_homing && _step != kHome)
-      out.push_back({now, _step = kHome}), _moves++;
+    if (_homing && _step != _home)
+      out.push_back({now, _step = _home}), _moves++;
     _homing = false;
     return;
   }

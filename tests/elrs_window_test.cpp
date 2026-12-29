@@ -43,7 +43,7 @@ static Result run(int rate, double fs, bool moves, float noise, double seconds, 
   Result r;
   Scanner sc;
   fpv::ElrsWindow w;
-  int step = fpv::ElrsWindow::kHome;
+  int step = fpv::ElrsWindow::home(fs);
   double centre = fpv::ElrsWindow::step_mhz(step) * 1e6;
   sc.reset(fs, centre), w.reset(fs, step);
   std::mt19937 rng(7);
