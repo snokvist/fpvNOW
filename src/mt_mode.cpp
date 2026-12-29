@@ -31,6 +31,12 @@ bool mt_sdr_module() {
   return std::filesystem::exists("/sys/module/mt7921_common/parameters/sdr", ec);
 }
 
+// A script of waybeam-sdr's (a release has a path relative to fpvnow; an absolute one stays as it is)
+static std::string tool(const char *name) {
+  std::error_code ec;
+  return (std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / FPVNOW_MT_SDR / "tools" / name).string();
+}
+
 std::string MtMode::message() const {
   std::lock_guard<std::mutex> l(_m);
   return _message;
@@ -46,18 +52,10 @@ void MtMode::start(bool sdr) {
     return;
   wait();
   _sdr = sdr;
-  std::error_code ec; // (a release has a path relative to fpvnow; an absolute one stays as it is)
-  const std::string script = (std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / FPVNOW_MT_SDR / "tools" / (sdr ? "sdr-up.sh" : "sdr-down.sh")).string();
+  const std::string script = tool(sdr ? "sdr-up.sh" : "sdr-down.sh");
   if (access(script.c_str(), X_OK) != 0) {
     std::lock_guard<std::mutex> l(_m);
     _message = script + " is not there (docs/build.md: A MediaTek card)";
-    _state = State::Failed;
-    return;
-  }
-  // An MT7921AU's Wi-Fi driver holds a part of the card's: the script would stop half way, with Wi-Fi and Bluetooth off
-  if (sdr && std::filesystem::exists("/sys/module/mt7921u", ec)) {
-    std::lock_guard<std::mutex> l(_m);
-    _message = "the driver of a USB MT7921AU is in its way. Unplug that adapter, then: sudo modprobe -r mt7921u";
     _state = State::Failed;
     return;
   }
@@ -73,8 +71,8 @@ void MtMode::start(bool sdr) {
 }
 
 namespace {
-// The card left with no driver (a switch to SDR mode stopped half way): how to get Wi-Fi and Bluetooth back
-constexpr const char *kBack = "sudo modprobe -a mt7921e btusb; sudo rfkill unblock bluetooth brings Wi-Fi and Bluetooth back";
+// The card left with no driver (a switch to SDR mode stopped half way): how to get Wi-Fi and Bluetooth back, a USB adapter's too
+std::string how_back() { return "sudo '" + tool("sdr-down.sh") + "' brings Wi-Fi and Bluetooth back"; }
 } // namespace
 
 bool MtCard::on() const { return !_switching && wsdr::mt_card_pid() != 0; }
@@ -96,7 +94,7 @@ MtCard::~MtCard() {
       std::fprintf(stderr, "%s did not switch back to Wi-Fi: %s\n", name.c_str(), _mode.message().c_str());
   }
   if (mt_card().empty())
-    std::fprintf(stderr, "%s has no driver now, so no Wi-Fi: %s\n", name.c_str(), kBack);
+    std::fprintf(stderr, "%s has no driver now, so no Wi-Fi: %s\n", name.c_str(), how_back().c_str());
 }
 
 void MtCard::want(bool sdr) {
@@ -118,7 +116,7 @@ std::string MtCard::words() const {
   if (_mode.state() == MtMode::State::Running)
     return _mode.to_sdr() ? "Taking it from Wi-Fi ..." : "Giving it back to Wi-Fi ...";
   if (_mode.state() == MtMode::State::Failed)
-    return mt_card().empty() ? "It has no driver now, so no Wi-Fi: " + std::string(kBack) + ". (" + _mode.message() + ")"
+    return mt_card().empty() ? "It has no driver now, so no Wi-Fi: " + how_back() + ". (" + _mode.message() + ")"
                              : std::string(_mode.to_sdr() ? "It did not switch to SDR mode: " : "It did not switch back to Wi-Fi: ") + _mode.message();
   return on() ? "" : "No Wi-Fi or Bluetooth while used";
 }
