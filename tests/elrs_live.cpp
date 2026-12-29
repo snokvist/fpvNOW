@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // By hand: an RTL8812BU listening for ExpressLRS as fpvNOW has it, and what comes of it. Receives only.
 //   elrs_live --bus B --port P [--seconds 10] [--gain 20] [--rate-sel 1|2|3] [--stay 1: does not go along] [--log F: each packet]
+//   elrs_live --card 1 ...: this computer's RTL8822CE instead (as fpvNOW: from the kernel driver and back; no Wi-Fi meanwhile)
 //   ... --mhz 5806: on a video channel instead, for its banks lost and restarts
 #include <time.h>
 
 #include <chrono>
+#include <memory>
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <thread>
 
 #include "../src/decode.h"
+#include "../src/pci_card.h"
 #include "../src/recorder.h"
 #include "../src/sound.h"
 #include "../src/usb_adapters.h"
@@ -19,7 +22,7 @@ int main(int argc, char **argv) {
   fpv::Plugged at;
   double seconds = 10, gain = 20, mhz = 0;
   int rate_sel = 1;
-  bool stay = false;
+  bool stay = false, card = false;
   std::string log;
   for (int i = 1; i + 1 < argc; i += 2) {
     const std::string k = argv[i], v = argv[i + 1];
@@ -29,6 +32,7 @@ int main(int argc, char **argv) {
     else if (k == "--gain") gain = std::stod(v);
     else if (k == "--rate-sel") rate_sel = std::stoi(v);
     else if (k == "--stay") stay = v == "1";
+    else if (k == "--card") card = v == "1";
     else if (k == "--log") log = v;
     else if (k == "--mhz") mhz = std::stod(v);
     else return 2;
@@ -51,7 +55,19 @@ int main(int argc, char **argv) {
     fpv::Recorder rec;
     fpv::Sound sound;
     fpv::Picture pic(1, true, rec, sound);
-    fpv::Adapter a(0, wsdr::kPid8812bu, &at, 0, true, gain, kp::PictureOpts{}, pic);
+    std::unique_ptr<fpv::PciCard> own;
+    if (card) {
+      if (fpv::PciCard::find().empty())
+        return std::fprintf(stderr, "no RTL8822CE, or not all it needs is beside this program\n"), 1;
+      own = std::make_unique<fpv::PciCard>(fpv::PciCard::find());
+      own->want(true);
+      for (int k = 0; k < 300 && !own->on(); k++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      if (!own->on())
+        return std::fprintf(stderr, "the card did not start: %s\n", own->words().c_str()), 1;
+    }
+    const auto ap = own ? own->open(0, gain, kp::PictureOpts{}, pic) : std::make_unique<fpv::Adapter>(0, wsdr::kPid8812bu, &at, 0, true, gain, kp::PictureOpts{}, pic);
+    fpv::Adapter &a = *ap;
     mhz > 0 ? a.tune(mhz * 1e6) : a.listen_elrs(&links, rate_sel);
     std::printf("listening\n"), std::fflush(stdout);
     timespec c0, c1;

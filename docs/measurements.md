@@ -168,3 +168,9 @@ with neither, the graphics chip busy 27 % and 20 %, and no delay to be measured.
 
 For comparison, wsdr-studio's page had the field on its canvas 12.4 ms (median) after capture, live, before
 Chromium's compositor.
+
+**The Steam Deck's own card goes along with an ExpressLRS link, 2026-12-29** (`pci_rx/main.cpp`, `src/elrs_window.h`): one Deck (LCD), an M5Stack
+Cardputer Zero with elrs-pocket as the transmitter in the same room (about 45 dB over the noise, disarmed), 10 s each, the packets counted by their time slots from
+2 s on, telemetry's slots among those missing. 500 Hz: 95.6 % (staying where it was: 34.3 %), 333 Hz 97.9 %, 250 Hz 98.0 %, 50 Hz 88.8 %. No bank lost, no restart. fpvNOW's
+side took 33 to 45 % of a core. Heard on 78 channels: the lowest two are out of reach. How a retune goes was measured with a carrier (`pci_rx/steps.cpp`): steady
+within 30 us in 25 of 25 moves of each kind but where a Wi-Fi packet covered it. Not tried: a weak link, a quad's answers, the battery.

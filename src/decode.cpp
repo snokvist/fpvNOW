@@ -345,7 +345,8 @@ void Adapter::replay(std::string path, double start, double base, double span) {
 // The feed's banks as they come, each looked at again after it was copied: not written over meanwhile
 void Adapter::read_feed() {
   raise_priority();
-  uint64_t at = _feed->put.load(std::memory_order_acquire);
+  uint64_t at = _feed->put.load(std::memory_order_acquire), moved = 0, gen = 0;
+  double centre = 0;
   for (;;) {
     {
       std::lock_guard<std::mutex> l(_m);
@@ -360,6 +361,18 @@ void Adapter::read_feed() {
     const PciFeed::Meta x = _feed->meta[at % PciFeed::kBanks];
     wsdr::BankMeta m;
     m.fs = PciFeed::kFs, m.centre_hz = x.centre_hz, m.paths = 2, m.seq = x.seq, m.gen = static_cast<uint32_t>(x.gen), m.t_utc = x.t_utc;
+    if (x.gen != gen)
+      gen = x.gen, centre = x.centre_hz;
+    // The synthesizer's moves in it, or since the last one: where the last of them went, and when (one a bank, but after a hole)
+    m.centre_hz = centre, m.chip_us = static_cast<uint32_t>(static_cast<uint64_t>(x.t_utc * 1e6)) | 1u;
+    const uint64_t moves = _feed->moved.load(std::memory_order_acquire);
+    for (moved = std::max(moved, moves - std::min<uint64_t>(moves, PciFeed::kMoves)); moved < moves; moved++) {
+      const PciFeed::Move v = _feed->done[moved % PciFeed::kMoves];
+      if (v.gen > gen || (v.gen == gen && v.t_utc >= x.t_utc + PciFeed::kBytes / 8 / PciFeed::kFs))
+        break;
+      if (v.gen == gen)
+        centre = m.hop_hz = v.hz, m.hop_at = static_cast<size_t>(std::max(0.0, v.t_utc - x.t_utc) * PciFeed::kFs);
+    }
     if (!bank(_feed->data[at % PciFeed::kBanks], PciFeed::kBytes, m, [&] {
           std::atomic_thread_fence(std::memory_order_acquire);
           return _feed->put.load(std::memory_order_relaxed) - at <= PciFeed::kBanks - 2;
@@ -636,7 +649,12 @@ void Adapter::elrs_bank(const Bank &b) {
   if (along) {
     _to_move.clear();
     _window.packets(_pk, links->wanted, chip_end), _window.plan(chip_end, _to_move);
-    if (!_to_move.empty()) {
+    if (_feed) { // (its clock is this computer's)
+      uint64_t k = _feed->asked.load(std::memory_order_relaxed);
+      for (const ElrsWindow::Move &v : _to_move)
+        _feed->ask[k++ % PciFeed::kMoves] = {t_end + (v.t - chip_end), ElrsWindow::step_mhz(v.step) * 1e6, m.gen};
+      _feed->asked.store(k, std::memory_order_release);
+    } else if (!_to_move.empty()) {
       std::lock_guard<std::mutex> l(_orders.m);
       for (const ElrsWindow::Move &v : _to_move)
         _orders.q.push_back({static_cast<uint32_t>(static_cast<uint64_t>(v.t * 1e6)), static_cast<uint8_t>(v.step)});

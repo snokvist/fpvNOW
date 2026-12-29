@@ -74,7 +74,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
   submodule, run directly as root or by `sudo -n` (passwordless sudo; it never prompts). In SDR mode the PC has no
   Wi-Fi or Bluetooth. (Passwordless sudo for just these two scripts protects nothing: whoever can change them, in your
   checkout, has root.)
-  An **RTL8822CE** (Steam Deck) has the same jobs, but cannot scan, and on ELRS it hears a quarter of the band. While it has the job there is no Wi-Fi and
+  An **RTL8822CE** (Steam Deck) has the same jobs, but cannot scan, and on ELRS it hears a quarter of the band at a time: it moves along with one link, as RX2 does. While it has the job there is no Wi-Fi and
   the computer does not sleep; it goes back to Wi-Fi at Off or when fpvNOW ends, also after a crash. Needs root or passwordless
   sudo. **Nothing limits which memory the card writes to.** If its row says that it could not be given back, restart the computer.
 - **With no 8812BU** the card alone gives the picture: give it the job, and pick the channel. An 8812BU plugged in later is
@@ -89,9 +89,9 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
   use another serial device at the same time, and some boards restart when their port is opened. Your user must be allowed to open them: the
   installer sees to it ([install.md](install.md)). An adapter that cannot do 420000 baud is named (an older CP2102).
   An adapter shows the ExpressLRS 2.4 GHz links it hears (wsdr-studio's ELRS decoder):
-  a MediaTek card at 80 MS/s hears the whole band, an RTL8822CE a quarter, RX2 at 40 MS/s half of it at a time. **RX2 moves along with one link**: the one
-  you picked, or the one heard most. It hops with it over the whole band, and so hears nearly all of its packets, and its quad's answers. It needs no binding phrase, but has to hear one of the
-  link's sync packets first (some seconds); until then, and with ExpressLRS 4, it stays in the middle and hears about half. The other links are heard in between, less well. A
+  a MediaTek card at 80 MS/s hears the whole band, an RTL8822CE a quarter, RX2 at 40 MS/s half of it at a time. **RX2 and the RTL8822CE move along with one link**: the one
+  you picked, or the one heard most. They hop with it over the whole band (the RTL8822CE not onto its lowest two channels of 80), and so hear nearly all of its packets, and its quad's answers. They need no binding phrase, but have to hear one of the
+  link's sync packets first (some seconds); until then, and with ExpressLRS 4, they stay in the middle and hear a half or a quarter. The other links are heard in between, less well. A
   click puts a link on the picture, with the **Ground OSD** on (its default; an analog quad's own OSD is in the video) (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
   a sixth of a core at 40 MS/s with both antennas, on the Steam Deck a fifth to a quarter; more with several links on the air. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link

@@ -266,7 +266,7 @@ private:
   std::atomic<bool> _es_fresh{false};
   std::atomic<ElrsLinks *> _elrs{nullptr};
   // An 8812BU goes along with a link (ElrsWindow): what its chip is to do and when, and its clock (REG 0x568, s, which goes on where that turns over)
-  bool goes_along() const { return _bu && !_replaying && _caps.min_rate_sel <= 1; } // (under _set_m, or once open)
+  bool goes_along() const { return (_bu || (_feed && _bind)) && !_replaying && _caps.min_rate_sel <= 1; } // (under _set_m, or once open)
   wsdr::LiveHops _orders;
   ElrsWindow _window;
   std::vector<ElrsWindow::Move> _to_move;
