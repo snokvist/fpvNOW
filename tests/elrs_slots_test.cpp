@@ -33,8 +33,12 @@ struct Case {
   bool retune = false;    // away for a second in the middle, the clock of the samples anew
   bool wide = false;      // "wide" switches
   bool whole = false;     // 80 MS/s, one antenna, not folded
+  float answer = 1;       // its receiver's level
+  double answers_least = 0.9;
   double least = 0.97;    // of the packets from the time on when it is known
   // out
+  int found = 0; // answers the Scanner saw by itself
+  int asked = 0, answers = 0;
   int sent = 0, read = 0, wrong = 0, twice = 0, alone = 0;
   double from = 0, back = 0, db = 0;
 };
@@ -52,7 +56,7 @@ static void run(Case &c) {
   constexpr int kRatio = 64;
   Scanner sc;
   fpv::ElrsSlots sl;
-  sc.reset(fs, centre), sl.reset(fs, centre);
+  sc.reset(c.whole ? 20e6 : fs, centre), sl.reset(fs, centre);
   std::map<long, std::array<uint8_t, kFullBytes>> truth;
   const size_t n = c.whole ? 65536 : 8192;
   std::vector<cf> late_a(n * 16), late_b(late_a.size()); // (what bursts put beyond the bank in hand)
@@ -69,10 +73,13 @@ static void run(Case &c) {
       break;
     for (; begin + static_cast<double>(next) * T < e; next++) { // its packets that begin in this bank
       const int hop = static_cast<int>(next / m.hop_every), ch = order[static_cast<size_t>(hop % kHopLength)], in = static_cast<int>(next % m.hop_every);
-      if (next % kRatio == 0 && next) // (its receiver's slot: silent)
-        continue;
+      const bool answers = next % kRatio == 0 && next; // (its receiver's: 60 us late, on a carrier of its own)
       uint8_t p[kFullBytes] = {0};
-      if (hop % 40 == 0 && in == 1) {
+      if (answers) {
+        p[0] = kTelemetry | (m.bytes == kFullBytes ? 4 : 0);
+        for (int i = 1; i < (m.bytes == kFullBytes ? 11 : 7); i++)
+          p[i] = static_cast<uint8_t>(next * 13 + i);
+      } else if (hop % 40 == 0 && in == 1) {
         const uint8_t y[7] = {kSync, static_cast<uint8_t>(hop % kHopLength), static_cast<uint8_t>(next), 2 << 1 | 1, uid[3], uid[4], uid[5]};
         std::copy(y, y + 7, p);
       } else {
@@ -89,13 +96,13 @@ static void run(Case &c) {
       std::copy(p, p + kFullBytes, truth[next].begin());
       std::vector<int> sy;
       symbols_from_bytes(p, m, sy);
-      const double f = channel_mhz(ch) * 1e6 - centre + cfo; // (folds by itself)
+      const double f = channel_mhz(ch) * 1e6 - centre + (answers ? -31e3 : cfo); // (folds by itself)
       // (the burst's own time falls between two samples: its samples are taken there)
-      const double when = begin + static_cast<double>(next) * T - t, whole = std::floor(when * fs) / fs;
+      const double when = begin + static_cast<double>(next) * T - t + (answers ? 60e-6 : 0), whole = std::floor(when * fs) / fs;
       std::vector<cf> x = elrs_burst(m, sy, fs, mirrored ? -f : f, 0, 1, when - whole + 1e-9);
       const size_t o = static_cast<size_t>(std::lround(whole * fs));
       for (size_t i = 0; i < x.size() && o + i < late_a.size(); i++) {
-        const cf v = mirrored ? std::conj(x[i]) : x[i];
+        const cf v = (answers ? c.answer : 1) * (mirrored ? std::conj(x[i]) : x[i]);
         late_a[o + i] += v, late_b[o + i] += v * cf(0.2F, 0.7F);
       }
     }
@@ -120,11 +127,25 @@ static void run(Case &c) {
       continue;
     }
     if (c.retune && away > 0 && away == t)
-      sc.reset(fs, centre), sl.reset(fs, centre);
+      sc.reset(c.whole ? 20e6 : fs, centre), sl.reset(fs, centre);
     pk.clear();
     const double utc = 1000 + e + (away > 0 ? 0.4e-3 : 0); // (a new run's stamps are not quite the old one's)
-    sc.feed(a.data(), n, e - away, utc, pk, c.whole ? nullptr : b.data());
-    sl.feed(a.data(), c.whole ? nullptr : b.data(), n, e - away, utc, pk, -1);
+    if (c.whole) { // (as Adapter::elrs_bank)
+      std::vector<cf> few(n / fpv::ElrsSlots::kEach);
+      std::vector<uint64_t> w(n);
+      const auto s12 = [](float v) { return static_cast<uint64_t>(std::clamp(static_cast<int>(std::lround(60 * v)), -2048, 2047) & 0xfff); };
+      for (size_t i = 0; i < n; i++)
+        w[i] = s12(a[i].real()) | s12(a[i].imag()) << 12;
+      for (size_t i = 0; i < few.size(); i++)
+        few[i] = a[fpv::ElrsSlots::kEach * i] * 60.F;
+      sc.feed(few.data(), few.size(), e - away, utc, pk);
+      c.found += static_cast<int>(std::count_if(pk.begin(), pk.end(), [](const Packet &p) { return p.type == kTelemetry; }));
+      sl.feed(w.data(), n, e - away, utc, pk, -1);
+    } else {
+      sc.feed(a.data(), n, e - away, utc, pk, b.data());
+      c.found += static_cast<int>(std::count_if(pk.begin(), pk.end(), [](const Packet &p) { return p.type == kTelemetry; }));
+      sl.feed(a.data(), b.data(), n, e - away, utc, pk, -1);
+    }
     if (!was && sl.follows() >= 0)
       (away > 0 ? c.back : c.from) = e - away;
     was = sl.follows() >= 0;
@@ -144,7 +165,7 @@ static void run(Case &c) {
     const double t = begin + static_cast<double>(k) * T;
     if (t < (c.later > 0 ? c.seconds / 2 : c.from + 0.1) || t > c.seconds - 0.05 || (c.hole && std::abs(t - c.seconds / 2 - 0.03) < 0.06) || (c.retune && t > c.seconds / 2 - 0.05 && t < c.seconds / 2 + 1.05 + c.back))
       continue;
-    c.sent++, c.read += got.count(k) > 0;
+    (k % kRatio ? c.sent : c.asked)++, (k % kRatio ? c.read : c.answers) += got.count(k) > 0;
   }
 }
 
@@ -161,19 +182,22 @@ int main() {
   cases.push_back({.name = "weak later: 0 dB over 5 MHz of noise", .rate = 500, .phrase = odd, .later = 0.7F, .least = 0.97});
   cases.push_back({.name = "weaker later: -4 dB", .rate = 500, .phrase = odd, .later = 1.12F, .least = 0.5});
   cases.push_back({.name = "weak later: -9 dB", .rate = 50, .phrase = odd, .seconds = 9, .later = 2.F, .least = 0.9});
-  cases.push_back({.name = "emitter", .rate = 500, .phrase = odd, .emitter = true, .least = 0.78});
+  cases.push_back({.name = "emitter", .rate = 500, .phrase = odd, .emitter = true, .answers_least = 0.8, .least = 0.97});
   cases.push_back({.name = "hole", .rate = 500, .phrase = even, .hole = true});
   cases.push_back({.name = "retune", .rate = 500, .phrase = odd, .retune = true});
   cases.push_back({.name = "retune", .rate = 100, .phrase = odd, .seconds = 7, .retune = true});
   cases.push_back({.name = "wide switches", .rate = 250, .phrase = odd, .wide = true});
+  cases.push_back({.name = "answers 7 dB under the noise of 5 MHz", .rate = 500, .phrase = odd, .answer = 0.063F, .answers_least = 0.8});
+  cases.push_back({.name = "answers at -13 dB", .rate = 50, .phrase = odd, .seconds = 24, .answer = 0.032F});
+  cases.push_back({.name = "whole band, answers at -8 dB", .rate = 250, .phrase = odd, .seconds = 3, .whole = true, .answer = 0.0141F});
   cases.push_back({.name = "whole band", .rate = 500, .phrase = odd, .seconds = 2, .whole = true});
   cases.push_back({.name = "whole band, mirrored", .rate = 333, .phrase = even, .seconds = 3, .retune = true, .whole = true});
   cases.push_back({.name = "whole band, weak later: -4 dB in 5 MHz", .rate = 500, .phrase = odd, .seconds = 2, .later = 4.5F, .whole = true});
   {
     std::vector<std::thread> t;
-    for (size_t k = 0; k < 4; k++)
+    for (size_t k = 0; k < 8; k++)
       t.emplace_back([&, k] {
-        for (size_t i = k; i < cases.size(); i += 4)
+        for (size_t i = k; i < cases.size(); i += 8)
           run(cases[i]);
       });
     for (std::thread &x : t)
@@ -181,9 +205,10 @@ int main() {
   }
   int failed = 0;
   for (const Case &c : cases) {
-    const bool ok = c.from > 0 && c.sent > 50 && c.read >= c.least * c.sent && c.wrong == 0 && c.twice == 0 && (!c.retune || (c.back > 0 && c.back < 1));
+    const bool ok = c.from > 0 && c.sent > 50 && c.read >= c.least * c.sent && c.wrong == 0 && c.twice == 0 && c.answers >= c.answers_least * c.asked && (!c.retune || (c.back > 0 && c.back < 1));
     failed += !ok;
     std::printf("%s %3d Hz, %s: %d of %d read (%.1f %%), %d wrong, %d twice, %.0f dB; known from %.2f s", ok ? "ok  " : "FAIL", c.rate, c.name, c.read, c.sent, 100. * c.read / std::max(c.sent, 1), c.wrong, c.twice, c.db, c.from);
+    std::printf("; answers %d of %d (the Scanner alone %d)", c.answers, c.asked, c.found);
     std::printf(c.retune ? ", again %.2f s after the retune\n" : "\n", c.back);
   }
   std::printf(failed ? "%d FAILED\n" : "ok\n", failed);

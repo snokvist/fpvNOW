@@ -190,7 +190,12 @@ fpvNOW's own code, both at once, the sender in the same room, of all packets wit
 under the link 89.5 to 95.7 % of the slots. Made links: all packets at 0 and at -4 dB over the 5 MHz (500 Hz) and at -9 dB (50 Hz). Not tried: the RTL8822CE with it, a real radio, a quad's answers, a far link.
 
 **... and on an MT7922, 2026-12-29** (80 MS/s, one antenna, not folded; the same reader): live, the same sender, 500 Hz 97.7 % (12 s; the detector alone, just after it: 90.8), 333 98.4, 250 97.6, 150 96.8, 100 96.0,
-50 91.2. All 80 channels: the lowest two lie just outside the span and fold back into it. 66 % of a core (48 with the detector alone). To the picture 55 to 59 ms, back 54 to 55 (8 times), the link followed 18 to 25 ms later.
+50 91.2. All 80 channels: the lowest two lie just outside the span and fold back into it. 66 % of a core (48 with the detector alone; 31 since: below). To the picture 55 to 59 ms, back 54 to 55 (8 times), the link followed 18 to 25 ms later.
+
+**... for less CPU, 2026-12-29:** all threads on a 500 Hz link, MT7922: 51 % of a core with the detector alone, 70 with the reader added, 33 now. The detector has every fourth sample (10 % of a core for 30; on one recording it
+finds 993 of 1159 packets; every eighth: 852 for 6 %), only what is around a due packet is unpacked, and the samples come in batches of 1 ms (the receiving thread 16 -> 8 %; for ExpressLRS only). All three at once on one sender:
+MT7922 98.3 % at 500 Hz, 98.5 at 333, 92.1 at 50; 8812BU 97.5, 97.7, 92.7; 8812CU 94.4, 95.9, 86.2. The receiver's answers are read in their slots too: made ones 7 dB under the noise of 5 MHz (500 Hz) 26 of 27, the detector
+none of them. Not tried with a real receiver.
 
 **A switch of an 8812BU between ELRS and the picture, 2026-12-29:** 146 to 154 ms (54 times, a link on the air). Before, 380 to 530 ms after 5 MS/s: the chip's CPU was switched off at the end of a run, and with it off the
 calibration's mailbox does not answer: the TX calibration failed in 52 of 102 (after 40 MS/s in 7 of 82). It now rests and stays on: none failed of 189.

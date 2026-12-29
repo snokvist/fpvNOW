@@ -80,6 +80,7 @@ struct ElrsSlots::Impl {
   double centre = 0;
   bool two = true; // antennas
   std::vector<cf> ring_a = std::vector<cf>(kRing), ring_b = std::vector<cf>(kRing);
+  std::vector<uint32_t> ring_w; // (not folded: I and Q, 12 bits each, in place of the two)
   uint64_t fed = 0;
   double t_end = 0, utc_end = 0;
 
@@ -132,6 +133,7 @@ struct ElrsSlots::Impl {
     if (m == &mode)
       return;
     m = &mode, n = 1 << mode.sf;
+    demod = std::make_unique<Demod>(mode, kFoldFs);
     free_plan();
     {
       std::lock_guard<std::mutex> l(studio::fftw_plan_mutex());
@@ -159,59 +161,54 @@ struct ElrsSlots::Impl {
   double hz_of(int ch) const { return (wide == 1 ? offset(ch) : channel_mhz(ch) * 1e6 - centre) + cfo; } // (one just outside the span folds back into it)
   bool fits(const Order &o, long hop, double mhz) const { // could the packet the Scanner heard there be of this hop?
     const int ch = static_cast<int>(std::lround(mhz - 2400.4)), of = channel(o, hop);
-    return wide > 1 ? ch == of : (ch % 5 + 5) % 5 == of % 5;
+    const int apart = wide > 1 ? 20 : 5; // (as the Scanner's samples are folded)
+    return ((ch - of) % apart + apart) % apart == 0;
   }
 
-  // As mix(), from 80 MS/s: a filter that lets the channel through and keeps out what would fold onto it, turned to the channel
-  static constexpr int kNarrow = 64;
-  void narrow(const std::vector<cf> &ring, uint64_t s0, size_t len, double hz, std::vector<cf> &to) const {
-    static const auto h = [] {
-      std::array<double, kNarrow> f{};
-      double all = 0;
-      for (int k = 0; k < kNarrow; k++) {
-        const double t = k - (kNarrow - 1) / 2.0, u = 2 * kPi * k / (kNarrow - 1), x = 2 * kPi * t * 2.5 / 80; // (half at 2.5 MHz)
-        f[static_cast<size_t>(k)] = std::sin(x) / x * (0.42 - 0.5 * std::cos(u) + 0.08 * std::cos(2 * u)), all += f[static_cast<size_t>(k)];
-      }
-      for (double &v : f)
-        v /= all;
-      return f;
-    }();
+  // As mix(), from 80 MS/s. The filter: two boxes of 16 samples after each other. All that would fold onto the channel lies around the multiples
+  // of 5 MHz, where they let nothing through (38 dB down at 0.5 MHz beside one)
+  static constexpr int kNarrow = 32;
+  void narrow(uint64_t s0, size_t len, double hz, std::vector<cf> &to) const {
     to.resize(len);
     const double w = -2 * kPi * hz / (kFoldFs * static_cast<double>(wide)), step = w * static_cast<double>(wide);
-    float re[2 * kNarrow], im[2 * kNarrow]; // (each twice: beside the samples' two halves)
+    alignas(16) float re[2 * kNarrow], im[2 * kNarrow]; // (each twice: beside the samples' two halves)
     for (int k = 0; k < kNarrow; k++) {
-      const double at_k = w * (k - kNarrow / 2);
-      re[2 * k] = re[2 * k + 1] = static_cast<float>(h[static_cast<size_t>(k)] * std::cos(at_k)), im[2 * k] = im[2 * k + 1] = static_cast<float>(h[static_cast<size_t>(k)] * std::sin(at_k));
+      const double h = k == 0 ? 0 : (16 - std::abs(k - 16)) / 256.0, at_k = w * (k - kNarrow / 2);
+      re[2 * k] = re[2 * k + 1] = static_cast<float>(h * std::cos(at_k)), im[2 * k] = im[2 * k + 1] = static_cast<float>(h * std::sin(at_k));
     }
-    cf round[kNarrow], turn[16];
-    for (int i = 0; i < 16; i++)
-      turn[i] = cf(std::polar(1.0, step * i));
-    cf base;
-    for (size_t i = 0; i < len; i++) {
-      if (i % 16 == 0)
-        base = cf(std::polar(1.0, step * static_cast<double>(i)));
-      const size_t o = static_cast<size_t>(((s0 + i) * wide + ring.size() - kNarrow / 2) % ring.size());
-      const cf *from = &ring[o];
-      if (o + kNarrow > ring.size()) {
-        for (size_t k = 0; k < kNarrow; k++)
-          round[k] = ring[(o + k) % ring.size()];
-        from = round;
+    constexpr size_t kSome = 32; // outputs at a time: their samples stay in the first cache
+    cf turn[kSome], loose[kSome * 16 + kNarrow];
+    for (size_t i = 0; i < kSome; i++)
+      turn[i] = cf(std::polar(1.0, step * static_cast<double>(i)));
+    const size_t size = ring_w.size();
+    float *const l = reinterpret_cast<float *>(loose);
+    for (size_t i = 0; i < len; i += kSome) {
+      const size_t e = std::min(kSome, len - i), all = e * wide + kNarrow;
+      for (size_t j = 0, o = static_cast<size_t>(((s0 + i) * wide + size - kNarrow / 2) % size); j < all; o = 0) {
+        const size_t k = std::min(all - j, size - o);
+        const uint32_t *q = &ring_w[o];
+        for (size_t c = 0; c < k; c++)
+          l[2 * (j + c)] = static_cast<float>(static_cast<int32_t>(q[c] << 20) >> 20), l[2 * (j + c) + 1] = static_cast<float>(static_cast<int32_t>(q[c] << 8) >> 20);
+        j += k;
       }
-      const float *x = reinterpret_cast<const float *>(from);
-      v4 a{}, b{};
-      for (int k = 0; k < 2 * kNarrow; k += 4) {
-        const v4 v = *reinterpret_cast<const v4 *>(x + k);
-        a += v * *reinterpret_cast<const v4 *>(re + k), b += v * *reinterpret_cast<const v4 *>(im + k);
+      const cf base(std::polar(1.0, step * static_cast<double>(i)));
+      for (size_t j = 0; j < e; j++) {
+        const float *x = l + 2 * j * wide;
+        v4 a{}, b{};
+        for (int k = 0; k < 2 * kNarrow; k += 4) {
+          const v4 v = *reinterpret_cast<const v4 *>(x + k);
+          a += v * *reinterpret_cast<const v4 *>(re + k), b += v * *reinterpret_cast<const v4 *>(im + k);
+        }
+        const cf y = cf(a[0] + a[2] - b[1] - b[3], a[1] + a[3] + b[0] + b[2]) * (base * turn[j]);
+        to[i + j] = mirror ? std::conj(y) : y;
       }
-      const cf y = cf(a[0] + a[2] - b[1] - b[3], a[1] + a[3] + b[0] + b[2]) * (base * turn[i % 16]);
-      to[i] = mirror ? std::conj(y) : y;
     }
   }
 
   // len samples from s0 on, a channel's centre brought to 0 Hz (a mirrored link's turned round)
-  void mix(const std::vector<cf> &ring, uint64_t s0, size_t len, double hz, std::vector<cf> &to) const {
+  void mix(const std::vector<cf> &ring, uint64_t s0, size_t len, double hz, std::vector<cf> &to) {
     if (wide > 1)
-      return narrow(ring, s0, len, hz, to);
+      return narrow(s0, len, hz, to);
     to.resize(len + 16);
     const double w = -2 * kPi * hz / kFoldFs;
     float cs[32], sn[32]; // (each twice: beside the samples' two halves)
@@ -513,6 +510,83 @@ struct ElrsSlots::Impl {
   }
   double late_ = 0; // of its packet, the part the clock goes along with
 
+  // Slot s is its receiver's: an answer in it? That one keeps a time and a carrier of its own. Until they are known its sync word is looked for, but
+  // only on this channel, and from half a gap before to half a gap after the slot's own time; then it is read as the link's packets are
+  double early() const { return 0.8 * std::max(0.0, period - m->burst_s() * kFoldFs); }
+  bool its_answer(const uint8_t *raw, Packet &p) const {
+    if (m->bytes == kFullBytes) {
+      std::memcpy(p.full, raw, kFullBytes);
+      if (from_full(raw, p.bytes) != link || crc16(raw, 11, static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3)) != (raw[11] | raw[12] << 8))
+        return false;
+    } else {
+      std::memcpy(p.bytes, raw, kBytes);
+      if (seed_of(raw) != link)
+        return false;
+    }
+    return packet_type(p.bytes) == kTelemetry;
+  }
+  bool answer(long s, Packet &p) {
+    const double begin = at + static_cast<double>(s) * period, first = begin - early();
+    const auto s0 = static_cast<uint64_t>(std::max(0.0, std::floor(first)));
+    const size_t len = static_cast<size_t>(m->burst_s() * kFoldFs + 2 * early()) + kTaps;
+    if (first < 0 || s0 + len > fed || fed - s0 > kRing)
+      return false;
+    const int ch = channel(orders[0], hop_of(s));
+    const double body = (m->preamble + 4.25 + m->fine_syms) * n * kChip, t = begin - static_cast<double>(s0);
+    const auto mixed = [&](double hz) {
+      mix(ring_a, s0, len, hz, mixed_a);
+      if (two)
+        mix(ring_b, s0, len, hz, mixed_b);
+    };
+    bool ok = false;
+    double off = 0, power = 0;
+    if (theirs.known) {
+      mixed(hz_of(ch) + theirs.cfo);
+      double late = 0, share = 0;
+      off = theirs.late;
+      preamble(mixed_a, mixed_b, t + off, late, share, 2);
+      if (share > 6.0 / n && std::abs(late) < 1.6)
+        off += late * kChip, theirs.late += 0.3 * late * kChip;
+      Read r;
+      payload(t + off + body, false, false, r);
+      ok = r.good >= 0.5F && its_answer(r.raw, p), power = static_cast<double>(r.power);
+      if (!ok && r.emitter && two)
+        payload(t + off + body, true, true, r), ok = r.good >= 0.5F && its_answer(r.raw, p);
+    }
+    if (!ok) {
+      mixed(hz_of(ch));
+      Demod::Info info;
+      uint8_t raw[kFullBytes] = {0};
+      const size_t head = static_cast<size_t>((m->preamble + 5) * m->symbol_s() * kFoldFs + 2 * early());
+      if (!demod->run(mixed_a.data(), two ? mixed_b.data() : nullptr, 1, len, 0, syms, &info, head) || !bytes_from_symbols(syms.data(), *m, raw) || !its_answer(raw, p))
+        return false;
+      symbols_from_bytes(raw, *m, syms);
+      theirs.cfo = (mirror ? -1 : 1) * info.cfo_hz;
+      mixed(hz_of(ch) + theirs.cfo);
+      const double e = apart(info.first_sample + body, 1.5, 0.125);
+      theirs.cfo += (mirror ? -1 : 1) * e * kBw / n, off = info.first_sample - t + e * kChip;
+      theirs.late = off, theirs.known = std::abs(off) < early();
+      cf few[32];
+      for (int i = 0; i < 4; i++) // (its preamble's)
+        for (const std::vector<cf> *x : {&mixed_a, &mixed_b})
+          if (x == &mixed_a || two) {
+            chips(*x, info.first_sample + (3 + 2 * i) * n * kChip, 32, few);
+            for (const cf &c : few)
+              power += static_cast<double>(std::norm(c)) / 128;
+          }
+    }
+    p.type = kTelemetry, p.seed = static_cast<uint16_t>(link), p.ota = 3, p.rate_hz = m->rate_hz, p.mhz = channel_mhz(ch), p.dur_us = m->burst_s() * 1e6;
+    p.db = static_cast<float>(10 * std::log10(std::max(power, 1e-9) / std::max(static_cast<double>(floor_), 1e-9)));
+    const double back = (static_cast<double>(fed) - begin - off) / kFoldFs;
+    p.t = t_end - back, p.t_utc = utc_end - back;
+    return true;
+  }
+  struct {
+    bool known = false;
+    double cfo = 0, late = 0; // against the link's (Hz, samples)
+  } theirs;
+  std::unique_ptr<Demod> demod;
+
   bool was_given(int nonce_, double begin) const {
     const size_t k = static_cast<size_t>(nonce_ & 127);
     return given[k] && std::abs(given_at[k] - begin) < 0.4 * period;
@@ -543,7 +617,7 @@ struct ElrsSlots::Impl {
     at = x, cfo = p.cfo_hz, nonce = p.bytes[2], index = p.bytes[1], heard = x;
     utc = utc_end - (static_cast<double>(fed) - at) / kFoldFs;
     if (!known) {
-      period = m->slot_us * 5.0, level = floor_ = 0;
+      period = m->slot_us * 5.0, level = floor_ = 0, theirs = {};
       orders.resize(128); // (the generator drops the top bit: the other 128 are the same ones)
       for (int i = 0; i < 128; i++) {
         Uid w = u;
@@ -599,8 +673,8 @@ struct ElrsSlots::Impl {
       score[i] += fits(orders[i], hop, p.mhz);
     const auto best = std::max_element(score.begin(), score.end());
     const int top = *best;
-    // (another order fits one hop in five; one in 80 where the channel is known)
-    const int enough = wide > 1 ? 5 : 8, more = wide > 1 ? 3 : 4;
+    // (another order fits one hop in five, or in twenty)
+    const int enough = wide > 1 ? 6 : 8, more = 4;
     if (top >= enough && top * 10 >= votes * 7 && std::count_if(score.begin(), score.end(), [&](int o) { return o > top - more; }) == 1) {
       const Order o = orders[static_cast<size_t>(best - score.begin())];
       orders = {o}, cfo = p.cfo_hz, move_to(k, x), voted = 0;
@@ -611,7 +685,11 @@ struct ElrsSlots::Impl {
     }
   }
 
+  int chose = -2; // wanted, the last time
   void choose(const std::vector<Packet> &pk, int wanted) {
+    if (pk.empty() && wanted == chose)
+      return; // (most banks: the table is long)
+    chose = wanted;
     for (const Packet &p : pk)
       if (p.type == kSticks && p.ota != 4)
         if (int &c = count[p.seed & 0x3FFF]; ++c > 1000)
@@ -626,15 +704,25 @@ struct ElrsSlots::Impl {
       link = want, leave();
   }
 
-  void feed(const cf *a, const cf *b, size_t len, double t, double u, std::vector<Packet> &pk, int wanted) {
-    two = b != nullptr;
-    for (size_t i = 0; i < len / wide;) {
-      const size_t o = static_cast<size_t>(fed % kRing), k = std::min(len / wide - i, kRing - o);
-      std::copy_n(a + i * wide, k * wide, ring_a.begin() + static_cast<long>(o * wide));
-      if (two)
-        std::copy_n(b + i * wide, k * wide, ring_b.begin() + static_cast<long>(o * wide));
+  void take(const uint64_t *w, size_t len) {
+    two = false;
+    for (size_t i = 0; i < len / wide * wide;) {
+      const size_t o = static_cast<size_t>(fed * wide % ring_w.size()), k = std::min(len / wide * wide - i, ring_w.size() - o);
+      uint32_t *to = &ring_w[o];
+      for (size_t j = 0; j < k; j++)
+        to[j] = static_cast<uint32_t>(w[i + j]);
+      i += k, fed += k / wide;
+    }
+  }
+  void take(const cf *a, const cf *b, size_t len) {
+    two = true;
+    for (size_t i = 0; i < len;) {
+      const size_t o = static_cast<size_t>(fed % kRing), k = std::min(len - i, kRing - o);
+      std::copy_n(a + i, k, ring_a.begin() + static_cast<long>(o)), std::copy_n(b + i, k, ring_b.begin() + static_cast<long>(o));
       i += k, fed += k;
     }
+  }
+  void look(double t, double u, std::vector<Packet> &pk, int wanted) { // (after take())
     t_end = t, utc_end = u;
     choose(pk, wanted);
     if (link < 0)
@@ -643,14 +731,16 @@ struct ElrsSlots::Impl {
     std::vector<Packet> own;
     // (the slots first, whose packets are most of them)
     const auto read_slots = [&] {
-      while (state == State::Follows && at + period + m->burst_s() * kFoldFs + kDue + kTaps < static_cast<double>(fed)) {
+      while (state == State::Follows) {
         const int no = nonce + 1;
         const double begin = at + period;
         const bool answers = ratio && no % ratio == 0;
+        if (begin + m->burst_s() * kFoldFs + kDue + kTaps + (answers ? early() + kTaps : 0) >= static_cast<double>(fed))
+          break;
         Packet p;
         late_ = 0;
-        const bool ok = !answers && slot(1, p);
-        counts.slots += !answers, counts.read += ok;
+        const bool ok = answers ? answer(1, p) : slot(1, p);
+        counts.slots += !answers, counts.read += ok && !answers, counts.asked += answers, counts.answers += ok && answers;
         move_to(1, begin + late_);
         if (ok && !was_given(no, begin))
           own.push_back(p);
@@ -666,9 +756,9 @@ struct ElrsSlots::Impl {
       if (p.seed != link)
         continue;
       const double x = place(p);
-      if (state == State::Follows && p.type != kTelemetry && p.rate_hz == m->rate_hz) {
+      if (state == State::Follows && p.rate_hz == m->rate_hz) {
         const long k = std::lround((x - at) / period);
-        if (std::abs(x - at - static_cast<double>(k) * period) < 0.3 * period) {
+        if (std::abs(x - at - static_cast<double>(k) * period) < (p.type == kTelemetry ? 0.4 : 0.3) * period) {
           const int no = static_cast<int>(((nonce + k) % 256 + 256) % 256);
           if (was_given(no, x)) {
             pk.erase(pk.begin() + static_cast<long>(i--));
@@ -696,14 +786,16 @@ struct ElrsSlots::Impl {
   }
 
   void gap(uint64_t lost) { // (nothing old may lie there)
-    for (std::vector<cf> *r : {&ring_a, &ring_b})
-      for (uint64_t i = 0; i < std::min<uint64_t>(lost, r->size()); i++)
-        (*r)[(fed * wide + i) % r->size()] = 0;
+    for (uint64_t i = 0; i < std::min<uint64_t>(lost, kRing * wide); i++)
+      if (wide > 1)
+        ring_w[(fed * wide + i) % ring_w.size()] = 0;
+      else
+        ring_a[(fed + i) % kRing] = ring_b[(fed + i) % kRing] = 0;
     fed += lost / wide;
   }
   void reset(double fs, double centre_hz) {
     wide = static_cast<size_t>(std::lround(fs / kFoldFs)), centre = centre_hz;
-    ring_a.assign(kRing * wide, 0), ring_b.assign(wide > 1 ? 0 : kRing, 0); // (80 MS/s: one antenna)
+    ring_a.assign(wide > 1 ? 0 : kRing, 0), ring_b.assign(wide > 1 ? 0 : kRing, 0), ring_w.assign(wide > 1 ? kRing * wide : 0, 0);
     if (state == State::Follows)
       state = State::Checks;
     else if (state == State::Learns)
@@ -713,6 +805,15 @@ struct ElrsSlots::Impl {
     fed = 0;
   }
   bool again = false; // `at` is of the samples before: `utc` counts (the first feed puts it right)
+  void begins(size_t n_, double utc_end_) {
+    if (!again)
+      return;
+    again = false;
+    const double begin = utc_end_ - static_cast<double>(n_) / (kFoldFs * static_cast<double>(wide));
+    at = (utc - begin) * kFoldFs, heard = 0; // (its last slot, on the new samples' clock: before the first of them)
+    if (state == State::Checks && begin - utc > kForget)
+      leave();
+  }
 };
 
 ElrsSlots::ElrsSlots() : _d(new Impl) {}
@@ -722,14 +823,10 @@ void ElrsSlots::gap(uint64_t lost) { _d->gap(lost); }
 int ElrsSlots::follows() const { return _d->state == Impl::State::Follows ? _d->link : -1; }
 ElrsSlots::Counts ElrsSlots::counts() const { return _d->counts; }
 void ElrsSlots::feed(const cf *a, const cf *b, size_t n, double t_end, double utc_end, std::vector<Packet> &pk, int link) {
-  if (_d->again) { // (its last slot, on the new samples' clock: before the first of them)
-    _d->again = false;
-    const double begin = utc_end - static_cast<double>(n) / (kFoldFs * static_cast<double>(_d->wide));
-    _d->at = (_d->utc - begin) * kFoldFs, _d->heard = 0;
-    if (_d->state == Impl::State::Checks && begin - _d->utc > kForget)
-      _d->leave();
-  }
-  _d->feed(a, b, n, t_end, utc_end, pk, link);
+  _d->begins(n, utc_end), _d->take(a, b, n), _d->look(t_end, utc_end, pk, link);
+}
+void ElrsSlots::feed(const uint64_t *words, size_t n, double t_end, double utc_end, std::vector<Packet> &pk, int link) {
+  _d->begins(n, utc_end), _d->take(words, n), _d->look(t_end, utc_end, pk, link);
 }
 
 } // namespace fpv

@@ -520,6 +520,7 @@ std::string Adapter::status() const {
 wsdr::RxSettings Adapter::for_chip() const {
   wsdr::RxSettings s = _rs;
   s.folds = _mode == Mode::Elrs && _folds;
+  s.rest_us = _mode == Mode::Elrs ? 1000 : 0; // (not for a picture: it would be so much later)
   s.hops = _mode == Mode::Elrs && goes_along() ? const_cast<wsdr::LiveHops *>(&_orders) : nullptr;
   if (_mode == Mode::Watch && _mt)
     s.freq = std::floor((s.freq - 4e6) / 5e6) * 5e6;
@@ -637,7 +638,7 @@ void Adapter::elrs_bank(const Bank &b) {
   if (_es_fresh.exchange(false) || m.gen != _es_gen) {
     if (_folds && m.fs != kFoldFs)
       return void(_es_fresh = true); // (a bank from before the retune)
-    _es->reset(m.fs, _folds ? ElrsSlots::kCentre : m.centre_hz), _turn = 0;
+    _es->reset(whole ? m.fs / static_cast<double>(ElrsSlots::kEach) : m.fs, _folds ? ElrsSlots::kCentre : m.centre_hz), _turn = 0;
     if (_folds || whole)
       _slots.reset(m.fs, _folds ? ElrsSlots::kCentre : m.centre_hz);
     _es_gen = m.gen;
@@ -645,12 +646,25 @@ void Adapter::elrs_bank(const Bank &b) {
     _to_move.clear(), links->followed = -1, _chip_us = m.chip_us;
   } else if (m.seq != _es_next) {
     const uint64_t lost = m.seq > _es_next ? (m.seq - _es_next) * (b.bytes / 8) : 0;
-    _es->gap(lost);
+    _es->gap(whole ? lost / ElrsSlots::kEach : lost);
     if (_folds || whole)
       _slots.gap(lost);
     _turn = static_cast<unsigned>((_turn + lost) % 10);
   }
   _es_next = m.seq + 1;
+  if (whole) {
+    const size_t n = b.bytes / 8;
+    const uint64_t *w = reinterpret_cast<const uint64_t *>(b.data.data());
+    const double t = m.t_utc + static_cast<double>(n) / m.fs;
+    _a.resize(n / ElrsSlots::kEach);
+    for (size_t k = 0; k < _a.size(); k++)
+      _a[k] = {static_cast<float>(wsdr::la_i(w[ElrsSlots::kEach * k])), static_cast<float>(wsdr::la_q(w[ElrsSlots::kEach * k]))};
+    _pk.clear(), _es->feed(_a.data(), _a.size(), t, t, _pk);
+    _slots.feed(w, n, t, t, _pk, links->wanted);
+    links->followed = _slots.follows();
+    links->add(_pk, t, studio::elrs::kChannels, _es->unread());
+    return;
+  }
   if (m.paths > 1)
     _a.resize(b.bytes / 8), _b.resize(b.bytes / 8), unpack(b.data.data(), _a.size(), _a.data(), _b.data());
   else
@@ -670,14 +684,6 @@ void Adapter::elrs_bank(const Bank &b) {
     _slots.feed(_a.data(), _b.data(), _a.size(), t_end, t_end, _pk, links->wanted);
     links->followed = _slots.follows();
     links->add(_pk, t_end, studio::elrs::kChannels, _es->unread());
-    return;
-  }
-  if (whole) {
-    const std::complex<float> *z = m.paths > 1 ? _b.data() : nullptr;
-    _es->feed(_a.data(), _a.size(), t_end, t_end, _pk, z);
-    _slots.feed(_a.data(), nullptr, _a.size(), t_end, t_end, _pk, links->wanted);
-    links->followed = _slots.follows();
-    links->add(_pk, t_end, _es->channels(), _es->unread());
     return;
   }
   _chip_us += static_cast<uint32_t>(m.chip_us - static_cast<uint32_t>(_chip_us));
