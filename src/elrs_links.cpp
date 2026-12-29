@@ -2,6 +2,7 @@
 #include "elrs_links.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "decode.h" // now_s
 
@@ -140,6 +141,8 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
       l.other = 0, l.out.rate = p.rate_hz, l.out.mode.clear(), l.out.battery = l.out.gauged = l.out.metered = l.out.heard = false, l.out.most_volts = 0, l.frame.clear(), l.want = 1, l.gaps.clear();
     l.last = std::max(l.last, p.t_utc);
     const int type = p.type;
+    if (type == studio::elrs::kSync && p.ota == 3 && !std::exchange(l.named, true)) // (what was read of it before, with "wide" switches as another's: Scanner)
+      std::erase_if(_order, [&](uint16_t id) { return id != p.seed && !((id ^ p.seed) & ~0x700) && !_links[id].named && _links.erase(id); });
     l.recent.push_back({p.t_utc, type, p.db});
     if (type == studio::elrs::kSticks) {
       studio::elrs::sticks_of(p.bytes, l.out.sticks);

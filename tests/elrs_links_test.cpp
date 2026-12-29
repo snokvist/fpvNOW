@@ -117,7 +117,31 @@ static void clock_back() {
   CHECK(links.list().empty());
 }
 
+// "Wide" switches: packets read as another link's before a sync packet names theirs. It then stands alone; a link that has named itself stays
+static void named() {
+  fpv::ElrsLinks links;
+  double t = 1000;
+  const auto send = [&](uint16_t seed, int type) {
+    studio::elrs::Packet p;
+    p.t = p.t_utc = t += 0.02, p.rate_hz = 50, p.seed = seed, p.type = type, p.ota = 3, p.bytes[0] = static_cast<uint8_t>(type);
+    links.add({p}, t, 80);
+  };
+  const auto ids = [&] {
+    std::string s;
+    for (const fpv::ElrsLink &l : links.list())
+      s += std::to_string(l.id) + " ";
+    return s;
+  };
+  send(0x3638, kSticks), send(0x3438, kSticks), send(0x1234, kSticks);
+  CHECK(ids() == "13880 13368 4660 ");
+  send(0x3438, kSync);
+  CHECK(ids() == "13368 4660 ");
+  send(0x3538, kSync), send(0x3438, kSync);
+  CHECK(ids() == "13368 4660 13624 ");
+}
+
 int main() {
+  named();
   battery();
   clock_back();
   fpv::g_now = 1000;
