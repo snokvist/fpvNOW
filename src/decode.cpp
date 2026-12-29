@@ -179,7 +179,7 @@ Adapter::Adapter(int index, uint16_t pid, const Plugged *at, double freq_hz, boo
                  Picture &pic)
     : _i(index), _freq(freq_hz), _pic(pic), _rx(std::make_shared<Logger>()) {
   _opts = opts;
-  _pid = pid, _mt = wsdr::mt_pid(pid), _bu = !_mt;
+  _pid = pid, _mt = wsdr::mt_pid(pid), _bu = pid == wsdr::kPid8812bu;
   _rs.freq = freq_hz > 0 ? freq_hz : 5806e6;
   _rs.rate_sel = 1; // 40 MS/s, 40 MHz channel (an MT7922's or MT7921's: both chains)
   _rs.wide = true;
@@ -346,7 +346,8 @@ void Adapter::replay(std::string path, double start, double base, double span) {
 // The feed's banks as they come, each looked at again after it was copied: not written over meanwhile
 void Adapter::read_feed() {
   raise_priority();
-  uint64_t at = _feed->put.load(std::memory_order_acquire);
+  uint64_t at = _feed->put.load(std::memory_order_acquire), moved = 0, gen = 0;
+  double centre = 0, fs = PciFeed::kFs;
   for (;;) {
     {
       std::lock_guard<std::mutex> l(_m);
@@ -360,7 +361,20 @@ void Adapter::read_feed() {
     }
     const PciFeed::Meta x = _feed->meta[at % PciFeed::kBanks];
     wsdr::BankMeta m;
-    m.fs = PciFeed::kFs, m.centre_hz = x.centre_hz, m.paths = 2, m.seq = x.seq, m.gen = static_cast<uint32_t>(x.gen), m.t_utc = x.t_utc;
+    m.centre_hz = x.centre_hz, m.paths = 2, m.seq = x.seq, m.gen = static_cast<uint32_t>(x.gen), m.t_utc = x.t_utc;
+    if (x.gen != gen)
+      gen = x.gen, centre = x.centre_hz, fs = PciFeed::fs(centre);
+    m.fs = fs;
+    // The synthesizer's moves in it, or since the last one: where the last of them went, and when (one a bank, but after a hole)
+    m.centre_hz = centre, m.chip_us = static_cast<uint32_t>(static_cast<uint64_t>(x.t_utc * 1e6)) | 1u;
+    const uint64_t moves = _feed->moved.load(std::memory_order_acquire);
+    for (moved = std::max(moved, moves - std::min<uint64_t>(moves, PciFeed::kMoves)); moved < moves; moved++) {
+      const PciFeed::Move v = _feed->done[moved % PciFeed::kMoves];
+      if (v.gen > gen || (v.gen == gen && v.t_utc >= x.t_utc + PciFeed::kBytes / 8 / fs))
+        break;
+      if (v.gen == gen)
+        centre = m.hop_hz = v.hz, m.hop_at = static_cast<size_t>(std::max(0.0, v.t_utc - x.t_utc) * fs);
+    }
     if (!bank(_feed->data[at % PciFeed::kBanks], PciFeed::kBytes, m, [&] {
           std::atomic_thread_fence(std::memory_order_acquire);
           return _feed->put.load(std::memory_order_relaxed) - at <= PciFeed::kBanks - 2;
@@ -426,7 +440,7 @@ std::string Adapter::describe() const {
     return c.chip;
   if (_mt)
     return std::string(model()) + ", " + std::to_string(c.paths) + " antennas";
-  return "8812BU " + c.mac.substr(c.mac.size() > 5 ? c.mac.size() - 5 : 0) + ", " + std::to_string(c.paths) + " antennas";
+  return std::string(c.cu ? "8812CU " : "8812BU ") + c.mac.substr(c.mac.size() > 5 ? c.mac.size() - 5 : 0) + ", " + std::to_string(c.paths) + " antennas";
 }
 
 kp::DecoderStats Adapter::stats() const {
@@ -508,6 +522,12 @@ std::string Adapter::status() const {
 // its 6 GHz band, or past an MT7921's end. Not at USB 2: too narrow a stream. A PCIe card 3 to 7 MHz: its stream is 20 MHz wide
 wsdr::RxSettings Adapter::for_chip() const {
   wsdr::RxSettings s = _rs;
+  s.folds = _mode == Mode::Elrs && _folds;
+  s.agc |= _mt && _mode == Mode::Elrs; // (an MT7921AU's too: the gain set is the picture's)
+  if (s.folds) // (the picture's may be low for a strong transmitter near by. Folded, an 8822C hears nothing at 10 dB; MEASURED only at 20)
+    s.gain_db = std::max(s.gain_db, 20.0);
+  s.rest_us = _mode == Mode::Elrs ? 1000 : 0; // (not for a picture: it would be so much later)
+  s.hops = _mode == Mode::Elrs && goes_along() ? const_cast<wsdr::LiveHops *>(&_orders) : nullptr;
   if (_mode == Mode::Watch && _mt)
     s.freq = std::floor((s.freq - 4e6) / 5e6) * 5e6;
   else if (_mode == Mode::Watch && _caps.min_rate_sel <= 1)
@@ -582,11 +602,32 @@ void Adapter::set_picture(const kp::PictureOpts &o) {
 
 void Adapter::park() { set_mode(Mode::Park); }
 
-void Adapter::listen_elrs(ElrsLinks *to) {
+void Adapter::listen_elrs(ElrsLinks *to, int rate_sel) {
   _elrs = to;
   _es_fresh = true;
   set_mode(Mode::Elrs);
-  retune(kElrsHz, _mt ? 0 : 1); // (a MediaTek card: 80 MS/s, one chain, the whole band; a PCIe card: its 20)
+  bool along;
+  int sel;
+  {
+    std::lock_guard<std::mutex> l(_set_m);
+    _folds = rate_sel == 0 && (!_feed || _bind) && !_replaying;
+    along = goes_along() && rate_sel > 0;
+    sel = !_mt ? 4 : _caps.folds20 ? 2 : 0;
+    _elrs_fs = wsdr::Receiver::rate_of(sel);
+  }
+  if (_folds)
+    retune(kFoldHz, sel);
+  else if (!along)
+    retune(kElrsHz);
+  else
+    retune(ElrsWindow::step_mhz(ElrsWindow::home(_feed ? PciFeed::kFs : 80e6 / (1 << rate_sel))) * 1e6, rate_sel);
+}
+
+bool Adapter::too_slow_for_elrs() const {
+  std::lock_guard<std::mutex> l(_set_m);
+  wsdr::RxSettings s;
+  s.folds = true;
+  return !_mt && !_feed && !_replaying && _caps.fastest(s) > 4;
 }
 
 void Adapter::unpack_a(const Bank &b) {
@@ -604,25 +645,80 @@ void Adapter::unpack_a(const Bank &b) {
 void Adapter::elrs_bank(const Bank &b) {
   const wsdr::BankMeta &m = b.meta;
   ElrsLinks *links = _elrs;
-  if (!links || std::abs(m.centre_hz - kElrsHz) > 20e6) // (the chip's channel nearest: 2437 or 2442 MHz on an 8812BU)
+  if (!links || std::abs(m.centre_hz - kElrsHz) > 40e6) // (the chip's channel nearest: 2437 or 2442 MHz on an 8812BU; or where it went along with a link)
     return;
   _centre = m.centre_hz;
+  if (_folds && m.fs != _elrs_fs)
+    return void(_es_fresh = true); // (from before the retune)
+  const bool shifts = _folds && m.fs == kFoldFs; // (all folded; else the slot reader takes the bank's words as they are, the Scanner a part of them)
+  const auto each = static_cast<size_t>(_folds && !shifts ? m.fs / ElrsSlots::scan_fs(m.fs) : 1);
   if (!_es)
     _es = std::make_unique<studio::elrs::Scanner>();
   if (_es_fresh.exchange(false) || m.gen != _es_gen) {
-    _es->reset(m.fs, m.centre_hz);
+    const double centre = shifts ? ElrsSlots::kCentre : m.centre_hz;
+    _es->reset(m.fs / static_cast<double>(each), centre), _turn = 0;
+    if (_folds)
+      _slots.reset(m.fs, centre);
     _es_gen = m.gen;
+    _window.reset(m.fs, static_cast<int>(std::lround((m.centre_hz / 1e6 - 2407) / 5)));
+    _to_move.clear(), links->followed = -1, _chip_us = m.chip_us;
   } else if (m.seq != _es_next) {
-    _es->gap(m.seq > _es_next ? (m.seq - _es_next) * (b.bytes / 8) : 0);
+    const uint64_t lost = m.seq > _es_next ? (m.seq - _es_next) * (b.bytes / 8) : 0;
+    _es->gap(lost / each);
+    if (_folds)
+      _slots.gap(lost);
+    _turn = static_cast<unsigned>((_turn + lost) % 10);
   }
   _es_next = m.seq + 1;
-  if (m.paths > 1)
-    _a.resize(b.bytes / 8), _b.resize(b.bytes / 8), unpack(b.data.data(), _a.size(), _a.data(), _b.data());
-  else
-    unpack_a(b);
-  const double t_end = m.t_utc + static_cast<double>(_a.size()) / m.fs;
+  const size_t n = b.bytes / 8;
+  const uint64_t *w = reinterpret_cast<const uint64_t *>(b.data.data());
+  const bool both = m.paths > 1;
+  _a.resize(n / each), _b.resize(both ? _a.size() : 0);
+  for (size_t k = 0; k < _a.size(); k++)
+    _a[k] = {static_cast<float>(wsdr::la_i(w[each * k])), static_cast<float>(wsdr::la_q(w[each * k]))};
+  for (size_t k = 0; k < _b.size(); k++)
+    _b[k] = {static_cast<float>(wsdr::la_i(w[each * k] >> 24)), static_cast<float>(wsdr::la_q(w[each * k] >> 24))};
+  const double t_end = m.t_utc + static_cast<double>(n) / m.fs;
   _pk.clear();
-  _es->feed(_a.data(), _a.size(), t_end, t_end, _pk, m.paths > 1 ? _b.data() : nullptr);
+  if (_folds) {
+    static const auto turns = [] {
+      std::array<std::complex<float>, 10> t;
+      for (size_t k = 0; k < t.size(); k++)
+        t[k] = std::complex<float>(std::polar(1.0, 2 * M_PI * static_cast<double>(k) * ElrsSlots::kShift / kFoldFs));
+      return t;
+    }();
+    for (size_t k = 0; shifts && k < _a.size(); k++, _turn = _turn == 9 ? 0 : _turn + 1)
+      _a[k] *= turns[_turn], _b[k] *= turns[_turn];
+    _es->feed(_a.data(), _a.size(), t_end, t_end, _pk, both ? _b.data() : nullptr);
+    if (shifts)
+      _slots.feed(_a.data(), _b.data(), n, t_end, t_end, _pk, links->wanted);
+    else
+      _slots.feed(w, both, n, t_end, t_end, _pk, links->wanted);
+    links->followed = _slots.follows();
+    links->add(_pk, t_end, studio::elrs::kChannels, _es->unread());
+    return;
+  }
+  _chip_us += static_cast<uint32_t>(m.chip_us - static_cast<uint32_t>(_chip_us));
+  if (m.hop_hz > 0)
+    _es->move(m.hop_at, m.hop_hz);
+  const double chip_end = static_cast<double>(_chip_us) * 1e-6 + static_cast<double>(_a.size()) / m.fs;
+  const bool along = goes_along() && m.chip_us;
+  _es->feed(_a.data(), _a.size(), along ? chip_end : t_end, t_end, _pk, m.paths > 1 ? _b.data() : nullptr);
+  if (along) {
+    _to_move.clear();
+    _window.packets(_pk, links->wanted, chip_end), _window.plan(chip_end, _to_move);
+    if (_feed) { // (its clock is this computer's)
+      uint64_t k = _feed->asked.load(std::memory_order_relaxed);
+      for (const ElrsWindow::Move &v : _to_move)
+        _feed->ask[k++ % PciFeed::kMoves] = {t_end + (v.t - chip_end), ElrsWindow::step_mhz(v.step) * 1e6, m.gen};
+      _feed->asked.store(k, std::memory_order_release);
+    } else if (!_to_move.empty()) {
+      std::lock_guard<std::mutex> l(_orders.m);
+      for (const ElrsWindow::Move &v : _to_move)
+        _orders.q.push_back({static_cast<uint32_t>(static_cast<uint64_t>(v.t * 1e6)), static_cast<uint8_t>(v.step)});
+    }
+    links->followed = _window.follows() ? _window.link() : -1;
+  }
   links->add(_pk, t_end, _es->channels(), _es->unread());
 }
 
@@ -692,8 +788,8 @@ void Adapter::run() {
       }
     }
     const Mode mode = _mode;
-    // (not at USB 2, too slow for video, nor a MediaTek card's last banks of ExpressLRS, 80 MS/s: no decoder takes them)
-    if (mode == Mode::Watch && (b->meta.fs == 40e6 || b->meta.fs == 20e6)) {
+    // (not at USB 2, too slow for video, nor a MediaTek card's last banks of ExpressLRS, 80 or 20 MS/s: no decoder takes them)
+    if (mode == Mode::Watch && (b->meta.fs == 40e6 || (b->meta.fs == 20e6 && !_mt))) {
       decode(*b);
     } else {
       if (mode == Mode::Watch && _fe) {

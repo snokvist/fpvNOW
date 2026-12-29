@@ -21,6 +21,7 @@ struct Plugged {
 };
 std::vector<Plugged> plugged_8812bus(bool check_open = false);
 std::vector<Plugged> plugged_analog(bool check_open = false); // ... and the MT7921AUs, after them
+std::vector<Plugged> plugged_8812cus(bool check_open = false); // (for ExpressLRS: elrs_listener.h)
 
 inline constexpr const char *kCardPlace = "card"; // the computer's own card, where a place() is chosen
 

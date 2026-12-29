@@ -21,7 +21,10 @@
 #include "../third_party/wsdr-studio/kp/field_merge.h"
 #include "../third_party/wsdr-studio/kp/line_quality.h"
 #include "receiver.h"
+#include "stream88xx.h"
 #include "elrs_links.h"
+#include "elrs_slots.h"
+#include "elrs_window.h"
 #include "fm_sound.h"
 #include "scan.h"
 #include "sound_trap.h"
@@ -187,7 +190,11 @@ public:
   void set_picture(const kp::PictureOpts &o); // the decoder anew with these (strips: the Picture's)
   void park();                                // no decoding (another adapter scans): the merge is not to wait for it
   void scan();                                // scan with this adapter, then parked until tune() (a recording: nothing found)
-  void listen_elrs(ElrsLinks *to);            // ExpressLRS: the 2.4 GHz band's centre, its links to `to`; until tune()
+  // ExpressLRS: its links to `to`; until tune(). A Realtek adapter has the whole band folded into 5 MS/s, and reads one link (ElrsLinks::wanted) slot by
+  // slot (ElrsSlots); a MediaTek card has all of it as it is.
+  // rate_sel, for tests: an 8812BU or an RTL8822CE hears a part of the band, not folded, and moves along with the link (ElrsWindow): 1: 40 MHz, 2: 20, 3: 10
+  void listen_elrs(ElrsLinks *to, int rate_sel = 0);
+  bool too_slow_for_elrs() const; // its USB 2 link does not carry 5 MS/s
   struct ScanState {
     bool done = false; // a scan has ended (since the last scan())
     int step = 0, steps = 0;
@@ -264,6 +271,16 @@ private:
   uint64_t _es_next = 0;
   std::atomic<bool> _es_fresh{false};
   std::atomic<ElrsLinks *> _elrs{nullptr};
+  std::atomic<bool> _folds{false};    // _slots reads: all adapters, but not recordings and a simulator's
+  std::atomic<double> _elrs_fs{0};    // ... at so many samples a second: 5 million (Realtek), 20 (an MT7922: RxCaps::folds20) or 80
+  ElrsSlots _slots;
+  unsigned _turn = 0; // of the samples, against ElrsSlots::kShift: ten of them are once round
+  // For tests, and else not: an 8812BU goes along with a link (ElrsWindow): what its chip is to do and when, and its clock (REG 0x568, s, which goes on where that turns over)
+  bool goes_along() const { return !_folds && (_bu || (_feed && _bind)) && !_replaying && _caps.min_rate_sel <= 1; } // (under _set_m, or once open)
+  wsdr::LiveHops _orders;
+  ElrsWindow _window;
+  std::vector<ElrsWindow::Move> _to_move;
+  uint64_t _chip_us = 0;
   std::vector<studio::elrs::Packet> _pk;
   // The step's banks: at its hardware centre (the chip's 5 MHz grid), and of its own retune (past the settings generation
   // before it) unless the centre did not change (then waybeam-sdr goes on streaming: the run is the step's)
