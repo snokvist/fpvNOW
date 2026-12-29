@@ -317,6 +317,7 @@ struct Demod::Impl {
   long coarse = 0, first = 0, start = 0; // the sync word, about; the payload; the sync word
   int next = 0;                          // the payload symbol to read
   double cfo = 0, p0 = 0, worst = 1;
+  double beat = 0; // how sharp the sync word was that was found the usual way, and was none
   Way way = Way::Any;
 
   struct Peak {
@@ -563,7 +564,7 @@ bool Demod::run(const std::complex<float> *x, const std::complex<float> *z, floa
 void Demod::open(size_t n, double f_off_hz, size_t head, Way way) {
   Impl &d = *_d;
   d.n_all = n, d.head = head > 0 && head < n ? head : n, d.f_off = f_off_hz;
-  d.two = false, d.weigh = 1, d.stage = Impl::Find, d.way = way, d.seen.clear(), d.seen_to = 4;
+  d.two = false, d.weigh = 1, d.stage = Impl::Find, d.way = way, d.seen.clear(), d.seen_to = 4, d.beat = 0;
   d.begin(d.side[0], n);
 }
 
@@ -606,6 +607,14 @@ Demod::Step Demod::go_on(const std::complex<float> *x, const std::complex<float>
   if (have > d.side[0].have_x)
     more(have);
   const long there = static_cast<long>(d.side[0].y.size());
+  // At some places a mirrored burst looks like one of the usual way at first, and only here it shows that it is none: so the other
+  // way is tried too. Its chirps are the sharper ones then; when they are not, it is a usual burst from a channel nearby.
+  const auto other = [&](double sharp) {
+    if (d.way != Way::Any || d.mirror)
+      return Step::No;
+    d.way = Way::Mirrored, d.stage = Impl::Find, d.seen.clear(), d.seen_to = 4, d.beat = sharp;
+    return go_on(x, z, have, syms, info);
+  };
   if (d.stage == Impl::Place) {
     const long coarse = d.coarse;
     if (wait == Step::More && there < coarse + 5 * d.win) // (as far as the windows below can lie)
@@ -615,7 +624,7 @@ Demod::Step Demod::go_on(const std::complex<float> *x, const std::complex<float>
     double &p0 = d.p0, &cfo = d.cfo;
     Impl::Peak d2, d3;
     if (!d.mean(coarse, 4, p0) || !d.symbol(coarse + 2 * d.win, true, d2) || !d.symbol(coarse + 3 * d.win, true, d3))
-      return Step::No;
+      return other(0);
     const double dn = d2.sharp > d3.sharp ? d2.bin : d3.bin;
     double late = d.off(p0, dn) / 2;                        // or half a symbol from it
     if (std::abs(d.off(p0 - late, 0)) > d.n / 4.0)          // the carrier offset that goes with it: take the small one
@@ -628,21 +637,23 @@ Demod::Step Demod::go_on(const std::complex<float> *x, const std::complex<float>
     Impl::Peak s1, s2;
     for (int tries = 0;; tries++) {
       if (!d.mean(start, 4, p0) || !d.symbol(start, false, s1) || !d.symbol(start + d.win, false, s2))
-        return Step::No;
+        return other(0);
       cfo = (d.mirror ? -1 : 1) * d.off(p0, 0) * kBw / d.n;
       const auto is = [&](const Impl::Peak &s, double v, double by) { return std::abs(d.off(s.bin, p0 + v)) < by; };
       if (is(s1, 8, 1.5) && is(s2, 16, 1.5))
         break;
       if (tries == 1)
-        return Step::No;
+        return other(s1.sharp + s2.sharp);
       if (is(s1, 0, 1.5) && is(s2, 8, 1.5))
         start += d.win;
       else if (is(s1, 15, 3)) // (16, or down to 14: the mean then has the sync word's first symbol in it)
         start -= d.win;
       else
-        return Step::No;
+        return other(s1.sharp + s2.sharp);
     }
     if (std::abs(cfo) > kMaxCfo)
+      return other(s1.sharp + s2.sharp);
+    if (s1.sharp + s2.sharp <= d.beat)
       return Step::No;
     d.first = start + (2 + m.fine_syms) * d.win + (9 * d.win) / 4;
     d.next = 0, d.worst = 1, d.stage = Impl::Read;
