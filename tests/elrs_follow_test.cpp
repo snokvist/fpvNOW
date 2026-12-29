@@ -33,7 +33,7 @@ struct Version {
   int ratio = 0;        // from 2 s on: 2: every second slot is its receiver's, and the sync packet that said so was missed. -1: the radio says "none", and its receiver has not heard it.
                         // -2: 1:2 at first, then 1:8, then 1:64, and its receiver has heard of neither
   double since = 2;     // (s, instead of 2)
-  bool silent = false;  // from 1.5 s on no sync packet, and never any telemetry; a packet is missed every 2 s
+  bool silent = false;  // "no telemetry", and from 1.5 s on no sync packet; a packet is missed every 2 s. From 18.5 s on its receiver answers again: we have missed what said so
   bool alternate = false; // 16 channels: the sticks only in every second packet, and one packet in 100 is missed
   bool restart = false; // after 2.5 s the radio begins anew, elsewhere in the hop order but on the same channels' beat
   bool soon = false;    // its sync packets are second in their hop, not last: it is not on 4's channel for the rest of that
@@ -85,7 +85,7 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
         if (v.restart && !jump && static_cast<double>(t) > 2.5 * fs && slot % m.hop_every == 0) jump = 80 * m.hop_every;
         if (v.ratio == 2 && changed < 0 && static_cast<double>(t) > v.since * fs && slot % m.hop_every == 1) changed = slot;
         const int nonce = static_cast<int>((slot + jump) & 255), index = static_cast<int>((slot + jump) / m.hop_every % kHopLength);
-        const bool answer = v.early > 0 && nonce % (v.ratio == -2 || (v.ratio == 2 && changed >= 0) ? 2 : 8) == 0;
+        const bool answer = v.early > 0 && nonce % (v.ratio == -2 || (v.ratio == 2 && changed >= 0) ? 2 : 8) == 0 && (!v.silent || static_cast<double>(t) > 18.5 * fs);
         if (gone) ota = v.then;
         const uint16_t seed = seed16() & 0x3FFF;
         chan = seqs[ota - 3][static_cast<size_t>(index)], start = 1000 + (static_cast<double>(slot) + (slot % 3 - 1) * jitter / (m.slot_us * 1e-6)) * period;
@@ -202,7 +202,7 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
   // (from its first sync packet on, some 20 ms later; not from one that names another rate)
   if (v.first == 4 && !(rate == 500 && mirrored)) CHECK(v.next ? first > 80 * m.hop_every : static_cast<double>(first) * period < 0.12 * fs);
   if (v.early > 0) CHECK(answered > 20);
-  if (v.first == 4 && !v.next) CHECK(late_sticks > (v.silent ? 0.9 : v.alternate ? 0.3 : 0.4) * rate); // (every second slot at the least; without telemetry again all)
+  if (v.first == 4 && !v.next) CHECK(late_sticks > (v.alternate ? 0.3 : 0.4) * rate); // (every second slot at the least)
   if (v.alternate) CHECK(longest < 9 * period);
   CHECK(sent > (v.early > 0 || v.restart ? 0.2 : 0.4) * rate && read + (v.ratio == 2) >= (rate >= 333 || m.bytes == kFullBytes ? 0.97 * sent : sent)); // (packets before its first hop do not count. 333 and 500 Hz are at their limit in
   // this noise; and at 100 and 333 Hz some are not this link's)
@@ -272,7 +272,7 @@ int main() {
   std::vector<std::future<void>> all; // (four at a time: other tests may run meanwhile, and measure times)
   std::counting_semaphore<4> room(4);
   const auto run = [&](std::function<void()> f) { all.push_back(std::async(std::launch::async, [&room, f = std::move(f)] { room.acquire(), f(), room.release(); })); };
-  run([] { follow(500, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .silent = true}); }); // (the longest first)
+  run([] { follow(500, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .early = 0.03e-3, .silent = true}); }); // (the longest first)
   run([] { follow(500, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .early = 1e-6, .ratio = 2, .since = 13}); }); // (long after it was found)
   for (const int rate : {50, 100, 150, 250, 333}) run([=] { follow(rate, 1, 0, false); });
   run([] { follow(50, 4, 20, false); }); // 7 dB under the noise of the 5 MHz

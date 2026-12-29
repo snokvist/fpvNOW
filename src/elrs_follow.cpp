@@ -60,8 +60,6 @@ struct Follower::Impl {
   bool sure = true;            // no sync packet can have been missed since the last one read: `ratio` holds
   int was = 0;                 // the ratio before, if its receiver answered more often then: it may not know yet
   double was_until = 0;        // ... until this sample
-  double unsaid = 0;           // the last sync packet's sample, and since then the slots on the sync channel, and how many of them were read
-  int there40 = 0, read40 = 0;
   bool restarted = false;      // a sync packet that says another place in the order: the radio began anew
   double at = 0, period = 0;  // where slot k begins, in samples; from one to the next
   long planned = 0;           // the last hop given, counted from the sync packet's channel
@@ -110,7 +108,7 @@ struct Follower::Impl {
     // (4: before the radio goes to another rate, it says that one's switch mode already. 3 is none)
     if (const int to = (how & 1) | (ota == 4 ? how >> 7 << 1 : 0); ota == 3 || (to < 3 && b[3] == number4(m->rate_hz)))
       switches = to;
-    sure = true, unsaid = at, there40 = read40 = 0;
+    sure = true;
     if (before && (!ratio || ratio > before)) // (of two such changes the one with more answers counts)
       was = at < was_until ? std::min(was, before) : before, was_until = at + kWas * fs;
   }
@@ -156,7 +154,6 @@ struct Follower::Impl {
   static constexpr double kEarly = 0.1e-3; // s: earlier than this it is an answer
   bool by_time() const { return m->rate_hz < 500; } // that is enough
   static constexpr double kWas = 12;   // s in which a receiver surely has heard of a new ratio (one that misses two sync packets: they come every 5 s)
-  static constexpr double kUnsaid = 18; // s: a radio that expects answers has sent three sync packets by then
   bool begun = false;
   uint64_t from = 0; // the first sample taken
   size_t got = 0;
@@ -267,12 +264,7 @@ struct Follower::Impl {
         }
       }
       if (ota == 4 && !s.ok && !s.telemetry && !s.doubtful && may_be_sync())
-        sure = false;
-      if (ota == 4 && !s.telemetry && s.channel == kSyncChannel4)
-        there40++, read40 += s.ok || s.doubtful;
-      // (once armed, a radio whose telemetry is "disarmed" sends none any more: then it expects no answers)
-      if (ota == 4 && !sure && at - unsaid > kUnsaid * fs && read40 >= 20 && read40 * 10 >= there40 * 9)
-        sure = true, ratio = 0;
+        sure = false; // (until the next sync packet, however long: a radio whose telemetry is "disarmed" sends none once armed. No sign tells that from missed ones)
       if (tuned)
         slots.push_back(s);
       if (restarted)
