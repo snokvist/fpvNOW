@@ -44,10 +44,19 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   sound_on();
   ElrsView elrs(uart, air); // ExpressLRS: the second 8812BU's job, or the card's
   bool rx2_elrs = false;
-  // An RTL8812CU is there: RX2's ExpressLRS is its job, and the 8812BUs stay on the picture. Looked for when something on USB changes
+  // An RTL8812CU is there: RX2's ExpressLRS is its job, and the 8812BUs stay on the picture, also when it goes away while it has the job (a loose
+  // cable is not to cost the picture an adapter). Looked for when something on USB changes. One that may not be opened: as if it were not there
   Listener listener(sound, recorder, elrs.links);
   std::string usb_was = replay.empty() && !o.sim ? usb_devices() : "";
-  bool has_cu = replay.empty() && !o.sim && !plugged_8812cus().empty();
+  bool cu_there = false, cu_shut = false;
+  double usb_at = steady_s(); // (changed last)
+  const auto look_for_cu = [&] {
+    const std::vector<Plugged> v = plugged_8812cus(true);
+    cu_there = std::any_of(v.begin(), v.end(), [](const Plugged &p) { return p.can_open; }), cu_shut = !cu_there && !v.empty();
+  };
+  if (replay.empty() && !o.sim)
+    look_for_cu();
+  bool has_cu = cu_there;
   const auto cu_elrs = [&] { return has_cu && s.rx2 == Job::Elrs; };
   std::unique_ptr<Adapter> card_rx; // (open while it has a job)
   Job card_job = Job::Off;
@@ -163,7 +172,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     const Job own = card && card->on() ? o.sim ? Job::Picture : s.card : Job::Off;
     const bool other = rx2 != rx2_elrs || own != card_job || (listener.on() && !cu_elrs());
     if (!cu_elrs())
-      listener.close(); // (first: its thread adds links)
+      listener.leave(); // (first: its thread adds links)
     if (other)
       elrs.links.clear();
     if (rx2 != rx2_elrs) {
@@ -619,12 +628,18 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
             next_gain = now + 1;
             reconnect();
             restart_card();
-            if (replay.empty() && !o.sim)
-              if (std::string usb = usb_devices(); usb != usb_was) {
+            if (replay.empty() && !o.sim) {
+              if (std::string usb = usb_devices(); usb != usb_was || (cu_shut && now < usb_at + 10)) { // (just plugged in: not to be opened yet)
+                if (usb != usb_was)
+                  listener.soon(), usb_at = now;
                 usb_was = std::move(usb);
-                if (const bool cu = !plugged_8812cus().empty(); cu != has_cu)
-                  has_cu = cu, actions.jobs();
+                look_for_cu();
               }
+              if (const bool cu = cu_there || cu_elrs(); cu != has_cu)
+                has_cu = cu, actions.jobs();
+              if (listener.left() && !rx2_elrs && !cu_elrs() && card_job != Job::Elrs)
+                elrs.links.clear(); // (what came in as it was let go)
+            }
             if (cu_elrs())
               listener.run(nullptr, "", s.gain_db, true);
             if (adapters.empty() && card_job == Job::Off && seconds <= 0) { // (one plugged in now, or again; one that did not open: every 30 s)

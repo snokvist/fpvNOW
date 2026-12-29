@@ -4,7 +4,7 @@
 //   elrs_live --card 1 ...: this computer's own card instead (as fpvNOW: from the kernel driver and back; no Wi-Fi meanwhile)
 //   ... --switch 6 [--hold MS]: between ELRS and a picture's channel (--mhz, else 5806) and back, so many times: how long each takes
 //   ... --scan 1: the picture channels on the air
-//   ... --mhz 5806: on a video channel instead, for its banks lost and restarts
+//   ... --mhz 5806: on a video channel instead, for its banks lost and restarts, and how good the picture is without ELRS before it (--switch: after)
 #include <time.h>
 
 #include <atomic>
@@ -92,6 +92,13 @@ int main(int argc, char **argv) {
         std::this_thread::sleep_for(std::chrono::microseconds(200));
       return s() < most ? s() * 1e3 : -1;
     };
+    // (a card's 20 MHz cut the picture's edge: its dB say nothing. On a channel with nothing on it the level is the noise, more with filters too wide)
+    const auto good = [&a] {
+      const std::string s = a.status();
+      char b[96];
+      std::snprintf(b, sizeof b, "%s, sync S/N %.0f, picture %.1f dB", s.substr(s.find("level "), s.find(" dBFS") - s.find("level ") + 5).c_str(), static_cast<double>(a.stats().sync_snr), static_cast<double>(a.picture_db()));
+      return std::string(b);
+    };
     const auto centre = [&a] { const std::string s = a.status(); return std::stod(s.substr(s.find("centre ") + 7)); };
     if (scan) {
       a.scan();
@@ -108,12 +115,13 @@ int main(int argc, char **argv) {
       const double pic_ms = wait(5, [&] { return centre() > 5000; });
       const double lock_ms = mhz > 0 ? wait(3, [&] { const auto st = a.stats(); return !st.acquiring && st.lock_recent > 0.8F; }) : 0;
       std::this_thread::sleep_for(std::chrono::milliseconds(hold));
+      const std::string was = good();
       const unsigned before = heard;
       a.listen_elrs(&links, rate_sel);
       const double t1 = wait(5, [&] { return centre() < 3000; }), t2 = hold < 700 ? 0 : wait(5, [&] { return heard > before; }), t3 = hold < 700 ? 0 : wait(8, [&] { return links.followed >= 0; });
       if (pic_ms < 0 || t1 < 0)
         std::printf("STUCK in turn %d: %s\n", n, a.status().c_str()), std::fflush(stdout), std::raise(SIGUSR1); // (under a debugger: where)
-      std::printf("to the picture %.0f ms (locked %.0f ms later); to ELRS %.0f ms, its first packet %.0f ms later, along with it %.0f ms after that\n", pic_ms, lock_ms, t1, t2, t3), std::fflush(stdout);
+      std::printf("to the picture %.0f ms (locked %.0f ms later; at its end %s); to ELRS %.0f ms, its first packet %.0f ms later, along with it %.0f ms after that\n", pic_ms, lock_ms, was.c_str(), t1, t2, t3), std::fflush(stdout);
       std::this_thread::sleep_for(std::chrono::milliseconds(hold));
     }
     timespec c0, c1;
@@ -127,7 +135,7 @@ int main(int argc, char **argv) {
       std::printf("\n"), std::fflush(stdout);
     }
     clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c1);
-    std::printf("%s; %llu banks lost; %.0f %% of a core\n", a.status().c_str(), static_cast<unsigned long long>(a.lost_banks()), 100 * (static_cast<double>(c1.tv_sec - c0.tv_sec) + static_cast<double>(c1.tv_nsec - c0.tv_nsec) * 1e-9) / seconds);
+    std::printf("%s; %s; %llu banks lost; %.0f %% of a core\n", a.status().c_str(), good().c_str(), static_cast<unsigned long long>(a.lost_banks()), 100 * (static_cast<double>(c1.tv_sec - c0.tv_sec) + static_cast<double>(c1.tv_nsec - c0.tv_nsec) * 1e-9) / seconds);
   } catch (const std::exception &e) {
     return std::fprintf(stderr, "%s\n", e.what()), 1;
   }
