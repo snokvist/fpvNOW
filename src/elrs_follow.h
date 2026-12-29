@@ -40,14 +40,15 @@ public:
     uint8_t nonce = 0; // the link's packet counter
     bool telemetry = false; // the transmitter listens in this one (ExpressLRS 4: or its receiver was heard in it)
     bool ok = false;   // read, and it is this link's; the rest only then
-    // kSticks .. ExpressLRS 4: a receiver's answer can look like a stick packet, and only the last sync packet says where answers come. When one may
-    // have been missed since, a packet in a slot that could be an answer's (every second one) is kData, and its sticks are not to be used
-    int type = 0;
+    // ExpressLRS 4: a packet came, but it may be its receiver's answer, which looks like a stick packet there: not ok, it does not count, and its sticks
+    // are not to be used. Only where an answer cannot be told by its time (500 Hz), when a sync packet may have been missed: then in every second slot
+    bool doubtful = false;
+    int type = 0;      // kSticks ..
     uint8_t bytes[kBytes] = {0};
     uint8_t full[kFullBytes] = {0}; // as it was sent, at an 8-channel rate (100 and 333 Hz): it has more channels than bytes can say
     int sticks[4] = {0};    // 0..1023; a stick packet's
     int model = -1;    // as Status::model, with this packet
-    int switches = 0;  // as Status::switches, with this packet
+    int switches = 0;  // as Status::switches, with this packet (after a change of the radio's model a few packets may still be of the mode before)
     int fixed = 0;     // bits corrected
     float cfo_hz = 0, dbfs = 0; // carrier offset; the packet's power (0: a full-scale carrier)
   };

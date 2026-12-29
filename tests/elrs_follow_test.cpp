@@ -30,7 +30,11 @@ struct Version {
   bool next = false; // its first sync packets name another rate, as before it goes to that
   // Its receiver answers, this much before the slot's time (s; 0: there is none), on the same carrier and as loud, in ExpressLRS 4 with no type to tell it by
   double early = 0;
-  int ratio = 0;        // from 2 s on: 2: every second slot is its receiver's, and the sync packet that said so was missed. -1: the radio says "none", and its receiver has not heard it
+  int ratio = 0;        // from 2 s on: 2: every second slot is its receiver's, and the sync packet that said so was missed. -1: the radio says "none", and its receiver has not heard it.
+                        // -2: 1:2 at first, then 1:8, then 1:64, and its receiver has heard of neither
+  double since = 2;     // (s, instead of 2)
+  bool silent = false;  // from 1.5 s on no sync packet, and never any telemetry; a packet is missed every 2 s
+  bool alternate = false; // 16 channels: the sticks only in every second packet, and one packet in 100 is missed
   bool restart = false; // after 2.5 s the radio begins anew, elsewhere in the hop order but on the same channels' beat
   bool soon = false;    // its sync packets are second in their hop, not last: it is not on 4's channel for the rest of that
   bool other = false; // a link of the other version and another phrase is on the air as well
@@ -49,6 +53,7 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
   const std::array<uint8_t, kHopLength> seqs[2] = {hop_sequence(uid, 3), hop_sequence(uid, 4)};
   const int mode = v.mode >= 0 ? v.mode : rate == 333, number = std::find_if(std::begin(kNumber4), std::end(kNumber4), [&](const int *r) { return r[0] == rate; })[0][1];
   int syncs = 0, answered = 0, late_sticks = 0;
+  double low = 0, longest = 0; // where the last sticks were, and the longest time without
   long first = -1, changed = -1, jump = 0; // the first slot given; the one from which the ratio is another; the restart's
   const double lead = std::max(jitter, v.early);
   // (the other link: only its sync packets, on both sync channels, 3 times stronger)
@@ -58,7 +63,7 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
   std::normal_distribution<float> g(0, noise);
   std::vector<std::complex<float>> hiss(1 << 18);
   for (auto &v : hiss) v = {g(rng), g(rng)};
-  const double period = m.slot_us * 1e-6 * fs * (1 + ppm * 1e-6), secs = away ? 9 : 5;
+  const double period = m.slot_us * 1e-6 * fs * (1 + ppm * 1e-6), secs = away ? 9 : v.silent ? 21 : v.since + 3;
   int tuned = kSyncChannel, sent = 0, read = 0, wrong = 0, tlm = 0;
   std::deque<Follower::Hop> todo;
   std::vector<Follower::Slot> slots;
@@ -78,21 +83,23 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
       if (static_cast<double>(now) >= 1000 + (static_cast<double>(slot + 1) - lead / (m.slot_us * 1e-6)) * period) { // the transmitter's next slot
         slot++;
         if (v.restart && !jump && static_cast<double>(t) > 2.5 * fs && slot % m.hop_every == 0) jump = 80 * m.hop_every;
-        if (v.ratio == 2 && changed < 0 && static_cast<double>(t) > 2 * fs && slot % m.hop_every == 1) changed = slot;
+        if (v.ratio == 2 && changed < 0 && static_cast<double>(t) > v.since * fs && slot % m.hop_every == 1) changed = slot;
         const int nonce = static_cast<int>((slot + jump) & 255), index = static_cast<int>((slot + jump) / m.hop_every % kHopLength);
-        const bool answer = v.early > 0 && nonce % (v.ratio == 2 && changed >= 0 ? 2 : 8) == 0;
+        const bool answer = v.early > 0 && nonce % (v.ratio == -2 || (v.ratio == 2 && changed >= 0) ? 2 : 8) == 0;
         if (gone) ota = v.then;
         const uint16_t seed = seed16() & 0x3FFF;
         chan = seqs[ota - 3][static_cast<size_t>(index)], start = 1000 + (static_cast<double>(slot) + (slot % 3 - 1) * jitter / (m.slot_us * 1e-6)) * period;
         start -= answer ? v.early * fs : 0;
-        on = (nonce % 8 != 0 || (answer && slot >= 8)) && !gone && slot != changed;
+        const bool quiet = v.silent && static_cast<double>(t) > 1.5 * fs;
+        on = (nonce % 8 != 0 || (answer && slot >= 8) || v.silent) && !gone && slot != changed && !(v.alternate && slot > 400 && slot % 100 == 1) && !(v.silent && slot % 1000 == 1);
         uint8_t b[kFullBytes] = {0};
         const bool full = m.bytes == kFullBytes;
         bool strange = false;
-        if (chan == (ota == 4 ? kSyncChannel4 : kSyncChannel) && slot % m.hop_every == (v.soon ? 1 : m.hop_every - 1) && !answer && (v.ratio != 2 || changed < 0)) { // a sync packet; telemetry 1:8
+        if (chan == (ota == 4 ? kSyncChannel4 : kSyncChannel) && slot % m.hop_every == (v.soon ? 1 : m.hop_every - 1) && !answer && !quiet && (v.ratio != 2 || changed < 0)) { // a sync packet; telemetry 1:8
           model = static_cast<double>(t) < 2.5 * fs ? models.first : models.then;
-          if (v.ratio < 0 && static_cast<double>(t) > 2 * fs) changed = slot;
-          const uint8_t how = static_cast<uint8_t>((v.ratio < 0 && changed >= 0 ? 0 : 5 << 1) | (mode & 1) | (ota == 4 ? mode >> 1 << 7 : 0));
+          if (v.ratio == -1 && static_cast<double>(t) > 2 * fs) changed = slot;
+          if (v.ratio == -2) changed++; // (0: 1:2, 1: 1:8, then 1:64)
+          const uint8_t how = static_cast<uint8_t>((v.ratio == -2 ? (changed == 0 ? 7 : changed == 1 ? 5 : 2) << 1 : v.silent || (v.ratio == -1 && changed >= 0) ? 0 : 5 << 1) | (mode & 1) | (ota == 4 ? mode >> 1 << 7 : 0));
           const bool wrong_rate = v.next && syncs++ < (rate <= 100 ? 1 : 2); // (50 Hz's number, or 150's)
           const uint8_t s[kBytes] = {kSync, static_cast<uint8_t>(index), static_cast<uint8_t>(nonce), ota == 4 ? static_cast<uint8_t>(!wrong_rate ? number : rate == 50 ? 24 : 21) : how, ota == 4 ? how : uid[3], uid[4],
                                      static_cast<uint8_t>(uid[5] ^ (model < 0 ? 0 : ~model & 63)), 0};
@@ -108,12 +115,13 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
           if (full) b[6] = static_cast<uint8_t>(stick >> 2), b[10] = 77;
           else set_crc(b, static_cast<uint16_t>(seed ^ (ota == 4 ? nonce : (slot % m.hop_every + 1) << 8))); // (3: "wide" switches; 4: the counter)
         }
+        if (v.alternate && !answer && b[0] == 0 && slot % 2) b[0] = 0x40; // (the other channels)
         if (full) { // (its CRC takes all 16 bits of the seed)
           strange = slot % 97 == 96; // (one of a link whose seed differs in the first bit only)
           const uint16_t c = crc16(b, 11, static_cast<uint16_t>(seed16() ^ (ota == 4 && b[0] != kSync ? nonce : 0) ^ strange << 15));
           b[11] = static_cast<uint8_t>(c), b[12] = static_cast<uint8_t>(c >> 8);
         }
-        sticks.push_back(strange ? -2 : answer ? -3 : b[0] >> 0 & 3 ? -1 : stick);
+        sticks.push_back(strange ? -2 : answer ? -3 : b[0] & 0x43 && full ? -1 : b[0] & 3 ? -1 : stick);
         told.push_back(on ? model : -9);
         if (v.other && slot % 5 == 0) {
           const Uid u = uid_of_phrase("a neighbour");
@@ -164,10 +172,10 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
       }
       if (v.early > 0 && sticks[static_cast<size_t>(k)] == -3) { // (never as sticks, nor anywhere near them in the clock)
         answered++;
-        CHECK(!s.ok || s.type != kSticks);
-        CHECK(v.early < 0.15e-3 || !s.ok);
+        CHECK(!s.ok);
         continue;
       }
+      if (v.alternate && s.ok && s.type == kSticks) longest = low > 0 ? std::max(longest, static_cast<double>(s.at) - low) : 0, low = static_cast<double>(s.at);
       late_sticks += s.ok && s.type == kSticks && static_cast<double>(s.at) > (secs - 1) * fs;
       if (s.ok) { // said right after its end, not when its time is over
         CHECK(static_cast<double>(t + x.size()) - (1000 + (static_cast<double>(k) + (k % 3 - 1) * jitter / (m.slot_us * 1e-6)) * period + m.burst_s() * fs) < static_cast<double>(x.size()) + 0.1e-3 * fs);
@@ -188,13 +196,14 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
   sent = static_cast<int>(st.sent), read = static_cast<int>(st.read);
   std::printf("%d.x %3d Hz, %.0f times weaker, %+.0f ppm%s: %d of %d read, quality %d %%, clock %+.1f ppm, locks %u\n", st.ota, rate, static_cast<double>(weak), ppm, away ? ", away for 2.5 s" : "",
               read, sent, st.quality, st.clock_ppm, st.locks);
-  CHECK(st.locked && st.rate_hz == rate && st.tlm_ratio == (v.ratio < 0 ? 0 : 8) && st.switches == mode && st.ota == (away ? v.then : v.first) && tlm > 0 && wrong == 0);
+  CHECK(st.locked && st.rate_hz == rate && st.tlm_ratio == (v.ratio == -2 ? 64 : v.ratio == -1 || v.silent ? 0 : 8) && st.switches == mode && st.ota == (away ? v.then : v.first) && (tlm > 0 || v.silent) && wrong == 0);
   CHECK(st.model == models.then);
   CHECK(st.locks == (away || v.restart ? 2u : 1u));
   // (from its first sync packet on, some 20 ms later; not from one that names another rate)
   if (v.first == 4 && !(rate == 500 && mirrored)) CHECK(v.next ? first > 80 * m.hop_every : static_cast<double>(first) * period < 0.12 * fs);
   if (v.early > 0) CHECK(answered > 20);
-  if (v.first == 4 && !v.next) CHECK(late_sticks > 0.4 * rate); // (every second slot at the least)
+  if (v.first == 4 && !v.next) CHECK(late_sticks > (v.silent ? 0.9 : v.alternate ? 0.3 : 0.4) * rate); // (every second slot at the least; without telemetry again all)
+  if (v.alternate) CHECK(longest < 9 * period);
   CHECK(sent > (v.early > 0 || v.restart ? 0.2 : 0.4) * rate && read + (v.ratio == 2) >= (rate >= 333 || m.bytes == kFullBytes ? 0.97 * sent : sent)); // (packets before its first hop do not count. 333 and 500 Hz are at their limit in
   // this noise; and at 100 and 333 Hz some are not this link's)
   CHECK(jitter > 0 || std::abs(st.clock_ppm - ppm) < 8);
@@ -263,6 +272,8 @@ int main() {
   std::vector<std::future<void>> all; // (four at a time: other tests may run meanwhile, and measure times)
   std::counting_semaphore<4> room(4);
   const auto run = [&](std::function<void()> f) { all.push_back(std::async(std::launch::async, [&room, f = std::move(f)] { room.acquire(), f(), room.release(); })); };
+  run([] { follow(500, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .silent = true}); }); // (the longest first)
+  run([] { follow(500, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .early = 1e-6, .ratio = 2, .since = 13}); }); // (long after it was found)
   for (const int rate : {50, 100, 150, 250, 333}) run([=] { follow(rate, 1, 0, false); });
   run([] { follow(50, 4, 20, false); }); // 7 dB under the noise of the 5 MHz
   run([] { follow(50, 1, -20, true); });
@@ -286,10 +297,12 @@ int main() {
   run([] { follow(50, 4, 20, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4}); });
   // Its receiver's answers, which look like stick packets; early by less than can be told, and by as much as real ones are
   for (const int rate : {50, 100, 150, 250, 333, 500})
-    for (const double early : {0.03e-3, 0.22e-3, 0.29e-3})
+    for (const double early : {rate == 500 ? 1e-6 : 0.15e-3, 0.22e-3, 0.29e-3})
       for (const int ratio : {2, -1})
         run([=] { follow(rate, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .early = early, .ratio = ratio}); });
   for (const int rate : {250, 333, 500}) run([=] { follow(rate, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .restart = true}); });
+  run([] { follow(500, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .early = 0.02e-3, .ratio = -2}); });
+  for (const int rate : {100, 333}) run([=] { follow(rate, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .mode = 1, .alternate = true}); });
   for (const int rate : {100, 250, 500}) run([=] { follow(rate, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .soon = true}); });
   run([] { follow(250, 1, 0, true, "test phrase", 0, 8192, {}, {.first = 3, .then = 4}); }), run([] { follow(333, 1, -20, true, "other phrase", 0, 8192, {-1, 5}, {.first = 4, .then = 3}); });
   for (const int rate : {250, 333, 500}) run([=] { neighbour(rate); }), run([=] { neighbour(rate, 4); });
