@@ -148,7 +148,7 @@ struct ElrsSlots::Impl {
     bins_a.resize(static_cast<size_t>(n * mode.payload_syms)), bins_b.resize(bins_a.size());
   }
 
-  long hop_of(long s) const { return (nonce + s) / m->hop_every - nonce / m->hop_every; }
+  long hop_of(long s) const { return static_cast<long>(std::floor(static_cast<double>(nonce + s) / m->hop_every)) - nonce / m->hop_every; }
   int channel(const Order &o, long hop) const { return o[static_cast<size_t>(((index + hop) % kHopLength + kHopLength) % kHopLength)]; }
 
   // Slot s is the new slot 0, and begins at x
@@ -355,7 +355,7 @@ struct ElrsSlots::Impl {
   // The payload, its first symbol at t. good: how much of the strongest values' energy the packet's own have (1: each is the strongest)
   struct Read {
     uint8_t raw[kFullBytes] = {0};
-    float good = 0, power = 0;
+    float good = 0, power = 0, least = 0; // (least: of its quietest symbol)
     bool emitter = false;
   };
   void payload(double t, bool drop, bool have, Read &r) {
@@ -375,7 +375,7 @@ struct ElrsSlots::Impl {
     float bit[2 * kFullBytes * 8 + 16] = {0};
     std::vector<float> &all = kept;
     all.resize(len);
-    r.power = 0, r.emitter = false;
+    r.power = 0, r.emitter = false, r.least = 1e30F;
     int k = 0;
     for (int i = 0; i < m->payload_syms; i++) {
       const size_t o = static_cast<size_t>(i * n);
@@ -385,7 +385,7 @@ struct ElrsSlots::Impl {
       r.emitter = r.emitter || over;
       if (drop && over)
         energies(&chips_a[o], &chips_b[o], &bins_a[o], &bins_b[o], true, p);
-      r.power += p / static_cast<float>(len);
+      r.power += p / static_cast<float>(len), r.least = std::min(r.least, p / static_cast<float>(n));
       std::copy(energy.begin(), energy.end(), all.begin() + static_cast<long>(o));
       const bool few = i < m->short_syms;
       const int bits = few ? m->sf - 2 : m->sf, values = 1 << bits;
@@ -424,24 +424,33 @@ struct ElrsSlots::Impl {
   }
   std::vector<float> kept;
 
-  // Is it this link's packet, in slot s? (Packet's bytes, full, type and seed)
-  bool ours(const Read &r, long s, Packet &p) const {
-    if (r.good < 0.5F) // (a wrong one passes the CRC once in 16384 times: it is a guess then, and few symbols agree. MEASURED: 0.78 and more of 5000 right ones)
-      return false;
+  // Is it this link's packet by its CRC, sent in slot s? (Packet's bytes, full, type and seed)
+  bool passes(const uint8_t *raw, long s, Packet &p) const {
     if (m->bytes == kFullBytes) {
-      std::memcpy(p.full, r.raw, kFullBytes);
-      if (from_full(r.raw, p.bytes) != link || crc16(r.raw, 11, static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3)) != (r.raw[11] | r.raw[12] << 8))
+      std::memcpy(p.full, raw, kFullBytes);
+      if (from_full(raw, p.bytes) != link || crc16(raw, 11, static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3)) != (raw[11] | raw[12] << 8))
         return false;
     } else {
-      std::memcpy(p.bytes, r.raw, kBytes);
-      const int q = seed_of(r.raw) ^ link, place = static_cast<int>((nonce + s) % m->hop_every) + 1; // ("wide" switches: Scanner)
-      if (q != 0 && (q != place << 8 || packet_type(r.raw) != kSticks))
+      std::memcpy(p.bytes, raw, kBytes);
+      const int q = seed_of(raw) ^ link, place = static_cast<int>((nonce + s) % m->hop_every) + 1; // ("wide" switches: Scanner)
+      if (q != 0 && (q != place << 8 || packet_type(raw) != kSticks))
         return false;
     }
     p.type = packet_type(p.bytes), p.seed = static_cast<uint16_t>(link), p.ota = 3;
+    return true;
+  }
+  // (a wrong one passes the CRC once in 16384 times: it is a guess then, and few symbols agree. MEASURED: 0.78 and more of 5000 right ones)
+  bool ours(const Read &r, long s, Packet &p, bool answers = false) const {
+    if (r.good < 0.5F || !passes(r.raw, s, p))
+      return false;
     if (p.type == kSync)
-      return p.bytes[4] == uid[3] && p.bytes[5] == uid[4];
-    return p.type != kTelemetry; // (its receiver's: not in this slot)
+      return !answers && p.bytes[4] == uid[3] && p.bytes[5] == uid[4];
+    return (p.type == kTelemetry) == answers; // (its receiver's: only in its slots)
+  }
+  void mix_both(uint64_t s0, size_t len, double hz) {
+    mix(false, s0, len, hz, mixed_a);
+    if (two)
+      mix(true, s0, len, hz, mixed_b);
   }
 
   // Slot s, whose packet is in the ring: read; true: into p. The clock goes along
@@ -454,9 +463,7 @@ struct ElrsSlots::Impl {
     if (first < 0 || s0 + len > fed || fed - s0 > kRing)
       return false;
     const double hz = hz_of(ch), t = begin - static_cast<double>(s0);
-    mix(false, s0, len, hz, mixed_a);
-    if (two)
-      mix(true, s0, len, hz, mixed_b);
+    mix_both(s0, len, hz);
     // (with an emitter or little signal in the preamble the clock alone says when)
     double late = 0, share = 0;
     preamble(mixed_a, mixed_b, t, late, share, 2);
@@ -494,8 +501,10 @@ struct ElrsSlots::Impl {
     }
     if (den > 0)
       late -= std::clamp(up / den, -0.6, 0.6);
-    if (!r.emitter)
-      level = level > 0 ? 0.9F * level + 0.1F * r.power : r.power;
+    // (all of its symbols too strong: it is the link that has become louder, or an emitter over all of the packet: so by a tenth at most)
+    const float now = r.emitter ? std::min(r.least, 2 * level) : r.power;
+    level = level > 0 ? 0.9F * level + 0.1F * now : now;
+    told(p);
     p.db = 10 * std::log10(std::max(level, 1e-9F) / std::max(floor_, 1e-9F));
     p.rate_hz = m->rate_hz, p.mhz = channel_mhz(ch), p.dur_us = m->burst_s() * 1e6;
     const double back = (static_cast<double>(fed) - begin) / kFoldFs;
@@ -515,18 +524,6 @@ struct ElrsSlots::Impl {
   // Slot s is its receiver's: an answer in it? That one keeps a time and a carrier of its own. Until they are known its sync word is looked for, but
   // only on this channel, and from half a gap before to half a gap after the slot's own time; then it is read as the link's packets are
   double early() const { return 0.8 * std::max(0.0, period - m->burst_s() * kFoldFs); }
-  bool its_answer(const uint8_t *raw, Packet &p) const {
-    if (m->bytes == kFullBytes) {
-      std::memcpy(p.full, raw, kFullBytes);
-      if (from_full(raw, p.bytes) != link || crc16(raw, 11, static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3)) != (raw[11] | raw[12] << 8))
-        return false;
-    } else {
-      std::memcpy(p.bytes, raw, kBytes);
-      if (seed_of(raw) != link)
-        return false;
-    }
-    return packet_type(p.bytes) == kTelemetry;
-  }
   bool answer(long s, Packet &p) {
     const double begin = at + static_cast<double>(s) * period, first = begin - early();
     const auto s0 = static_cast<uint64_t>(std::max(0.0, std::floor(first)));
@@ -535,15 +532,10 @@ struct ElrsSlots::Impl {
       return false;
     const int ch = channel(orders[0], hop_of(s));
     const double body = (m->preamble + 4.25 + m->fine_syms) * n * kChip, t = begin - static_cast<double>(s0);
-    const auto mixed = [&](double hz) {
-      mix(false, s0, len, hz, mixed_a);
-      if (two)
-        mix(true, s0, len, hz, mixed_b);
-    };
     bool ok = false;
     double off = 0, power = 0;
     if (theirs.known) {
-      mixed(hz_of(ch) + theirs.cfo);
+      mix_both(s0, len, hz_of(ch) + theirs.cfo);
       double late = 0, share = 0;
       off = theirs.late;
       preamble(mixed_a, mixed_b, t + off, late, share, 2);
@@ -551,20 +543,20 @@ struct ElrsSlots::Impl {
         off += late * kChip, theirs.late += 0.3 * late * kChip;
       Read r;
       payload(t + off + body, false, false, r);
-      ok = r.good >= 0.5F && its_answer(r.raw, p), power = static_cast<double>(r.power);
+      ok = ours(r, s, p, true), power = static_cast<double>(r.power);
       if (!ok && r.emitter && two)
-        payload(t + off + body, true, true, r), ok = r.good >= 0.5F && its_answer(r.raw, p);
+        payload(t + off + body, true, true, r), ok = ours(r, s, p, true);
     }
     if (!ok) {
-      mixed(hz_of(ch));
+      mix_both(s0, len, hz_of(ch));
       Demod::Info info;
       uint8_t raw[kFullBytes] = {0};
       const size_t head = static_cast<size_t>((m->preamble + 5) * m->symbol_s() * kFoldFs + 2 * early());
-      if (!demod->run(mixed_a.data(), two ? mixed_b.data() : nullptr, 1, len, 0, syms, &info, head) || !bytes_from_symbols(syms.data(), *m, raw) || !its_answer(raw, p))
+      if (!demod->run(mixed_a.data(), two ? mixed_b.data() : nullptr, 1, len, 0, syms, &info, head) || !bytes_from_symbols(syms.data(), *m, raw) || !passes(raw, s, p) || p.type != kTelemetry)
         return false;
       symbols_from_bytes(raw, *m, syms);
       theirs.cfo = (mirror ? -1 : 1) * info.cfo_hz;
-      mixed(hz_of(ch) + theirs.cfo);
+      mix_both(s0, len, hz_of(ch) + theirs.cfo);
       const double e = apart(info.first_sample + body, 1.5, 0.125);
       theirs.cfo += (mirror ? -1 : 1) * e * kBw / n, off = info.first_sample - t + e * kChip;
       theirs.late = off, theirs.known = std::abs(off) < early();
@@ -577,7 +569,7 @@ struct ElrsSlots::Impl {
               power += static_cast<double>(std::norm(c)) / 128;
           }
     }
-    p.type = kTelemetry, p.seed = static_cast<uint16_t>(link), p.ota = 3, p.rate_hz = m->rate_hz, p.mhz = channel_mhz(ch), p.dur_us = m->burst_s() * 1e6;
+    p.rate_hz = m->rate_hz, p.mhz = channel_mhz(ch), p.dur_us = m->burst_s() * 1e6;
     p.db = static_cast<float>(10 * std::log10(std::max(power, 1e-9) / std::max(static_cast<double>(floor_), 1e-9)));
     const double back = (static_cast<double>(fed) - begin - off) / kFoldFs;
     p.t = t_end - back, p.t_utc = utc_end - back;
@@ -601,13 +593,17 @@ struct ElrsSlots::Impl {
   void leave() { state = State::Waits, orders.clear(); }
 
   // Its UID: bytes 3 and 4 as they are, 5 from the seed (the packet's own is changed by the model match); byte 2 is not in it
+  // How often its receiver answers: changed at will while it flies (arming does)
+  void told(const Packet &p) {
+    if (const int code = p.bytes[3] >> 1 & 7; p.type == kSync)
+      ratio = code ? 256 >> code : 0;
+  }
   void sync(const Packet &p, double x) {
     const int s = p.seed ^ 3;
     if (p.ota == 4 || ((s >> 8) ^ p.bytes[5]) & 0x3F || p.bytes[1] >= kHopLength)
       return;
     const Uid u{0, 0, 0, p.bytes[4], p.bytes[5], static_cast<uint8_t>(s)};
     const Mode *mode = mode_for(p.rate_hz);
-    const int code = p.bytes[3] >> 1 & 7;
     const bool known = !orders.empty() && u == uid && mode == m && state != State::Learns; // (then: the same order)
     if (state == State::Learns && u == uid && mode == m) {
       const long k = std::lround((x - at) / period);
@@ -615,7 +611,7 @@ struct ElrsSlots::Impl {
         return; // as known
     }
     rate(*mode);
-    uid = u, mirror = !(u[5] & 1), ratio = code ? 256 >> code : 0;
+    uid = u, mirror = !(u[5] & 1), told(p);
     at = x, cfo = p.cfo_hz, nonce = p.bytes[2], index = p.bytes[1], heard = x;
     utc = utc_end - (static_cast<double>(fed) - at) / kFoldFs;
     if (!known) {
@@ -638,12 +634,9 @@ struct ElrsSlots::Impl {
     const size_t len = static_cast<size_t>(2 * lead + m->burst_s() * kFoldFs) + kTaps;
     if (s0 + len > fed || fed - s0 > kRing || x < lead)
       return;
-    const double hz = hz_of(channel(orders[0], 0));
-    mix(false, s0, len, hz, mixed_a);
-    if (two)
-      mix(true, s0, len, hz, mixed_b);
+    mix_both(s0, len, hz_of(channel(orders[0], 0)));
     double late = 0, share = 0;
-    preamble(mixed_a, mixed_b, x - static_cast<double>(s0), late, share, n / 4);
+    preamble(mixed_a, mixed_b, x - static_cast<double>(s0), late, share, std::min(n / 4, 32)); // (the samples taken reach 40 chips to each side)
     if (share < 6.0 / n)
       return; // (another one then)
     symbols_from_bytes(m->bytes == kFullBytes ? p.full : p.bytes, *m, syms);
@@ -769,7 +762,7 @@ struct ElrsSlots::Impl {
             pk.erase(pk.begin() + static_cast<long>(i--));
             continue;
           }
-          give(no, x);
+          give(no, x), told(p);
         }
         // (a transmitter that began anew says so)
         if (p.type == kSync && (static_cast<uint8_t>(nonce + k) != p.bytes[2] || (index + hop_of(k) + kHopLength) % kHopLength != p.bytes[1]))

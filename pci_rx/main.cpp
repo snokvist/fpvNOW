@@ -215,13 +215,24 @@ int main(int argc, char **argv) {
   int ch = wanted() == kFold ? 161 : wanted(); // (the bring-up at 20 MHz, at 5 GHz: it is calibrated there)
   dev->InitWrite(select(ch));
   share_with_bluetooth(*t);
+  // What devourer's change to 80 MHz sets in the receive filters and its change back to 20 leaves as it is (MEASURED on an RTL8812CU, the same chip family)
+  struct Field {
+    uint16_t reg;
+    uint32_t mask, value;
+  } narrow[] = {{0x810, 0xF000F, 0}, {0x88C, 0x30000, 0}};
+  for (Field &x : narrow)
+    x.value = t->mmio_read<uint32_t>(x.reg) & x.mask;
 
   wsdr::Session session(*t);
   Mover mover(*t, *f);
   int fails = 0;
   for (uint64_t gen = 1; fails < 20 && !ends() && !t->dma_fault(); gen++) {
-    if (const int to = wanted(); to != ch)
+    if (const int to = wanted(); to != ch) {
       dev->SetMonitorChannel(select(ch = to));
+      for (const Field &x : narrow)
+        if (ch != kFold)
+          t->mmio_write<uint32_t>(x.reg, (t->mmio_read<uint32_t>(x.reg) & ~x.mask) | x.value);
+    }
     const double kBank = wsdr::Stream8822c::kBankSamples / PciFeed::fs(centre(ch)); // s
     wsdr::StreamCfg c;
     c.la.rate_sel = ch == kFold ? 4 : 2, c.la.dma_type = 4, c.la.no_cca = true; // 20 or 5 MS/s, both antennas

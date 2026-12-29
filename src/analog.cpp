@@ -161,10 +161,11 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   actions.jobs = [&] {
     const bool rx2 = replay.empty() && adapters.size() >= 2 && s.rx2 == Job::Elrs && !has_cu;
     const Job own = card && card->on() ? o.sim ? Job::Picture : s.card : Job::Off;
-    if (rx2 != rx2_elrs || own != card_job || (listener.on() && !cu_elrs()))
-      elrs.links.clear();
+    const bool other = rx2 != rx2_elrs || own != card_job || (listener.on() && !cu_elrs());
     if (!cu_elrs())
-      listener.close();
+      listener.close(); // (first: its thread adds links)
+    if (other)
+      elrs.links.clear();
     if (rx2 != rx2_elrs) {
       rx2_elrs = rx2;
       to_job(*adapters[1], rx2 ? Job::Elrs : Job::Picture);
@@ -339,6 +340,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       a->set_gain(s.gain_db);
     if (card_rx)
       card_rx->set_gain(s.gain_db);
+    listener.set_gain(s.gain_db);
   };
   // A scan over: less a strong VTX's copies (a signal within 15 MHz of one at least 2 dB stronger, but for the channel
   // watched: fpvDROID's Pilots), then the channel watched before if it saw video there, else the strongest it saw;

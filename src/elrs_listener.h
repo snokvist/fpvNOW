@@ -49,6 +49,8 @@ public:
     _opening = std::async(std::launch::async, [this, card, not_on, gain_db, only_cu, gone = std::move(_rx)]() mutable {
       gone.reset();
       const auto listens = [&](std::unique_ptr<Adapter> a) {
+        if (a->too_slow_for_elrs())
+          throw std::runtime_error("Its USB connection is too slow: plug it in without a hub");
         a->listen_elrs(&_links);
         return a;
       };
@@ -80,6 +82,10 @@ public:
       _opening.wait(), _opening = {};
     _rx.reset();
     _error.clear(), _next = 0;
+  }
+  void set_gain(double db) {
+    if (_rx)
+      _rx->set_gain(db);
   }
   bool on() const { return _rx != nullptr; }
   std::string words(const ElrsView &v) const { return _rx ? v.adapter_words(_rx->lost_banks()) : _error.empty() ? "Starting" : _error; }

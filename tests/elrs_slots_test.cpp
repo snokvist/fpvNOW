@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <bit>
 #include <map>
+#include <set>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -33,6 +35,8 @@ struct Case {
   bool hole = false;      // 60 ms lost in the middle
   bool retune = false;    // away for a second in the middle, the clock of the samples anew
   bool wide = false;      // "wide" switches
+  int ratio = 64;         // from the middle on the receiver answers in every so many-th slot (before: every 64th)
+  float louder = 1;       // ... and the link is so much louder
   bool whole = false;     // 80 MS/s, one antenna, not folded; with both: 20 MS/s, two antennas, folded four times
   bool both = false;
   float answer = 1;       // its receiver's level
@@ -43,6 +47,7 @@ struct Case {
   int asked = 0, answers = 0;
   int sent = 0, read = 0, wrong = 0, twice = 0, alone = 0;
   double from = 0, back = 0, db = 0;
+  float db_first = 0, db_last = 0; // the last packet's of each half
 };
 
 static void run(Case &c) {
@@ -63,6 +68,7 @@ static void run(Case &c) {
   const size_t n = c.whole && !c.both ? 65536 : 8192;
   std::vector<cf> late_a(n * 16), late_b(late_a.size()); // (what bursts put beyond the bank in hand)
   std::map<long, int> got;
+  std::set<long> asked;
   long next = 0;
   double away = 0;
   bool was = false;
@@ -75,14 +81,16 @@ static void run(Case &c) {
       break;
     for (; begin + static_cast<double>(next) * T < e; next++) { // its packets that begin in this bank
       const int hop = static_cast<int>(next / m.hop_every), ch = order[static_cast<size_t>(hop % kHopLength)], in = static_cast<int>(next % m.hop_every);
-      const bool answers = next % kRatio == 0 && next; // (its receiver's: 60 us late, on a carrier of its own)
+      const bool later = t > c.seconds / 2;
+      const int ratio = later ? c.ratio : kRatio;
+      const bool answers = next % ratio == 0 && next; // (its receiver's: 60 us late, on a carrier of its own)
       uint8_t p[kFullBytes] = {0};
       if (answers) {
         p[0] = kTelemetry | (m.bytes == kFullBytes ? 4 : 0);
         for (int i = 1; i < (m.bytes == kFullBytes ? 11 : 7); i++)
           p[i] = static_cast<uint8_t>(next * 13 + i);
-      } else if (hop % 40 == 0 && in == 1) {
-        const uint8_t y[7] = {kSync, static_cast<uint8_t>(hop % kHopLength), static_cast<uint8_t>(next), 2 << 1 | 1, uid[3], uid[4], uid[5]};
+      } else if (hop % 40 == 0 && in == 1 + (ratio == 2 && next % 2 == 0)) {
+        const uint8_t y[7] = {kSync, static_cast<uint8_t>(hop % kHopLength), static_cast<uint8_t>(next), static_cast<uint8_t>((8 - std::countr_zero(static_cast<unsigned>(ratio))) << 1 | 1), uid[3], uid[4], uid[5]};
         std::copy(y, y + 7, p);
       } else {
         p[0] = kSticks;
@@ -96,6 +104,8 @@ static void run(Case &c) {
         set_crc(p, c.wide && p[0] == kSticks ? seed ^ (in + 1) << 8 : seed);
       }
       std::copy(p, p + kFullBytes, truth[next].begin());
+      if (answers)
+        asked.insert(next);
       std::vector<int> sy;
       symbols_from_bytes(p, m, sy);
       const double f = channel_mhz(ch) * 1e6 - centre + (answers ? -31e3 : cfo); // (folds by itself)
@@ -104,7 +114,7 @@ static void run(Case &c) {
       std::vector<cf> x = elrs_burst(m, sy, fs, mirrored ? -f : f, 0, 1, when - whole + 1e-9);
       const size_t o = static_cast<size_t>(std::lround(whole * fs));
       for (size_t i = 0; i < x.size() && o + i < late_a.size(); i++) {
-        const cf v = (answers ? c.answer : 1) * (mirrored ? std::conj(x[i]) : x[i]);
+        const cf v = (answers ? c.answer : 1) * (later ? c.louder : 1) * (mirrored ? std::conj(x[i]) : x[i]);
         late_a[o + i] += v, late_b[o + i] += v * cf(0.2F, 0.7F);
       }
     }
@@ -160,15 +170,18 @@ static void run(Case &c) {
         c.wrong++;
       else if (got[k]++)
         c.twice++;
+      (t < c.seconds / 2 ? c.db_first : c.db_last) = p.type == kTelemetry ? (t < c.seconds / 2 ? c.db_first : c.db_last) : p.db;
       c.alone += sl.follows() < 0, c.db += static_cast<double>(p.db), sum++;
     }
   }
   c.db /= std::max(sum, 1);
   for (const auto &[k, p] : truth) {
     const double t = begin + static_cast<double>(k) * T;
+    if (c.ratio != kRatio && std::abs(t - c.seconds / 2 - 0.25) < 0.3) // (it says so in its next sync packet)
+      continue;
     if (t < (c.later > 0 ? c.seconds / 2 : c.from + 0.1) || t > c.seconds - 0.05 || (c.hole && std::abs(t - c.seconds / 2 - 0.03) < 0.06) || (c.retune && t > c.seconds / 2 - 0.05 && t < c.seconds / 2 + 1.05 + c.back))
       continue;
-    (k % kRatio ? c.sent : c.asked)++, (k % kRatio ? c.read : c.answers) += got.count(k) > 0;
+    (asked.count(k) ? c.asked : c.sent)++, (asked.count(k) ? c.answers : c.read) += got.count(k) > 0;
   }
 }
 
@@ -190,6 +203,8 @@ int main() {
   cases.push_back({.name = "retune", .rate = 500, .phrase = odd, .retune = true});
   cases.push_back({.name = "retune", .rate = 100, .phrase = odd, .seconds = 7, .retune = true});
   cases.push_back({.name = "wide switches", .rate = 250, .phrase = odd, .wide = true});
+  cases.push_back({.name = "answers in every second slot later", .rate = 500, .phrase = odd, .ratio = 2});
+  cases.push_back({.name = "12 dB louder later", .rate = 500, .phrase = odd, .louder = 4});
   cases.push_back({.name = "answers 7 dB under the noise of 5 MHz", .rate = 500, .phrase = odd, .answer = 0.063F, .answers_least = 0.8});
   cases.push_back({.name = "answers at -13 dB", .rate = 50, .phrase = odd, .seconds = 24, .answer = 0.032F});
   cases.push_back({.name = "whole band, answers at -8 dB", .rate = 250, .phrase = odd, .seconds = 3, .whole = true, .answer = 0.0141F});
@@ -213,7 +228,7 @@ int main() {
   }
   int failed = 0;
   for (const Case &c : cases) {
-    const bool ok = c.from > 0 && c.sent > 50 && c.read >= c.least * c.sent && c.wrong == 0 && c.twice == 0 && c.answers >= c.answers_least * c.asked && (!c.retune || (c.back > 0 && c.back < 1));
+    const bool ok = c.from > 0 && c.sent > 50 && c.read >= c.least * c.sent && c.wrong == 0 && c.twice == 0 && c.answers >= c.answers_least * c.asked && std::abs(c.db_last - c.db_first - 20 * std::log10(c.louder)) < (c.later > 0 ? 99 : 2) && (!c.retune || (c.back > 0 && c.back < 1));
     failed += !ok;
     std::printf("%s %3d Hz, %s: %d of %d read (%.1f %%), %d wrong, %d twice, %.0f dB; known from %.2f s", ok ? "ok  " : "FAIL", c.rate, c.name, c.read, c.sent, 100. * c.read / std::max(c.sent, 1), c.wrong, c.twice, c.db, c.from);
     std::printf("; answers %d of %d (the Scanner alone %d)", c.answers, c.asked, c.found);

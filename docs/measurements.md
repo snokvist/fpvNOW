@@ -208,6 +208,10 @@ none of them. Not tried with a real receiver.
 (100 and 50: 20 s each, by turns; at both the difference is within the scatter.) To the picture's channel 54 to 59 ms and back 55 to 56, 8 of 8, followed 18 to 45 ms later. **A weak link is where it loses:** made links with the receiver's own
 noise alone fail about 4 to 5 dB sooner than with one antenna at 80 MS/s (the fold costs 6 dB, the second antenna, 3 dB weaker there, gives some back). The Realtek adapters fold 16 times: by the same reckoning 6 dB more. No distant link was tried.
 
+**... on adapters it was not made on, 2026-12-29:** an 8812BU at USB 2 heard nothing and said nothing: its link ships a bank in 1553 to 1584 us of the 1638 it lasts, waybeam-sdr's margin of 8 % then gave 2.5 MS/s, and nothing folds there. Folded it
+has 5 MS/s now on every link of an 8812BU: 98.9 and 98.4 % at 500 Hz. An 8812CU on a link that slow says so (not tried). An RTL8822C keeps two fields of its receive filters (0x810, 0x88C) as at 80 MHz when it goes back to 20 (read on an 8812CU);
+the Steam Deck's program puts them back (not run). An MT7921, and an MT7922 with the older driver: one antenna at 80 MS/s, 97.6 % on the MT7922. An RTL8812EU's module has no reception at 2.4 GHz: not offered.
+
 **A switch of an 8812BU between ELRS and the picture, 2026-12-29:** 146 to 154 ms (54 times, a link on the air). Before, 380 to 530 ms after 5 MS/s: the chip's CPU was switched off at the end of a run, and with it off the
 calibration's mailbox does not answer: the TX calibration failed in 52 of 102 (after 40 MS/s in 7 of 82). It now rests and stays on: none failed of 189.
 

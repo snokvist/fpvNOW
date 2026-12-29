@@ -519,7 +519,9 @@ std::string Adapter::status() const {
 // its 6 GHz band, or past an MT7921's end. Not at USB 2: too narrow a stream. A PCIe card 3 to 7 MHz: its stream is 20 MHz wide
 wsdr::RxSettings Adapter::for_chip() const {
   wsdr::RxSettings s = _rs;
-  s.folds = _mode == Mode::Elrs && (_folds || _mt_folds);
+  s.folds = _mode == Mode::Elrs && _folds;
+  if (s.folds) // (the picture's may be low for a strong transmitter near by. Folded, an 8822C hears nothing at 10 dB; MEASURED only at 20)
+    s.gain_db = std::max(s.gain_db, 20.0);
   s.rest_us = _mode == Mode::Elrs ? 1000 : 0; // (not for a picture: it would be so much later)
   s.hops = _mode == Mode::Elrs && goes_along() ? const_cast<wsdr::LiveHops *>(&_orders) : nullptr;
   if (_mode == Mode::Watch && _mt)
@@ -601,18 +603,27 @@ void Adapter::listen_elrs(ElrsLinks *to, int rate_sel) {
   _es_fresh = true;
   set_mode(Mode::Elrs);
   bool along;
+  int sel;
   {
     std::lock_guard<std::mutex> l(_set_m);
-    _folds = rate_sel == 0 && can_fold();
-    _mt_folds = _mt && rate_sel == 0 && _caps.folds20;
+    _folds = rate_sel == 0 && (!_feed || _bind) && !_replaying;
     along = goes_along() && rate_sel > 0;
+    sel = !_mt ? 4 : _caps.folds20 ? 2 : 0;
+    _elrs_fs = wsdr::Receiver::rate_of(sel);
   }
   if (_folds)
-    retune(kFoldHz, 4);
-  else if (_mt || !along)
-    retune(kElrsHz, _mt_folds ? 2 : _mt ? 0 : 1); // (a MediaTek card: the whole band, 80 MS/s of one chain, or both at 20, folded four times)
+    retune(kFoldHz, sel);
+  else if (!along)
+    retune(kElrsHz);
   else
     retune(ElrsWindow::step_mhz(ElrsWindow::home(_feed ? PciFeed::kFs : 80e6 / (1 << rate_sel))) * 1e6, rate_sel);
+}
+
+bool Adapter::too_slow_for_elrs() const {
+  std::lock_guard<std::mutex> l(_set_m);
+  wsdr::RxSettings s;
+  s.folds = true;
+  return !_mt && !_feed && !_replaying && _caps.fastest(s) > 4;
 }
 
 void Adapter::unpack_a(const Bank &b) {
@@ -633,48 +644,37 @@ void Adapter::elrs_bank(const Bank &b) {
   if (!links || std::abs(m.centre_hz - kElrsHz) > 40e6) // (the chip's channel nearest: 2437 or 2442 MHz on an 8812BU; or where it went along with a link)
     return;
   _centre = m.centre_hz;
-  const bool whole = _mt && (m.fs == 80e6 || (_mt_folds && m.fs == 20e6)); // (the bank's words to the slot reader)
-  const auto each = static_cast<size_t>(whole ? m.fs / ElrsSlots::scan_fs(m.fs) : 1);
+  if (_folds && m.fs != _elrs_fs)
+    return void(_es_fresh = true); // (from before the retune)
+  const bool shifts = _folds && m.fs == kFoldFs; // (all folded; else the slot reader takes the bank's words as they are, the Scanner a part of them)
+  const auto each = static_cast<size_t>(_folds && !shifts ? m.fs / ElrsSlots::scan_fs(m.fs) : 1);
   if (!_es)
     _es = std::make_unique<studio::elrs::Scanner>();
   if (_es_fresh.exchange(false) || m.gen != _es_gen) {
-    if (_folds && m.fs != kFoldFs)
-      return void(_es_fresh = true); // (a bank from before the retune)
-    _es->reset(m.fs / static_cast<double>(each), _folds ? ElrsSlots::kCentre : m.centre_hz), _turn = 0;
-    if (_folds || whole)
-      _slots.reset(m.fs, _folds ? ElrsSlots::kCentre : m.centre_hz);
+    const double centre = shifts ? ElrsSlots::kCentre : m.centre_hz;
+    _es->reset(m.fs / static_cast<double>(each), centre), _turn = 0;
+    if (_folds)
+      _slots.reset(m.fs, centre);
     _es_gen = m.gen;
     _window.reset(m.fs, static_cast<int>(std::lround((m.centre_hz / 1e6 - 2407) / 5)));
     _to_move.clear(), links->followed = -1, _chip_us = m.chip_us;
   } else if (m.seq != _es_next) {
     const uint64_t lost = m.seq > _es_next ? (m.seq - _es_next) * (b.bytes / 8) : 0;
     _es->gap(lost / each);
-    if (_folds || whole)
+    if (_folds)
       _slots.gap(lost);
     _turn = static_cast<unsigned>((_turn + lost) % 10);
   }
   _es_next = m.seq + 1;
-  if (whole) {
-    const size_t n = b.bytes / 8;
-    const uint64_t *w = reinterpret_cast<const uint64_t *>(b.data.data());
-    const double t = m.t_utc + static_cast<double>(n) / m.fs;
-    const bool both = m.paths > 1;
-    _a.resize(n / each), _b.resize(both ? n / each : 0);
-    for (size_t k = 0; k < _a.size(); k++)
-      _a[k] = {static_cast<float>(wsdr::la_i(w[each * k])), static_cast<float>(wsdr::la_q(w[each * k]))};
-    for (size_t k = 0; k < _b.size(); k++)
-      _b[k] = {static_cast<float>(wsdr::la_i(w[each * k] >> 24)), static_cast<float>(wsdr::la_q(w[each * k] >> 24))};
-    _pk.clear(), _es->feed(_a.data(), _a.size(), t, t, _pk, both ? _b.data() : nullptr);
-    _slots.feed(w, both, n, t, t, _pk, links->wanted);
-    links->followed = _slots.follows();
-    links->add(_pk, t, studio::elrs::kChannels, _es->unread());
-    return;
-  }
-  if (m.paths > 1)
-    _a.resize(b.bytes / 8), _b.resize(b.bytes / 8), unpack(b.data.data(), _a.size(), _a.data(), _b.data());
-  else
-    unpack_a(b);
-  const double t_end = m.t_utc + static_cast<double>(_a.size()) / m.fs;
+  const size_t n = b.bytes / 8;
+  const uint64_t *w = reinterpret_cast<const uint64_t *>(b.data.data());
+  const bool both = m.paths > 1;
+  _a.resize(n / each), _b.resize(both ? _a.size() : 0);
+  for (size_t k = 0; k < _a.size(); k++)
+    _a[k] = {static_cast<float>(wsdr::la_i(w[each * k])), static_cast<float>(wsdr::la_q(w[each * k]))};
+  for (size_t k = 0; k < _b.size(); k++)
+    _b[k] = {static_cast<float>(wsdr::la_i(w[each * k] >> 24)), static_cast<float>(wsdr::la_q(w[each * k] >> 24))};
+  const double t_end = m.t_utc + static_cast<double>(n) / m.fs;
   _pk.clear();
   if (_folds) {
     static const auto turns = [] {
@@ -683,10 +683,13 @@ void Adapter::elrs_bank(const Bank &b) {
         t[k] = std::complex<float>(std::polar(1.0, 2 * M_PI * static_cast<double>(k) * ElrsSlots::kShift / kFoldFs));
       return t;
     }();
-    for (size_t k = 0; k < _a.size(); k++, _turn = _turn == 9 ? 0 : _turn + 1)
+    for (size_t k = 0; shifts && k < _a.size(); k++, _turn = _turn == 9 ? 0 : _turn + 1)
       _a[k] *= turns[_turn], _b[k] *= turns[_turn];
-    _es->feed(_a.data(), _a.size(), t_end, t_end, _pk, _b.data());
-    _slots.feed(_a.data(), _b.data(), _a.size(), t_end, t_end, _pk, links->wanted);
+    _es->feed(_a.data(), _a.size(), t_end, t_end, _pk, both ? _b.data() : nullptr);
+    if (shifts)
+      _slots.feed(_a.data(), _b.data(), n, t_end, t_end, _pk, links->wanted);
+    else
+      _slots.feed(w, both, n, t_end, t_end, _pk, links->wanted);
     links->followed = _slots.follows();
     links->add(_pk, t_end, studio::elrs::kChannels, _es->unread());
     return;
