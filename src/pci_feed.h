@@ -30,13 +30,6 @@ struct PciFeed {
     double centre_hz; // the hardware's
     uint64_t gen;     // the run of the stream (a new one for each frequency)
   };
-  // Moves of the synthesizer while the run goes on (at 2.4 GHz: with an ExpressLRS link)
-  static constexpr uint32_t kMoves = 64;
-  struct Move {
-    double t_utc;
-    double hz;    // one of the 5 MHz steps from 2412 to 2472 MHz
-    uint64_t gen; // the run it is for (another one's: left out)
-  };
   // fpvNOW's
   std::atomic<double> want_hz; // the hardware centre (the 5 MHz step nearest to it)
   std::atomic<int> want_igi;   // the gain, as the chip's register has it (wsdr::Receiver::igi_for)
@@ -44,11 +37,6 @@ struct PciFeed {
   // pci_rx's
   alignas(64) std::atomic<uint64_t> put; // banks so far; bank n is at n % kBanks
   alignas(64) Meta meta[kBanks];
-  // (between the two, where there was nothing: the places of the rest are the simulator's too)
-  alignas(64) std::atomic<uint64_t> asked; // fpvNOW's: moves asked for so far, in the order of their time; n is at n % kMoves
-  Move ask[kMoves];
-  alignas(64) std::atomic<uint64_t> moved; // pci_rx's: those made, with the time each really began. In before the bank it is in
-  Move done[kMoves];
   alignas(4096) uint8_t data[kBanks][kBytes]; // both antennas in a word, as the 8812BU's (LA dma_type 4)
 };
 static_assert(offsetof(PciFeed, meta) == 128 && offsetof(PciFeed, data) == 20480 && sizeof(PciFeed) == 20480 + size_t{PciFeed::kBanks} * PciFeed::kBytes);

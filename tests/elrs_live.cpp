@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // By hand: an RTL8812BU listening for ExpressLRS as fpvNOW has it, and what comes of it. Receives only.
-//   elrs_live --bus B --port P [--seconds 10] [--gain 20] [--rate-sel 1|2|3: not folded, moving along] [--pid c812] [--stay 1: does not go along] [--log F: each packet]
+//   elrs_live --bus B --port P [--seconds 10] [--gain 20] [--pid c812] [--log F: each packet]
 //   elrs_live --card 1 ...: this computer's own card instead (as fpvNOW: from the kernel driver and back; no Wi-Fi meanwhile)
 //   ... --switch 6 [--hold MS]: between ELRS and a picture's channel (--mhz, else 5806) and back, so many times: how long each takes
 //   ... --scan 1: the picture channels on the air
@@ -27,9 +27,9 @@ static volatile std::sig_atomic_t ended = 0;
 int main(int argc, char **argv) {
   fpv::Plugged at;
   double seconds = 10, gain = 20, mhz = 0;
-  int rate_sel = 0, turns = 0, hold = 700;
+  int turns = 0, hold = 700;
   uint16_t pid = wsdr::kPid8812bu;
-  bool stay = false, card = false, scan = false;
+  bool card = false, scan = false;
   std::string log;
   for (int i = 1; i + 1 < argc; i += 2) {
     const std::string k = argv[i], v = argv[i + 1];
@@ -37,8 +37,6 @@ int main(int argc, char **argv) {
     else if (k == "--port") at.port = v;
     else if (k == "--seconds") seconds = std::stod(v);
     else if (k == "--gain") gain = std::stod(v);
-    else if (k == "--rate-sel") rate_sel = std::stoi(v);
-    else if (k == "--stay") stay = v == "1";
     else if (k == "--scan") scan = v == "1";
     else if (k == "--pid") pid = static_cast<uint16_t>(std::stoi(v, nullptr, 16));
     else if (k == "--card") card = v == "1";
@@ -62,8 +60,6 @@ int main(int argc, char **argv) {
         std::fprintf(f, "\n");
       }
   };
-  if (stay)
-    links.wanted = 0xFFFF; // (no link's)
   std::signal(SIGINT, [](int) { ended = 1; }); // (else a card would stay in SDR mode, without Wi-Fi)
   std::signal(SIGTERM, [](int) { ended = 1; });
   try {
@@ -82,7 +78,7 @@ int main(int argc, char **argv) {
     }
     const auto ap = own ? own->open(0, gain, kp::PictureOpts{}, pic) : std::make_unique<fpv::Adapter>(0, pid, &at, 0, true, gain, kp::PictureOpts{}, pic);
     fpv::Adapter &a = *ap;
-    mhz > 0 && !turns ? a.tune(mhz * 1e6) : a.listen_elrs(&links, rate_sel);
+    mhz > 0 && !turns ? a.tune(mhz * 1e6) : a.listen_elrs(&links);
     std::printf("listening\n"), std::fflush(stdout);
     // (from the call to the first bank decoded there; to the first packet; to going along)
     const auto wait = [](double most, const auto &there) {
@@ -117,7 +113,7 @@ int main(int argc, char **argv) {
       std::this_thread::sleep_for(std::chrono::milliseconds(hold));
       const std::string was = good();
       const unsigned before = heard;
-      a.listen_elrs(&links, rate_sel);
+      a.listen_elrs(&links);
       const double t1 = wait(5, [&] { return centre() < 3000; }), t2 = hold < 700 ? 0 : wait(5, [&] { return heard > before; }), t3 = hold < 700 ? 0 : wait(8, [&] { return links.followed >= 0; });
       if (pic_ms < 0 || t1 < 0)
         std::printf("STUCK in turn %d: %s\n", n, a.status().c_str()), std::fflush(stdout), std::raise(SIGUSR1); // (under a debugger: where)
