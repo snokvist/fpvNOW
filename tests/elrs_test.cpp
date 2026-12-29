@@ -141,6 +141,17 @@ static void test_elrs() {
       good += dm.run(x.data(), x.size(), -11.6e6, rx) && rx == syms;
     }
     CHECK(good == 64);
+    // the same mirrored, a sample at a time: at some places it looks like a burst of the usual way at first
+    Demod slow(*m, 5e6);
+    const int places = static_cast<int>(m->symbol_s() * 5e6), step = m->sf > 6 ? 5 : 1;
+    good = 0;
+    for (int k = 0; k < places; k += step) {
+      x = elrs_burst(*m, syms, 5e6, -0.4e6, 0.02f, 200u + static_cast<uint32_t>(k), 0.3e-3 + k / 5e6);
+      for (auto &v : x)
+        v = std::conj(v);
+      good += slow.run(x.data(), x.size(), 0.4e6, rx, &info) && info.mirrored && rx == syms;
+    }
+    CHECK(good == (places + step - 1) / step);
     // not the next channels: a strong burst 1 MHz and 2 MHz away, and none where nothing is
     for (double away : {1e6, -1e6, 2e6, -2e6, 10.8e6}) {
       x = elrs_burst(*m, syms, 40e6, 3.4e6 + away, 0.1f, 55);

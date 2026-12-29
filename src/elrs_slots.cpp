@@ -481,17 +481,19 @@ struct ElrsSlots::Impl {
       if (ok = ours(q, s, p); ok)
         counts.again++, q.power = r.power, r = q;
     }
-    // the noise before the packet, in its channel
+    // the noise before the packet, in its channel (not where samples were lost, gap(): with such holes in step with the packets it would sink for ever)
     float quiet = 0;
+    bool hole = false;
     cf few[16];
     for (const std::vector<cf> *x : {&mixed_a, &mixed_b}) {
       if (x == &mixed_b && !two)
         continue;
       chips(*x, static_cast<double>(kTaps) / 2 + 1, 16, few);
       for (const cf &c : few)
-        quiet += std::norm(c) / 16;
+        quiet += std::norm(c) / 16, hole = hole || std::norm(c) == 0;
     }
-    floor_ = floor_ <= 0 ? quiet : floor_ * (quiet > floor_ ? 1.03F : 0.9F);
+    if (!hole)
+      floor_ = floor_ <= 0 ? quiet : floor_ * (quiet > floor_ ? 1.03F : 0.9F);
     if (!ok)
       return false;
     double up = 0, den = 0;

@@ -34,6 +34,7 @@ struct Case {
   bool emitter = false;   // 20 dB over the link, 1.6 of 9.8 ms, in both antennas with one direction
   bool often = false;     // ... 0.4 of 2.5 ms: in every packet
   bool hole = false;      // 60 ms lost in the middle
+  bool holes = false;     // from the middle on 0.1 ms lost just before most packets, where the noise is measured (80 MS/s)
   bool retune = false;    // away for a second in the middle, the clock of the samples anew
   bool wide = false;      // "wide" switches
   double beside = 0;      // from the middle on so many packets a second of another link, as the Scanner gives them (0.4: its sync packets)
@@ -70,8 +71,8 @@ static void run(Case &c) {
   fpv::ElrsSlots sl;
   sc.reset(c.whole ? fpv::ElrsSlots::scan_fs(fs) : fs, centre), sl.reset(fs, centre);
   std::map<long, std::array<uint8_t, kFullBytes>> truth;
-  const size_t n = c.whole && !c.both ? 65536 : 8192;
-  std::vector<cf> late_a(n * 16), late_b(late_a.size()); // (what bursts put beyond the bank in hand)
+  const size_t n = c.whole && !c.both && !c.holes ? 65536 : 8192;
+  std::vector<cf> late_a(n * (c.holes ? 40 : 16)), late_b(late_a.size()); // (what bursts put beyond the bank in hand)
   std::map<long, int> got;
   std::set<long> asked;
   long next = 0;
@@ -147,6 +148,10 @@ static void run(Case &c) {
     }
     if (c.hole && t > c.seconds / 2 && t < c.seconds / 2 + 0.06) {
       sc.gap(n), sl.gap(n);
+      continue;
+    }
+    if (const double x = begin + std::round((e - 30e-6 - begin) / T) * T; c.holes && t > c.seconds / 2 && t < x - 40e-6 && e > x - 10e-6) {
+      sc.gap(n / static_cast<size_t>(fs / fpv::ElrsSlots::scan_fs(fs))), sl.gap(n);
       continue;
     }
     if (c.retune && t > c.seconds / 2 && t < c.seconds / 2 + 1) {
@@ -239,6 +244,7 @@ int main() {
   cases.push_back({.name = "folded 4 times, emitter", .rate = 500, .phrase = odd, .emitter = true, .whole = true, .both = true, .answers_least = 0.8, .least = 0.95});
   cases.push_back({.name = "folded 4 times, emitter in every packet", .rate = 500, .phrase = odd, .emitter = true, .often = true, .whole = true, .both = true, .answers_least = 0.5, .least = 0.95});
   cases.push_back({.name = "whole band", .rate = 500, .phrase = odd, .seconds = 2, .whole = true});
+  cases.push_back({.name = "whole band, holes before the packets later", .rate = 250, .phrase = odd, .seconds = 3, .holes = true, .whole = true});
   cases.push_back({.name = "whole band, mirrored", .rate = 333, .phrase = even, .seconds = 3, .retune = true, .whole = true});
   cases.push_back({.name = "whole band, weak later: -4 dB in 5 MHz", .rate = 500, .phrase = odd, .seconds = 2, .later = 4.5F, .whole = true});
   {
