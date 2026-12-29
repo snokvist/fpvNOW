@@ -69,7 +69,7 @@ PciFeed *open_feed(const std::string &pid, const std::string &fd) {
   return m == MAP_FAILED ? nullptr : static_cast<PciFeed *>(m);
 }
 
-// Wi-Fi channel numbers, both bands: 1 to 13 at 2.4 GHz (ExpressLRS), 16 to 233 at 5 GHz (video)
+// Wi-Fi channel numbers, both bands: 1 to 13 at 2.4 GHz, 16 to 233 at 5 GHz (video)
 int channel(double hz) {
   const auto step = [hz](double from, int lo, int hi) { return std::clamp(static_cast<int>(std::lround((hz / 1e6 - from) / 5)), lo, hi); };
   return hz < 3e9 ? step(2407, 1, 13) : step(5000, 16, 233);

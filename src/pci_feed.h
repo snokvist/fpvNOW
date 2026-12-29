@@ -37,7 +37,6 @@ struct PciFeed {
   // pci_rx's
   alignas(64) std::atomic<uint64_t> put; // banks so far; bank n is at n % kBanks
   alignas(64) Meta meta[kBanks];
-  // (between the two, where there was nothing: the places of the rest are the simulator's too)
   alignas(4096) uint8_t data[kBanks][kBytes]; // both antennas in a word, as the 8812BU's (LA dma_type 4)
 };
 static_assert(offsetof(PciFeed, meta) == 128 && offsetof(PciFeed, data) == 20480 && sizeof(PciFeed) == 20480 + size_t{PciFeed::kBanks} * PciFeed::kBytes);
