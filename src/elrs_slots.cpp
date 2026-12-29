@@ -8,6 +8,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <utility>
 
 #include "../third_party/wsdr-studio/dsp.h" // (fftw_plan_mutex)
 
@@ -160,24 +161,30 @@ struct ElrsSlots::Impl {
     utc = utc_end - (static_cast<double>(fed) - at) / kFoldFs;
   }
 
-  // The packet after a slot that is left to the receiver comes later than the others: the radio had listened (MEASURED on one: 55 us, at all rates).
-  // `at` and the period are the others' clock, and `lag` is that of these, in samples. With an answer in every second slot there are no others:
-  // then `at` goes along with these
-  double lag = 0;
+  // The packet after a slot that is left to the receiver: at its time if the radio heard an answer there, `lag` samples later if it heard none
+  // (MEASURED on one radio: 55 us, at all rates)
+  static constexpr double kLag = 55e-6 * kFoldFs;
+  double lag = kLag;
+  bool waited = false; // the last one was late
+  bool unsure = false; // the clock was set by such a packet: it may be the late ones' time
   bool after(long s) const { return ratio && static_cast<uint8_t>(nonce + s - 1) % ratio == 0; }
-  double begins_at(long s) const { return at + static_cast<double>(s) * period + (after(s) ? lag : 0); }
 
-  // The Scanner's packet p of slot s begins at x: is it where this clock has it? The Scanner knows its time to some us
+  // The Scanner's packet of slot s, at x, was not read here: is the clock wrong? Two in a row have to say the same (one can be noise)
+  double off_[2] = {0, 0};
   void compare(long s, double x) {
-    const double off = x - begins_at(s);
-    if (std::abs(off) < (kWobble - 2) * kChip)
+    double off = x - at - static_cast<double>(s) * period;
+    const bool late = after(s) && off > kWobble * kChip;
+    if (late)
+      off -= lag;
+    if (std::abs(off) < (kWobble - 2) * kChip) // (it knows its time to some us)
       return;
-    if (after(s))
-      lag += off;
-    else
-      at += off, lag -= off, theirs.late -= off;
-    if (lag < -kWobble * kChip || lag > 0.1 * period)
-      lag = 0;
+    if (std::abs(off - std::exchange(off_[late], off)) > (kWobble - 2) * kChip)
+      return;
+    off_[late] = 0;
+    if (!late)
+      at += off, theirs.known = false;
+    else if (lag += off; lag > 0.1 * period)
+      lag = kLag;
   }
 
   double hz_of(int ch) const { return (wide == 1 ? offset(ch) : channel_mhz(ch) * 1e6 - centre) + cfo; } // (one just outside the span folds back into it)
@@ -477,7 +484,23 @@ struct ElrsSlots::Impl {
 
   // Slot s, whose packet is in the ring: read; true: into p. The clock goes along
   bool slot(long s, Packet &p) {
-    const double begin = begins_at(s);
+    const bool two_times = after(s);
+    if (slot(s, p, two_times && waited ? lag : 0)) {
+      unsure = unsure && two_times && !waited;
+      return true;
+    }
+    if (two_times && slot(s, p, waited ? 0 : lag)) {
+      waited = !waited, unsure = false;
+      return true;
+    }
+    if (unsure && slot(s, p, -lag)) {
+      late_ -= lag, unsure = waited = theirs.known = false;
+      return true;
+    }
+    return false;
+  }
+  bool slot(long s, Packet &p, double later) {
+    const double begin = at + static_cast<double>(s) * period + later;
     const int ch = channel(orders[0], hop_of(s));
     const double lead = kTaps + (24 + kWobble) * kChip, first = begin - lead; // (some chips before it: the noise)
     const auto s0 = static_cast<uint64_t>(std::max(0.0, std::floor(first)));
@@ -513,7 +536,7 @@ struct ElrsSlots::Impl {
       for (const cf &c : few)
         quiet += std::norm(c) / 16, hole = hole || std::norm(c) == 0;
     }
-    if (!hole)
+    if (!hole && (ok || later == 0)) // (looked for too late, its own beginning would lie there)
       floor_ = floor_ <= 0 ? quiet : floor_ * (quiet > floor_ ? 1.03F : 0.9F);
     if (!ok)
       return false;
@@ -540,11 +563,9 @@ struct ElrsSlots::Impl {
       e = 0.3 * std::clamp(apart(from, 0.2, 0.2), -0.3, 0.3), carrier(e);
     late *= kChip;
     period = std::clamp(period + 0.002 * late, m->slot_us * 5.0 * (1 - 1e-4), m->slot_us * 5.0 * (1 + 1e-4));
-    heard = begin, late_ = e * kChip;
-    if (after(s) && ratio != 2)
+    heard = begin, late_ = 0.2 * late + e * kChip;
+    if (later > 0)
       lag += 0.1 * late;
-    else
-      late_ += 0.2 * late;
     return true;
   }
   double late_ = 0; // of its packet, the part the clock goes along with
@@ -562,18 +583,23 @@ struct ElrsSlots::Impl {
     const double body = (m->preamble + 4.25 + m->fine_syms) * n * kChip, t = begin - static_cast<double>(s0);
     bool ok = false;
     double off = 0, power = 0;
+    theirs.known = theirs.known && std::abs(theirs.late) < early() - kTaps - kWobble * kChip; // (all that is read lies in the samples taken)
     if (theirs.known) {
       mix_both(s0, len, hz_of(ch) + theirs.cfo);
       double late = 0, share = 0;
       off = theirs.late;
       preamble(mixed_a, mixed_b, t + off, late, share, std::min(kWobble, n / 2 - 1));
       if (share > 6.0 / n)
-        off += late * kChip, theirs.late += 0.3 * late * kChip;
+        off += late * kChip;
+      else
+        late = 0;
       Read r;
       payload(t + off + body, false, false, r);
       ok = ours(r, s, p, true), power = static_cast<double>(r.power);
       if (!ok && r.emitter && two)
         payload(t + off + body, true, true, r), ok = ours(r, s, p, true);
+      if (ok)
+        theirs.late += 0.3 * late * kChip;
     }
     if (!ok) {
       mix_both(s0, len, hz_of(ch));
@@ -587,12 +613,12 @@ struct ElrsSlots::Impl {
       mix_both(s0, len, hz_of(ch) + theirs.cfo);
       const double e = apart(info.first_sample + body, 1.5, 0.125);
       theirs.cfo += (mirror ? -1 : 1) * e * kBw / n, off = info.first_sample - t + e * kChip;
-      theirs.late = off, theirs.known = std::abs(off) < early();
+      theirs.late = off, theirs.known = true;
       cf few[32];
       for (int i = 0; i < 4; i++) // (its preamble's)
         for (const std::vector<cf> *x : {&mixed_a, &mixed_b})
           if (x == &mixed_a || two) {
-            chips(*x, info.first_sample + (3 + 2 * i) * n * kChip, 32, few);
+            chips(*x, std::max(info.first_sample + (3 + 2 * i) * n * kChip, kTaps / 2.0), 32, few);
             for (const cf &c : few)
               power += static_cast<double>(std::norm(c)) / 128;
           }
@@ -640,7 +666,7 @@ struct ElrsSlots::Impl {
     }
     rate(*mode);
     if (u != uid)
-      lag = 0;
+      lag = kLag, waited = false;
     uid = u, mirror = !(u[5] & 1), told(p);
     at = x, cfo = p.cfo_hz, nonce = p.bytes[2], index = p.bytes[1], heard = x;
     utc = utc_end - (static_cast<double>(fed) - at) / kFoldFs;
@@ -671,7 +697,8 @@ struct ElrsSlots::Impl {
       return; // (another one then)
     symbols_from_bytes(m->bytes == kFullBytes ? p.full : p.bytes, *m, syms);
     const double e = apart(x - static_cast<double>(s0) + late * kChip + (m->preamble + 4.25 + m->fine_syms) * n * kChip, 1.5, 0.125);
-    carrier(e), move_to(0, x + (late + e) * kChip - (after(0) ? lag : 0));
+    carrier(e), move_to(0, x + (late + e) * kChip);
+    unsure = after(0), off_[0] = off_[1] = 0;
     heard = at, state = State::Follows, right = wrong = 0;
   }
 
@@ -770,7 +797,7 @@ struct ElrsSlots::Impl {
         const int no = nonce + 1;
         const bool answers = ratio && no % ratio == 0;
         const double begin = at + period;
-        if ((answers ? begin : begins_at(1)) + m->burst_s() * kFoldFs + kDue + kTaps + (answers ? early() + kTaps : 0) >= static_cast<double>(fed))
+        if (begin + (after(1) ? lag : 0) + m->burst_s() * kFoldFs + kDue + kTaps + (answers ? early() + kTaps : 0) >= static_cast<double>(fed))
           break;
         Packet p;
         late_ = 0;
