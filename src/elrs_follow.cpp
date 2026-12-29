@@ -37,8 +37,9 @@ struct Follower::Impl {
   const Mode *m = nullptr; // the link's rate; none: not locked
   std::unique_ptr<Demod> demod;
   std::vector<int> syms;
+  const uint16_t own; // the phrase's seed (ExpressLRS 3's)
   uint16_t seed = 0;
-  int nonce0 = 0, index0 = 0, ratio = 0, switches = 0;
+  int nonce0 = 0, index0 = 0, ratio = 0, switches = 0, model = -1;
   long k = 0;                 // the next slot, counted from the sync packet's
   double at = 0, period = 0;  // where slot k begins, in samples; from one to the next
   long planned = 0;           // the last hop given, counted from the sync packet's channel
@@ -48,11 +49,11 @@ struct Follower::Impl {
   size_t in_last = 0;
   Status st;
 
-  Impl(const Uid &u, double f, double o) : uid(u), fs(f), off(o), seq(hop_sequence(u)), ring(size_t{1} << 20) {
+  Impl(const Uid &u, double f, double o) : uid(u), fs(f), off(o), seq(hop_sequence(u)), ring(size_t{1} << 20), own(static_cast<uint16_t>(((u[4] << 8 | u[5]) ^ 3) & 0x3FFF)) {
     const uint8_t none[kFullBytes] = {0};
     uint8_t some[kBytes];
     from_full(none, some); // (its table takes some 0.1 s the first time: not while packets come in)
-    scan.expect(static_cast<uint16_t>(((u[4] << 8 | u[5]) ^ 3) & 0x3FFF)); // (ExpressLRS 3's)
+    scan.expect(own);
     search();
   }
 
@@ -63,14 +64,18 @@ struct Follower::Impl {
   }
   long hop_of(long slot) const { return (nonce0 + slot) / m->hop_every - nonce0 / m->hop_every; }
   int channel(long hop) const { return seq[static_cast<size_t>((index0 + hop) % kHopLength)]; }
-  bool is_ours(const uint8_t *b) const { return b[4] == uid[3] && b[5] == uid[4] && b[6] == uid[5]; }
-  void set_ratio(const uint8_t *b) { const int r = b[3] >> 1 & 7; ratio = r ? 1 << (8 - r) : 0, switches = b[3] & 1; }
+  // (The low 6 bits of the UID's last byte are changed by the radio's model match. The seed, which is made of the same byte, is not: it says whose it is)
+  bool is_ours(const uint8_t *b, uint16_t q) const { return q == own && b[4] == uid[3] && b[5] == uid[4] && ((b[6] ^ uid[5]) & 0xC0) == 0; }
+  void take_sync(const uint8_t *b) {
+    const int r = b[3] >> 1 & 7, changed = b[6] ^ uid[5];
+    ratio = r ? 1 << (8 - r) : 0, switches = b[3] & 1, model = changed ? ~changed & 63 : -1;
+  }
 
   void lock(const Packet &p) {
     m = mode_for(p.rate_hz);
     demod = std::make_unique<Demod>(*m, fs);
     seed = p.seed, index0 = p.bytes[1], nonce0 = p.bytes[2];
-    set_ratio(p.bytes);
+    take_sync(p.bytes);
     period = m->slot_us * 1e-6 * fs, at = p.t * fs + period, k = 1, begun = false, planned = 0, heard = have, there = 0;
     last.reset(), in_last = 0;
     st = {true, p.rate_hz, ratio, 0, 0, 0, 0, st.locks + 1};
@@ -147,8 +152,9 @@ struct Follower::Impl {
     if (s.type == kSticks)
       sticks_of(s.bytes, s.sticks);
     s.dbfs = static_cast<float>(10 * std::log10(power / static_cast<double>(inside_to - inside) + 1e-12));
-    if (s.type == kSync && is_ours(s.bytes))
-      set_ratio(s.bytes);
+    if (s.type == kSync && is_ours(s.bytes, seed ^ q))
+      take_sync(s.bytes);
+    s.model = model;
     return true;
   }
 
@@ -160,7 +166,7 @@ struct Follower::Impl {
       found.clear();
       scan.feed(y, n, static_cast<double>(have) / fs, 0, found);
       for (const Packet &p : found)
-        if (p.type == kSync && is_ours(p.bytes))
+        if (p.type == kSync && is_ours(p.bytes, p.seed))
           lock(p);
       if (!m)
         return;
@@ -206,7 +212,7 @@ void Follower::feed(const std::complex<float> *x, size_t n, std::vector<Slot> &s
 }
 Follower::Status Follower::status() const {
   Status s = _d->st;
-  s.tlm_ratio = _d->ratio, s.switches = _d->switches;
+  s.tlm_ratio = _d->ratio, s.switches = _d->switches, s.model = _d->m ? _d->model : -1;
   s.quality = _d->in_last ? static_cast<int>(100 * _d->last.count() / _d->in_last) : 0;
   s.clock_ppm = _d->m ? (_d->period / (_d->m->slot_us * 1e-6 * _d->fs) - 1) * 1e6 : 0;
   return s;
