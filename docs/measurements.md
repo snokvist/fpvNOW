@@ -186,5 +186,5 @@ less (IGI 64 and 72; well at 56).
 
 **Between ELRS and the picture on one adapter, 2026-12-29** (`tests/elrs_live.cpp --switch`; an analog transmitter on 5843 MHz, a 500 Hz link beside it). RTL8812BU, 12 times: 135 to 165 ms to the
 picture's channel, locked 60 to 65 ms later; back 182 to 436 ms, the first packet 7 to 48 ms later. RTL8822CE on a Steam Deck, 9 times: 37 to 62 ms, locked 62 to 65 ms later; back 46 to 51 ms, 6 to 57 ms.
-The 8812BU had 2 restarts and lost 1993 banks (0.4 s) meanwhile, on a computer busy with other work; the Deck none. Before a fix in devourer (`Halrf8822b.cpp`, kLtecPolls) an 8812BU hung in the calibration of
-such a switch after 3 to 18 of them, with fpvNOW 0.3.1's way of listening too; since then 60 of 60.
+The 8812BU had 2 restarts and lost 1993 banks (0.4 s) meanwhile, on a computer busy with other work; the Deck none. Before a fix in devourer (`Halrf8822b.cpp`, ltec_wait) an 8812BU hung in the calibration of
+such a switch after 3 to 18 of them, with fpvNOW 0.3.1's way of listening too; since then 70 of 70 (in 8 of them the transmit half of the calibration failed; receiving does not need it).
