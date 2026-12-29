@@ -2,6 +2,7 @@
 // By hand: an RTL8812BU listening for ExpressLRS as fpvNOW has it, and what comes of it. Receives only.
 //   elrs_live --bus B --port P [--seconds 10] [--gain 20] [--pid c812] [--log F: each packet]
 //   elrs_live --card 1 ...: this computer's own card instead (as fpvNOW: from the kernel driver and back; no Wi-Fi meanwhile)
+//   elrs_live --pid 0616 (as root): an MT7922 without the kernel module, after waybeam-sdr's mediatek/tools/vfio.sh up
 //   ... --switch 6 [--hold MS]: between ELRS and a picture's channel (--mhz, else 5806) and back, so many times: how long each takes
 //   ... --scan 1: the picture channels on the air
 //   ... --mhz 5806: on a video channel instead, for its banks lost and restarts, and how good the picture is without ELRS before it (--switch: after)
@@ -25,7 +26,8 @@
 static volatile std::sig_atomic_t ended = 0;
 
 int main(int argc, char **argv) {
-  fpv::Plugged at;
+  fpv::Plugged at{};
+  at.bus = -1; // (without --bus and --port: the first one there is)
   double seconds = 10, gain = 20, mhz = 0;
   int turns = 0, hold = 700;
   uint16_t pid = wsdr::kPid8812bu;
@@ -76,7 +78,7 @@ int main(int argc, char **argv) {
       if (!own->on())
         return std::fprintf(stderr, "the card did not start: %s\n", own->words().c_str()), 1;
     }
-    const auto ap = own ? own->open(0, gain, kp::PictureOpts{}, pic) : std::make_unique<fpv::Adapter>(0, pid, &at, 0, true, gain, kp::PictureOpts{}, pic);
+    const auto ap = own ? own->open(0, gain, kp::PictureOpts{}, pic) : std::make_unique<fpv::Adapter>(0, pid, at.bus < 0 && at.port.empty() ? nullptr : &at, 0, true, gain, kp::PictureOpts{}, pic);
     fpv::Adapter &a = *ap;
     mhz > 0 && !turns ? a.tune(mhz * 1e6) : a.listen_elrs(&links);
     std::printf("listening\n"), std::fflush(stdout);
