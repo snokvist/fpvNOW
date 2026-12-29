@@ -41,6 +41,7 @@ public:
     uint8_t bytes[kBytes] = {0};
     uint8_t full[kFullBytes] = {0}; // as it was sent, at an 8-channel rate (100 and 333 Hz): it has more channels than bytes can say
     int sticks[4] = {0};    // 0..1023; a stick packet's
+    int model = -1;    // as Status::model, with this packet
     int fixed = 0;     // bits corrected
     float cfo_hz = 0, dbfs = 0; // carrier offset; the packet's power (0: a full-scale carrier)
   };
@@ -51,6 +52,9 @@ public:
     uint64_t sent = 0, read = 0; // since it locked; telemetry slots do not count
     double clock_ppm = 0;    // the link's clock against the samples'
     unsigned locks = 0;      // times it found the link
+    // The radio's Model Match, as the last sync packet had it: the number of the model that is to obey, 0 to 62; -1: it is off (or the model is
+    // number 63: ExpressLRS sends the same then). A receiver of another number hears the link, and must not hand on its sticks: that is the caller's to see to
+    int model = -1;
     int switches = 0;        // the last sync packet's switch mode: 0 "wide" (at 100 and 333 Hz 8 or 12 channels), 1 "hybrid" (16 channels)
   };
   // fs: 5e6 (what Demod and Scanner take). off_hz: where a channel's centre is in the samples while tuned to it.
