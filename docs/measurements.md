@@ -179,4 +179,7 @@ within 30 us in 25 of 25 moves of each kind but where a Wi-Fi packet covered it.
 channel at 2442 MHz all of the band lies in 5 MHz of samples, each 5 channels on top of the next. No hopping, no sync packet needed, an eighth of the USB data of 40 MS/s. The same
 transmitter as above, 6 to 10 s each: 500 Hz 90.0 % of the packets, 333 Hz 85.0 %, 250 Hz 90.4 %, 50 Hz 80.0 %; 13 % of a core with the start of the adapter. With a 40 MHz channel 54.5 %, 20 MHz
 29.3 % (500 Hz). The price: the noise and the Wi-Fi of the whole band. 5.4 dB less over the noise at 80 than at 20 MHz (6 expected), so about 12 dB less than a window that is not
-folded: some quarter of its range. Which channel a packet was on is known but for a multiple of 5 MHz. Not tried: an 8812CU (hung by a mistake of the test's), an RTL8822CE, a weak link.
+folded: some quarter of its range. Which channel a packet was on is known but for a multiple of 5 MHz. Not tried: a weak link.
+Later the same day an 8812CU on USB 2 read 56 to 77 %, an RTL8822CE (Steam Deck) 91.7 % once, the same 8812BU 56 to 80 %: it changes from minute to minute. An 8812BU and an 8812CU at once miss the
+same packets: both read 66.7 %, one alone 1.6 and 1.9 %, neither 29.9 %. So what is on the air covers them, not the receiver. At 5 MS/s an 8822C hears nothing at a gain of 10 dB and
+less (IGI 64 and 72; well at 56).
