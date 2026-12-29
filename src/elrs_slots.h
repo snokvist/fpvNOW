@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // One ExpressLRS 3 link read slot by slot from the whole 2.4 GHz band, folded into 5 MHz (a Realtek adapter: Adapter::listen_elrs) or as it is
-// (a MediaTek card: 80 MS/s, one antenna; the link's channel alone is brought to 5 MS/s, for each packet, and the Scanner has every fourth sample): once it is known
+// (a MediaTek card: 80 MS/s of one antenna, or 20 of both, the band folded four times; the link's channel alone is brought to 5 MS/s, for each packet, and the
+// Scanner has a part of the samples): once it is known
 // when it sends and on which channel, each packet is read where it has to be. elrs::Scanner finds the link and shows the others.
 // It needs no binding phrase: a sync packet (each some seconds) says where in the hop order the link is and all but 7 bits of what the
 // order is made from, and the packets of the next hops tell which of the 128 orders it is.
@@ -34,14 +35,15 @@ public:
   static double offset(int channel) { return (channel % 5 - 2.1) * 1e6; }
   static constexpr double kShift = -0.5e6, kCentre = kFoldHz - kShift; // (for Scanner::reset)
 
-  // The samples begin anew (a retune): folded, or 80 MS/s of the band as it is around centre_hz. A link that was followed is found again by its clock, without a sync packet
+  // The samples begin anew (a retune): folded into 5 MS/s, or 80 or 20 MS/s around centre_hz. A link that was followed is found again by its clock, without a sync packet
   void reset(double fs = kFoldFs, double centre_hz = kCentre);
   // Contiguous samples of both antennas, shifted; t_end, utc_end: just after the last one. pk: what the Scanner found in them; comes
   // back with this link's packets, each once. link: the one to follow (Packet::seed), -1: the one heard most
   void feed(const cf *a, const cf *b, size_t n, double t_end, double utc_end, std::vector<studio::elrs::Packet> &pk, int link);
-  // ... of the band as it is: the bank's words (wsdr::la_i, la_q), of which hardly half are ever unpacked
-  void feed(const uint64_t *words, size_t n, double t_end, double utc_end, std::vector<studio::elrs::Packet> &pk, int link);
-  static constexpr size_t kEach = 4; // the Scanner's, of those: 20 MS/s, so the band is folded four times
+  // ... at 80 or 20 MS/s: the bank's words (wsdr::la_i, la_q; both: la_i_b, la_q_b too), of which hardly half are ever unpacked
+  void feed(const uint64_t *words, bool both, size_t n, double t_end, double utc_end, std::vector<studio::elrs::Packet> &pk, int link);
+  // The Scanner's samples a second then: of one antenna 20 million (every fourth), of two 10 (every second)
+  static constexpr double scan_fs(double fs) { return fs == 80e6 ? 20e6 : 10e6; }
   // Samples were lost before the next feed: how many
   void gap(uint64_t lost);
   int follows() const; // the link; -1: none yet

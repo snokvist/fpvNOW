@@ -22,6 +22,8 @@
 #include "../src/sound.h"
 #include "../src/usb_adapters.h"
 
+static volatile std::sig_atomic_t ended = 0;
+
 int main(int argc, char **argv) {
   fpv::Plugged at;
   double seconds = 10, gain = 20, mhz = 0;
@@ -62,6 +64,8 @@ int main(int argc, char **argv) {
   };
   if (stay)
     links.wanted = 0xFFFF; // (no link's)
+  std::signal(SIGINT, [](int) { ended = 1; }); // (else a card would stay in SDR mode, without Wi-Fi)
+  std::signal(SIGTERM, [](int) { ended = 1; });
   try {
     fpv::Recorder rec;
     fpv::Sound sound;
@@ -99,7 +103,7 @@ int main(int argc, char **argv) {
     }
     if (turns)
       std::this_thread::sleep_for(std::chrono::seconds(3));
-    for (int n = 0; n < turns; n++) {
+    for (int n = 0; n < turns && !ended; n++) {
       a.tune((mhz > 0 ? mhz : 5806) * 1e6);
       const double pic_ms = wait(5, [&] { return centre() > 5000; });
       const double lock_ms = mhz > 0 ? wait(3, [&] { const auto st = a.stats(); return !st.acquiring && st.lock_recent > 0.8F; }) : 0;
@@ -115,7 +119,7 @@ int main(int argc, char **argv) {
     timespec c0, c1;
     clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c0);
     const auto t0 = std::chrono::steady_clock::now();
-    for (int s = 1; s <= static_cast<int>(seconds); s++) {
+    for (int s = 1; s <= static_cast<int>(seconds) && !ended; s++) {
       std::this_thread::sleep_until(t0 + std::chrono::seconds(s));
       std::printf("%2d s: %d channels, follows %d;", s, links.channels(), links.followed.load());
       for (const auto &l : links.list())

@@ -519,7 +519,7 @@ std::string Adapter::status() const {
 // its 6 GHz band, or past an MT7921's end. Not at USB 2: too narrow a stream. A PCIe card 3 to 7 MHz: its stream is 20 MHz wide
 wsdr::RxSettings Adapter::for_chip() const {
   wsdr::RxSettings s = _rs;
-  s.folds = _mode == Mode::Elrs && _folds;
+  s.folds = _mode == Mode::Elrs && (_folds || _mt_folds);
   s.rest_us = _mode == Mode::Elrs ? 1000 : 0; // (not for a picture: it would be so much later)
   s.hops = _mode == Mode::Elrs && goes_along() ? const_cast<wsdr::LiveHops *>(&_orders) : nullptr;
   if (_mode == Mode::Watch && _mt)
@@ -604,12 +604,13 @@ void Adapter::listen_elrs(ElrsLinks *to, int rate_sel) {
   {
     std::lock_guard<std::mutex> l(_set_m);
     _folds = rate_sel == 0 && can_fold();
+    _mt_folds = _mt && rate_sel == 0 && _caps.folds20;
     along = goes_along() && rate_sel > 0;
   }
   if (_folds)
     retune(kFoldHz, 4);
   else if (_mt || !along)
-    retune(kElrsHz, _mt ? 0 : 1); // (a MediaTek card: 80 MS/s, one chain, the whole band)
+    retune(kElrsHz, _mt_folds ? 2 : _mt ? 0 : 1); // (a MediaTek card: the whole band, 80 MS/s of one chain, or both at 20, folded four times)
   else
     retune(ElrsWindow::step_mhz(ElrsWindow::home(_feed ? PciFeed::kFs : 80e6 / (1 << rate_sel))) * 1e6, rate_sel);
 }
@@ -632,13 +633,14 @@ void Adapter::elrs_bank(const Bank &b) {
   if (!links || std::abs(m.centre_hz - kElrsHz) > 40e6) // (the chip's channel nearest: 2437 or 2442 MHz on an 8812BU; or where it went along with a link)
     return;
   _centre = m.centre_hz;
-  const bool whole = _mt && m.fs == 80e6; // (all of the band, not folded)
+  const bool whole = _mt && (m.fs == 80e6 || (_mt_folds && m.fs == 20e6)); // (the bank's words to the slot reader)
+  const auto each = static_cast<size_t>(whole ? m.fs / ElrsSlots::scan_fs(m.fs) : 1);
   if (!_es)
     _es = std::make_unique<studio::elrs::Scanner>();
   if (_es_fresh.exchange(false) || m.gen != _es_gen) {
     if (_folds && m.fs != kFoldFs)
       return void(_es_fresh = true); // (a bank from before the retune)
-    _es->reset(whole ? m.fs / static_cast<double>(ElrsSlots::kEach) : m.fs, _folds ? ElrsSlots::kCentre : m.centre_hz), _turn = 0;
+    _es->reset(m.fs / static_cast<double>(each), _folds ? ElrsSlots::kCentre : m.centre_hz), _turn = 0;
     if (_folds || whole)
       _slots.reset(m.fs, _folds ? ElrsSlots::kCentre : m.centre_hz);
     _es_gen = m.gen;
@@ -646,7 +648,7 @@ void Adapter::elrs_bank(const Bank &b) {
     _to_move.clear(), links->followed = -1, _chip_us = m.chip_us;
   } else if (m.seq != _es_next) {
     const uint64_t lost = m.seq > _es_next ? (m.seq - _es_next) * (b.bytes / 8) : 0;
-    _es->gap(whole ? lost / ElrsSlots::kEach : lost);
+    _es->gap(lost / each);
     if (_folds || whole)
       _slots.gap(lost);
     _turn = static_cast<unsigned>((_turn + lost) % 10);
@@ -656,11 +658,14 @@ void Adapter::elrs_bank(const Bank &b) {
     const size_t n = b.bytes / 8;
     const uint64_t *w = reinterpret_cast<const uint64_t *>(b.data.data());
     const double t = m.t_utc + static_cast<double>(n) / m.fs;
-    _a.resize(n / ElrsSlots::kEach);
+    const bool both = m.paths > 1;
+    _a.resize(n / each), _b.resize(both ? n / each : 0);
     for (size_t k = 0; k < _a.size(); k++)
-      _a[k] = {static_cast<float>(wsdr::la_i(w[ElrsSlots::kEach * k])), static_cast<float>(wsdr::la_q(w[ElrsSlots::kEach * k]))};
-    _pk.clear(), _es->feed(_a.data(), _a.size(), t, t, _pk);
-    _slots.feed(w, n, t, t, _pk, links->wanted);
+      _a[k] = {static_cast<float>(wsdr::la_i(w[each * k])), static_cast<float>(wsdr::la_q(w[each * k]))};
+    for (size_t k = 0; k < _b.size(); k++)
+      _b[k] = {static_cast<float>(wsdr::la_i(w[each * k] >> 24)), static_cast<float>(wsdr::la_q(w[each * k] >> 24))};
+    _pk.clear(), _es->feed(_a.data(), _a.size(), t, t, _pk, both ? _b.data() : nullptr);
+    _slots.feed(w, both, n, t, t, _pk, links->wanted);
     links->followed = _slots.follows();
     links->add(_pk, t, studio::elrs::kChannels, _es->unread());
     return;
@@ -774,8 +779,8 @@ void Adapter::run() {
       }
     }
     const Mode mode = _mode;
-    // (not at USB 2, too slow for video, nor a MediaTek card's last banks of ExpressLRS, 80 MS/s: no decoder takes them)
-    if (mode == Mode::Watch && (b->meta.fs == 40e6 || b->meta.fs == 20e6)) {
+    // (not at USB 2, too slow for video, nor a MediaTek card's last banks of ExpressLRS, 80 or 20 MS/s: no decoder takes them)
+    if (mode == Mode::Watch && (b->meta.fs == 40e6 || (b->meta.fs == 20e6 && !_mt))) {
       decode(*b);
     } else {
       if (mode == Mode::Watch && _fe) {

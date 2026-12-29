@@ -197,6 +197,17 @@ finds 993 of 1159 packets; every eighth: 852 for 6 %), only what is around a due
 MT7922 98.3 % at 500 Hz, 98.5 at 333, 92.1 at 50; 8812BU 97.5, 97.7, 92.7; 8812CU 94.4, 95.9, 86.2. The receiver's answers are read in their slots too: made ones 7 dB under the noise of 5 MHz (500 Hz) 26 of 27, the detector
 none of them. Not tried with a real receiver.
 
+**... with both antennas and half the data, 2026-12-29:** an MT7922 whose SDR driver can (`MT7921_SDR_LOWEST`; an older one, or an MT7921: as above) sends both antennas at 20 MS/s, the band folded four times. The process on a 500 Hz link:
+18 to 23 % of a core for 33; the kernel's part of the whole PC 7 to 9 % for 22. The detector has every second sample. The share of the slots read (the sender is silent in 0.8 % at 500 Hz):
+
+| Packets a second | 500 | 333 | 250 | 150 | 100 | 50 |
+|---|---|---|---|---|---|---|
+| both at 20 | 99.2 % | 99.2 | 98.4 | 96.2 | 95.7 | 91.1 |
+| one at 80 | 97.8 % | 98.5 | 97.6 | 96.2 | 96.0 | 92.5 |
+
+(100 and 50: 20 s each, by turns; at both the difference is within the scatter.) To the picture's channel 54 to 59 ms and back 55 to 56, 8 of 8, followed 18 to 45 ms later. **A weak link is where it loses:** made links with the receiver's own
+noise alone fail about 4 to 5 dB sooner than with one antenna at 80 MS/s (the fold costs 6 dB, the second antenna, 3 dB weaker there, gives some back). The Realtek adapters fold 16 times: by the same reckoning 6 dB more. No distant link was tried.
+
 **A switch of an 8812BU between ELRS and the picture, 2026-12-29:** 146 to 154 ms (54 times, a link on the air). Before, 380 to 530 ms after 5 MS/s: the chip's CPU was switched off at the end of a run, and with it off the
 calibration's mailbox does not answer: the TX calibration failed in 52 of 102 (after 40 MS/s in 7 of 82). It now rests and stays on: none failed of 189.
 

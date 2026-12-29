@@ -269,6 +269,7 @@ private:
   std::atomic<ElrsLinks *> _elrs{nullptr};
   bool can_fold() const { return (_feed ? _bind : !_mt) && !_replaying; }
   std::atomic<bool> _folds{false};
+  std::atomic<bool> _mt_folds{false}; // ExpressLRS on an MT7922: both antennas at 20 MS/s (RxCaps::folds20)
   ElrsSlots _slots;
   unsigned _turn = 0; // of the samples, against ElrsSlots::kShift: ten of them are once round
   // For tests, and else not: an 8812BU goes along with a link (ElrsWindow): what its chip is to do and when, and its clock (REG 0x568, s, which goes on where that turns over)

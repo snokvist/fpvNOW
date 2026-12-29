@@ -28,11 +28,13 @@ struct Case {
   double seconds = 4;
   float noise = 0.1F;     // of 5 MHz, a component; a packet's level is 1
   float later = 0;        // ... from the middle on
-  bool emitter = false;   // 20 dB over the link, a sixth of the time, in both antennas with one direction
+  bool emitter = false;   // 20 dB over the link, 1.6 of 9.8 ms, in both antennas with one direction
+  bool often = false;     // ... 0.4 of 2.5 ms: in every packet
   bool hole = false;      // 60 ms lost in the middle
   bool retune = false;    // away for a second in the middle, the clock of the samples anew
   bool wide = false;      // "wide" switches
-  bool whole = false;     // 80 MS/s, one antenna, not folded
+  bool whole = false;     // 80 MS/s, one antenna, not folded; with both: 20 MS/s, two antennas, folded four times
+  bool both = false;
   float answer = 1;       // its receiver's level
   double answers_least = 0.9;
   double least = 0.97;    // of the packets from the time on when it is known
@@ -44,7 +46,7 @@ struct Case {
 };
 
 static void run(Case &c) {
-  const double fs = c.whole ? 80e6 : fpv::kFoldFs, centre = c.whole ? 2442e6 : fpv::ElrsSlots::kCentre;
+  const double fs = c.both ? 20e6 : c.whole ? 80e6 : fpv::kFoldFs, centre = c.whole ? 2442e6 : fpv::ElrsSlots::kCentre;
   const Mode &m = *mode_for(c.rate);
   const Uid uid = uid_of_phrase(c.phrase);
   const uint16_t seed = static_cast<uint16_t>(((uid[4] << 8 | uid[5]) ^ 3) & 0x3FFF), seed16 = static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3);
@@ -56,9 +58,9 @@ static void run(Case &c) {
   constexpr int kRatio = 64;
   Scanner sc;
   fpv::ElrsSlots sl;
-  sc.reset(c.whole ? 20e6 : fs, centre), sl.reset(fs, centre);
+  sc.reset(c.whole ? fpv::ElrsSlots::scan_fs(fs) : fs, centre), sl.reset(fs, centre);
   std::map<long, std::array<uint8_t, kFullBytes>> truth;
-  const size_t n = c.whole ? 65536 : 8192;
+  const size_t n = c.whole && !c.both ? 65536 : 8192;
   std::vector<cf> late_a(n * 16), late_b(late_a.size()); // (what bursts put beyond the bank in hand)
   std::map<long, int> got;
   long next = 0;
@@ -111,7 +113,7 @@ static void run(Case &c) {
       a[i] = late_a[i] + up * cf(g(rng), g(rng)), b[i] = late_b[i] + up * cf(g(rng), g(rng));
     std::copy(late_a.begin() + static_cast<long>(n), late_a.end(), late_a.begin()), std::copy(late_b.begin() + static_cast<long>(n), late_b.end(), late_b.begin());
     std::fill(late_a.end() - static_cast<long>(n), late_a.end(), cf(0)), std::fill(late_b.end() - static_cast<long>(n), late_b.end(), cf(0));
-    if (c.emitter && (at / n) % 6 == 5) {
+    if (c.emitter && at / (static_cast<uint64_t>(std::lround(fs / 5e6)) * 8192 / (c.often ? 4 : 1)) % 6 == 5) {
       std::normal_distribution<float> loud(0, 7);
       for (size_t i = 1000; i < n; i++) {
         const cf v(loud(rng), loud(rng));
@@ -127,20 +129,21 @@ static void run(Case &c) {
       continue;
     }
     if (c.retune && away > 0 && away == t)
-      sc.reset(c.whole ? 20e6 : fs, centre), sl.reset(fs, centre);
+      sc.reset(c.whole ? fpv::ElrsSlots::scan_fs(fs) : fs, centre), sl.reset(fs, centre);
     pk.clear();
     const double utc = 1000 + e + (away > 0 ? 0.4e-3 : 0); // (a new run's stamps are not quite the old one's)
     if (c.whole) { // (as Adapter::elrs_bank)
-      std::vector<cf> few(n / fpv::ElrsSlots::kEach);
+      const size_t each = static_cast<size_t>(fs / fpv::ElrsSlots::scan_fs(fs));
+      std::vector<cf> few(n / each), few_b(n / each);
       std::vector<uint64_t> w(n);
       const auto s12 = [](float v) { return static_cast<uint64_t>(std::clamp(static_cast<int>(std::lround(60 * v)), -2048, 2047) & 0xfff); };
       for (size_t i = 0; i < n; i++)
-        w[i] = s12(a[i].real()) | s12(a[i].imag()) << 12;
+        w[i] = s12(a[i].real()) | s12(a[i].imag()) << 12 | (c.both ? s12(b[i].real()) << 24 | s12(b[i].imag()) << 36 : 0);
       for (size_t i = 0; i < few.size(); i++)
-        few[i] = a[fpv::ElrsSlots::kEach * i] * 60.F;
-      sc.feed(few.data(), few.size(), e - away, utc, pk);
+        few[i] = a[each * i] * 60.F, few_b[i] = b[each * i] * 60.F;
+      sc.feed(few.data(), few.size(), e - away, utc, pk, c.both ? few_b.data() : nullptr);
       c.found += static_cast<int>(std::count_if(pk.begin(), pk.end(), [](const Packet &p) { return p.type == kTelemetry; }));
-      sl.feed(w.data(), n, e - away, utc, pk, -1);
+      sl.feed(w.data(), c.both, n, e - away, utc, pk, -1);
     } else {
       sc.feed(a.data(), n, e - away, utc, pk, b.data());
       c.found += static_cast<int>(std::count_if(pk.begin(), pk.end(), [](const Packet &p) { return p.type == kTelemetry; }));
@@ -190,14 +193,19 @@ int main() {
   cases.push_back({.name = "answers 7 dB under the noise of 5 MHz", .rate = 500, .phrase = odd, .answer = 0.063F, .answers_least = 0.8});
   cases.push_back({.name = "answers at -13 dB", .rate = 50, .phrase = odd, .seconds = 24, .answer = 0.032F});
   cases.push_back({.name = "whole band, answers at -8 dB", .rate = 250, .phrase = odd, .seconds = 3, .whole = true, .answer = 0.0141F});
+  cases.push_back({.name = "folded 4 times", .rate = 500, .phrase = odd, .seconds = 3, .whole = true, .both = true});
+  cases.push_back({.name = "folded 4 times, mirrored", .rate = 333, .phrase = even, .retune = true, .whole = true, .both = true});
+  cases.push_back({.name = "folded 4 times, weak later: -4 dB in 5 MHz", .rate = 500, .phrase = odd, .seconds = 3, .later = 2.2F, .whole = true, .both = true});
+  cases.push_back({.name = "folded 4 times, emitter", .rate = 500, .phrase = odd, .emitter = true, .whole = true, .both = true, .answers_least = 0.8, .least = 0.95});
+  cases.push_back({.name = "folded 4 times, emitter in every packet", .rate = 500, .phrase = odd, .emitter = true, .often = true, .whole = true, .both = true, .answers_least = 0.5, .least = 0.95});
   cases.push_back({.name = "whole band", .rate = 500, .phrase = odd, .seconds = 2, .whole = true});
   cases.push_back({.name = "whole band, mirrored", .rate = 333, .phrase = even, .seconds = 3, .retune = true, .whole = true});
   cases.push_back({.name = "whole band, weak later: -4 dB in 5 MHz", .rate = 500, .phrase = odd, .seconds = 2, .later = 4.5F, .whole = true});
   {
     std::vector<std::thread> t;
-    for (size_t k = 0; k < 8; k++)
+    for (size_t k = 0; k < 10; k++)
       t.emplace_back([&, k] {
-        for (size_t i = k; i < cases.size(); i += 8)
+        for (size_t i = k; i < cases.size(); i += 10)
           run(cases[i]);
       });
     for (std::thread &x : t)

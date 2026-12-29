@@ -80,7 +80,7 @@ struct ElrsSlots::Impl {
   double centre = 0;
   bool two = true; // antennas
   std::vector<cf> ring_a = std::vector<cf>(kRing), ring_b = std::vector<cf>(kRing);
-  std::vector<uint32_t> ring_w; // (not folded: I and Q, 12 bits each, in place of the two)
+  std::vector<uint32_t> words_a, words_b; // (80 or 20 MS/s: I and Q, 12 bits each, in place of the two)
   uint64_t fed = 0;
   double t_end = 0, utc_end = 0;
 
@@ -161,30 +161,31 @@ struct ElrsSlots::Impl {
   double hz_of(int ch) const { return (wide == 1 ? offset(ch) : channel_mhz(ch) * 1e6 - centre) + cfo; } // (one just outside the span folds back into it)
   bool fits(const Order &o, long hop, double mhz) const { // could the packet the Scanner heard there be of this hop?
     const int ch = static_cast<int>(std::lround(mhz - 2400.4)), of = channel(o, hop);
-    const int apart = wide > 1 ? 20 : 5; // (as the Scanner's samples are folded)
+    const int apart = wide > 1 ? static_cast<int>(scan_fs(kFoldFs * static_cast<double>(wide)) / 1e6) : 5; // (as the Scanner's samples are folded)
     return ((ch - of) % apart + apart) % apart == 0;
   }
 
-  // As mix(), from 80 MS/s. The filter: two boxes of 16 samples after each other. All that would fold onto the channel lies around the multiples
+  // As mix(), from 80 or 20 MS/s. The filter: two boxes of 0.2 us after each other. All that would fold onto the channel lies around the multiples
   // of 5 MHz, where they let nothing through (38 dB down at 0.5 MHz beside one)
-  static constexpr int kNarrow = 32;
-  void narrow(uint64_t s0, size_t len, double hz, std::vector<cf> &to) const {
+  static constexpr int kMost = 16; // samples of the ring to one of 5 MS/s
+  void narrow(const std::vector<uint32_t> &ring_w, uint64_t s0, size_t len, double hz, std::vector<cf> &to) const {
     to.resize(len);
     const double w = -2 * kPi * hz / (kFoldFs * static_cast<double>(wide)), step = w * static_cast<double>(wide);
-    alignas(16) float re[2 * kNarrow], im[2 * kNarrow]; // (each twice: beside the samples' two halves)
+    const int half = static_cast<int>(wide), kNarrow = 2 * half;
+    alignas(16) float re[4 * kMost], im[4 * kMost]; // (each twice: beside the samples' two halves)
     for (int k = 0; k < kNarrow; k++) {
-      const double h = k == 0 ? 0 : (16 - std::abs(k - 16)) / 256.0, at_k = w * (k - kNarrow / 2);
+      const double h = k == 0 ? 0 : static_cast<double>(half - std::abs(k - half)) / (half * half), at_k = w * (k - half);
       re[2 * k] = re[2 * k + 1] = static_cast<float>(h * std::cos(at_k)), im[2 * k] = im[2 * k + 1] = static_cast<float>(h * std::sin(at_k));
     }
     constexpr size_t kSome = 32; // outputs at a time: their samples stay in the first cache
-    cf turn[kSome], loose[kSome * 16 + kNarrow];
+    cf turn[kSome], loose[(kSome + 2) * kMost];
     for (size_t i = 0; i < kSome; i++)
       turn[i] = cf(std::polar(1.0, step * static_cast<double>(i)));
     const size_t size = ring_w.size();
     float *const l = reinterpret_cast<float *>(loose);
     for (size_t i = 0; i < len; i += kSome) {
-      const size_t e = std::min(kSome, len - i), all = e * wide + kNarrow;
-      for (size_t j = 0, o = static_cast<size_t>(((s0 + i) * wide + size - kNarrow / 2) % size); j < all; o = 0) {
+      const size_t e = std::min(kSome, len - i), all = (e + 2) * wide;
+      for (size_t j = 0, o = static_cast<size_t>(((s0 + i) * wide + size - wide) % size); j < all; o = 0) {
         const size_t k = std::min(all - j, size - o);
         const uint32_t *q = &ring_w[o];
         for (size_t c = 0; c < k; c++)
@@ -206,9 +207,10 @@ struct ElrsSlots::Impl {
   }
 
   // len samples from s0 on, a channel's centre brought to 0 Hz (a mirrored link's turned round)
-  void mix(const std::vector<cf> &ring, uint64_t s0, size_t len, double hz, std::vector<cf> &to) {
+  void mix(bool second, uint64_t s0, size_t len, double hz, std::vector<cf> &to) {
     if (wide > 1)
-      return narrow(s0, len, hz, to);
+      return narrow(second ? words_b : words_a, s0, len, hz, to);
+    const std::vector<cf> &ring = second ? ring_b : ring_a;
     to.resize(len + 16);
     const double w = -2 * kPi * hz / kFoldFs;
     float cs[32], sn[32]; // (each twice: beside the samples' two halves)
@@ -452,9 +454,9 @@ struct ElrsSlots::Impl {
     if (first < 0 || s0 + len > fed || fed - s0 > kRing)
       return false;
     const double hz = hz_of(ch), t = begin - static_cast<double>(s0);
-    mix(ring_a, s0, len, hz, mixed_a);
+    mix(false, s0, len, hz, mixed_a);
     if (two)
-      mix(ring_b, s0, len, hz, mixed_b);
+      mix(true, s0, len, hz, mixed_b);
     // (with an emitter or little signal in the preamble the clock alone says when)
     double late = 0, share = 0;
     preamble(mixed_a, mixed_b, t, late, share, 2);
@@ -534,9 +536,9 @@ struct ElrsSlots::Impl {
     const int ch = channel(orders[0], hop_of(s));
     const double body = (m->preamble + 4.25 + m->fine_syms) * n * kChip, t = begin - static_cast<double>(s0);
     const auto mixed = [&](double hz) {
-      mix(ring_a, s0, len, hz, mixed_a);
+      mix(false, s0, len, hz, mixed_a);
       if (two)
-        mix(ring_b, s0, len, hz, mixed_b);
+        mix(true, s0, len, hz, mixed_b);
     };
     bool ok = false;
     double off = 0, power = 0;
@@ -637,9 +639,9 @@ struct ElrsSlots::Impl {
     if (s0 + len > fed || fed - s0 > kRing || x < lead)
       return;
     const double hz = hz_of(channel(orders[0], 0));
-    mix(ring_a, s0, len, hz, mixed_a);
+    mix(false, s0, len, hz, mixed_a);
     if (two)
-      mix(ring_b, s0, len, hz, mixed_b);
+      mix(true, s0, len, hz, mixed_b);
     double late = 0, share = 0;
     preamble(mixed_a, mixed_b, x - static_cast<double>(s0), late, share, n / 4);
     if (share < 6.0 / n)
@@ -673,7 +675,7 @@ struct ElrsSlots::Impl {
       score[i] += fits(orders[i], hop, p.mhz);
     const auto best = std::max_element(score.begin(), score.end());
     const int top = *best;
-    // (another order fits one hop in five, or in twenty)
+    // (another order fits one hop in five, or in ten or twenty)
     const int enough = wide > 1 ? 6 : 8, more = 4;
     if (top >= enough && top * 10 >= votes * 7 && std::count_if(score.begin(), score.end(), [&](int o) { return o > top - more; }) == 1) {
       const Order o = orders[static_cast<size_t>(best - score.begin())];
@@ -704,13 +706,16 @@ struct ElrsSlots::Impl {
       link = want, leave();
   }
 
-  void take(const uint64_t *w, size_t len) {
-    two = false;
+  void take(const uint64_t *w, bool both, size_t len) {
+    two = both;
     for (size_t i = 0; i < len / wide * wide;) {
-      const size_t o = static_cast<size_t>(fed * wide % ring_w.size()), k = std::min(len / wide * wide - i, ring_w.size() - o);
-      uint32_t *to = &ring_w[o];
+      const size_t o = static_cast<size_t>(fed * wide % words_a.size()), k = std::min(len / wide * wide - i, words_a.size() - o);
+      uint32_t *to = &words_a[o];
       for (size_t j = 0; j < k; j++)
         to[j] = static_cast<uint32_t>(w[i + j]);
+      to = &words_b[o];
+      for (size_t j = 0; both && j < k; j++)
+        to[j] = static_cast<uint32_t>(w[i + j] >> 24);
       i += k, fed += k / wide;
     }
   }
@@ -788,14 +793,15 @@ struct ElrsSlots::Impl {
   void gap(uint64_t lost) { // (nothing old may lie there)
     for (uint64_t i = 0; i < std::min<uint64_t>(lost, kRing * wide); i++)
       if (wide > 1)
-        ring_w[(fed * wide + i) % ring_w.size()] = 0;
+        words_a[(fed * wide + i) % words_a.size()] = words_b[(fed * wide + i) % words_a.size()] = 0;
       else
         ring_a[(fed + i) % kRing] = ring_b[(fed + i) % kRing] = 0;
     fed += lost / wide;
   }
   void reset(double fs, double centre_hz) {
     wide = static_cast<size_t>(std::lround(fs / kFoldFs)), centre = centre_hz;
-    ring_a.assign(wide > 1 ? 0 : kRing, 0), ring_b.assign(wide > 1 ? 0 : kRing, 0), ring_w.assign(wide > 1 ? kRing * wide : 0, 0);
+    ring_a.assign(wide > 1 ? 0 : kRing, 0), ring_b.assign(wide > 1 ? 0 : kRing, 0);
+    words_a.assign(wide > 1 ? kRing * wide : 0, 0), words_b.assign(words_a.size(), 0);
     if (state == State::Follows)
       state = State::Checks;
     else if (state == State::Learns)
@@ -825,8 +831,8 @@ ElrsSlots::Counts ElrsSlots::counts() const { return _d->counts; }
 void ElrsSlots::feed(const cf *a, const cf *b, size_t n, double t_end, double utc_end, std::vector<Packet> &pk, int link) {
   _d->begins(n, utc_end), _d->take(a, b, n), _d->look(t_end, utc_end, pk, link);
 }
-void ElrsSlots::feed(const uint64_t *words, size_t n, double t_end, double utc_end, std::vector<Packet> &pk, int link) {
-  _d->begins(n, utc_end), _d->take(words, n), _d->look(t_end, utc_end, pk, link);
+void ElrsSlots::feed(const uint64_t *words, bool both, size_t n, double t_end, double utc_end, std::vector<Packet> &pk, int link) {
+  _d->begins(n, utc_end), _d->take(words, both, n), _d->look(t_end, utc_end, pk, link);
 }
 
 } // namespace fpv
