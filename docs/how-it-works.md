@@ -6,7 +6,7 @@
   OSD painter comes with the decoder; its NO SIGNAL card (with a letter C added) and scan plan are in `third_party/fpvdroid-extra`, the HDZero
   goggles' Betaflight font (MIT) in `third_party/fpvdroid-osd`. The HUD (`src/hud.h`) is fpvNOW's own code after the look of
   [fpvOS](https://github.com/gehee/fpvOS)'s, with the font Chakra Petch (OFL) in `third_party/chakra-petch`.
-- **Adapters:** analog needs an RTL8812BU at USB 3, or the computer's own card. Digital also takes an RTL8812AU, 8812CU, 8812EU,
+- **Adapters:** analog needs an RTL8812BU or an MT7921AU at USB 3, or the computer's own card. Digital also takes an RTL8812AU, 8812CU, 8812EU,
   8733BU or MT7612U, and USB 2 is enough (`now_link`'s own list; tried here: 8812BU and 8812CU).
 - **USB 3:** an 8812BU comes up at USB 2 when plugged in, where it gives a fraction of the samples (too few for
   a picture). At start fpvNOW switches each one at USB 2 to USB 3 (waybeam-sdr's `request_usb3`, as
@@ -17,6 +17,10 @@
   back, in a few seconds, on the channel and with the job it had; another adapter's picture goes on meanwhile.
   One that keeps failing is tried less and less often (every 30 s at most). One that comes back at USB 2 (a cable or
   port without USB 3) is not tried again, and gives no picture.
+- **An MT7921AU** (USB, `0e8d:7961`; waybeam-sdr runs it without a kernel module) is used for analog as an 8812BU is: both antennas, fpvNOW's
+  own automatic gain, tuned beside the channel. Beside an 8812BU it is RX2. It comes up at USB 3 by itself. The scan's last step is at
+  5945 MHz, where its range ends. While fpvNOW has it, it is no Wi-Fi adapter. One at a time, not for digital, and a lost adapter is only
+  replaced by one of its own kind. Not tried with fpvNOW yet: there was none here (waybeam-sdr's part was, by its author, on an EDUP AX3000).
 - **Screen:** a plain Wayland window, EGL and OpenGL ES 3. No vsync by default: each field (or strip) is drawn and
   handed to the compositor at once. The compositor's presentation times (wp_presentation) give the latency.
   With no `WAYLAND_DISPLAY` an X11 window instead: Steam Deck's Game Mode, whose gamescope takes X11 windows only

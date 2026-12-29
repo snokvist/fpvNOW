@@ -31,7 +31,7 @@ runs the adapters without the kernel.
 
 [Install](docs/install.md) has each step, what the built-in card needs, and what to do when something is wrong.
 
-**Which adapter:** an **RTL8812BU** does everything, for example TP-Link's Archer T3U or T3U Plus. Others work for digital only: [the list](docs/install.md#what-you-need).
+**Which adapter:** an **RTL8812BU** does everything, for example TP-Link's Archer T3U or T3U Plus. Others do only digital, or only analog: [the list](docs/install.md#what-you-need).
 
 ## Quick start
 

@@ -23,7 +23,7 @@ cat /sys/class/dmi/id/product_name                    # Jupiter: Deck LCD. Galil
 passwd -S "$USER" | awk '{print $2}'                  # P: there is an admin password. NP: none yet
 sudo -kn true 2>/dev/null && echo 'no password asked'  # somebody set sudo up that way
 lspci -nn | grep -i 10ec:c822                         # the built-in RTL8822CE; nothing on an OLED
-lsusb | grep -iE '0bda:(b812|8812|c812|a81a|f72b)|2357:(012d|0138|0115|0116)|0e8d:7612'     # USB adapters fpvNOW knows
+lsusb | grep -iE '0bda:(b812|8812|c812|a81a|f72b)|2357:(012d|0138|0115|0116)|0e8d:(7612|7961)'     # USB adapters fpvNOW knows
 df -h ~ | tail -1; pgrep -ax 'fpvnow|now_link|pci_rx'
 ls ~/Applications/fpvNOW 2>/dev/null                  # an fpvNOW from before. With install.sh in it: this is an update. Without: see below
 ```

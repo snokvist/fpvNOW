@@ -19,6 +19,8 @@ namespace fpv {
 namespace {
 
 const char *bu_model(uint16_t vid, uint16_t pid) { return wsdr::realtek_pid(vid, pid) == wsdr::kPid8812bu ? "RTL8812BU" : ""; }
+static_assert(wsdr::kPidMt7921 == 0x7961 && wsdr::kPid8812bu == 0xb812); // (Plugged::chip)
+const char *mt_model(uint16_t vid, uint16_t pid) { return vid == 0x0e8d && pid == 0x7961 ? "MT7921AU" : ""; }
 
 std::vector<Plugged> plugged(const char *(*model)(uint16_t vid, uint16_t pid), bool check_open) {
   std::vector<Plugged> v;
@@ -71,6 +73,11 @@ const char *digital_model(uint16_t vid, uint16_t pid) {
 }
 
 std::vector<Plugged> plugged_8812bus(bool check_open) { return plugged(bu_model, check_open); }
+std::vector<Plugged> plugged_analog(bool check_open) {
+  std::vector<Plugged> v = plugged_8812bus(check_open), mt = plugged(mt_model, check_open);
+  v.insert(v.end(), mt.begin(), mt.end());
+  return v;
+}
 std::vector<Plugged> plugged_digital(bool check_open) { return plugged(digital_model, check_open); }
 
 const Plugged *link_adapter(const std::vector<Plugged> &there, const std::string &chosen) {
@@ -137,6 +144,17 @@ std::vector<Plugged> usb3_8812bus(const std::vector<std::string> &in_use, const 
   }
   std::sort(now.begin(), now.end(), [](const Plugged &a, const Plugged &b) { return std::tie(a.bus, a.port) < std::tie(b.bus, b.port); });
   return now;
+}
+
+std::vector<Plugged> analog_adapters(const std::vector<std::string> &in_use, const std::atomic<bool> &stop) {
+  std::vector<Plugged> v = usb3_8812bus(in_use, stop), mt = plugged(mt_model, true);
+  std::erase_if(mt, [&](const Plugged &a) { return std::count(in_use.begin(), in_use.end(), a.place()) > 0; });
+  std::sort(mt.begin(), mt.end(), [](const Plugged &a, const Plugged &b) { return std::tie(a.bus, a.port) < std::tie(b.bus, b.port); });
+  for (const Plugged &a : mt)
+    if (!a.usb3)
+      std::fprintf(stderr, "MT7921AU on bus %d port %s: USB 2 (a USB 2 port or cable? too slow for analog: no picture)\n", a.bus, a.port.c_str());
+  v.insert(v.end(), mt.begin(), mt.end());
+  return v;
 }
 
 } // namespace fpv

@@ -131,13 +131,13 @@ struct BankSink {
 // its thread is the USB one).
 class Adapter {
 public:
-  // pid: wsdr::kPid8812bu (the one `at`), or the MediaTek card's (wsdr::mt_card_pid). 40 MS/s, both antennas; for ExpressLRS
-  // a MediaTek card 80 MS/s, one chain. freq_hz 0: none yet (parked until tune()); agc: automatic gain (an 8812BU:
+  // pid: the USB adapter's `at` (Plugged::chip), or the MediaTek card's (wsdr::mt_card_pid). 40 MS/s, both antennas; for ExpressLRS
+  // a MediaTek card 80 MS/s, one chain. freq_hz 0: none yet (parked until tune()); agc: automatic gain (one on USB:
   // steer_gain() from gain_db, as its chip's own control streaks analog video; a MediaTek card: its chip's), else
   // gain_db; opts: the decoder's
   Adapter(int index, uint16_t pid, const Plugged *at, double freq_hz, bool agc, double gain_db, const kp::PictureOpts &opts, Picture &pic);
-  // Or an 8812BU that did not open: lost(), until reopen()
-  Adapter(int index, double freq_hz, double gain_db, const kp::PictureOpts &opts, Picture &pic);
+  // Or one on USB that did not open: lost(), until reopen()
+  Adapter(int index, uint16_t pid, double freq_hz, double gain_db, const kp::PictureOpts &opts, Picture &pic);
   // Or a recording instead of an adapter (wsdr-studio's two-antenna recordings: PREFIX.u64, the LA words, 40 MS/s,
   // centre from PREFIX.json, else 5805 MHz, PREFIX.banks: each bank's capture time), played at its own pace from `start`
   // on: a bank's capture time there plus (the time now at the start - base), so recordings made together stay together
@@ -168,8 +168,10 @@ public:
   std::string status() const; // the receiver's state, banks so far, the level of path A (dBFS), the hardware centre
   bool lost() const;          // the adapter is gone or has given up (for good), or is being opened again
   void let_go();              // a lost one's old connection closed: it holds its USB port's lock, whichever adapter is there next
-  void reopen(const Plugged &at); // a lost 8812BU, back (or another): opened again as it was set; throws (then still lost)
+  void reopen(const Plugged &at); // a lost one on USB, back (or another of its chip()): opened again as it was set; throws (then still lost)
   void reopen();                  // the same for a MediaTek card (one that hangs: seconds)
+  uint16_t pid() const { return _pid; }  // (on USB: Plugged::chip)
+  const char *model() const { return _mt ? "MT7921AU" : "RTL8812BU"; } // (on USB)
   uint64_t banks() const { return _rx.status().banks; } // since it was opened
   float picture_db() const { return _picture_db; } // its last picture's lines' median S/N (dB; NaN: none yet)
   int gain_max() const;
@@ -178,7 +180,7 @@ public:
   // Live changes, from any thread
   void tune(double hz);                       // watch hz: a retune, and the decoder anew
   void set_gain(double db);                   // (a recording, and a MediaTek card, whose chip has its own control: nothing)
-  // Automatic gain, called once a second: an 8812BU on the picture to about -12 dBFS when its level is above -7 dBFS
+  // Automatic gain, called once a second: one on USB on the picture to about -12 dBFS when its level is above -7 dBFS
   // (where its receiver starts to saturate, at about -3.4: measured) or below -22 (one short glitch a step); scans and
   // ExpressLRS at set_gain's
   void steer_gain();
@@ -241,7 +243,8 @@ private:
   std::thread _decoder_thread;
 
   int _i;
-  bool _mt = false; // a MediaTek card
+  uint16_t _pid = 0;
+  bool _mt = false; // a MediaTek card, or the MT7921AU
   bool _bu = false; // an RTL8812BU, or its recording: its clock's line is in the stream (adapter_lines.h)
   std::atomic<double> _freq;
   enum class Mode { Watch, Park, Scan, Elrs };

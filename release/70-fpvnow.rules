@@ -9,6 +9,6 @@ ENV{DEVTYPE}!="usb_device", GOTO="fpvnow_end"
 ATTR{idVendor}=="0bda", ATTR{idProduct}=="8812|b812|c812|a81a|f72b", TAG+="uaccess"
 # RTL8812BU as TP-Link sells it: Archer T3U, T3U Plus, T4U v3, T5U Plus
 ATTR{idVendor}=="2357", ATTR{idProduct}=="012d|0138|0115|0116", TAG+="uaccess"
-# MT7612U
-ATTR{idVendor}=="0e8d", ATTR{idProduct}=="7612", TAG+="uaccess"
+# MT7612U, MT7921AU
+ATTR{idVendor}=="0e8d", ATTR{idProduct}=="7612|7961", TAG+="uaccess"
 LABEL="fpvnow_end"

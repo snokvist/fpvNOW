@@ -10,6 +10,7 @@ fpvNOW shows analog and digital (waybeam-now) FPV video with little delay. This 
   | Adapter | Analog | Digital |
   |---|---|---|
   | RTL8812BU (such as TP-Link Archer T3U, T3U Plus) | yes, at USB 3 | yes |
+  | MT7921AU (USB ID `0e8d:7961`, such as EDUP AX3000) | yes, at USB 3, one of them at a time; not tried with fpvNOW yet | no |
   | RTL8812AU, 8812CU, 8812EU, 8733BU, MT7612U | no | yes; of these only the 8812CU has been tried here |
 
 - **Or a built-in card:** the Steam Deck **LCD**'s RTL8822CE works without a USB adapter, after an extra step (below). The Deck **OLED**

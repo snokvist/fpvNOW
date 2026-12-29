@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The analog viewer (src/analog.cpp) with 8812BUs that are not there: libusb's list, the receiver, the window, sound and the
 // recorder are made up here. Two on one USB bus are both opened; one that does not open takes nothing from the other, and
-// joins it once it can be opened; one that was unplugged comes back.
+// joins it once it can be opened; one that was unplugged comes back. And the MT7921AU as one of them.
 #include <libusb.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -25,8 +25,10 @@
 #include "../src/decode.h"
 #include "../src/recorder.h"
 #include "mt_card.h" // (Receiver has one: its constructor here wants to know what it is)
+#include "mt_chip.h"
 #include "../src/sound.h"
 #include "../src/stick_nav.h"
+#include "../src/usb_adapters.h"
 #include "session.h"
 #include "usbmode.h"
 
@@ -45,6 +47,7 @@ const char *g_case = "";
 // The adapters plugged in, in libusb's order; who has each: a Receiver, or another program (g_others)
 struct Dev {
   uint8_t bus, port;
+  bool mt = false; // an MT7921AU, else an 8812BU
   std::string place() const { return std::to_string(bus) + "-" + std::to_string(port); }
 };
 std::mutex g_m;
@@ -56,6 +59,9 @@ int g_late = 0;                     // the port of one that comes back at USB 2 
 std::set<const void *> g_streams;   // receivers that run
 uint64_t g_drops = 0;               // the banks they say they dropped, since they were opened
 std::set<const void *> g_cards;     // receivers that have the card open
+wsdr::BankSink g_sink;              // the last one's that was started
+wsdr::RxSettings g_rs;              // ... and what a receiver was last set to
+std::atomic<uint32_t> g_cfg{0};     // ... how often
 bool g_hung = false, g_card_shut = false, g_dead = false; // its stream has given up; it cannot be opened; it hangs: gives up each time, slow to close
 int g_closes = 0;                  // how often that was begun
 std::set<const void *> g_lost;      // ... whose adapter went away: until they are opened again
@@ -77,8 +83,10 @@ void libusb_free_device_list(libusb_device **l, int) {
     delete reinterpret_cast<Dev *>(*p);
   delete[] l;
 }
-int libusb_get_device_descriptor(libusb_device *, libusb_device_descriptor *d) {
+int libusb_get_device_descriptor(libusb_device *dev, libusb_device_descriptor *d) {
   std::memset(d, 0, sizeof *d);
+  if (reinterpret_cast<Dev *>(dev)->mt)
+    return d->idVendor = 0x0e8d, d->idProduct = 0x7961, 0;
   return d->idVendor = 0x0bda, d->idProduct = 0xb812, 0;
 }
 uint8_t libusb_get_bus_number(libusb_device *d) { return reinterpret_cast<Dev *>(d)->bus; }
@@ -101,7 +109,8 @@ Receiver::~Receiver() { close(); }
 void Receiver::open(uint16_t pid, const RxSettings &rs, int bus, const std::string &port, int) {
   close();
   const std::lock_guard g(g_m);
-  if (mt_pid(pid)) { // the card: one reader at a time
+  g_rs = rs;
+  if (mt_pid(pid) && bus < 0) { // the card: one reader at a time
     if (g_card_shut || !g_cards.empty())
       throw OpenError(OpenError::Busy, "it is busy");
     g_cards.insert(this), g_opens["card"]++, g_hung = g_dead;
@@ -109,7 +118,7 @@ void Receiver::open(uint16_t pid, const RxSettings &rs, int bus, const std::stri
     return;
   }
   for (const Dev &d : g_devs) {
-    if ((bus >= 0 && d.bus != bus) || (!port.empty() && std::to_string(d.port) != port))
+    if ((bus >= 0 && d.bus != bus) || (!port.empty() && std::to_string(d.port) != port) || d.mt != mt_pid(pid))
       continue;
     if (g_shut.count(d.place()))
       throw OpenError(OpenError::Permission, "permission denied");
@@ -117,7 +126,9 @@ void Receiver::open(uint16_t pid, const RxSettings &rs, int bus, const std::stri
       throw OpenError(OpenError::Busy, "claim failed (adapter busy?)");
     g_held[d.place()] = this, g_opens[d.place()]++, g_lost.erase(this), g_drops = 0;
     _open = true, _set = rs, _st = {}, _caps = {};
-    _caps.pid = pid, _caps.superspeed = true, _caps.min_rate_sel = 1, _caps.paths = 2, _caps.gain_max = 49, _caps.chip = "RTL8822B";
+    _caps.pid = pid, _caps.superspeed = true, _caps.min_rate_sel = 1, _caps.paths = 2, _caps.gain_max = 49, _caps.chip = d.mt ? "MT7921" : "RTL8822B";
+    if (d.mt) // (it has no MAC to tell)
+      return;
     _caps.mac = "00:00:00:00:0" + std::to_string(d.bus) + ":0" + std::to_string(d.port);
     return;
   }
@@ -130,15 +141,19 @@ void Receiver::close() {
   std::erase_if(g_held, [this](const auto &h) { return h.second == this; });
   g_streams.erase(this), g_cards.erase(this), _open = false;
 }
-void Receiver::start(BankSink) {
+void Receiver::start(BankSink to) {
   const std::lock_guard g(g_m);
+  g_sink = std::move(to);
   g_streams.insert(this);
 }
 void Receiver::stop() {
   const std::lock_guard g(g_m);
   g_streams.erase(this);
 }
-void Receiver::set(const RxSettings &s) { _set = s; }
+void Receiver::set(const RxSettings &s) {
+  const std::lock_guard g(g_m);
+  _set = g_rs = s, g_cfg++;
+}
 int Receiver::igi_for(double, bool) { return 0; }
 RxStatus Receiver::status() const {
   const std::lock_guard g(g_m);
@@ -601,10 +616,86 @@ void both_lost() { // the first has gone to another program (tried ever more sel
   CHECK(why.empty() && back > 0 && back - in < 2.5);
 }
 
+// An MT7921AU is there too: the 8812BU is RX1, though libusb has it last. Gone and back, it is the MT7921AU again, and no
+// 8812BU in its place is taken for it
+void with_mt() {
+  int step = 0;
+  double at = 0;
+  const std::vector<Dev> all{{2, 1, true}, {2, 2}};
+  const std::string why = run("an MT7921AU beside an 8812BU", all, {}, 2, [&](double t, const fpv::Overlay &o) {
+    const std::lock_guard g(g_m);
+    const auto &rows = o.menu.adapters;
+    CHECK(rows.size() == 2 && rows[0].title.find("8812BU") != std::string::npos && rows[1].title.find("MT7921AU") != std::string::npos);
+    if (step == 0 && t > 0.3) {
+      CHECK(has(o, "RX1 searching") && has(o, "RX2 searching") && !g_rs.agc);
+      step = 1, g_devs = {{2, 2}};
+    } else if (step == 1 && has(o, "RX2 lost")) {
+      step = 2, at = t, g_devs = {{2, 1}, {2, 2}};
+    } else if (step == 2 && t > at + 3) {
+      CHECK(has(o, "RX2 lost") && g_opens["2-1"] == 1);
+      step = 3, g_devs = {{2, 2}, {2, 3, true}};
+    } else if (step == 3 && has(o, "RX2 searching")) {
+      CHECK(g_opens["2-3"] == 1 && g_opens["2-2"] == 1);
+      step = 4;
+    }
+    return step == 4 || t > 12;
+  });
+  CHECK(why.empty() && step == 4);
+}
+
+void mt_alone() { // busy at first, with a card in the computer: said by its name
+  NoCard card;
+  CHECK(run("an MT7921AU alone", {{2, 1, true}}, {}, 2, [](double t, const fpv::Overlay &o) {
+    CHECK(o.menu.adapters.size() == 2 && has(o, "RX1 searching") && o.menu.can_scan && o.menu.gain_max == 49);
+    return t > 0.5;
+  }, &card).empty());
+  CHECK(run("an MT7921AU alone, busy", {{2, 1, true}}, {"2-1"}, 2, [](double, const fpv::Overlay &) { return true; }).rfind("The MT7921AU did not open", 0) == 0);
+}
+
+// A whole scan by an MT7921AU, which gives no bank with its centre outside its bands, as the chip: it comes to its end
+void mt_scan() {
+  g_case = "an MT7921AU scans";
+  g_devs = {{2, 1, true}};
+  fpv::Recorder rec;
+  fpv::Sound sound;
+  fpv::Picture none(1, false, rec, sound);
+  const fpv::Plugged p{2, 1, 0x0e8d, 0x7961, "1", true, true, "MT7921AU"};
+  fpv::Adapter a(0, p.chip(), &p, 5806e6, true, 20, {}, none);
+  a.scan();
+  std::vector<uint64_t> bank(8192);
+  for (size_t i = 0; i < bank.size(); i++)
+    bank[i] = (i * 2654435761u >> 7) & 0x00f00f00f00f; // (some noise)
+  wsdr::BankMeta m;
+  m.fs = 40e6, m.paths = 2;
+  double top = 0;
+  int silent = 0;
+  for (int k = 0; k < 30000 && !a.scan_state().done && silent < 200; k++) {
+    double hz;
+    {
+      const std::lock_guard g(g_m);
+      hz = g_rs.freq, m.cfg = g_cfg;
+    }
+    const double centre = std::round(hz / 5e6) * 5e6;
+    if (wsdr::mt_band(wsdr::mt_chip(wsdr::kPidMt7921), centre) < 0) {
+      silent++, usleep(5000);
+      continue;
+    }
+    top = std::max(top, centre), silent = 0;
+    m.centre_hz = centre, m.seq = static_cast<uint64_t>(k), m.gen = m.cfg;
+    g_sink(reinterpret_cast<const uint8_t *>(bank.data()), bank.size() * 8, m);
+    usleep(100); // (four times as fast as it is)
+  }
+  const auto st = a.scan_state();
+  CHECK(st.done && st.step >= 30 && st.step == st.steps && top == 5945e6);
+}
+
 } // namespace
 
 int main() {
   std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost, recordings, banks_lost, moved, loose, card_hangs};
+  cases.push_back(with_mt);
+  cases.push_back(mt_alone);
+  cases.push_back(mt_scan);
   cases.push_back([] { card_off(false); });
   cases.push_back([] { card_off(true); });
   cases.push_back([] { card_stops(fpv::Job::Picture); });
