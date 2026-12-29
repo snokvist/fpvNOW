@@ -147,9 +147,6 @@ public:
   // z: the same from a second antenna, or none (all the time, or never, between two resets). A strong packet is read from the one
   // that hears it better, a weak one from both
   void feed(const std::complex<float> *x, size_t n, double t_end, double utc_end, std::vector<Packet> &out, const std::complex<float> *z = nullptr);
-  // The receiver is tuned to centre_hz from the at-th sample of the next feed on (some 30 us after it nothing is heard). Links, floors and the slots
-  // to come stay; a packet that ended before it is still read, one in its middle is lost. The span then covers other channels.
-  void move(size_t at, double centre_hz);
   // Samples were lost before the next feed: no burst spans the hole (the channels' floors and the links stay).
   // (lost: how many, when that is known. When it is not, weak packets are looked for again only after the next strong one)
   void gap(uint64_t lost = 0);

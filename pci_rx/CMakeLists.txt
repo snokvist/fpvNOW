@@ -27,7 +27,3 @@ add_executable(pci_rx main.cpp ${SOURCES})
 target_include_directories(pci_rx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/wsdr ${WSDR_FW})
 target_link_libraries(pci_rx PRIVATE devourer)
 target_compile_options(pci_rx PRIVATE -Wall -Wextra)
-# For measurements (steps.cpp): not built by itself
-add_executable(pci_steps EXCLUDE_FROM_ALL steps.cpp ${SOURCES})
-target_include_directories(pci_steps PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/wsdr ${WSDR_FW})
-target_link_libraries(pci_steps PRIVATE devourer)
