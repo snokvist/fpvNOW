@@ -744,6 +744,7 @@ struct Scanner::Impl {
     double t;
     int rate_hz;
     bool sure = true; // (one that wide() has found only once: not yet)
+    bool guess = false; // wide() found it, no sync packet has named it
   };
   std::vector<Link> links;
   // The links whose next packet is looked for (positions: samples since reset, those lost counted)
@@ -1073,6 +1074,8 @@ void Scanner::Impl::sync(const Packet &pk) {
 }
 
 void Scanner::Impl::add(const Link &l) {
+  if (l.ota == 3 && !l.guess) // (what wide() took for others are this one's)
+    std::erase_if(links, [&](const Link &o) { return o.guess && o.seed != l.seed && !((o.seed ^ l.seed) & ~0x700); });
   const auto had = std::find_if(links.begin(), links.end(), [&](const Link &o) { return o.seed == l.seed; });
   if (had != links.end())
     *had = l;
@@ -1081,7 +1084,9 @@ void Scanner::Impl::add(const Link &l) {
 }
 
 // Two packets of one hop, their places p and p + n apart by n packets' time: how their seeds differ tells p (each pair of
-// places its own way), and so the link's seed. It counts once found twice in 7 s: a wrong decode can look so too
+// places its own way), and so the link's seed. It counts once found twice in 7 s: a wrong decode can look so too.
+// In a folded band two of neighbouring hops can come on one channel, and give a wrong seed (at 50 Hz often): so not once
+// a sync packet has named the link
 void Scanner::Impl::wide(const Packet &pk, const Packet &before) {
   const double apart = (pk.t - before.t) * pk.rate_hz;
   const Mode &m = *mode_for(pk.rate_hz);
@@ -1090,9 +1095,11 @@ void Scanner::Impl::wide(const Packet &pk, const Packet &before) {
     for (int p = 1; p + n <= hop; p++)
       if ((pk.seed ^ before.seed) == (p ^ (p + n)) << 8) {
         const uint16_t seed = static_cast<uint16_t>(before.seed ^ p << 8);
+        if (std::any_of(links.begin(), links.end(), [&](const Link &l) { return l.ota == 3 && !l.guess && !((l.seed ^ seed) & ~0x700); }))
+          return;
         const auto had = std::find_if(links.begin(), links.end(), [&](const Link &l) { return l.seed == seed; });
         if (had == links.end())
-          add({seed, 3, 1, 0, pk.t, pk.rate_hz, false});
+          add({seed, 3, 1, 0, pk.t, pk.rate_hz, false, true});
         else if (!had->sure)
           had->sure = pk.t - had->t < 7, had->t = pk.t;
       }

@@ -499,6 +499,59 @@ static void test_elrs_family(int rate, int ota, bool sync_right, bool hybrid = f
   CHECK(seed_matches(seed, "test phrase", &v) && v == ota && !seed_matches(seed, "another phrase"));
 }
 
+// One link with "wide" switches in a folded band (5 MS/s: channels 5 MHz apart lie on each other), at 50 Hz and then at 150: two packets of
+// neighbouring hops often come on one channel there, which are no pair of one hop. All are of the one link, and none is lost to another
+static void test_elrs_wide_folded() {
+  using namespace studio::elrs;
+  const double fs = 5e6, centre = 2442.5e6;
+  const auto uid = uid_of_phrase("test phrase");
+  const uint16_t seed = uint16_t((uid[4] << 8 | uid[5]) & 0x3FFF) ^ 3;
+  std::mt19937 rng(23), hop(5);
+  std::normal_distribution<float> g(0, 0.1f);
+  Scanner sc;
+  sc.reset(fs, centre);
+  std::vector<studio::elrs::Packet> got;
+  uint64_t fed = 0;
+  int sent = 0;
+  for (const int rate : {50, 150}) {
+    const Mode &m = *mode_for(rate);
+    const int total = rate == 50 ? 240 : 150;
+    std::vector<std::complex<float>> x(static_cast<size_t>((total + 1.0) / rate * fs) / 8192 * 8192);
+    for (auto &v : x)
+      v = {g(rng), g(rng)};
+    double mhz = 0;
+    for (int k = 0; k < total; k++) {
+      const int place = k % m.hop_every, type = k % 40 == 1 ? kSync : kSticks, ch[4] = {532, 517, 100 + k, 513};
+      if (place == 0)
+        mhz = 2400.4 + static_cast<int>(hop() % 80);
+      if (k % 4 == 0) // (its receiver's place: silent)
+        continue;
+      uint8_t b[kBytes];
+      elrs_packet(b, type, ch, 0x85, type == kSync ? seed : static_cast<uint16_t>(seed ^ (place + 1) << 8));
+      if (type == kSync) {
+        const uint8_t body[6] = {40, static_cast<uint8_t>(k), 6 << 1, uid[3], uid[4], uid[5]};
+        std::memcpy(b + 1, body, 6);
+        set_crc(b, seed);
+      }
+      std::vector<int> syms;
+      symbols_from_bytes(b, m, syms);
+      const auto y = elrs_burst(m, syms, fs, mhz * 1e6 - centre - 30e3, 0, 1, 0);
+      const size_t at = static_cast<size_t>((1e-3 + static_cast<double>(k) / rate) * fs);
+      for (size_t i = 0; i < y.size() && at + i < x.size(); i++)
+        x[at + i] += y[i];
+      sent++;
+    }
+    for (size_t i = 0; i < x.size(); i += 8192) {
+      fed += 8192;
+      sc.feed(x.data() + i, 8192, static_cast<double>(fed) / fs, static_cast<double>(fed) / fs, got);
+    }
+  }
+  const auto others = std::count_if(got.begin(), got.end(), [&](const studio::elrs::Packet &p) { return p.seed != seed; });
+  std::printf("wide switches, folded, 50 and then 150 Hz: %zu of %d packets, %d of them said to be another link's\n", got.size(), sent, static_cast<int>(others));
+  CHECK(others == 0);
+  CHECK(static_cast<int>(got.size()) > sent * 9 / 10);
+}
+
 namespace studio {
 std::mutex &fftw_plan_mutex() { // (in fpvnow: src/elrs_links.cpp)
   static std::mutex m;
@@ -887,6 +940,7 @@ int main() {
   for (const int rate : {50, 150, 250, 500})
     for (const int ota : {3, 4})
       test_elrs_family(rate, ota, true);
+  test_elrs_wide_folded();
   test_elrs_family(250, 3, false), test_elrs_family(250, 4, false), test_elrs_family(250, 3, false, true);
   return g_fail ? 1 : 0;
 }
