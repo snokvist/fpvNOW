@@ -78,6 +78,7 @@ private:
   struct State {
     ElrsLink out;
     double last = 0;
+    bool named = false; // a sync packet has come: it is the link's own ID
     std::deque<Recent> recent; // the last 2 s
     Steady steady;
     // the telemetry being read: the CRSF frame's chunks so far, the index due next, the last data packet, the last gaps
