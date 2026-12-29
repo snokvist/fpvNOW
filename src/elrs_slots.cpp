@@ -22,6 +22,7 @@ constexpr size_t kRing = 1 << 18;       // 52 ms: more than four of the longest 
 constexpr int kTaps = 48, kPhases = 64; // the filter to one sample a chip: 8 chips long
 constexpr int kDue = 40;                // samples after a packet's end that it needs, and some
 constexpr float kOver = 8;              // an emitter: so many times the link's own power
+constexpr double kFade = 2;             // s: a link's count halves, so that one that is gone soon weighs less than one that came
 constexpr double kQuiet = 1;            // s without a packet: its clock is not trusted any more
 constexpr double kForget = 120;         // s: nor its place in the hop order (20 ppm: 2.4 ms by then, but the clock was measured)
 
@@ -681,19 +682,26 @@ struct ElrsSlots::Impl {
   }
 
   int chose = -2; // wanted, the last time
+  uint64_t faded = 0;
   void choose(const std::vector<Packet> &pk, int wanted) {
     if (pk.empty() && wanted == chose)
       return; // (most banks: the table is long)
     chose = wanted;
     for (const Packet &p : pk)
       if (p.type == kSticks && p.ota != 4)
-        if (int &c = count[p.seed & 0x3FFF]; ++c > 1000)
-          for (int &o : count)
-            o /= 2;
+        count[p.seed & 0x3FFF]++;
+    if (static_cast<double>(fed - std::min(fed, faded)) > kFade * kFoldFs) {
+      faded = fed;
+      for (int &c : count)
+        c /= 2;
+    }
     int want = wanted;
-    if (want < 0) { // (another one only when this one is gone, or by far the lesser)
+    if (want < 0) {
+      // Never while this one's slots are read: only the Scanner's packets count here, and of a weak link it sees next to none. Then another one that is
+      // heard by far the more, and not for a few packets read wrong
       const auto most = std::max_element(count.begin(), count.end());
-      want = *most == 0 ? -1 : link >= 0 && state != State::Waits && count[static_cast<size_t>(link & 0x3FFF)] * 4 > *most ? link : static_cast<int>(most - count.begin());
+      const bool stays = link >= 0 && (state == State::Follows || (state != State::Waits && (*most < 20 || count[static_cast<size_t>(link & 0x3FFF)] * 4 > *most)));
+      want = stays ? link : *most == 0 ? -1 : static_cast<int>(most - count.begin());
     }
     if (want != link)
       link = want, leave();
@@ -801,7 +809,7 @@ struct ElrsSlots::Impl {
       leave();
     right = wrong = 0, voted = -1, again = true;
     given.fill(0);
-    fed = 0;
+    fed = faded = 0;
   }
   bool again = false; // `at` is of the samples before: `utc` counts (the first feed puts it right)
   void begins(size_t n_, double utc_end_) {

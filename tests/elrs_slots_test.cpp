@@ -2,6 +2,7 @@
 // A made link that hops over the whole band, folded into 5 MS/s, heard by elrs::Scanner and ElrsSlots as an Adapter has them: how many of its
 // packets are read at each rate, plain and mirrored, under noise, under a strong emitter, over a hole and over a retune.
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <bit>
@@ -35,6 +36,8 @@ struct Case {
   bool hole = false;      // 60 ms lost in the middle
   bool retune = false;    // away for a second in the middle, the clock of the samples anew
   bool wide = false;      // "wide" switches
+  double beside = 0;      // from the middle on so many packets a second of another link, as the Scanner gives them (0.4: its sync packets)
+  const char *other = nullptr; // from the middle on another transmitter instead, with this phrase
   int ratio = 64;         // from the middle on the receiver answers in every so many-th slot (before: every 64th)
   float louder = 1;       // ... and the link is so much louder
   bool whole = false;     // 80 MS/s, one antenna, not folded; with both: 20 MS/s, two antennas, folded four times
@@ -50,13 +53,15 @@ struct Case {
   float db_first = 0, db_last = 0; // the last packet's of each half
 };
 
+constexpr uint16_t kBeside = 0x1234;
+
 static void run(Case &c) {
   const double fs = c.both ? 20e6 : c.whole ? 80e6 : fpv::kFoldFs, centre = c.whole ? 2442e6 : fpv::ElrsSlots::kCentre;
   const Mode &m = *mode_for(c.rate);
-  const Uid uid = uid_of_phrase(c.phrase);
-  const uint16_t seed = static_cast<uint16_t>(((uid[4] << 8 | uid[5]) ^ 3) & 0x3FFF), seed16 = static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3);
-  const bool mirrored = !(uid[5] & 1);
-  const auto order = hop_sequence(uid);
+  Uid uid = uid_of_phrase(c.phrase);
+  uint16_t seed = static_cast<uint16_t>(((uid[4] << 8 | uid[5]) ^ 3) & 0x3FFF), seed16 = static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3), before = seed;
+  bool mirrored = !(uid[5] & 1), changed = false;
+  auto order = hop_sequence(uid);
   std::mt19937 rng(7);
   std::normal_distribution<float> g(0, c.noise);
   const double T = m.slot_us * 1e-6 * (1 + 15e-6), begin = 0.0123, cfo = 23e3;
@@ -74,11 +79,21 @@ static void run(Case &c) {
   bool was = false;
   std::vector<cf> a(n), b(n);
   std::vector<Packet> pk;
+  double due = c.seconds / 2; // (the other link's next packet)
+  const auto besides = [&](double t_end_) {
+    for (; c.beside > 0 && due < t_end_; due += 1 / c.beside) {
+      Packet p{};
+      p.t = due, p.seed = kBeside, p.rate_hz = c.rate, p.type = c.beside < 1 ? kSync : kSticks, p.mhz = 2440.4, p.db = 30;
+      pk.push_back(p);
+    }
+  };
   int sum = 0;
   for (uint64_t at = 0;; at += n) {
     const double t = static_cast<double>(at) / fs, e = t + static_cast<double>(n) / fs;
     if (t > c.seconds)
       break;
+    if (c.other && !changed && t > c.seconds / 2)
+      changed = true, uid = uid_of_phrase(c.other), seed16 = static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3), seed = seed16 & 0x3FFF, mirrored = !(uid[5] & 1), order = hop_sequence(uid);
     for (; begin + static_cast<double>(next) * T < e; next++) { // its packets that begin in this bank
       const int hop = static_cast<int>(next / m.hop_every), ch = order[static_cast<size_t>(hop % kHopLength)], in = static_cast<int>(next % m.hop_every);
       const bool later = t > c.seconds / 2;
@@ -153,20 +168,26 @@ static void run(Case &c) {
         few[i] = a[each * i] * 60.F, few_b[i] = b[each * i] * 60.F;
       sc.feed(few.data(), few.size(), e - away, utc, pk, c.both ? few_b.data() : nullptr);
       c.found += static_cast<int>(std::count_if(pk.begin(), pk.end(), [](const Packet &p) { return p.type == kTelemetry; }));
+      besides(e);
       sl.feed(w.data(), c.both, n, e - away, utc, pk, -1);
     } else {
       sc.feed(a.data(), n, e - away, utc, pk, b.data());
       c.found += static_cast<int>(std::count_if(pk.begin(), pk.end(), [](const Packet &p) { return p.type == kTelemetry; }));
+      besides(e);
       sl.feed(a.data(), b.data(), n, e - away, utc, pk, -1);
     }
-    if (!was && sl.follows() >= 0)
-      (away > 0 ? c.back : c.from) = e - away;
+    if (double &first = away > 0 ? c.back : c.from; !was && sl.follows() >= 0 && first == 0) // (what is lost later counts)
+      first = e - away;
     was = sl.follows() >= 0;
+    if (changed && c.back == 0 && sl.follows() == seed)
+      c.back = e - c.seconds / 2;
     for (const Packet &p : pk) {
+      if (p.seed == kBeside)
+        continue;
       const double x = (p.t + away - begin) / T;
       const long k = std::lround(x);
       const auto it = truth.find(k);
-      if (std::abs(x - static_cast<double>(k)) * T > 0.1e-3 || it == truth.end() || p.seed != seed || p.rate_hz != c.rate || std::memcmp(it->second.data(), m.bytes == kFullBytes ? p.full : p.bytes, static_cast<size_t>(m.bytes)))
+      if (std::abs(x - static_cast<double>(k)) * T > 0.1e-3 || it == truth.end() || (p.seed != seed && p.seed != before) || p.rate_hz != c.rate || std::memcmp(it->second.data(), m.bytes == kFullBytes ? p.full : p.bytes, static_cast<size_t>(m.bytes)))
         c.wrong++;
       else if (got[k]++)
         c.twice++;
@@ -179,7 +200,7 @@ static void run(Case &c) {
     const double t = begin + static_cast<double>(k) * T;
     if (c.ratio != kRatio && std::abs(t - c.seconds / 2 - 0.25) < 0.3) // (it says so in its next sync packet)
       continue;
-    if (t < (c.later > 0 ? c.seconds / 2 : c.from + 0.1) || t > c.seconds - 0.05 || (c.hole && std::abs(t - c.seconds / 2 - 0.03) < 0.06) || (c.retune && t > c.seconds / 2 - 0.05 && t < c.seconds / 2 + 1.05 + c.back))
+    if (t < (c.later > 0 ? c.seconds / 2 : c.from + 0.1) || t > c.seconds - 0.05 || (c.hole && std::abs(t - c.seconds / 2 - 0.03) < 0.06) || (c.other && t > c.seconds / 2 - 0.05 && t < c.seconds / 2 + 0.1 + c.back) || (c.retune && t > c.seconds / 2 - 0.05 && t < c.seconds / 2 + 1.05 + c.back))
       continue;
     (asked.count(k) ? c.asked : c.sent)++, (asked.count(k) ? c.answers : c.read) += got.count(k) > 0;
   }
@@ -202,6 +223,10 @@ int main() {
   cases.push_back({.name = "hole", .rate = 500, .phrase = even, .hole = true});
   cases.push_back({.name = "retune", .rate = 500, .phrase = odd, .retune = true});
   cases.push_back({.name = "retune", .rate = 100, .phrase = odd, .seconds = 7, .retune = true});
+  cases.push_back({.name = "weak later, another link's sync packets beside it", .rate = 500, .phrase = odd, .seconds = 64, .later = 3.2F, .beside = 0.4, .answers_least = 0.7, .least = 0.9});
+  cases.push_back({.name = "weak later, another link beside it", .rate = 500, .phrase = odd, .seconds = 28, .later = 2.4F, .beside = 200, .answers_least = 0.8});
+  cases.push_back({.name = "another transmitter later", .rate = 100, .phrase = even, .seconds = 18, .other = odd});
+  cases.push_back({.name = "folded 4 times, another transmitter later", .rate = 250, .phrase = odd, .seconds = 16, .other = even, .whole = true, .both = true});
   cases.push_back({.name = "wide switches", .rate = 250, .phrase = odd, .wide = true});
   cases.push_back({.name = "answers in every second slot later", .rate = 500, .phrase = odd, .ratio = 2});
   cases.push_back({.name = "12 dB louder later", .rate = 500, .phrase = odd, .louder = 4});
@@ -217,22 +242,27 @@ int main() {
   cases.push_back({.name = "whole band, mirrored", .rate = 333, .phrase = even, .seconds = 3, .retune = true, .whole = true});
   cases.push_back({.name = "whole band, weak later: -4 dB in 5 MHz", .rate = 500, .phrase = odd, .seconds = 2, .later = 4.5F, .whole = true});
   {
+    std::vector<Case *> todo; // the longest first
+    for (Case &c : cases)
+      todo.push_back(&c);
+    std::stable_sort(todo.begin(), todo.end(), [](const Case *x, const Case *y) { return x->seconds > y->seconds; });
+    std::atomic<size_t> next{0};
     std::vector<std::thread> t;
     for (size_t k = 0; k < 10; k++)
-      t.emplace_back([&, k] {
-        for (size_t i = k; i < cases.size(); i += 10)
-          run(cases[i]);
+      t.emplace_back([&] {
+        for (size_t i; (i = next++) < todo.size();)
+          run(*todo[i]);
       });
     for (std::thread &x : t)
       x.join();
   }
   int failed = 0;
   for (const Case &c : cases) {
-    const bool ok = c.from > 0 && c.sent > 50 && c.read >= c.least * c.sent && c.wrong == 0 && c.twice == 0 && c.answers >= c.answers_least * c.asked && std::abs(c.db_last - c.db_first - 20 * std::log10(c.louder)) < (c.later > 0 ? 99 : 2) && (!c.retune || (c.back > 0 && c.back < 1));
+    const bool ok = c.from > 0 && c.sent > 50 && c.read >= c.least * c.sent && c.wrong == 0 && c.twice == 0 && c.answers >= c.answers_least * c.asked && std::abs(c.db_last - c.db_first - 20 * std::log10(c.louder)) < (c.later > 0 ? 99 : 2) && (!c.retune || (c.back > 0 && c.back < 1)) && (!c.other || (c.back > 0 && c.back < 7));
     failed += !ok;
     std::printf("%s %3d Hz, %s: %d of %d read (%.1f %%), %d wrong, %d twice, %.0f dB; known from %.2f s", ok ? "ok  " : "FAIL", c.rate, c.name, c.read, c.sent, 100. * c.read / std::max(c.sent, 1), c.wrong, c.twice, c.db, c.from);
     std::printf("; answers %d of %d (the Scanner alone %d)", c.answers, c.asked, c.found);
-    std::printf(c.retune ? ", again %.2f s after the retune\n" : "\n", c.back);
+    std::printf(c.retune ? ", again %.2f s after the retune\n" : c.other ? ", the other one %.2f s after the change\n" : "\n", c.back);
   }
   std::printf(failed ? "%d FAILED\n" : "ok\n", failed);
   return failed != 0;
