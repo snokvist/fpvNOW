@@ -2,10 +2,14 @@
 // By hand: an RTL8812BU listening for ExpressLRS as fpvNOW has it, and what comes of it. Receives only.
 //   elrs_live --bus B --port P [--seconds 10] [--gain 20] [--rate-sel 1|2|3] [--stay 1: does not go along] [--log F: each packet]
 //   elrs_live --card 1 ...: this computer's RTL8822CE instead (as fpvNOW: from the kernel driver and back; no Wi-Fi meanwhile)
+//   ... --switch 6 [--hold MS]: between ELRS and a picture's channel (--mhz, else 5806) and back, so many times: how long each takes
+//   ... --scan 1: the picture channels on the air
 //   ... --mhz 5806: on a video channel instead, for its banks lost and restarts
 #include <time.h>
 
+#include <atomic>
 #include <chrono>
+#include <csignal>
 #include <memory>
 #include <cstdio>
 #include <cstring>
@@ -21,8 +25,8 @@
 int main(int argc, char **argv) {
   fpv::Plugged at;
   double seconds = 10, gain = 20, mhz = 0;
-  int rate_sel = 1;
-  bool stay = false, card = false;
+  int rate_sel = 1, turns = 0, hold = 700;
+  bool stay = false, card = false, scan = false;
   std::string log;
   for (int i = 1; i + 1 < argc; i += 2) {
     const std::string k = argv[i], v = argv[i + 1];
@@ -32,14 +36,19 @@ int main(int argc, char **argv) {
     else if (k == "--gain") gain = std::stod(v);
     else if (k == "--rate-sel") rate_sel = std::stoi(v);
     else if (k == "--stay") stay = v == "1";
+    else if (k == "--scan") scan = v == "1";
     else if (k == "--card") card = v == "1";
     else if (k == "--log") log = v;
+    else if (k == "--hold") hold = std::stoi(v);
+    else if (k == "--switch") turns = std::stoi(v);
     else if (k == "--mhz") mhz = std::stod(v);
     else return 2;
   }
   fpv::ElrsLinks links;
   FILE *f = log.empty() ? nullptr : std::fopen(log.c_str(), "w");
-  links.tap = [f](const std::vector<studio::elrs::Packet> &pk) {
+  std::atomic<unsigned> heard{0};
+  links.tap = [f, &heard](const std::vector<studio::elrs::Packet> &pk) {
+    heard += static_cast<unsigned>(pk.size());
     for (const auto &p : pk)
       if (f) {
         const bool full = studio::elrs::mode_for(p.rate_hz)->bytes == studio::elrs::kFullBytes;
@@ -68,8 +77,40 @@ int main(int argc, char **argv) {
     }
     const auto ap = own ? own->open(0, gain, kp::PictureOpts{}, pic) : std::make_unique<fpv::Adapter>(0, wsdr::kPid8812bu, &at, 0, true, gain, kp::PictureOpts{}, pic);
     fpv::Adapter &a = *ap;
-    mhz > 0 ? a.tune(mhz * 1e6) : a.listen_elrs(&links, rate_sel);
+    mhz > 0 && !turns ? a.tune(mhz * 1e6) : a.listen_elrs(&links, rate_sel);
     std::printf("listening\n"), std::fflush(stdout);
+    // (from the call to the first bank decoded there; to the first packet; to going along)
+    const auto wait = [](double most, const auto &there) {
+      const auto t = std::chrono::steady_clock::now();
+      const auto s = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); };
+      while (!there() && s() < most)
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+      return s() < most ? s() * 1e3 : -1;
+    };
+    const auto centre = [&a] { const std::string s = a.status(); return std::stod(s.substr(s.find("centre ") + 7)); };
+    if (scan) {
+      a.scan();
+      while (!a.scan_state().done)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      for (const auto &c : a.scan_state().found)
+        std::printf("found %.0f MHz, %.0f dB\n", c.mhz, static_cast<double>(c.snr_db));
+      return 0;
+    }
+    if (turns)
+      std::this_thread::sleep_for(std::chrono::seconds(3));
+    for (int n = 0; n < turns; n++) {
+      a.tune((mhz > 0 ? mhz : 5806) * 1e6);
+      const double pic_ms = wait(5, [&] { return centre() > 5000; });
+      const double lock_ms = mhz > 0 ? wait(3, [&] { const auto st = a.stats(); return !st.acquiring && st.lock_recent > 0.8F; }) : 0;
+      std::this_thread::sleep_for(std::chrono::milliseconds(hold));
+      const unsigned before = heard;
+      a.listen_elrs(&links, rate_sel);
+      const double t1 = wait(5, [&] { return centre() < 3000; }), t2 = hold < 700 ? 0 : wait(5, [&] { return heard > before; }), t3 = hold < 700 ? 0 : wait(8, [&] { return links.followed >= 0; });
+      if (pic_ms < 0 || t1 < 0)
+        std::printf("STUCK in turn %d: %s\n", n, a.status().c_str()), std::fflush(stdout), std::raise(SIGUSR1); // (under a debugger: where)
+      std::printf("to the picture %.0f ms (locked %.0f ms later); to ELRS %.0f ms, its first packet %.0f ms later, along with it %.0f ms after that\n", pic_ms, lock_ms, t1, t2, t3), std::fflush(stdout);
+      std::this_thread::sleep_for(std::chrono::milliseconds(hold));
+    }
     timespec c0, c1;
     clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c0);
     const auto t0 = std::chrono::steady_clock::now();
