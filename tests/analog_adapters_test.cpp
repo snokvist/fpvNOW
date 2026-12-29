@@ -643,6 +643,24 @@ void with_mt() {
   CHECK(why.empty() && step == 4);
 }
 
+void mt_moved() { // both gone, the MT7921AU back in another port, the 8812BU not: it is opened there, as RX2
+  int step = 0;
+  const std::string why = run("an MT7921AU moved, the 8812BU gone", {{2, 1}, {2, 2, true}}, {}, 2, [&](double t, const fpv::Overlay &o) {
+    const std::lock_guard g(g_m);
+    if (step == 0 && t > 0.3) {
+      CHECK(has(o, "RX1 searching") && has(o, "RX2 searching"));
+      step = 1, g_devs.clear();
+    } else if (step == 1 && has(o, "RX1 lost") && has(o, "RX2 lost")) {
+      step = 2, g_devs = {{2, 3, true}};
+    } else if (step == 2 && has(o, "RX2 searching")) {
+      CHECK(has(o, "RX1 lost") && g_opens["2-3"] == 1);
+      step = 3;
+    }
+    return step == 3 || t > 12;
+  });
+  CHECK(why.empty() && step == 3);
+}
+
 void mt_alone() { // busy at first, with a card in the computer: said by its name
   NoCard card;
   CHECK(run("an MT7921AU alone", {{2, 1, true}}, {}, 2, [](double t, const fpv::Overlay &o) {
@@ -669,7 +687,8 @@ void mt_scan() {
   m.fs = 40e6, m.paths = 2;
   double top = 0;
   int silent = 0;
-  for (int k = 0; k < 30000 && !a.scan_state().done && silent < 200; k++) {
+  const double end = fpv::steady_s() + 60; // (a slow computer with all cases at once: over 10 s)
+  for (int k = 0; fpv::steady_s() < end && !a.scan_state().done && silent < 200; k++) {
     double hz;
     {
       const std::lock_guard g(g_m);
@@ -694,6 +713,7 @@ void mt_scan() {
 int main() {
   std::vector<std::function<void()>> cases{one_wanted, all_busy, all_busy_card, elrs_busy, unplugged, loose_beside_busy, both_lost, recordings, banks_lost, moved, loose, card_hangs};
   cases.push_back(with_mt);
+  cases.push_back(mt_moved);
   cases.push_back(mt_alone);
   cases.push_back(mt_scan);
   cases.push_back([] { card_off(false); });

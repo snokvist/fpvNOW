@@ -226,7 +226,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   // minute of its last doubles its wait for the next, 30 s at most. Each lost one in turn, its own
   // place first; what is at another one's place, and did not open for that or waits for its next try, is left to it: another
   // program's, or not to be opened, or that one's own with a loose cable, and no try of this one's. What is anywhere else
-  // goes to the first lost one: the picture comes before ExpressLRS. An 8812BU is followed by an 8812BU only, an MT7921AU by an MT7921AU
+  // goes to the first lost one of its kind (an 8812BU, an MT7921AU): the picture comes before ExpressLRS
   std::atomic<bool> ending{false}; // (its waits end)
   struct Try {
     int i = -1; // whose it was; -1: there was nothing to try
@@ -287,13 +287,13 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
           continue;
         std::vector<std::string> left; // (not one that is gone: it comes back at USB 2, and is awaited there after the switch)
         for (size_t k = 0; k < slots.size(); k++)
-          if (k != i && (!slots[k].lost || ((slots[k].failed || !slots[k].due) && std::any_of(now.begin(), now.end(), [&](const Plugged &p) { return p.place() == slots[k].place; }))))
+          if (k != i && (!slots[k].lost || ((slots[k].failed || !slots[k].due) && std::any_of(now.begin(), now.end(), [&](const Plugged &p) { return p.place() == slots[k].place && p.chip() == slots[k].chip; }))))
             left.push_back(slots[k].place);
-        if (std::any_of(slots.begin(), slots.begin() + static_cast<std::ptrdiff_t>(i), [](const Slot &x) { return x.lost; })) // (one before it is gone: only its own place)
-          for (const Plugged &p : now)
-            if (p.place() != slots[i].place)
-              left.push_back(p.place());
-        if (std::none_of(now.begin(), now.end(), [&](const Plugged &p) { return p.can_open && p.chip() == slots[i].chip && std::count(left.begin(), left.end(), p.place()) == 0; })) // (or just plugged in, and not to be opened yet)
+        const bool second = std::any_of(slots.begin(), slots.begin() + static_cast<std::ptrdiff_t>(i), [&](const Slot &x) { return x.lost && x.chip == slots[i].chip; });
+        for (const Plugged &p : now) // (none of the other kind; one of its kind before it is gone: only its own place)
+          if (p.chip() != slots[i].chip || (second && p.place() != slots[i].place))
+            left.push_back(p.place());
+        if (std::none_of(now.begin(), now.end(), [&](const Plugged &p) { return p.can_open && std::count(left.begin(), left.end(), p.place()) == 0; })) // (or just plugged in, and not to be opened yet)
           continue;
         for (const Slot &x : slots) // (all lost ones: the one that is back may be another's)
           if (x.lost)

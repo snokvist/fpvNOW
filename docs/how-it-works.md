@@ -20,7 +20,7 @@
 - **An MT7921AU** (USB, `0e8d:7961`; waybeam-sdr runs it without a kernel module) is used for analog as an 8812BU is: both antennas, fpvNOW's
   own automatic gain, tuned beside the channel. Beside an 8812BU it is RX2. It comes up at USB 3 by itself. The scan's last step is at
   5945 MHz, where its range ends. While fpvNOW has it, it is no Wi-Fi adapter. One at a time, not for digital, and a lost adapter is only
-  replaced by one of its own kind. Not tried with fpvNOW yet: there was none here (waybeam-sdr's part was, by its author, on an EDUP AX3000).
+  replaced by one of its own kind. While its Wi-Fi driver (`mt7921u`) is loaded, a built-in MediaTek card is not switched to SDR mode. Not tried with fpvNOW yet: there was none here (waybeam-sdr's part was, by its author, on an EDUP AX3000).
 - **Screen:** a plain Wayland window, EGL and OpenGL ES 3. No vsync by default: each field (or strip) is drawn and
   handed to the compositor at once. The compositor's presentation times (wp_presentation) give the latency.
   With no `WAYLAND_DISPLAY` an X11 window instead: Steam Deck's Game Mode, whose gamescope takes X11 windows only
