@@ -188,7 +188,7 @@ void Menu::tick(const MenuState &st, double now) {
   if (mode != _looks)
     _looks = mode, _looked = false;
   const bool page = open && !starting() && !_s.simulator && _tab == 0;
-  _looked = _looked || st.scanning;
+  _looked = _looked || (st.scanning && !starting()); // (not the mode before's, still at it)
   const std::array chosen{_s.channel_mhz, _s.camera_id, _s.camera_channel};
   if (!page || !st.ready || chosen != _chosen) {
     _waits = now, _chosen = chosen;
@@ -1030,7 +1030,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
     p.rect(x_of(marked) - cw / 2 + dp(0.7f), roof - dp(6), cw - dp(1.4f), base - roof + dp(26), {1, 1, 1, 33 / 255.f}, dp(6));
   light(p, c, x_of(std::clamp(st.scan_step - 1, 0, kChannels - 1)), cw / 2 - dp(0.7f), roof - dp(6), base - roof + dp(6));
   for (int i = 0; i < kChannels; i++) {
-    if (const int b = busy(i); b < 0) // (not looked at yet, or the adapter cannot tell)
+    if (const int b = busy(i); b < 0 || (_light.on && x_of(i) > _light.at)) // (not looked at yet, the light not past it, or the adapter cannot tell)
       p.rect(x_of(i) - dp(0.8f), base - dp(4), dp(1.7f), dp(1.7f), skin::kText3, dp(0.8f));
     else
       column(p, x_of(i), std::min(dp(7.7f), cw / 2 - dp(3)), base, level(b), {1, 1, 1, 140 / 255.f}, grown(5000 + 5 * kCameraChannels[i]));
