@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <chrono>
 #include <cstdio>
@@ -52,6 +53,11 @@ std::string name(int id, int channel) {
   return b;
 }
 
+std::string lower(std::string s) { // (its first letter: said after a colon)
+  if (!s.empty())
+    s[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(s[0])));
+  return s;
+}
 std::string short_name(int id) {
   char b[8];
   std::snprintf(b, sizeof b, "%04X", static_cast<unsigned>(id) & 0xFFFF);
@@ -355,7 +361,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       m.move_note = link && link->busy()                    ? link->said()
                     : live.moving_to > 0                      ? "Moving to channel " + std::to_string(moving) + ": it goes back by itself if the link does not hold there"
                     : !picked                               ? "Scan, then press your camera"
-                    : !live.commands                        ? locked(live, picked, s.retransmit, m.has_key, false)
+                    : !live.commands                        ? "Press a camera to watch it. Moving yours: " + lower(locked(live, picked, s.retransmit, m.has_key, false))
                     : moving > 0 && moving != s.camera_channel ? "The link did not hold on channel " + std::to_string(moving) + ": back on " + std::to_string(s.camera_channel)
                                                             : "Press a camera to watch it, or a free channel to move yours there. If the link does not hold, it comes back after 10 s. Do it on the ground";
       m.locked_note = live.moving_to > 0 || (link && link->busy()) ? m.move_note : locked(live, picked, s.retransmit, m.has_key, true);
