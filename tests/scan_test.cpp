@@ -14,8 +14,9 @@
 #include "../src/scan.h"
 #include "../src/unpack.h"
 
-// What is wrong with a scan of transmitters on these channels, one of them (weak) so many dB under the others
-static std::string scan(const std::vector<const kp::FpvChannel *> &on, float weaker = 0) {
+// What is wrong with a scan of transmitters on these channels, all but the first so many dB under it; folds_db: what is beside a step is in it as well,
+// 20 MHz off, so much weaker (0: not)
+static std::string scan(const std::vector<const kp::FpvChannel *> &on, float weaker = 0, float folds_db = 0) {
   constexpr size_t kN = 8192;
   std::vector<uint8_t> grey(720 * 576 * 4, 120);
   std::vector<sim::Transmitter> tx;
@@ -29,10 +30,13 @@ static std::string scan(const std::vector<const kp::FpvChannel *> &on, float wea
     for (uint64_t k = 0;; k++) {
       std::fill(sum.begin(), sum.end(), std::complex<float>{});
       for (size_t i = 0; i < on.size(); i++) {
-        const double off = on[i]->mhz * 1e6 - hz;
+        double off = on[i]->mhz * 1e6 - hz;
+        const bool folded = folds_db > 0 && std::abs(off) > 11e6 && std::abs(off) < 29e6;
+        if (folded)
+          off -= std::copysign(20e6, off);
         if (std::abs(off) > 19e6 && i > 0) // (nothing of it in the step; the first one's noise is the air's)
           continue;
-        const float cn = 35, level = i == 0 ? 1 : std::pow(10.f, -weaker / 20);
+        const float cn = folded ? 35 - folds_db : 35, level = i == 0 ? 1 : std::pow(10.f, -weaker / 20);
         tx[i].make(kN, off, {cn, cn}, words.data());
         fpv::unpack(words.data(), kN, a.data(), b.data());
         for (size_t n = 0; n < kN; n++)
@@ -92,6 +96,7 @@ int main() {
   for (const auto &g : groups)
     runs.push_back(std::async(std::launch::async, [&g] { return scan(g); }));
   runs.push_back(std::async(std::launch::async, [&] { return scan({groups[0][5], groups[0][3]}, 20); })); // (R4, far weaker than R6)
+  runs.push_back(std::async(std::launch::async, [&] { return scan({groups[0][5]}, 0, 28); })); // (R6, folded into the steps beside it)
   for (size_t i = 0; i < runs.size(); i++)
     if (const std::string wrong = runs[i].get(); !wrong.empty())
       failed++, std::printf("FAIL transmitters, group %zu:%s\n", i, wrong.c_str());

@@ -139,6 +139,12 @@ void Scanner::check(double centre_hz, double offset_hz, double width_hz, float s
     _found.push_back({mhz, snr_db});
   else if (snr_db > same->snr_db)
     *same = {mhz, snr_db};
+  // At 20 MS/s a strong one beside a step folds into it, 20 MHz from where it is (MEASURED on an RTL8822CE: 5843 seen at 5820 to 5821 as well, 29 dB
+  // weaker). A transmitter that is there itself and so much weaker would be under that one's image anyway
+  if (_fs != kFs)
+    std::erase_if(_found, [&, all = _found](const Found &f) {
+      return std::any_of(all.begin(), all.end(), [&](const Found &g) { return std::abs(std::abs(f.mhz - g.mhz) - _fs / 1e6) < 5 && g.snr_db > f.snr_db + 22; });
+    });
   std::sort(_found.begin(), _found.end(), [](const Found &a, const Found &b) { return a.mhz < b.mhz; });
 }
 
