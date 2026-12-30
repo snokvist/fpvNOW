@@ -1,8 +1,8 @@
 # fpvDROID's video decoders
 
 `dsp/` is the folder `native/dsp/` of [fpvDROID](https://github.com/Auburn/fpvDROID) by Auburn, whole, with the changes in
-`fpvnow.patch` (2026-12-28, not yet offered there), and `LICENSE` its licence (GPL-2.0, as this project's), at commit `cf090d62d56de4f6adde26dd0710f5bf13ed45a2` (after v1.3.1,
-2026-12-26). fpvNOW uses the analog decoder, and the HDZero one for its OSD painter alone. The parts from other folders are in
+`fpvnow.patch` (2026-12-28, not yet offered there), and `LICENSE` its licence (GPL-2.0, as this project's), at commit `e727326c30ddb0429436d3f34a1110eb22bd325a` (after v1.4.0,
+2026-12-29). fpvNOW uses the analog decoder, and the HDZero one for its OSD painter alone. The parts from other folders are in
 `third_party/fpvdroid-extra` and `third_party/fpvdroid-osd`.
 
 The changes, all faster on a PC and the same picture to the bit: pixels are rounded to bytes by the conversion SSE2 has
