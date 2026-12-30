@@ -306,7 +306,7 @@ std::string run(const char *name, const std::vector<Dev> &devs, const std::set<s
   bool looked = false;
   fpv::g_look = [&](double t, const fpv::Overlay &v) { return looked = look(t, v); };
   const std::string why = fpv::run_analog(win, s, sound, rec, card, uart, air, o, 0, "", stop);
-  CHECK(looked || !why.empty());
+  CHECK(looked || s.mode() != 0 || !why.empty());
   const std::lock_guard g(g_m);
   CHECK(g_held.empty()); // (all given back)
   return why;
@@ -448,6 +448,19 @@ void cu_shut() { // one that may not be opened leaves ExpressLRS to RX2, until i
     return step == 2 || t > 8;
   }, nullptr, fpv::Job::Elrs);
   CHECK(why.empty() && step == 2);
+}
+
+void switch_slow() { // ... nor does the window, in a switch to digital
+  double at = 0, last = 0;
+  g_slow = true;
+  const std::string why = run("a switch with an 8812CU slow to close", kWithCu, {}, 2, [&](double t, const fpv::Overlay &) {
+    const auto held = [] { const std::lock_guard g(g_m); return g_held.count("1-5") > 0; };
+    last = fpv::steady_s();
+    if (at == 0 && held() && t > 1.5)
+      at = last, fpv::g_set->digital = true;
+    return t > 10;
+  }, nullptr, fpv::Job::Elrs);
+  CHECK(why.empty() && at > 0 && last - at > 0.8 && fpv::steady_s() - last < 0.8);
 }
 
 void cu_slow() { // slow to close: the picture does not wait for it
@@ -957,6 +970,7 @@ int main() {
   cases.push_back(listener_waits);
   cases.push_back(cu_shut);
   cases.push_back(cu_slow);
+  cases.push_back(switch_slow);
   // Each in a process of its own, all at once: they only wait
   std::vector<pid_t> all;
   for (const auto &c : cases)

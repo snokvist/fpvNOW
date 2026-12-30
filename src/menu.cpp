@@ -725,6 +725,10 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
     const Rgba faint{1, 1, 1, 77 / 255.f}, cell{1, 1, 1, 43 / 255.f};
     if (scanned && marked > 0)
       p.rect(x_of(marked) - dp(12), roof - dp(4), dp(24), 4 * step + dp(9), {1, 1, 1, 31 / 255.f}, dp(7));
+    if (st.scanning && st.scan_mhz > 0) { // where it is
+      const float from = std::max(c.x, x_of(st.scan_mhz - 16)), to = std::min(c.x + c.w, x_of(st.scan_mhz + 16));
+      p.rect(from, roof - dp(4), to - from, 4 * step + dp(4), {1, 1, 1, 31 / 255.f}, dp(4));
+    }
     for (double m = kFrom + 4; m < kTo; m += 4)
       scanned ? p.rect(x_of(m) - dp(2), base, dp(4), std::max(1.f, dp(0.7f)), faint) : p.rect(x_of(m) - dp(0.8f), base - dp(1), dp(1.7f), dp(1.7f), faint, dp(0.8f));
     const float fade = st.scan_age >= 20 ? 0.5f : 1; // (an old scan)

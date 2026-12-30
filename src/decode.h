@@ -196,6 +196,7 @@ public:
   struct ScanState {
     bool done = false; // a scan has ended (since the last scan())
     int step = 0, steps = 0;
+    double mhz = 0; // where it is
     std::vector<Scanner::Found> found;
   };
   ScanState scan_state() const;

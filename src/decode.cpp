@@ -707,7 +707,7 @@ void Adapter::next_step(const wsdr::BankMeta &now) {
     return;
   }
   _scan_cfg = now.cfg;
-  _scan_hw = std::round(hz / 5e6) * 5e6;
+  _scan_hw = std::round(hz / 5e6) * 5e6, _scan_st.mhz = _scan_hw / 1e6;
   _scan_same = std::abs(now.centre_hz - _scan_hw) < 1e3;
   retune(hz);
 }

@@ -105,6 +105,11 @@ public:
     _leaving = {};
     return true;
   }
+  // Often, for a viewer that is to end: as leave(). True: it has, so close() takes no time (else some 7 s, for one just being opened)
+  bool let_go() {
+    leave();
+    return !leaving() || left();
+  }
   void close() {
     _stop = true; // (its wait for USB 3)
     if (_leaving.valid())

@@ -52,6 +52,7 @@ struct MenuState {
   std::string recording;               // how long it has recorded; "": it does not
   bool scanning = false;
   int scan_step = 0, scan_steps = 0;
+  double scan_mhz = 0;      // analog: where it is
   bool scanned = false;     // a scan has run since the start
   int scan_age = 0;         // ... so many minutes ago
   std::vector<Found> found; // the last scan's

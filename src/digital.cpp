@@ -211,7 +211,9 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       const bool on_card = link && link->on_card();
       if (card && !on_card && (had_card || card->settle() || card_elrs() != card_asked))
         card_job(); // (the link has let go of it; chosen anew meanwhile; or a second one on USB came or went)
-      if (card_elrs() && card->on() && !on_card)
+      if (!s.digital)
+        ; // (it is let go)
+      else if (card_elrs() && card->on() && !on_card)
         listener.run(card, "", s.gain_db);
       else if (rx2_elrs() && link->alone())
         listener.run(nullptr, link->port(), s.gain_db);
@@ -395,6 +397,8 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     win.run(
         actions, video.fd(), [&](Field &f) { return video.take(f); },
         [&] {
+          if (!stop && !s.digital) // (the menu's switch: the window goes on meanwhile)
+            return listener.let_go();
           const double now = steady_s();
           if (link && now > next_status) {
             next_status = now + 5;
@@ -405,7 +409,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
             if (listener.on())
               elrs.log(now - t0);
           }
-          return stop.load() || !s.digital || (seconds > 0 && now > t0 + seconds);
+          return stop.load() || (seconds > 0 && now > t0 + seconds);
         },
         [&](const Shown &f) { timing.shown(f, presents, t0 + 2 + now_s() - steady_s()); }, overlay);
     link.reset();

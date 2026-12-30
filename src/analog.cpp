@@ -453,7 +453,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         else if (there)
           scans->park();
       } else
-        m.scan_step = st.step, m.scan_steps = st.steps;
+        m.scan_step = st.step, m.scan_steps = st.steps, m.scan_mhz = st.mhz;
     }
     m.scanning = scanning, m.scanned = scanned, m.found = found, m.scan_age = scanned ? static_cast<int>((steady_s() - scanned_at) / 60) : 0;
     const Channel *ch = mhz > 0 ? channel_at(static_cast<int>(std::lround(mhz)), s.band) : nullptr;
@@ -703,6 +703,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     win.run(
         actions, pic.fd(), [&](Field &f) { return pic.take(f); },
         [&] {
+          if (!stop && s.mode() != (o.sim ? 2 : 0)) // (the menu's switch: the window goes on meanwhile)
+            return listener.let_go();
           const double now = steady_s();
           if (now > next_gain) {
             next_gain = now + 1;
@@ -757,7 +759,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
             if (rx2_elrs || cu_elrs() || card_job == Job::Elrs || listener.on())
               elrs.log(now - t0);
           }
-          return stop.load() || !why.empty() || s.mode() != (o.sim ? 2 : 0) || (seconds > 0 && now > t0 + seconds);
+          return stop.load() || !why.empty() || (seconds > 0 && now > t0 + seconds);
         },
         [&](const Shown &f) { timing.shown(f, presents, t0 + 2 + now_s() - steady_s()); }, // (the first 2 s, by the capture times' clock as it is now: the decoders find the picture)
         overlay);
