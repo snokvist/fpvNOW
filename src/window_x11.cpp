@@ -45,7 +45,7 @@ struct X11 : Host {
       p->w = DisplayWidth(d, scr), p->h = DisplayHeight(d, scr);
     XSetWindowAttributes a{};
     a.background_pixel = BlackPixel(d, scr);
-    a.event_mask = KeyPressMask | KeyReleaseMask | FocusChangeMask | ButtonPressMask | ButtonReleaseMask | Button1MotionMask |
+    a.event_mask = KeyPressMask | KeyReleaseMask | FocusChangeMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | LeaveWindowMask |
                    StructureNotifyMask;
     win = XCreateWindow(d, RootWindow(d, scr), 0, 0, static_cast<unsigned>(p->w), static_cast<unsigned>(p->h), 0, CopyFromParent,
                         InputOutput, CopyFromParent, CWBackPixel | CWEventMask, &a);
@@ -127,8 +127,14 @@ struct X11 : Host {
         if (e.xbutton.button == Button1)
           p->release(this);
         break;
-      case MotionNotify: // (with the button down only)
-        p->drag(this, static_cast<float>(e.xmotion.x));
+      case MotionNotify:
+        if (e.xmotion.state & Button1Mask)
+          p->drag(this, static_cast<float>(e.xmotion.x));
+        else
+          p->point(static_cast<float>(e.xmotion.x), static_cast<float>(e.xmotion.y));
+        break;
+      case LeaveNotify:
+        p->point(-1, -1);
         break;
       case ConfigureNotify:
         if (e.xconfigure.window == win)

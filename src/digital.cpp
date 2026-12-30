@@ -95,10 +95,10 @@ const char *locked(const LinkProcess::Live &l, bool picked, bool retransmit, boo
   return !picked           ? "Pick a camera first (Channel)"
          : !retransmit     ? "Turn on Retransmission first (Signal)"
          : !l.up           ? "Waiting for the camera to hear this adapter"
-         : l.key == "none" ? "The camera has no key, so its settings cannot be changed from here"
+         : l.key == "none" ? beside_key ? "The camera has no key, so its settings cannot be changed from here" : "The camera has no key"
          : saved && l.key != "other" ? "Not just now"
          : beside_key      ? "Needs the camera's own key"
-                           : "Needs the camera's own key (Camera settings)";
+                           : "Needs its key (Camera settings)";
 }
 
 } // namespace
@@ -300,7 +300,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         o.status = live.received.value_or(0) > 0 ? "Video is coming in, no picture yet" : "No video from the camera on channel " + std::to_string(s.camera_channel);
       MenuState &m = o.menu;
       m.tone = picture ? MenuState::Tone::Locked : MenuState::Tone::Searching;
-      m.headline = picture ? "" : "No video";
+      m.headline = picture ? "" : scan.running ? "Scanning" : "No video";
       m.detail = o.status.empty() ? "Watching " + name(s.camera_id, s.camera_channel) : link && live.known && !picked && !scan.running && link->problem().empty() ? "Pick a camera: click yours" : o.status;
       m.scanning = scan.running, m.scanned = scan.done, m.scan_step = scan.step, m.scan_steps = scan.steps, m.busy = scan.busy;
       m.can_scan = link && live.known;
@@ -365,7 +365,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
                     : !picked                               ? "Press your camera once it is found"
                     : !live.commands                        ? "Press a camera to watch it. Moving yours: " + lower(locked(live, picked, s.retransmit, m.has_key, false))
                     : moving > 0 && moving != s.camera_channel ? "The link did not hold on channel " + std::to_string(moving) + ": back on " + std::to_string(s.camera_channel)
-                                                            : "Press a camera to watch it, or a free channel to move yours there. If the link does not hold, it comes back after 10 s. Do it on the ground";
+                                                            : "Press a camera to watch it, or a free channel to move yours there, on the ground";
       m.locked_note = live.moving_to > 0 || (link && link->busy()) ? m.move_note : locked(live, picked, s.retransmit, m.has_key, true);
       m.settings = live.settings;
       if (link)

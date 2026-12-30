@@ -258,13 +258,16 @@ const wl_pointer_listener kPointer = {
       s->serial = serial, s->in = true;
       s->x = static_cast<float>(wl_fixed_to_double(x)), s->y = static_cast<float>(wl_fixed_to_double(y));
       s->h->update_pointer(*s);
+      s->h->p->point(s->x, s->y);
     },
-    +[](void *d, wl_pointer *, uint32_t, wl_surface *) { static_cast<Seat *>(d)->in = false; },
+    +[](void *d, wl_pointer *, uint32_t, wl_surface *) {
+      auto *s = static_cast<Seat *>(d);
+      s->in = false, s->h->p->point(-1, -1);
+    },
     +[](void *d, wl_pointer *, uint32_t, wl_fixed_t x, wl_fixed_t y) {
       auto *s = static_cast<Seat *>(d);
       s->x = static_cast<float>(wl_fixed_to_double(x)), s->y = static_cast<float>(wl_fixed_to_double(y));
-      if (s->button)
-        s->h->p->drag(s, s->x);
+      s->button ? s->h->p->drag(s, s->x) : s->h->p->point(s->x, s->y);
     },
     +[](void *d, wl_pointer *, uint32_t, uint32_t time, uint32_t button, uint32_t state) {
       auto *s = static_cast<Seat *>(d);

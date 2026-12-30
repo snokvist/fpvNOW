@@ -104,6 +104,7 @@ struct Window::Impl {
   void focus(bool on);                                        // it has the keyboard now, or not
   void press(const void *who, float x, float y, uint32_t ms); // the left button
   void drag(const void *who, float x);                        // ... moved while down
+  void point(float x, float y);                               // the pointer there, no button down (-1, -1: it left)
   void release(const void *who);                              // ... up, or its pointer gone
   void set_fullscreen(bool on);
 };

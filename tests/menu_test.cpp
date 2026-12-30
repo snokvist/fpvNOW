@@ -163,6 +163,38 @@ int main() {
     b.m.tell(now);
     CHECK(wait(b, 4.5).empty() && wait(b, 1) == "scan;");
   }
+  { // the pointer: something else under it is told once; not while the steps are in use, and not once it left
+    Bench b(true, 0);
+    b.st.camera_channel = 60, b.st.camera_name = "0007", b.draw();
+    const float x = 380, y = 190; // (channel 36)
+    CHECK(b.m.point(x, y) && !b.m.point(x + 2, y) && b.m.point(x + 95, y) && b.m.point(-1, -1) && !b.m.point(-1, -1));
+    b.go("S");
+    CHECK(!b.m.point(x, y));
+    b.m.open = false;
+    CHECK(!b.m.point(x + 95, y));
+  }
+  { // the scan's light and what comes up in it are drawn again and again; soon after the scan nothing moves
+    for (const bool digital : {false, true}) {
+      Bench b(digital, 0);
+      const auto rests = [&](double s) {
+        for (int k = 0; k < s * 30; k++)
+          b.draw();
+        return !b.m.moving();
+      };
+      CHECK(rests(2));
+      b.st.scanning = true, b.st.scan_steps = 25;
+      for (int k = 1; k < 20; k++) {
+        b.st.scan_step = k, b.st.scan_mhz = 5645 + 15 * k, b.st.busy.assign(25, -1), std::fill_n(b.st.busy.begin(), k, 30);
+        if (k > 9)
+          b.st.found = {{5732, 30}}, b.st.cameras = {{9, "", "", false, "0009", 44, 3}};
+        CHECK(!rests(0.2));
+      }
+      b.st.scanning = false, b.st.scanned = true;
+      CHECK(!rests(0.1) && rests(0.6));
+      b.st.found.push_back({5800, 30}), b.draw(); // (without a scan: at once)
+      CHECK(!b.m.moving());
+    }
+  }
   { // one found is watched by a click on its name, on its column too; names over each other: each its own
     Bench b(false, 0);
     b.s.band = 'F', b.st.scanned = true, b.st.found = {{5740, 30}, {5760, 30}, {5780, 30}, {5800, 30}}, b.draw();

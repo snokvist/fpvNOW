@@ -79,6 +79,8 @@ void Window::Impl::drag(const void *who, float x) {
   }
 }
 
+void Window::Impl::point(float x, float y) { dirty |= menu->point(x, y); }
+
 void Window::Impl::release(const void *who) {
   dirty = true;
   if (dragging == who)
