@@ -500,6 +500,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     m.can_scan = !adapters.empty();
     m.elrs_tab = replay.empty() && (adapters.size() >= 2 || has_cu || card);
     elrs.show(o, s, (rx2_elrs && not_open[1].empty()) || (cu_elrs() && listener.on()) ? ElrsView::rx2() : card_job == Job::Elrs ? ElrsView::card(*card) : "");
+    if (cu_elrs() && !listener.on() && !s.uart)
+      o.menu.elrs_note = listener.deaf(s);
     std::string latency;
     if (lock >= 0) {
       left.push_back({pal ? "PAL" : "NTSC"});

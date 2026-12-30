@@ -117,6 +117,8 @@ public:
       _rx->set_gain(db);
   }
   bool on() const { return _rx != nullptr; }
+  // While it does not listen: it is being opened (MEASURED: 7 s for an 8812CU), or why not
+  std::string deaf(const Settings &s) const { return _error.empty() ? "The adapter is starting: this takes up to 10 s" : ElrsView::deaf(s); }
   std::string words(const ElrsView &v) const { return _rx ? v.adapter_words(_rx->lost_banks()) : _error.empty() ? "Starting" : _error; }
 
 private:
