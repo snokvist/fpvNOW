@@ -142,6 +142,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   // What the menu does: a channel watched by every adapter; a scan by the first (the others parked), then the channel
   // it chose; the decoders' switches; the gain
   bool scanning = false, scanned = false;
+  double scanned_at = 0;
   std::vector<Found> found;
   const auto tune = [&] {
     mhz = s.channel_mhz;
@@ -154,14 +155,22 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   actions.record = [&] { recorder.toggle(s.wide); };
   actions.sound = sound_on;
   actions.tune = tune;
+  // The one that scans: the first on the picture, the computer's own card where there is none on USB
+  const auto scanner = [&]() -> Adapter * {
+    const std::vector<Adapter *> v = watching();
+    const auto a = std::find_if(v.begin(), v.end(), [](const Adapter *x) { return !x->lost(); });
+    return a == v.end() ? nullptr : *a;
+  };
+  Adapter *scans = nullptr; // (while scanning)
   actions.scan = [&] {
-    if (adapters.empty())
+    Adapter *const by = scanner();
+    if (!by)
       return;
-    scanning = true;
+    scanning = true, scans = by;
     for (Adapter *a : watching())
-      if (a != adapters[0].get())
+      if (a != by)
         a->park();
-    adapters[0]->scan();
+    by->scan();
   };
   // The adapters' jobs as the settings say (the menu's Signal tab): the second 8812BU to ExpressLRS and back; the card
   // the same once it is on, closed when Off
@@ -394,7 +403,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   // watched: fpvDROID's Pilots), then the channel watched before if it saw video there, else the strongest it saw;
   // nothing seen, the one watched before all the same (fpvDROID's finish_scan)
   const auto scan_over = [&](const Adapter::ScanState &st) {
-    scanned = true;
+    scanned = true, scanned_at = steady_s();
     found.clear();
     const auto watched = [&](double f) { return s.channel_mhz > 0 && std::abs(f - s.channel_mhz) < 4; };
     const Scanner::Found *best = nullptr, *before = nullptr;
@@ -427,19 +436,21 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     MenuState &m = o.menu;
     char b[96];
     if (scanning) {
-      const Adapter::ScanState st = adapters[0]->scan_state();
+      const std::vector<Adapter *> on = watching();
+      const bool there = std::count(on.begin(), on.end(), scans) > 0; // (the card may have been taken off the picture, and be gone)
+      const Adapter::ScanState st = there ? scans->scan_state() : Adapter::ScanState{};
       if (st.done)
         scan_over(st);
-      else if (adapters[0]->lost()) { // (no step will come, and none is to once it is back)
+      else if (!there || scans->lost()) { // (no step will come, and none is to once it is back)
         scanning = false;
         if (s.channel_mhz > 0)
           tune();
-        else
-          adapters[0]->park();
+        else if (there)
+          scans->park();
       } else
-        m.scan_step = st.step, m.scan_steps = st.steps;
+        m.scan_step = st.step, m.scan_steps = st.steps, m.looked = st.looked, m.reach = st.reach;
     }
-    m.scanning = scanning, m.scanned = scanned, m.found = found;
+    m.scanning = scanning, m.scanned = scanned, m.found = found, m.scan_age = scanned ? static_cast<int>((steady_s() - scanned_at) / 60) : 0;
     const Channel *ch = mhz > 0 ? channel_at(static_cast<int>(std::lround(mhz)), s.band) : nullptr;
     o.card = ch ? ch->name() : "";
     std::vector<Figure> left, right;
@@ -541,7 +552,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     }
     if (!adapters.empty() || card_rx)
       m.gain_max = std::max(1, (adapters.empty() ? card_rx : adapters[0])->gain_max());
-    m.can_scan = !adapters.empty();
+    m.can_scan = scanner() != nullptr;
     m.elrs_tab = replay.empty() && (adapters.size() >= 2 || has_cu || card);
     if (o_sim) {
       elrs.show(o, s, !listener.on() ? "" : own && s.card == Job::Elrs ? ElrsView::card(*own) : ElrsView::rx2());

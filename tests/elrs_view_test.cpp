@@ -96,6 +96,32 @@ int main() {
     CHECK(n.closes == 0 && n.others == 0);
     CHECK(show(*v, s, 1, true).closes == 1);
   }
+  { // how long it flies: from its arming, on while the link is lost, and once it is down how long it was; armed when first heard: not known
+    fpv::StickNav air;
+    fpv::ElrsView v(uart, air);
+    s.hud = s.ground_osd = true;
+    const auto panel = [&](double seconds, std::optional<bool> armed) {
+      show(v, s, seconds, armed);
+      fpv::Overlay o;
+      v.show(o, s, "Listening.");
+      return o.quad;
+    };
+    CHECK(panel(2, true).time.empty());
+    CHECK(panel(2, false).time.empty());
+    fpv::HudPanel q = panel(65, true);
+    CHECK(q.head.text == "ARMED" && (q.time == "1:04" || q.time == "1:05"));
+    s.elrs_link = kSeed, g_now += 8, v.links.add({}, g_now, 80);
+    fpv::Overlay o;
+    v.show(o, s, "Listening.");
+    CHECK(o.quad.head.text == "ELRS LOST" && (o.quad.time == "1:12" || o.quad.time == "1:13"));
+    q = panel(2, true);
+    CHECK(q.head.text == "ARMED" && (q.time == "1:14" || q.time == "1:15"));
+    q = panel(30, false);
+    CHECK(q.head.text == "DISARMED" && (q.time == "\xc2\xb7 FLEW 1:14" || q.time == "\xc2\xb7 FLEW 1:15"));
+    q = panel(5, true);
+    CHECK(q.time == "0:04" || q.time == "0:05");
+    s.elrs_link = -1;
+  }
   { // the HUD: the same link's panel; the sticks it leans with only for a HUD that moves, also with the Ground OSD off
     fpv::StickNav air;
     fpv::ElrsView v(uart, air);

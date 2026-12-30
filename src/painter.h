@@ -55,6 +55,7 @@ public:
   // A rounded rectangle filled (r: its corners' radius; h / 2 for a pill, w / 2 = h / 2 for a disc), or its outline
   void rect(float x, float y, float w, float h, Rgba c, float r = 0);
   void outline(float x, float y, float w, float h, Rgba c, float r, float line = 1);
+  void line(float x0, float y0, float x1, float y1, float wide, Rgba c); // a straight one, any way
   // A drawing in one colour: an SVG's path (M, L, C and Z, absolute, even-odd) in a square of `box`, filled in one of px
   // pixels. Made once, and anew when a name comes in another size
   struct Mask {
@@ -81,7 +82,7 @@ private:
   };
   Font &font(int px, Face face);
   void bake(Font &f, int px, Face face);
-  void shape(float x, float y, float w, float h, Rgba c, float r, float line);
+  void shape(float x, float y, float w, float h, Rgba c, float r, float line, float ux = 1, float uy = 0); // ux, uy: where its width points, turned about its middle
   void push(GLuint tex, const float *v, size_t floats);
 
   struct File {

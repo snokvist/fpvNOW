@@ -29,9 +29,9 @@ namespace fpv {
 
 // ---- what input does: R records, F / F11 / a double click full screen, Esc leaves it (or the menu), Q quits
 
-void Window::Impl::key(uint32_t code, bool shift, const char *typed) {
+void Window::Impl::key(uint32_t code, bool shift, const char *typed, bool by_pad) {
   dirty = true;
-  if (menu->key(code, shift, typed, steady_s())) { // (the menu's keys first, while it is open)
+  if (menu->key(code, shift, typed, steady_s(), by_pad)) { // (the menu's keys first, while it is open)
     host->update_pointer();
     return;
   }
@@ -247,6 +247,17 @@ void lay_out(Painter &pt, const Overlay &ov, bool hud, int w, int h, int px, int
     pt.rect(x - em * 0.6f, y - em * 1.1f, all + em * 1.2f, em * 1.55f, shade, em * 0.75f);
     pt.rect(x, y - em * 0.33f - dot / 2, dot, dot, skin::kRecord, dot / 2);
     pt.text(x + dot + em * 0.5f, y, ov.recording, em_px, skin::kText);
+  }
+  if (const Figure &b = ov.own_battery; hud && !b.text.empty()) { // this computer's own battery, low: top right, level with the clock
+    const bool bad = b.level == 2;
+    const Rgba c = bad ? Rgba{1, 1, 1, 1} : skin::kWarn;
+    const float bw = std::round(em * 1.5f), bh = std::round(em * 0.8f), tw = pt.width(b.text, em_px), all = bw + em * 0.6f + tw, x = std::round(static_cast<float>(w) - m - em * 0.6f - all), y = m + em;
+    const float top = std::round(y - em * 0.33f - bh / 2), line = std::max(1.f, std::round(em / 10));
+    pt.rect(x - em * 0.6f, y - em * 1.1f, all + em * 1.2f, em * 1.55f, bad ? skin::kRecord : shade, em * 0.75f);
+    pt.outline(x, top, bw, bh, c, em * 0.15f, line);
+    pt.rect(x + bw, top + bh * 0.3f, line * 1.5f, bh * 0.4f, c);
+    pt.rect(x + 2 * line, top + 2 * line, (bw - 4 * line) * (bad ? 0.12f : 0.25f), bh - 4 * line, c);
+    pt.text(x + bw + em * 0.6f, y, b.text, em_px, c);
   }
   if (!ov.status.empty()) { // what is to be said, beside the prop
     using Face = Painter::Face;
@@ -475,7 +486,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       dirty = true;
     }
     for (const unsigned k : p.pad.read(now, p.active))
-      p.key(k, false, "");
+      p.key(k, false, "", true);
     const bool input = p.dirty; // (a click or a key: drawn at once)
     if (p.dirty)
       p.dirty = false, dirty = true;
@@ -484,6 +495,9 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       const double step = ov.sticks[0] >= 0 || ov.lean[0] >= 0 || p.s->stick_link >= 0 ? 0.025 : 0.1;
       next_overlay = next_overlay + step > now ? next_overlay + step : now + step;
       Overlay o = overlay();
+      o.own_battery = p.battery.low(now);
+      if (!p.s->hud && !o.own_battery.text.empty()) // (characters: under the link's)
+        o.osd.push_back(o.own_battery);
       const std::optional<Nav> nav = std::exchange(o.nav, {});
       if ((nav && p.menu->nav(*nav, now, true)) || p.menu->idle(now))
         dirty = true, p.host->update_pointer();

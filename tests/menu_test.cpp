@@ -19,6 +19,7 @@ float Painter::width(const std::string &s, int px, Face) { return 0.55f * static
 std::vector<std::string> Painter::wrap(const std::string &s, int, float, Face) { return {s}; }
 void Painter::rect(float, float, float, float, Rgba, float) {}
 void Painter::outline(float, float, float, float, Rgba, float, float) {}
+void Painter::line(float, float, float, float, float, Rgba) {}
 Painter::Mask Painter::drawing(const std::string &, const char *, int, float) { return {}; }
 void Painter::mask(const Mask &, float, float, Rgba, float, const Rounded *) {}
 void Painter::draw(int, int) {}
@@ -99,6 +100,33 @@ int main() {
     CHECK(b.go("DS") == "move 64;");
     b.st.camera_channel = 64, b.draw();
     CHECK(b.go("S").empty());
+  }
+  { // a channel with a camera on it: that one is watched; a free one: the camera goes there, where it takes commands
+    Bench b(true, 4);
+    b.s.camera_id = 7, b.st.camera = "x", b.st.camera_name = "0007", b.st.camera_channel = 36, b.st.commands = true;
+    b.st.cameras = {{7, "", "", false, "0007", 44, 3}, {8, "", "", false, "0008", 40, 2}, {9, "", "", false, "0009", 40, 3}}, b.draw();
+    CHECK(b.go("SS").empty());             // (its own)
+    CHECK(b.go("DS") == "camera 9;");      // (of two the stronger)
+    CHECK(b.go("DS") == "move 44;");       // (where its own was when the scan ran)
+    b.st.commands = false, b.draw();
+    CHECK(b.go("S").empty() && b.go("US") == "camera 9;");
+    b.st.scanning = true, b.draw(); // (the last scan's are not shown while there is a new one)
+    CHECK(b.go("S").empty());
+    Bench n(true, 4); // no camera picked: in at Scan
+    CHECK(n.go("SS") == "scan;");
+  }
+  { // one found is watched by a click on its name, on its column too; names over each other: each its own
+    Bench b(false, 0);
+    b.s.band = 'F', b.st.scanned = true, b.st.found = {{5740, 30}, {5760, 30}, {5780, 30}, {5800, 30}}, b.draw();
+    for (const int want : {5740, 5760, 5780, 5800}) {
+      const float x = 360 + static_cast<float>(want - 5350) / 620 * 868.6f;
+      b.did.clear(), b.m.press(x, 640), b.m.release(), b.draw();
+      CHECK(b.did == "tune " + std::to_string(want) + ";");
+      bool named = false;
+      for (float y = 480; y < 575 && !named; y += 4)
+        b.did.clear(), b.m.press(x, y), b.m.release(), b.draw(), named = b.did == "tune " + std::to_string(want) + ";";
+      CHECK(named);
+    }
   }
   { // the choices change while one is marked: none is taken
     Bench b(true, 3);

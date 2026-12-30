@@ -30,6 +30,14 @@ private:
   UartSticks &_uart;
   double _looked = 0; // (steady_s) when for serial ports last
   bool _ports = false;
+  // How long the shown link's quad has been armed, "2:34"; it goes on while the link is lost: the quad may still fly. Then how long it
+  // was. One that was armed when it was first heard: not known, so nothing
+  struct Flight {
+    int id = -1;
+    bool stood = false, flies = false; // it was heard disarmed; its arming was
+    double since = 0, was = -1;        // (steady_s); the last flight's length, s
+  } _flight;
+  std::string flight(const ElrsLink &l);
 };
 
 } // namespace fpv

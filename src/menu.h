@@ -34,10 +34,12 @@ struct AdapterRow { // an adapter in the Signal tab: its name, its figures, and 
   bool operator==(const AdapterRow &) const = default;
 };
 
-struct LinkRow { // one to pick from: an ExpressLRS link in the ELRS tab, a camera in digital's Channel tab
+struct LinkRow { // one to pick from: an ExpressLRS link in the ELRS tab, a camera in digital's Find camera tab
   int id;
   std::string title, detail;
   bool shown; // the one on the picture
+  std::string name = {};     // a camera's, short: for its channel's button
+  int channel = 0, bars = 0; // ... where the scan heard it, and how well (0 to 4)
   bool operator==(const LinkRow &) const = default;
 };
 
@@ -50,8 +52,11 @@ struct MenuState {
   bool scanning = false;
   int scan_step = 0, scan_steps = 0;
   bool scanned = false;     // a scan has run since the start
+  int scan_age = 0;         // ... so many minutes ago
   std::vector<Found> found; // the last scan's
-  bool can_scan = true;             // (analog: the first 8812BU does it)
+  std::vector<float> looked; // analog, while it scans: the middle of each step so far (MHz), the one it is at last
+  float reach = 0;           // ... and how far to either side a step looks
+  bool can_scan = true;      // (analog: with an adapter on the picture)
   std::vector<AdapterRow> adapters; // the Signal tab's
   int gain_max = 63;
   bool elrs_tab = false;      // an adapter can listen for ExpressLRS: the ELRS tab
@@ -66,7 +71,10 @@ struct MenuState {
   std::vector<LinkRow> elrs;  // ... the links heard
   // Digital video (Settings::digital: its own Channel, View, Signal and Camera in place of the analog tabs)
   std::string camera, camera_note; // the camera, how it is heard ("": none picked)
+  std::string camera_name;         // ... in short
+  int camera_bars = 0;             // ... its signal, 0 to 4
   std::vector<LinkRow> cameras;    // those the last scan found
+  std::vector<int> busy;           // ... and how busy each of kCameraChannels was, % (-1: no reading)
   std::vector<std::string> tx_ports, tx_names; // the adapters to choose the transmitting one from (as Settings::tx_port), and their names; one: it, no choice; empty: not shown
   std::string tx_port, tx_note;      // ... the one that does; the words under it
   bool sound = false;              // sound comes with the video
@@ -137,7 +145,8 @@ public:
   // Keys (evdev codes): Esc closes; Tab and Shift+Tab change the tab; the arrows and Enter: nav; typed: what the key types in
   // the keyboard's layout (UTF-8), for a text field while it is being typed in (printable ASCII; Enter or Esc ends that).
   // True: taken.
-  bool key(unsigned code, bool shift, const char *typed, double now);
+  // pad: from a gamepad (for the key hints).
+  bool key(unsigned code, bool shift, const char *typed, double now, bool pad = false);
 
 private:
   struct Hit {
@@ -164,13 +173,32 @@ private:
   void go(int tab);
   struct Item;
   void focus(Painter &p, const std::vector<Item> &before); // where the steps are, over the page
+  void contours(Painter &p, float x0, float w, float h, Rect rail, Rect card); // the lines behind the two
+  // What the keys, the buttons or the sticks do now, under the card: only while the steps are by them, and for what was used last
+  void hints(Painter &p, float x, float y, bool under);
   void segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   // The one selected; a click opens the list of all under it (drawn last, over the page: drop_list)
   void dropdown(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   void drop_list(Painter &p, float w, float h);
   void toggle(Painter &p, Rect r, bool on, std::function<void(bool)> set);
-  // Scan and what it is doing (what: what it looks for, "video"), from y; returns where more can go beside it
-  float scan_row(Painter &p, Rect c, float y, const MenuState &st, const std::string &what);
+  // Scan and what it is doing (what: what it looks for, "video"), from y
+  void scan_row(Painter &p, Rect c, float y, const MenuState &st, const std::string &what);
+  // The channel the steps are on, in words at the right end of Scan's row (bars: -1: none)
+  void says(Painter &p, Rect c, float y, const std::string &name, const std::string &mhz, int bars, const std::string &words);
+  // What was found, over the columns of a tab's chart: a name each at its x, higher where it would lie on another, with a line down
+  // to `floor` (none over `top`). act: a click, or Select, on it (none: it only shows)
+  struct Tag {
+    float x = 0;
+    std::string name;
+    int bars = -1;   // (-1: none)
+    bool on = false; // the one on the picture
+    int id = -1;
+    std::function<void()> act;
+    std::string does;
+  };
+  void tags(Painter &p, Rect c, float top, float floor, float unit, const std::vector<Tag> &tags);
+  void see_first(Painter &p, Rect c, float y, const std::string &title, const std::string &words); // where a chart will be
+  static constexpr int kTileId = 0x10000; // (+ which one: a channel's button)
   // The rows to pick from, a tile each as far as they fit, the one shown lit
   void link_rows(Painter &p, Rect c, float y, const std::vector<LinkRow> &rows, std::function<void(int id)> pick);
   // A slider with its value in words on its left; t: where it is, 0..1; step: of one Up; returns its height
@@ -216,6 +244,7 @@ private:
     bool list = false;             // a drop-down
     int id = -1;                   // a link's, a camera's, a signal's found, an adapter's row: they can move
     bool hand = false;             // not by sticks: a text field, what forgets one, whose link it is
+    std::string does = {};         // what Select does there, for the key hints; "": nothing to say
   };
   static constexpr int kOnTabs = -1, kOnPreview = -2;
   std::vector<Item> _items;       // REC and the switch over the tabs, then from _page on the page's
@@ -224,6 +253,8 @@ private:
   int _focus = kOnTabs, _at = 0;  // where: an item, on the tabs or on the preview under them; the choice among an item's while inside it
   bool _inside = false;
   bool _stepping = false; // the last input was a step: where they are is shown
+  enum class By { Keys, Pad, Sticks } _by = By::Keys; // ... and what it was made with
+  int _marked = -1;       // the id of the thing they are on, as last drawn (-1: none, or it has no id)
   double _shut_at = 0;    // when a menu the sticks opened closes by itself (0: it does not)
   std::function<void(float x)> _dragging; // the slider under the pointer, while it is held
 };

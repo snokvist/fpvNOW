@@ -639,6 +639,29 @@ void card_hangs() {
   CHECK(why.empty() && told && g_opens["card"] >= 3 && longest < 1);
 }
 
+// The computer's own card alone: it scans, too; taken off the picture meanwhile, the scan is over, and with nothing on the picture there is none
+void card_scans() {
+  SdrCard card;
+  int step = 0;
+  const std::string why = run("the card alone scans", {}, {}, 2, [&](double t, const fpv::Overlay &o) {
+    CHECK(t < 10);
+    if (step == 0 && has(o, "MT7922 searching")) {
+      CHECK(o.menu.can_scan && !o.menu.scanning);
+      fpv::g_menu.scan(), step = 1;
+    } else if (step == 1 && o.menu.scanning) {
+      fpv::g_set->card = fpv::Job::Off, fpv::g_menu.jobs(), step = 2;
+    } else if (step == 2) {
+      CHECK(!o.menu.scanning && !o.menu.can_scan);
+      fpv::g_menu.scan(), step = 3;
+    } else if (step == 3) {
+      CHECK(!o.menu.scanning);
+      return true;
+    }
+    return t > 10;
+  }, &card, fpv::Job::Picture, {}, fpv::Job::Picture);
+  CHECK(why.empty() && step == 3);
+}
+
 // Off while a hung card is being opened again (shut: which would fail): closed once, not twice; and on again, now well, nothing of
 // before is left
 void card_off(bool shut) {
@@ -909,6 +932,7 @@ int main() {
   cases.push_back(mt_elrs);
   cases.push_back(mt_alone);
   cases.push_back(mt_scan);
+  cases.push_back(card_scans);
   cases.push_back([] { card_off(false); });
   cases.push_back([] { card_off(true); });
   cases.push_back([] { card_stops(fpv::Job::Picture); });

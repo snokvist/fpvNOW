@@ -708,6 +708,7 @@ void Adapter::next_step(const wsdr::BankMeta &now) {
   }
   _scan_cfg = now.cfg;
   _scan_hw = std::round(hz / 5e6) * 5e6;
+  _scan_st.looked.push_back(static_cast<float>(_scan_hw / 1e6)), _scan_st.reach = _feed ? 7 : 16.5f;
   _scan_same = std::abs(now.centre_hz - _scan_hw) < 1e3;
   retune(hz);
 }
@@ -715,7 +716,7 @@ void Adapter::next_step(const wsdr::BankMeta &now) {
 // A bank while scanning: the step's own (its retune's settings generation, past the one before), path A, to the
 // Scanner; its step taken, the next (unless the scan was ended meanwhile: tune, park)
 void Adapter::scan_bank(const Bank &b) {
-  if (std::abs(b.meta.centre_hz - _scan_hw) >= 1e3 || (b.meta.cfg == _scan_cfg && !_scan_same))
+  if (std::abs(b.meta.centre_hz - _scan_hw) >= 1e3 || (b.meta.cfg == _scan_cfg && !_scan_same && !_feed)) // (a feed's banks say only where they were taken)
     return;
   unpack_a(b);
   if (!_scanner.take(_a.data(), _a.size(), b.meta.seq, b.meta.centre_hz))
@@ -743,7 +744,7 @@ void Adapter::run() {
       std::lock_guard<std::mutex> l(_scan_m);
       if (_scan_req) {
         _scan_req = false;
-        _scanner.start();
+        _scanner.start(_feed ? PciFeed::kFs : Scanner::kFs);
         _mode = Mode::Scan;
         next_step(b->meta);
       }

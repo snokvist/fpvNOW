@@ -284,6 +284,7 @@ void Hud::panel(const HudPanel &p, int side) {
     over -= p.big.text.empty() ? 16 : 6;
   const float big = over, top = p.big.text.empty() ? over - 6 : big - 63;
 
+  const std::string head = p.head.text + (p.time.empty() ? "" : " " + p.time);
   _z = -kBehind;
   { // the ground and its two lines, with a gap for the head
     const float h = kFoot - top, mid = top + h / 2;
@@ -299,18 +300,20 @@ void Hud::panel(const HudPanel &p, int side) {
       line(top, -kBleed, kShoulder);
     } else {
       // (the head is in front: seen from the middle, what is under it lies nearer the edge)
-      const float w = width(p.head.text, 24, SemiBold);
+      const float w = width(head, 24, SemiBold);
       line(top, -kBleed, kIn - 8), line(top, kIn + w + 12, kShoulder);
     }
     line(kFoot - 2.6f, -kBleed, kShoulder);
   }
   _z = 0;
   if (!p.head.text.empty()) {
-    const float w = width(p.head.text, 24, SemiBold);
+    const float w = width(head, 24, SemiBold);
     Figure f = p.head;
     const Rgba c = f.level == 1 ? kLive : kQuiet;
     f.level = f.level == 2 ? 2 : 0;
-    figure(from(kIn, w), top + 9, f, 24, SemiBold, c);
+    const float x = figure(from(kIn, w), top + 9, f, 24, SemiBold, c);
+    if (!p.time.empty())
+      text(x + width(" ", 24, SemiBold) + (p.head.level == 2 ? 5 : 0), top + 9, p.time, 24, SemiBold, p.head.level > 0 ? kText : kQuiet);
   }
   float room = kOut - kIn; // for what is beside the big figure
   if (!p.big.text.empty()) {

@@ -60,6 +60,26 @@ static HudPanel hud(const ElrsLink &l, bool wired) {
   return h;
 }
 
+std::string ElrsView::flight(const ElrsLink &l) {
+  Flight &f = _flight;
+  if (f.id != l.id)
+    f = {}, f.id = l.id;
+  const double now = steady_s();
+  if (!l.lost && l.steady_arm == 0) {
+    if (f.flies)
+      f.was = now - f.since;
+    f.stood = true, f.flies = false;
+  } else if (!l.lost && l.steady_arm == 1 && f.stood && !f.flies) {
+    f.flies = true, f.since = now;
+  }
+  const double s = f.flies ? now - f.since : f.stood ? f.was : -1;
+  if (s < 0)
+    return "";
+  char b[24];
+  std::snprintf(b, sizeof b, "%d:%02d", static_cast<int>(s) / 60, static_cast<int>(s) % 60);
+  return b;
+}
+
 void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   MenuState &m = o.menu;
   char b[96];
@@ -145,6 +165,11 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
       std::snprintf(b, sizeof b, wired ? "ELRS UART" : "ELRS %d Hz", pick->rate);
       o.osd.push_back(pick->lost ? Figure{"ELRS lost", 2} : Figure{b});
       o.quad = hud(*pick, wired);
+      const std::string time = flight(*pick);
+      if (!time.empty())
+        o.quad.time = _flight.flies ? time : "\xc2\xb7 FLEW " + time;
+      if (pick->lost && _flight.flies)
+        o.osd.push_back({"Armed " + time, 1});
       if (!pick->lost && s.hud && s.hud_moves) // (each one the middle of its last three: one read wrong moves nothing)
         std::copy(pick->steady, pick->steady + 4, o.lean.begin());
       if (!pick->lost) {
@@ -162,7 +187,9 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
         if (!pick->mode.empty())
           o.osd.push_back({pick->mode});
         if (pick->arm >= 0)
-          o.osd.push_back(pick->arm ? Figure{"Armed", 1} : Figure{"Disarmed"});
+          o.osd.push_back(pick->arm ? Figure{_flight.flies ? "Armed " + time : "Armed", 1} : Figure{"Disarmed"});
+        if (!_flight.flies && !time.empty())
+          o.osd.push_back({"Flew " + time});
         if (pick->sticks[0] >= 0)
           std::copy(pick->sticks, pick->sticks + 4, o.sticks.begin());
       }

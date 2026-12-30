@@ -52,6 +52,13 @@ std::string name(int id, int channel) {
   return b;
 }
 
+std::string short_name(int id) {
+  char b[8];
+  std::snprintf(b, sizeof b, "%04X", static_cast<unsigned>(id) & 0xFFFF);
+  return b;
+}
+int bars_of(double dbm) { return dbm >= -60 ? 4 : dbm >= -70 ? 3 : dbm >= -78 ? 2 : 1; } // (-78: where the figures turn yellow)
+
 // A camera that is someone else's to fly: only watched, unless the menu then says otherwise
 bool only_watch(const LinkProcess::Camera &c) { return c.other_ground || c.key == "other"; }
 
@@ -61,7 +68,7 @@ LinkRow row(const LinkProcess::Camera &c, bool shown) {
     d += " \xc2\xb7 has your key";
   if (only_watch(c))
     d += std::string(" \xc2\xb7 ") + (c.other_ground ? "linked to another viewer" : "has another key") + ": opens without Retransmission";
-  return {c.id, name(c.id, c.channel), d, shown};
+  return {c.id, name(c.id, c.channel), d, shown, short_name(c.id), c.channel, bars_of(c.rssi)};
 }
 
 const char *heard(const LinkProcess::Live &l) {
@@ -290,7 +297,8 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       m.tone = picture ? MenuState::Tone::Locked : MenuState::Tone::Searching;
       m.headline = picture ? "" : "No video";
       m.detail = o.status.empty() ? "Watching " + name(s.camera_id, s.camera_channel) : link && live.known && !picked && !scan.running && link->problem().empty() ? "Pick a camera: Scan, then click yours" : o.status;
-      m.scanning = scan.running, m.scanned = scan.done, m.scan_step = scan.step, m.scan_steps = scan.steps;
+      m.scanning = scan.running, m.scanned = scan.done, m.scan_step = scan.step, m.scan_steps = scan.steps, m.busy = scan.busy;
+      m.scan_age = scan.done ? static_cast<int>((steady_s() - scan.at) / 60) : 0;
       std::vector<LinkProcess::Camera> found = scan.found; // yours first, then the strongest: not all may fit
       std::stable_sort(found.begin(), found.end(), [](const LinkProcess::Camera &a, const LinkProcess::Camera &b) {
         return std::pair(a.key == "ours", a.rssi) > std::pair(b.key == "ours", b.rssi);
@@ -298,7 +306,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       for (const LinkProcess::Camera &c : found)
         m.cameras.push_back(row(c, c.id == s.camera_id && c.channel == s.camera_channel));
       if (picked)
-        m.camera = name(s.camera_id, s.camera_channel), m.camera_note = heard(live);
+        m.camera = name(s.camera_id, s.camera_channel), m.camera_note = heard(live), m.camera_name = short_name(s.camera_id), m.camera_bars = live.rssi && live.received.value_or(0) > 0 ? bars_of(*live.rssi) : 0;
       if (radio && (s.retransmit || can_carry) && link->adapters().size() + can_carry > 1) {
         m.tx_port = link->port();
         if (m.tx_port.empty()) { // (on its way: the one it will be)
@@ -341,14 +349,15 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       if (job && !listener.on())
         m.elrs_note = card_elrs() && !card->words().empty() ? card->words() : listener.deaf(s);
       m.has_key = has_link_key();
-      m.commands = live.commands && live.moving_to == 0, m.quality = live.quality, m.camera_channel = s.camera_channel;
+      m.commands = live.commands && live.moving_to == 0, m.quality = live.quality, m.camera_channel = picked ? s.camera_channel : 0;
       if (live.moving_to > 0)
         moving = live.moving_to;
       m.move_note = link && link->busy()                    ? link->said()
                     : live.moving_to > 0                      ? "Moving to channel " + std::to_string(moving) + ": it goes back by itself if the link does not hold there"
+                    : !picked                               ? "Scan, then press your camera"
                     : !live.commands                        ? locked(live, picked, s.retransmit, m.has_key, false)
                     : moving > 0 && moving != s.camera_channel ? "The link did not hold on channel " + std::to_string(moving) + ": back on " + std::to_string(s.camera_channel)
-                                                            : "Moves the camera and this adapter together. If the link does not hold there, both come back after 10 s. Do it on the ground";
+                                                            : "Press a camera to watch it, or a free channel to move yours there. If the link does not hold, it comes back after 10 s. Do it on the ground";
       m.locked_note = live.moving_to > 0 || (link && link->busy()) ? m.move_note : locked(live, picked, s.retransmit, m.has_key, true);
       m.settings = live.settings;
       if (link)

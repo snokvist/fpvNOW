@@ -17,7 +17,8 @@ with the channel's name.
 **The HUD** shows the figures on two orange panels in the bottom corners, turned away from you as fpvOS's are: the quad's
 on the left (from the ExpressLRS link; none without one), the video's on the right, the sticks between them. A figure that
 is not quite right is yellow; one that is badly off is white on a red block, the battery's at 20 % and 10 %. Where the flight
-controller measures the current, the HUD also has the mAh used and the current now. The panels lean with your sticks
+controller measures the current, the HUD also has the mAh used and the current now. After ARMED is how long the quad has been armed. It runs on while the link is lost, as the quad may still fly, and after landing it says how
+long the flight was (none for a quad that was armed when fpvNOW first heard it). This computer's own battery is said at the top right, at 20 % and under and only on battery. The panels lean with your sticks
 (**HUD moves**), which needs an ExpressLRS link too. On an analog picture the panels cover what the quad's own OSD has in
 those corners.
 
@@ -37,6 +38,7 @@ say what is shown, in both styles.
 **The menu** (a click on the picture, or M, Enter, Space; Esc, M or a click on the small picture closes it) is
 fpvDROID's: the tabs on a rail with the live picture at its foot, the tab's settings in a card, the status line
 along the top with **REC** and **EXIT** at its right end; EXIT quits fpvNOW.
+With keys, a gamepad or a radio's sticks, a line at the menu's foot says what each does now ("Watch R2"); it goes away when the mouse is used.
 The logo's prop at its top left and the blade that marks the chosen tab move when it opens and when the tab changes.
 
 **With a gamepad**, the Steam Deck's own controls too: up and down on the D-pad move (on and on while held), A (the lower button) selects, B (the right one) goes back,
@@ -52,10 +54,11 @@ they came (the camera's own OSD is in its picture); analog video is encoded on t
 
 The switch over the tabs: **Analog** or **Digital**, kept for the next start, or **Sim**, which is not ([a game's quad, as analog](simulator.md)). Analog's tabs:
 
-- **Channel:** the band (R F A B E L), its eight channels (a click watches one), and **Scan**: the first adapter
-  retunes through fpvDROID's plan (5645-5945 MHz, then the low band, about 30 steps, 15 s), finds the signals and
-  checks each for a picture; then the channel watched before if it was seen, else the strongest. What it found is
-  listed with signal bars (a click watches it); a strong VTX's copy beside it is left out.
+- **Channel:** the band (R F A B E L), its eight channels (a click watches one), and **Scan**: the first adapter on the picture, the
+  built-in Wi-Fi too, retunes through fpvDROID's plan (5645-5945 MHz, then the low band, about 30 steps, some seconds), finds the
+  signals and checks each for a picture; then the channel watched before if it was seen, else the strongest. What it found has
+  signal bars on its channel's button, and is in the chart below: a column for each, as high as its bars (a click on it or its name
+  watches it). A strong VTX's copy beside it is left out. The chart shows video only, not Wi-Fi or other noise.
 - **View:** aspect ratio (4:3, 16:9), the full-screen picture's figures (None, Minimal, Full) and their style (the HUD, or characters), full screen.
   **Sound** (on by default): the video transmitter's, from its carrier at 6.5 or 6.0 MHz (found by itself); short bursts of interference are bridged; silent where it has none or the signal is
   too weak for it. With two adapters, from the one that gives most of the picture.
@@ -74,7 +77,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
   submodule, run directly as root or by `sudo -n` (passwordless sudo; it never prompts). In SDR mode the PC has no
   Wi-Fi or Bluetooth. (Passwordless sudo for just these two scripts protects nothing: whoever can change them, in your
   checkout, has root.)
-  An **RTL8822CE** (Steam Deck) has the same jobs, but cannot scan. While it has the job there is no Wi-Fi and
+  An **RTL8822CE** (Steam Deck) has the same jobs. It scans channel by channel (33 steps), as it sees half as much at once. While it has the job there is no Wi-Fi and
   the computer does not sleep; it goes back to Wi-Fi at Off or when fpvNOW ends, also after a crash. Needs root or passwordless
   sudo. **Nothing limits which memory the card writes to.** If its row says that it could not be given back, restart the computer.
 - **With no 8812BU** the card alone gives the picture: give it the job, and pick the channel. An 8812BU plugged in later is
@@ -144,7 +147,9 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   correction**, **recording** on its memory card and recording from power-on. A new power is on trial: kept after 10 s of good link and picture (a higher one: any picture), else
   the camera goes back to the old one by itself. One set too low cannot be raised from here once the link is lost.
   **Auto**, where the camera has it, turns the power down while the signal is strong and up when it gets weak, with no trial.
-- **Camera channel** (the same conditions): a move takes both ends along and goes back by itself where the link does not
+- **Camera channel:** the 25 channels, **Scan**, and a chart of how busy each one was in the last scan (your camera's own video counts
+  too; one look of 140 ms each, so scan again before you trust a quiet one). A channel with a camera on it shows its name and signal: a click watches that camera. A click on a
+  free one moves yours there, under the same conditions as Camera settings: a move takes both ends along and goes back by itself where the link does not
   hold. On the ground, not in flight.
 - **ELRS** (with a second 8812BU, the computer's own card or a receiver on USB): as analog's.
 

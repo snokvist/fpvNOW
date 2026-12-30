@@ -49,6 +49,7 @@ struct HudPanel {
     bool operator==(const Bar &) const = default;
   };
   Figure head;       // in the line along the top (level 1: in the live orange)
+  std::string time;  // ... after it: how long the quad flies, or flew
   Figure big;        // the figure to be read at a glance
   std::string unit;  // ... its unit
   Figure beside;     // at the big one's far side
@@ -76,6 +77,7 @@ struct Overlay {
   HudPanel quad, video;            // the same figures for the HUD (Settings::hud): osd's, and left's with right's
   std::array<int, 4> lean{-1, -1, -1, -1}; // the sticks its panels lean with (as sticks; also where those are not shown)
   std::optional<Nav> nav;          // a step through the menu, from a radio's sticks
+  Figure own_battery;              // this computer's own, low (own_battery.h; the window puts it here); "": nothing to say
   std::string recording;           // how long it has recorded ("0:12"): with a red dot, top middle; "": it does not
   MenuState menu;
   bool operator==(const Overlay &) const = default;

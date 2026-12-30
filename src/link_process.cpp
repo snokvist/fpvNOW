@@ -157,7 +157,12 @@ void LinkProcess::read_scan() {
     _scan.step = j.value("i", 0) + 1, _scan.steps = j.at("n");
     if (!done)
       return;
-    _scan.running = false, _scan.done = true, _scan_seq = j.at("seq");
+    _scan.running = false, _scan.done = true, _scan_seq = j.at("seq"), _scan.at = steady_s();
+    _scan.busy.assign(std::size(kCameraChannels), -1);
+    if (const auto occ = j.find("occ"); occ != j.end())
+      for (const auto &o : *occ)
+        if (const auto k = std::find(std::begin(kCameraChannels), std::end(kCameraChannels), o.at("ch").get<int>()); k != std::end(kCameraChannels) && o.at("busy_pct").is_number())
+          _scan.busy[static_cast<size_t>(k - std::begin(kCameraChannels))] = o.at("busy_pct");
     for (const auto &h : j.at("hits"))
       _scan.found.push_back({std::stoi(h.at("id").get<std::string>(), nullptr, 16), h.at("ch"), h.at("rssi"), h.at("km"), h.at("view_only_why") == "other_ground"});
   } catch (const std::exception &) { // (no answer: asked again at the next tick)
