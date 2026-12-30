@@ -128,7 +128,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
 Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and ends: `src/link_process.h`):
 
 - **Channel:** your camera and how it is heard, the 25 channels, **Update** (a scan of every channel, 4 s), and a chart of how busy each one
-  was, filled as it goes (your camera's own video counts too; one look of 140 ms each, so scan again before you trust a quiet one). A channel with a camera on it
+  was, filled as it goes (your camera's own video counts too; one look of 140 ms each, so scan again before you trust a quiet one; an MT7922 or MT7921 does not measure it, and scans in 10 s). A channel with a camera on it
   shows its name and signal: a click watches that camera. Two on one channel: the button has the stronger, the chart both names, to click too. One that is linked to
   another viewer, or has another key than yours, is opened with Retransmission off, and it stays off until you turn it on. A click on a
   free channel moves your camera there, under the same conditions as Camera settings: a move takes both ends along and goes back by itself where the link does not
@@ -141,7 +141,7 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   (two of a kind: by USB port), not one on ELRS. If it cannot be used, or the link on the RTL8822CE ends, another one does. The **Second adapter**, on USB: **Off** or **Video** (helps to
   receive: one that is unplugged and comes back, or is plugged in later, joins by itself within some seconds, and the picture goes on); or on ELRS by the ELRS tab (an 8812CU if there is one, else an 8812BU, on a USB port of its own as in analog: not two behind one hub). A change of either starts the link
   again: no picture for some seconds, so on the ground. The computer's own card has a row of its own:
-  Off, or on ELRS. An RTL8822CE can
+  Off, or on ELRS. An RTL8822CE, and an MT7922 or MT7921 in a PC with its IOMMU on, can
   also be on **Video** (the same setting as analog's; **Spare** while one is on USB): as the TX adapter, or with no USB adapter plugged in, it carries the
   link and, with Retransmission on, transmits. The computer has no Wi-Fi meanwhile. A USB adapter plugged in later carries the link after the next change of camera, key or Retransmission, or when fpvNOW starts
   again. Changing the camera or the key takes a few seconds longer on this card. A link that ends there

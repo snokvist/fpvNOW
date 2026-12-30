@@ -63,7 +63,7 @@ done
 P=$C/pack/$NAME
 for f in fpvnow now_link pci_rx; do strip -o "$P/$f" "$C/build/$f"; done
 strip -o "$P/fpvnow-v3" "$C/build-v3/fpvnow"
-cp "$C/build/pcie_direct_run.py" "$SRC/VERSION" "$SRC"/release/{install.sh,fpvnow.sh} "$P/"
+cp "$C"/build/{pcie_direct_run.py,mt_link.sh,mt7921_run.sh,pcie_vfio_bind.sh} "$SRC/VERSION" "$SRC"/release/{install.sh,fpvnow.sh} "$P/"
 cp "$SRC/docs/install.md" "$P/INSTALL.md"; cp "$SRC/docs/deploy-ai.md" "$P/DEPLOY-AI.md"; cp "$SRC"/art/*.png "$P/art/"
 cp "$SRC/release/70-fpvnow.rules" "$P/system/"
 tar --zstd -xOf "$C/dl/$VA" usr/lib/gstreamer-1.0/libgstva.so > "$P/gst/libgstva.so"
