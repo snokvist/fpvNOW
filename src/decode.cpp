@@ -672,9 +672,9 @@ void Adapter::elrs_bank(const Bank &b) {
       _a[k] *= turns[_turn], _b[k] *= turns[_turn];
     _es->feed(_a.data(), _a.size(), t_end, t_end, _pk, both ? _b.data() : nullptr);
     if (shifts)
-      _slots.feed(_a.data(), _b.data(), n, t_end, t_end, _pk, links->wanted);
+      _slots.feed(_a.data(), _b.data(), n, t_end, t_end, _pk, std::max(links->wanted.load(), -1));
     else
-      _slots.feed(w, both, n, t_end, t_end, _pk, links->wanted);
+      _slots.feed(w, both, n, t_end, t_end, _pk, std::max(links->wanted.load(), -1));
     links->followed = _slots.follows();
     links->add(_pk, t_end, studio::elrs::kChannels, _es->unread());
     return;

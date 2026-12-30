@@ -20,13 +20,12 @@ struct BankSink;
 
 class SimCard : public Card {
 public:
-  // "@name"; throws when it is taken. real: the computer's own card, which goes back to Wi-Fi meanwhile
-  explicit SimCard(const std::string &socket, Card *real = nullptr);
+  explicit SimCard(const std::string &socket); // "@name"; throws when it is taken
   ~SimCard() override;
   bool on() const override { return true; }
   std::unique_ptr<Adapter> open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) override;
   void want(bool) override {}
-  bool settle() override; // (the real one's: there is none here)
+  bool settle() override { return false; }
   std::string words() const override; // "": a simulator is there
   std::string game() const override;  // its name; "": none
   void waits(std::string words);      // what words() says while there is none
@@ -35,7 +34,6 @@ public:
 
 private:
   void run();
-  Card *const _real;
   int _listen = -1;
   std::unique_ptr<PciFeed> _feed; // the decoder's: what it wants, and the count of its banks (none of them in there)
   std::shared_ptr<BankSink> _sink; // ... which go straight to it

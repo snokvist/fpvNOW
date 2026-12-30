@@ -257,6 +257,20 @@ struct NoCard : fpv::Card { // the computer's own card, on Wi-Fi all the time
   std::string words() const override { return "Off"; }
 };
 
+struct OwnCard : fpv::Card { // ... that is still on its way from Wi-Fi: here once it was asked for
+  OwnCard() : Card("OWN", "OWN", "all") {}
+  bool ours = false, coming = true;
+  int tried = 0;
+  bool on() const override { return ours; }
+  std::unique_ptr<fpv::Adapter> open(int, double, const kp::PictureOpts &, fpv::Picture &) override { throw std::runtime_error("try " + std::to_string(++tried)); }
+  void want(bool on) override {
+    if (!coming)
+      ours = on;
+  }
+  bool settle() override { return std::exchange(coming, false); }
+  std::string words() const override { return ours ? "" : "Off"; }
+};
+
 struct SdrCard : fpv::Card { // ... or ours all the time
   SdrCard() : Card("MT7922", "MT7922", "all") {}
   bool on() const override { return true; }
@@ -797,6 +811,63 @@ void mt_scan() {
   CHECK(st.done && st.step >= 30 && st.step == st.steps && top == 5945e6);
 }
 
+// Sim: no adapter is opened for its picture; its Radio opens one on USB or the computer's own card for ExpressLRS, and lets go of it
+void sim_radio() {
+  g_case = "sim radio";
+  g_devs = {{2, 1}, {3, 1, false, true}}; // an 8812BU, an 8812CU
+  fpv::Settings s;
+  s.set_mode(2);
+  fpv::g_set = &s;
+  fpv::Window win(s, false);
+  fpv::Sound sound;
+  fpv::Recorder rec;
+  fpv::UartSticks uart([] { return std::vector<std::string>{}; }, false);
+  fpv::StickNav air;
+  SdrCard sim;
+  OwnCard own;
+  fpv::AnalogOptions o;
+  o.sim = true, o.own = &own;
+  std::atomic<bool> stop{false};
+  int step = 0;
+  double since = 0, longest = 0, last = 0;
+  g_slow = true; // (the 8812CU takes a second to close: neither the picture nor the menu waits for it)
+  const auto held = [](const char *place) {
+    const std::lock_guard g(g_m);
+    return g_held.count(place) > 0;
+  };
+  fpv::g_look = [&](double t, const fpv::Overlay &v) {
+    const auto next = [&] { step++, since = t; };
+    CHECK(t - since < 6);
+    if (t - since > 6)
+      return true;
+    longest = std::max(longest, t - std::exchange(last, t));
+    CHECK(!own.ours || !held("3-1")); // (taken only once the other one is free)
+    const auto offers = [&](fpv::AdapterRow::Kind k) { return std::any_of(v.menu.adapters.begin(), v.menu.adapters.end(), [&](const fpv::AdapterRow &r) { return r.kind == k; }); };
+    if (step == 0 && t > 2.5) { // on UART: nothing is opened, and both are offered
+      CHECK(!held("2-1") && !held("3-1") && offers(fpv::AdapterRow::Kind::Elrs) && offers(fpv::AdapterRow::Kind::Card) && v.menu.adapters.size() == 2 && !own.ours);
+      s.uart = false, s.rx2 = fpv::Job::Elrs, fpv::g_menu.jobs(), next();
+    } else if (step == 1 && held("3-1") && v.menu.elrs_note.find("Looking for links") != std::string::npos) { // the 8812CU first
+      CHECK(!held("2-1"));
+      s.rx2 = fpv::Job::Picture, s.card = fpv::Job::Elrs, fpv::g_menu.jobs(), next();
+    } else if (step == 2 && own.ours && own.tried > 0 && v.menu.elrs_note.rfind("try ", 0) == 0) { // (why it does not open: there is no Signal tab to say it)
+      s.card = fpv::Job::Off, s.rx2 = fpv::Job::Elrs, fpv::g_menu.jobs(), next();
+    } else if (step == 3 && held("3-1")) {
+      CHECK(!own.ours);
+      const std::lock_guard g(g_m);
+      std::erase_if(g_devs, [](const Dev &d) { return d.cu; });
+      next(), usb_changed();
+    } else if (step == 4 && held("2-1")) { // unplugged: the other one
+      s.rx2 = fpv::Job::Picture, fpv::g_menu.jobs(), next();
+    } else if (step == 5 && t - since > 1.2) {
+      CHECK(!held("2-1") && !own.ours && v.menu.elrs_note == "Off");
+      next();
+    }
+    return step == 6;
+  };
+  CHECK(fpv::run_analog(win, s, sound, rec, &sim, uart, air, o, 0, "", stop).empty() && step == 6 && longest < 0.5);
+  CHECK(g_held.empty());
+}
+
 } // namespace
 
 int main() {
@@ -823,6 +894,7 @@ int main() {
     cases.push_back([d] { one_busy(d[0], d[1], true); });
     cases.push_back([d] { one_busy(d[1], d[0], false); });
   }
+  cases.push_back(sim_radio);
   cases.push_back(cu_gone);
   cases.push_back(cu_shut);
   cases.push_back(cu_slow);

@@ -118,6 +118,28 @@ void ElrsLinks::telemetry(State &l, const studio::elrs::Packet &p) {
   }
 }
 
+bool ElrsLinks::channels_of(State &l, const studio::elrs::Packet &p, Channels &ch) {
+  using namespace studio::elrs;
+  if (p.ota == 4) {
+    if (p.type != kSticks)
+      return false;
+    ch = at_rest();
+    for (size_t i = 0; i < 4; i++)
+      ch[i] = stick_channel(l.out.sticks[i]);
+    ch[4] = l.out.arm ? rc::kHigh : rc::kLow;
+    return true;
+  }
+  if (p.type == kSync) {
+    const int code = p.bytes[3] >> 1 & 7;
+    l.told = true, l.ratio = code ? 256 >> code : 0, l.sixteen = p.bytes[3] & 1;
+    l.unpacker.sync(l.sixteen);
+    return false;
+  }
+  if (mode_for(p.rate_hz)->bytes == kFullBytes) // (its second set of channels is kData in p.type)
+    return l.told && packet_type(p.full) == kSticks && l.unpacker.full(p.full, l.sixteen, ch);
+  return p.type == kSticks && l.unpacker.packet(p.bytes, l.told ? p.nonce : -1 /* (how many bits a "wide" switch has goes by the ratio) */, l.ratio, p.seed, ch);
+}
+
 void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, int channels, bool unread) {
   std::lock_guard<std::mutex> g(_m);
   if (t_utc < _scanned - 0.1) // (the clock was set back: what was before is not to come)
@@ -125,6 +147,13 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
       l.recent.clear(), l.last = std::min(l.last, t_utc);
   if (tap && !pk.empty())
     tap(pk);
+  const auto flies = [&]() -> const State * { // the one flown, while it is heard
+    const auto l = _links.find(static_cast<uint16_t>(_flown));
+    return _flown >= 0 && l != _links.end() && t_utc < l->second.last + kLost ? &l->second : nullptr;
+  };
+  if (const int f = followed; f >= 0 && !(flies() && flies()->four)) // (another radio that is switched on does not take over from it)
+    _flown = f;
+  const int picked = wanted;
   _scanned = t_utc, _fed_at = now_s(), _channels = channels, _unread = unread;
   for (const studio::elrs::Packet &p : pk) {
     auto [it, fresh] = _links.try_emplace(p.seed);
@@ -138,8 +167,13 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
     else if (!fresh && ++l.other < 3) // (a wrong decode)
       continue;
     else // (set anew at the transmitter: nothing said before counts)
-      l.other = 0, l.out.rate = p.rate_hz, l.out.mode.clear(), l.out.battery = l.out.gauged = l.out.metered = l.out.heard = false, l.out.most_volts = 0, l.frame.clear(), l.want = 1, l.gaps.clear();
+      l.other = 0, l.out.rate = p.rate_hz, l.out.mode.clear(), l.out.battery = l.out.gauged = l.out.metered = l.out.heard = false, l.out.most_volts = 0, l.frame.clear(), l.want = 1, l.gaps.clear(), l.unpacker.forget(), l.told = false;
+    if (p.t_utc > l.last + kLost)
+      l.unpacker.forget();
+    const bool late = p.t_utc < l.last; // (the Scanner had it after the slot reader had the next one)
     l.last = std::max(l.last, p.t_utc);
+    if (p.ota == 4 && (l.four = true) && !flies())
+      _flown = p.seed;
     const int type = p.type;
     if (type == studio::elrs::kSync && p.ota == 3 && !std::exchange(l.named, true)) // (what was read of it before, with "wide" switches as another's: Scanner)
       std::erase_if(_order, [&](uint16_t id) { return id != p.seed && !((id ^ p.seed) & ~0x700) && !_links[id].named && _links.erase(id); });
@@ -152,13 +186,22 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
     } else if (type == studio::elrs::kTelemetry) {
       telemetry(l, p);
     }
+    RcChannels c{true, {}, l.out.dbm, l.out.lq};
+    if (!late && channels_of(l, p, c.ch) && channels_to && picked != kNobody && p.seed == (picked >= 0 ? picked : _flown))
+      channels_to(c);
   }
 }
 
 void ElrsLinks::clear() {
   std::lock_guard<std::mutex> g(_m);
   _links.clear(), _order.clear();
-  _channels = 0, _unread = false, followed = -1;
+  _channels = 0, _unread = false, followed = _flown = -1;
+}
+
+int ElrsLinks::flown() const {
+  std::lock_guard<std::mutex> g(_m);
+  const int picked = wanted;
+  return picked >= 0 ? picked : picked == kNobody ? -1 : _flown;
 }
 
 bool ElrsLinks::unread() const {
