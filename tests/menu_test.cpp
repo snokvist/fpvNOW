@@ -169,7 +169,8 @@ int main() {
     const float x = 380, y = 190; // (channel 36)
     CHECK(b.m.point(x, y) && !b.m.point(x + 2, y) && b.m.point(x + 95, y) && b.m.point(-1, -1) && !b.m.point(-1, -1));
     b.go("S");
-    CHECK(!b.m.point(x, y));
+    CHECK(!b.m.point(x, y) && !b.m.point(x + 2, y)); // (the steps are in use: not for a touch of the table)
+    CHECK(b.m.point(x + 95, y) && !b.m.point(x + 97, y)); // moved: the pointer's again
     b.m.open = false;
     CHECK(!b.m.point(x + 95, y));
   }
@@ -193,6 +194,10 @@ int main() {
       CHECK(!rests(0.1) && rests(0.6));
       b.st.found.push_back({5800, 30}), b.draw(); // (without a scan: at once)
       CHECK(!b.m.moving());
+      b.st.scanning = true, b.draw(); // the other mode chosen while it scans: its page shows nothing of this one's scan
+      CHECK(!rests(1));
+      b.s.digital = !digital;
+      CHECK(rests(2));
     }
   }
   { // one found is watched by a click on its name, on its column too; names over each other: each its own

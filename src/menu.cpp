@@ -267,9 +267,8 @@ float Menu::setting_row(Painter &p, Rect c, float y, const std::string &title, c
 Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   const std::vector<Item> before = std::exchange(_items, {});
   _marked = _stepping && _focus >= _page && _focus < static_cast<int>(before.size()) ? before[static_cast<size_t>(_focus)].id : -1;
-  if (const int i = pointed(before); i >= 0)
-    _marked = before[static_cast<size_t>(i)].id;
-  _now = now;
+  if (!_stepping)
+    _marked = pointed(before);
   _hits.clear(), _drop.reset();
   // a dp: the menu (470 dp high, 760 dp wide at least, as fpvDROID's) fits the window
   _dp = std::clamp(std::min(static_cast<float>(h) / 560.f, static_cast<float>(w) / 820.f), 0.8f, 3.f);
@@ -365,10 +364,16 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   _page = _start = static_cast<int>(_items.size());
   if (std::exchange(_to_switch, false) && _focus == kOnTabs)
     _focus = _page - 1; // (the rail's last)
+  const MenuState none, &shown = starting() ? none : st; // (what the mode before found is not this one's)
+  if (_now = now; shown.scanning != _light.on) {
+    _light.on = shown.scanning, _light.since = now;
+    if (_light.on)
+      _born.clear(), _light.at = -1;
+  }
   if (_tab == elrs_tab())
     page_elrs(p, c, st);
   else switch (_tab) {
-  case 0: _s.simulator ? page_sim(p, c, st) : _s.digital ? page_camera_channel(p, c, st) : page_channel(p, c, st); break;
+  case 0: _s.simulator ? page_sim(p, c, st) : _s.digital ? page_camera_channel(p, c, shown) : page_channel(p, c, shown); break;
   case 1: page_view(p, c, st); break;
   case 2: _s.digital ? page_link(p, c, st) : page_picture(p, c); break;
   default: _s.digital ? page_camera(p, c, st) : page_signal(p, c, st); break;
@@ -493,7 +498,7 @@ void Menu::over(Painter &p, const MenuState &st) {
     p.text(x + dp(15), y + dp(8), words, sp(12.5f), skin::kText);
 }
 
-void Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, const std::string &what) {
+void Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, const std::string &what, float until) {
   const int bpx = sp(14);
   const std::string label = "Update";
   const Rect b{c.x, y, p.width(label, bpx) + 2 * dp(18), dp(kScanRowDp)};
@@ -507,24 +512,26 @@ void Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, const std:
     });
     _items.back().does = st.scanning ? "" : "Update";
   }
-  const std::string words = !st.can_scan                             ? _s.digital ? "Waits for the link" : "Needs an adapter on Video (Signal)"
+  const std::string words = starting() ? "" : !st.can_scan                             ? _s.digital ? "Waits for the link" : "Needs an adapter on Video (Signal)"
                             : st.scanning && (st.scan_step < 1 || st.scan_steps < 1) ? "Scanning"
                             : st.scanning                            ? "Scanning " + std::to_string(st.scan_step) + " of " + std::to_string(st.scan_steps)
                             : !st.scanned                            ? "Looks for " + what + " on every channel"
                             : st.found.empty() && st.cameras.empty() ? "No " + what + " found on any channel"
                             : st.scan_age < 1                        ? "Updated just now"
                                                                      : "Updated " + std::to_string(st.scan_age) + " min ago";
-  p.text(b.x + b.w + dp(14), b.y + b.h / 2 + dp(4.5f), words, sp(12.5f), skin::kText2);
+  if (b.x + b.w + dp(14) + p.width(words, sp(12.5f)) + dp(14) < until)
+    p.text(b.x + b.w + dp(14), b.y + b.h / 2 + dp(4.5f), words, sp(12.5f), skin::kText2);
 }
 
-void Menu::says(Painter &p, Rect c, float y, const std::string &name, const std::string &mhz, int n, const std::string &words) {
+float Menu::says(Painter &p, Rect c, float y, const std::string &name, const std::string &mhz, int n, const std::string &words) {
   const float base = y + dp(kScanRowDp) / 2 + dp(4.5f), gap = dp(8.4f), unit = dp(2.9f), bars_w = n >= 0 ? unit * 6.1f + gap : 0;
-  float x = c.x + c.w - p.width(name, sp(14.5f)) - gap - p.width(mhz, sp(12.5f)) - gap - bars_w - p.width(words, sp(12.5f));
-  x = p.text(x, base, name, sp(14.5f), skin::kText) + gap;
+  const float from = c.x + c.w - p.width(name, sp(14.5f)) - gap - p.width(mhz, sp(12.5f)) - gap - bars_w - p.width(words, sp(12.5f));
+  float x = p.text(from, base, name, sp(14.5f), skin::kText) + gap;
   x = p.text(x, base, mhz, sp(12.5f), skin::kText2) + gap;
   if (n >= 0)
     bars(p, x + bars_w - gap, base, unit, std::max(1, n), skin::kAccent, skin::kFillStrong), x += bars_w;
   p.text(x, base, words, sp(12.5f), skin::kText2);
+  return from;
 }
 
 void Menu::see_first(Painter &p, Rect c, float y, const std::string &title, const std::string &words) {
@@ -689,36 +696,23 @@ void Menu::under(Painter &p, float x, float base, const std::string &name, int p
 }
 
 float Menu::grown(int id) {
-  const auto near = _born.lower_bound(id - 3); // (a second look at a transmitter can move it by a little)
-  if (near != _born.end() && near->first <= id + 3) {
-    const float t = static_cast<float>((_now - near->second) / 0.32);
-    _moving |= t < 1;
-    return std::clamp(t, 0.f, 1.f);
-  }
-  _born[id] = _light.on ? _now : 0; // (what was there before the page was: at once)
-  _moving |= _light.on;
-  return _light.on ? 0 : 1;
+  auto near = _born.lower_bound(id - 3); // (a second look at a transmitter can move it by a little)
+  if (near == _born.end() || near->first > id + 3)
+    near = _born.emplace(id, _light.at >= 0 && _light.lit(_now) > 0 ? _now : 0).first; // (what was there before the light was: at once)
+  const float t = std::min(1.f, static_cast<float>((_now - near->second) / 0.32));
+  _moving |= t < 1;
+  return t;
 }
 
-void Menu::light(Painter &p, Rect c, const MenuState &st, float x, float half, float y, float h) {
-  if (st.scanning && !_light.on)
-    _born.clear(), _light = {true, x - half, x - half, _now, 0.25, _now, -1};
-  if (_light.on && st.scanning && st.scan_step != _light.step) {
-    const float at = _light.at(_now);
-    const bool jumps = x < _light.to - half || x > _light.to + 6 * half; // (back to the low band: not across the chart)
-    // (as long as the step before took: adapters differ)
-    _light.takes = _light.step < 0 ? 0.25 : std::clamp(_now - _light.set, 0.1, 0.6);
-    _light.from = jumps ? x - half : at, _light.to = x, _light.set = _now, _light.step = st.scan_step;
-    if (jumps)
-      _light.since = _now;
-  }
-  if (!st.scanning && _light.on)
-    _light.on = false, _light.since = _now;
-  const auto part = static_cast<float>(_light.on ? std::min(1., (_now - _light.since) / 0.12) : 1 - (_now - _light.since) / 0.35);
-  if (part <= 0 && !_light.on)
+void Menu::light(Painter &p, Rect c, float x, float half, float y, float h) {
+  const float part = _light.lit(_now);
+  if (part <= 0)
     return;
   _moving = true;
-  const float at = _light.at(_now), w = half * 1.5f;
+  if (_light.on) // after it, the faster the further off: steps come unevenly, and are told of 10 times a second
+    _light.at = x < _light.at || _light.at < 0 ? x - half : _light.at + (x - _light.at) * (1 - std::exp(static_cast<float>(_light.drawn - _now) / 0.25f)); // (lower: the low band's turn)
+  _light.drawn = _now;
+  const float at = _light.at, w = half * 1.5f;
   for (int i = 0; i < 3; i++) { // its trail
     const float from = std::max(c.x, at - static_cast<float>(i + 1) * w), to = std::min(c.x + c.w, at - static_cast<float>(i) * w);
     if (to > from)
@@ -763,7 +757,7 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
     const Channel *ch = channel_at(static_cast<int>(std::lround(mhz)), _s.band);
     return ch ? ch->name() : std::to_string(static_cast<int>(std::lround(mhz)));
   };
-  heading(p, c, _s.channel_mhz > 0 ? name_of(_s.channel_mhz) + " \xc2\xb7 " + std::to_string(_s.channel_mhz) + " MHz" : "No channel picked",
+  heading(p, c, _s.channel_mhz > 0 ? (channel_at(_s.channel_mhz, _s.band) ? name_of(_s.channel_mhz) + " \xc2\xb7 " : "") + std::to_string(_s.channel_mhz) + " MHz" : "No channel picked",
           std::string(bs[static_cast<size_t>(sel)].name) + ": press one to watch", picker.x - c.x - dp(10));
   // the eight channels, two rows of four: name, frequency, and bars where the scan found video on it
   const std::vector<Channel> chs = channels_of(_s.band);
@@ -790,12 +784,13 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
   }
   // Update, and what the scan is doing
   const float sy = c.y + dp(kScanAtDp);
-  scan_row(p, c, sy, st, "video");
+  float until = c.x + c.w;
   if (marked > 0) {
     const Found *f = at(marked);
-    says(p, c, sy, name_of(marked), std::to_string(std::lround(marked)) + " MHz", f ? bars_for(f->snr_db) : -1,
+    until = says(p, c, sy, name_of(marked), std::to_string(std::lround(marked)) + " MHz", f ? bars_for(f->snr_db) : -1,
          on_it(marked, _s.channel_mhz) ? "Watching" : f ? "Video" : looked(marked) ? "No video" : "Not scanned");
   }
+  scan_row(p, c, sy, st, "video", until);
   // The chart: the band from its lowest channel to its highest, a column of four blocks on each channel of the band chosen and on
   // each transmitter found, filled as its bars are
   constexpr double kFrom = 5350, kTo = 5970;
@@ -806,15 +801,14 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
     const Rgba faint{1, 1, 1, 77 / 255.f};
     if (marked > 0 && (looked(marked) || at(marked)))
       p.rect(x_of(marked) - dp(12), roof - dp(4), dp(24), base - roof + dp(9), {1, 1, 1, 31 / 255.f}, dp(7));
-    light(p, c, st, x_of(st.scan_mhz > 0 ? st.scan_mhz : kLow), x_of(kHalf) - x_of(0), roof - dp(4), base - roof + dp(4));
+    light(p, c, x_of(st.scan_mhz > 0 ? st.scan_mhz : kLow), x_of(kHalf) - x_of(0), roof - dp(4), base - roof + dp(4));
     for (double m = kFrom + 4; m < kTo; m += 4)
       looked(m) ? p.rect(x_of(m) - dp(2), base, dp(4), std::max(1.f, dp(0.7f)), faint) : p.rect(x_of(m) - dp(0.8f), base - dp(1), dp(1.7f), dp(1.7f), faint, dp(0.8f));
-    const float fade = st.scan_age >= 20 ? 0.5f : 1; // (an old scan)
     for (const Channel &ch : chs)
       if (looked(ch.mhz) && std::none_of(found.begin(), found.end(), [&](const Found &f) { return std::abs(x_of(f.mhz) - x_of(ch.mhz)) < 2 * half; }))
         column(p, x_of(ch.mhz), half, base, 0, {}, 1);
     for (const Found &f : found)
-      column(p, x_of(f.mhz), half, base, std::max(1, bars_for(f.snr_db)), faded(skin::kAccent, fade), grown(id_of(f)));
+      column(p, x_of(f.mhz), half, base, std::max(1, bars_for(f.snr_db)), skin::kAccent, grown(id_of(f)));
     // under it the band's channels, the one watched pointed at, and the frequencies
     for (const Channel &ch : chs)
       under(p, x_of(ch.mhz), base, ch.name(), sp(11), ch.mhz == _s.channel_mhz || on_it(marked, ch.mhz), ch.mhz == _s.channel_mhz);
@@ -837,7 +831,7 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
                        _s.watch(mhz);
                        _a.tune();
                      },
-                     on ? "" : "Watch " + name_of(f.mhz), grown(id_of(f))});
+                     on ? "" : "Watch " + name_of(f.mhz), on ? 1 : grown(id_of(f))});
   }
   if (!watched && _s.channel_mhz > 0 && chart)
     names.push_back({x_of(_s.channel_mhz), name_of(_s.channel_mhz), -1, true, -1, {}, ""});
@@ -977,7 +971,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
         best = r;
     return best;
   };
-  const auto risen = [&](const LinkRow &r) { return r.shown ? 1 : grown(kTileId + r.id); };
+  const auto risen = [&](const LinkRow &r) { return r.shown ? 1 : grown(kTileId + 4 * r.id); };
   const auto busy = [&](int i) { return static_cast<size_t>(i) < st.busy.size() ? st.busy[static_cast<size_t>(i)] : -1; };
   const auto level = [](int percent) { return percent < 10 ? 0 : percent < 25 ? 1 : percent < 50 ? 2 : percent < 75 ? 3 : 4; };
   int marked = _marked >= kTileId && _marked < kTileId + kChannels ? _marked - kTileId : -1;
@@ -1018,14 +1012,15 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
   const float y = c.y + dp(kScanAtDp);
   if (st.camera_channel == 0)
     _start = static_cast<int>(_items.size()); // (none picked: in at Update)
-  scan_row(p, c, y, st, "cameras");
+  float until = c.x + c.w;
   if (marked >= 0) {
     const int b = busy(marked);
-    says(p, c, y, std::to_string(kCameraChannels[marked]), std::to_string(5000 + 5 * kCameraChannels[marked]) + " MHz", -1,
+    until = says(p, c, y, std::to_string(kCameraChannels[marked]), std::to_string(5000 + 5 * kCameraChannels[marked]) + " MHz", -1,
          (named.name.empty() ? "" : "Camera " + named.name + (!named.shown ? named.detail : named.bars > 0 ? ", watching" : ", not heard") + " \xc2\xb7 ") +
              (b < 0 ? st.scanned ? "No reading" : "Not scanned" : std::array{"Quiet", "A little busy", "Busy", "Very busy", "Full"}[static_cast<size_t>(level(b))]) +
              (named.name.empty() && can ? " \xc2\xb7 moves your camera here" : ""));
   }
+  scan_row(p, c, y, st, "cameras", until);
   // The chart: a column on each channel, how busy it was
   const float top = y + dp(kScanRowDp) + dp(4), base = c.y + c.h - dp(kBaseDp), roof = base - dp(kCells * kCellDp), group = dp(11), cw = (c.w - 2 * group) / kChannels;
   if (base - top < dp(kChartRoomDp))
@@ -1033,7 +1028,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
   const auto x_of = [&](int i) { return c.x + (static_cast<float>(i) + 0.5f) * cw + group * static_cast<float>(kCameraChannels[i] < 100 ? 0 : kCameraChannels[i] < 149 ? 1 : 2); };
   if (marked >= 0 && busy(marked) >= 0)
     p.rect(x_of(marked) - cw / 2 + dp(0.7f), roof - dp(6), cw - dp(1.4f), base - roof + dp(26), {1, 1, 1, 33 / 255.f}, dp(6));
-  light(p, c, st, x_of(std::clamp(st.scan_step - 1, 0, kChannels - 1)), cw / 2 - dp(0.7f), roof - dp(6), base - roof + dp(6));
+  light(p, c, x_of(std::clamp(st.scan_step - 1, 0, kChannels - 1)), cw / 2 - dp(0.7f), roof - dp(6), base - roof + dp(6));
   for (int i = 0; i < kChannels; i++) {
     if (const int b = busy(i); b < 0) // (not looked at yet, or the adapter cannot tell)
       p.rect(x_of(i) - dp(0.8f), base - dp(4), dp(1.7f), dp(1.7f), skin::kText3, dp(0.8f));
@@ -1333,16 +1328,22 @@ void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
 }
 
 int Menu::pointed(const std::vector<Item> &items) const {
-  for (int i = static_cast<int>(items.size()) - 1; i >= _page && !_stepping; i--) // (the last drawn is on top, as for press())
+  for (int i = static_cast<int>(items.size()) - 1; i >= _page; i--) // (the last drawn is on top, as for press())
     if (items[static_cast<size_t>(i)].r.in(_px, _py))
-      return i;
+      return items[static_cast<size_t>(i)].id;
   return -1;
 }
 
 bool Menu::point(float x, float y) {
+  if (_stepping && x >= 0 && _px >= 0) { // back from the steps, once it is moved: not by a touch of the table
+    if (!open || _inside || _dropped || _typing || std::hypot(x - _px, y - _py) < dp(6))
+      return false;
+    _px = x, _py = y, _stepping = false;
+    return true;
+  }
   const int was = pointed(_items);
   _px = x, _py = y;
-  return open && pointed(_items) != was;
+  return open && !_stepping && pointed(_items) != was;
 }
 
 void Menu::press(float x, float y) {

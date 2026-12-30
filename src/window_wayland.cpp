@@ -262,7 +262,7 @@ const wl_pointer_listener kPointer = {
     },
     +[](void *d, wl_pointer *, uint32_t, wl_surface *) {
       auto *s = static_cast<Seat *>(d);
-      s->in = false, s->h->p->point(-1, -1);
+      s->in = s->button = false, s->h->p->point(-1, -1);
     },
     +[](void *d, wl_pointer *, uint32_t, wl_fixed_t x, wl_fixed_t y) {
       auto *s = static_cast<Seat *>(d);

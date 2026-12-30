@@ -301,6 +301,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   // 50 Hz too): a draw still waiting for the display when the picture comes would hold back every one after it
   const auto move_s = [&p] { return p.vsync || !p.menu->open ? 0.021 : 0.012; };
   double moved = 0; // (the last draw where no fields came)
+  const auto alone = [&](double at) { return at - last_field > (p.menu->open ? 0.1 : kFrozenS); }; // (no fields come: what moves is drawn by itself)
   // So the first field after such a draw leaves its place to the next one; it is drawn itself where none comes in this
   // time, longer than from one field to the next
   constexpr double kNextFieldS = 0.025;
@@ -467,7 +468,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     const bool can_draw = !(p.vsync && p.waiting);
     // (the logo moves with the picture, a draw for each field; by itself only where none come. In the menu as it changes,
     // beside a notice all the time)
-    const auto moves = [&](double at) { return (p.menu->open ? p.menu->moving() : !ov.status.empty() || (p.s->hud && p.hud && p.hud->moving())) && at - last_field > kFrozenS; };
+    const auto moves = [&](double at) { return (p.menu->open ? p.menu->moving() : !ov.status.empty() || (p.s->hud && p.hud && p.hud->moving())) && alone(at); };
     double next = next_overlay;
     if (can_draw && moves(steady_s()))
       next = std::min(next, last_draw + move_s());
@@ -573,7 +574,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     const bool move = moves(now) && now - last_draw >= move_s();
     if (can_draw && (move || (held ? input || now - last_field >= kNextFieldS : dirty && (card || input || now - last_draw > 0.1)))) {
       draw(held);
-      if (now - last_field > kFrozenS)
+      if (alone(now))
         moved = last_draw;
     }
   }

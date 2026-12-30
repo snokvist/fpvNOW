@@ -707,7 +707,9 @@ void Adapter::next_step(const wsdr::BankMeta &now) {
     return;
   }
   _scan_cfg = now.cfg;
-  _scan_hw = std::round(hz / 5e6) * 5e6, _scan_st.mhz = _scan_hw / 1e6;
+  _scan_hw = std::round(hz / 5e6) * 5e6;
+  const double mhz = _scan_hw / 1e6; // (a step can go back a little: told of as where it had got to, but for the low band's turn)
+  _scan_st.mhz = mhz < _scan_st.mhz - 100 ? mhz : std::max(mhz, _scan_st.mhz);
   _scan_same = std::abs(now.centre_hz - _scan_hw) < 1e3;
   retune(hz);
 }

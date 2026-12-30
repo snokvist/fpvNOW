@@ -176,7 +176,7 @@ private:
   void ring(Painter &p, Rect r, float radius, bool inside);
   void go(int tab);
   struct Item;
-  int pointed(const std::vector<Item> &items) const; // the page's one under the pointer; -1: none, or the steps are in use
+  int pointed(const std::vector<Item> &items) const; // the id of the page's one under the pointer (-1: none, or it has none)
   void focus(Painter &p, const std::vector<Item> &before); // where the steps are, over the page
   void contours(Painter &p, float x0, float w, float h, Rect rail, Rect card); // the lines behind the two
   // What the keys, the buttons or the sticks do now, under the card: only while the steps are by them, and for what was used last
@@ -186,10 +186,10 @@ private:
   void dropdown(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   void drop_list(Painter &p, float w, float h);
   void toggle(Painter &p, Rect r, bool on, std::function<void(bool)> set);
-  // Update and what the scan is doing (what: what it looks for, "video"), from y
-  void scan_row(Painter &p, Rect c, float y, const MenuState &st, const std::string &what);
-  // The channel the steps are on, in words at the right end of Update's row (bars: -1: none)
-  void says(Painter &p, Rect c, float y, const std::string &name, const std::string &mhz, int bars, const std::string &words);
+  // Update and what the scan is doing (what: what it looks for, "video"), from y; the words only where they end before `until`
+  void scan_row(Painter &p, Rect c, float y, const MenuState &st, const std::string &what, float until);
+  // The channel the steps are on, in words at the right end of Update's row (bars: -1: none); returns where it begins
+  float says(Painter &p, Rect c, float y, const std::string &name, const std::string &mhz, int bars, const std::string &words);
   // What was found, over the columns of a tab's chart: a name each at its x, higher where it would lie on another, with a line down
   // to `floor` (none over `top`). act: a click, or Select, on it (none: it only shows)
   struct Tag {
@@ -211,7 +211,7 @@ private:
   void under(Painter &p, float x, float base, const std::string &name, int px, bool lit, bool watched); // a channel's name and mark under the chart
   float grown(int id); // how far what a scan has found has come up since it was first drawn, 0 to 1 (id: any, but not another within 3 of it)
   // Where the scan is, x: it glides there with a trail, half: so much it sees on either side; gone soon after the scan's end
-  void light(Painter &p, Rect c, const MenuState &st, float x, float half, float y, float h);
+  void light(Painter &p, Rect c, float x, float half, float y, float h);
   void see_first(Painter &p, Rect c, float y, const std::string &title, const std::string &words); // where a chart will be
   static constexpr int kTileId = 0x10000; // (+ which one: a channel's button)
   // The rows to pick from, a tile each as far as they fit, the one shown lit
@@ -240,12 +240,11 @@ private:
   bool _moving = false;
   double _now = 0; // draw's
   struct Light {
-    bool on = false; // (the scan runs)
-    float from = 0, to = 0;
-    double set = 0, takes = 0.25; // when it set off to `to`, and how long that takes
-    double since = 0;             // it is on, or off, since
-    int step = -1;
-    float at(double now) const { return from + (to - from) * std::clamp(static_cast<float>((now - set) / takes), 0.f, 1.f); }
+    bool on = false;            // (the scan runs)
+    double since = 0;           // ... or not, since
+    float at = -1;              // where it is; -1: not drawn yet
+    double drawn = 0;           // ... then
+    float lit(double now) const { return on ? 1 : std::max(0.f, 1 - static_cast<float>((now - since) / 0.35)); } // (it goes out)
   } _light;
   std::map<int, double> _born;  // grown()'s: since when each is drawn
   float _px = -1, _py = -1;     // the pointer
