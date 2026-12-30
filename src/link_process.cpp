@@ -155,9 +155,9 @@ void LinkProcess::read_scan() {
     if (done && j.at("seq") == _scan_seq) // (the one before: this one has not begun)
       return;
     _scan.step = j.value("i", 0) + 1, _scan.steps = j.at("n");
-    if (!done)
-      return;
-    _scan.running = false, _scan.done = true, _scan_seq = j.at("seq"), _scan.at = steady_s();
+    if (done)
+      _scan.running = false, _scan.done = true, _scan_seq = j.at("seq"), _scan.at = steady_s();
+    _scan.found.clear(); // (what it has so far)
     _scan.busy.assign(std::size(kCameraChannels), -1);
     if (const auto occ = j.find("occ"); occ != j.end())
       for (const auto &o : *occ)

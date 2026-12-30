@@ -84,7 +84,9 @@ int main() {
     CHECK(b.go("DS") == "scan;");
     b.st.scanning = true, b.draw();
     CHECK(b.go("S").empty());
-    b.st.scanning = false, b.st.found = {{5806, 30}}, b.draw();
+    b.st.found = {{5806, 30}}, b.draw();
+    CHECK(b.go("DS") == "tune 5806;" && b.go("US").empty()); // (one it found is watched at once)
+    b.st.scanning = false, b.draw();
     CHECK(b.go("S") == "scan;");
     CHECK(b.go("DS") == "tune 5806;");
     CHECK(b.go("BSDS") == "tune 5843;"); // (in at R5)
@@ -121,8 +123,8 @@ int main() {
     b.st.camera_bars = 4;
     b.st.commands = false, b.draw();
     CHECK(b.go("DS").empty() && b.go("US") == "camera 7;" && b.go("US") == "camera 9;"); // (nothing moves; watching needs no commands)
-    b.st.scanning = b.st.commands = true, b.draw(); // (the last scan's are not shown while there is a new one, and nothing is moved)
-    CHECK(b.go("S").empty());
+    b.st.scanning = b.st.commands = true, b.draw(); // (what a scan has found is watched at once; nothing is moved meanwhile)
+    CHECK(b.go("S") == "camera 9;" && b.go("US").empty() && b.go("DDDS").empty());
     Bench n(true, 0); // no camera picked: in at Update, and what was found is next
     CHECK(n.go("SS") == "scan;");
     n.st.cameras = {{8, "", "", false, "0008", 40, 2}, {9, "", "", false, "0009", 40, 3}}, n.draw();

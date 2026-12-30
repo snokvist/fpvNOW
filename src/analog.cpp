@@ -171,7 +171,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     Adapter *const by = scanner();
     if (!by)
       return;
-    scanning = true, scans = by;
+    scanning = true, scanned = false, scans = by;
     for (Adapter *a : watching())
       if (a != by)
         a->park();
@@ -406,25 +406,27 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       card_rx->set_gain(s.gain_db);
     listener.set_gain(s.gain_db);
   };
-  // A scan over: less a strong VTX's copies (a signal within 15 MHz of one at least 2 dB stronger, but for the channel
-  // watched: fpvDROID's Pilots), then back to the channel watched: a scan changes it only where none was
-  // picked yet, to the strongest it saw
-  const auto scan_over = [&](const Adapter::ScanState &st) {
-    scanned = true, scanned_at = steady_s();
+  // What a scan has found so far, less a strong VTX's copies (a signal within 15 MHz of one at least 2 dB stronger, but for the
+  // channel watched: fpvDROID's Pilots). Over: back to the channel watched. A scan changes it only where none was picked
+  // yet, to the strongest it saw
+  const auto scan_goes = [&](const Adapter::ScanState &st) {
     found.clear();
     const auto watched = [&](double f) { return s.channel_mhz > 0 && std::abs(f - s.channel_mhz) < 4; };
     const Scanner::Found *best = nullptr;
     for (const Scanner::Found &f : st.found) {
       if (!watched(f.mhz) &&
           std::any_of(st.found.begin(), st.found.end(), [&](const auto &k) { return std::abs(k.mhz - f.mhz) < 15 && k.snr_db >= f.snr_db + 2; })) {
-        std::fprintf(stderr, "scan: %.1f MHz taken as a copy of a stronger VTX\n", f.mhz);
+        if (st.done)
+          std::fprintf(stderr, "scan: %.1f MHz taken as a copy of a stronger VTX\n", f.mhz);
         continue;
       }
       found.push_back({f.mhz, f.snr_db});
       if (!best || f.snr_db > best->snr_db)
         best = &f;
     }
-    scanning = false;
+    if (!st.done)
+      return;
+    scanning = false, scanned = true, scanned_at = steady_s();
     if (s.mode() != 0) // (switched meanwhile: the settings are the other one's)
       return;
     if (best && s.channel_mhz <= 0)
@@ -444,16 +446,15 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       const std::vector<Adapter *> on = watching();
       const bool there = std::count(on.begin(), on.end(), scans) > 0; // (the card may have been taken off the picture, and be gone)
       const Adapter::ScanState st = there ? scans->scan_state() : Adapter::ScanState{};
-      if (st.done)
-        scan_over(st);
-      else if (!there || scans->lost()) { // (no step will come, and none is to once it is back)
+      if (there && (st.done || !scans->lost())) {
+        scan_goes(st), m.scan_step = st.step, m.scan_steps = st.steps, m.scan_mhz = st.mhz;
+      } else { // (no step will come, and none is to once it is back)
         scanning = false;
         if (s.channel_mhz > 0)
           tune();
         else if (there)
           scans->park();
-      } else
-        m.scan_step = st.step, m.scan_steps = st.steps, m.scan_mhz = st.mhz;
+      }
     }
     m.scanning = scanning, m.scanned = scanned, m.found = found, m.scan_age = scanned ? static_cast<int>((steady_s() - scanned_at) / 60) : 0;
     const Channel *ch = mhz > 0 ? channel_at(static_cast<int>(std::lround(mhz)), s.band) : nullptr;

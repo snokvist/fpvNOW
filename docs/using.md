@@ -56,7 +56,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
 
 - **Channel:** the band (R F A B E L), its eight channels (a click watches one), and **Update**, a scan: the first adapter on the picture, the
   built-in Wi-Fi too, retunes through fpvDROID's plan (5645-5945 MHz, then the low band, about 30 steps, some seconds), finds the
-  signals and checks each for a picture; then it goes back to your channel, or to the strongest if you had picked none. What it found has
+  signals and checks each for a picture; then it goes back to your channel, or to the strongest if you had picked none. Each it finds is there at once (a click on it ends the scan and watches it) and has
   signal bars on its channel's button, and is in the chart below: a column for each, as high as its bars (a click on it or its name
   watches it). A strong VTX's copy beside it is left out. The chart shows video only, not Wi-Fi or other noise.
   With no picture this page scans by itself, once each time the menu is opened; digital's does the same. It waits
@@ -128,7 +128,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
 Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and ends: `src/link_process.h`):
 
 - **Channel:** your camera and how it is heard, the 25 channels, **Update** (a scan of every channel, 4 s), and a chart of how busy each one
-  was (your camera's own video counts too; one look of 140 ms each, so scan again before you trust a quiet one). A channel with a camera on it
+  was, filled as it goes (your camera's own video counts too; one look of 140 ms each, so scan again before you trust a quiet one). A channel with a camera on it
   shows its name and signal: a click watches that camera. Two on one channel: the button has the stronger, the chart both names, to click too. One that is linked to
   another viewer, or has another key than yours, is opened with Retransmission off, and it stays off until you turn it on. A click on a
   free channel moves your camera there, under the same conditions as Camera settings: a move takes both ends along and goes back by itself where the link does not
