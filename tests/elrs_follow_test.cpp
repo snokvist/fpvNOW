@@ -38,6 +38,7 @@ struct Version {
   bool restart = false; // after 2.5 s the radio begins anew, elsewhere in the hop order but on the same channels' beat
   bool soon = false;    // its sync packets are second in their hop, not last: it is not on 4's channel for the rest of that
   bool other = false; // a link of the other version and another phrase is on the air as well
+  int only = 0;       // the version it is asked for
 };
 static const int kNumber4[][2] = {{50, 21}, {100, 23}, {150, 24}, {250, 27}, {333, 28}, {500, 29}};
 
@@ -58,13 +59,13 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
   const double lead = std::max(jitter, v.early);
   // (the other link: only its sync packets, on both sync channels, 3 times stronger)
   std::vector<std::complex<float>> beside;
-  Follower f(uid, fs, off);
+  Follower f(uid, fs, off, v.only);
   std::mt19937 rng(static_cast<unsigned>(rate));
   std::normal_distribution<float> g(0, noise);
   std::vector<std::complex<float>> hiss(1 << 18);
   for (auto &v : hiss) v = {g(rng), g(rng)};
   const double period = m.slot_us * 1e-6 * fs * (1 + ppm * 1e-6), secs = away ? 9 : v.silent ? 21 : v.since + 3;
-  int tuned = kSyncChannel, sent = 0, read = 0, wrong = 0, tlm = 0;
+  int tuned = Follower::waits_on(v.only), sent = 0, read = 0, wrong = 0, tlm = 0;
   std::deque<Follower::Hop> todo;
   std::vector<Follower::Slot> slots;
   std::vector<Follower::Hop> hops;
@@ -235,12 +236,14 @@ static void neighbour(int rate, int ota = 3) {
     }
     std::vector<int> syms;
     symbols_from_bytes(b, m, syms);
-    Follower g(uid, 5e6, 0.4e6);
-    for (unsigned i = 0; i < 4 && !g.status().locked; i++) {
-      auto x = elrs_burst(m, syms, 5e6, 0.4e6 - (ota == 4 ? 1e6 : 0), 0.4f, i, 5e-3);
-      g.feed(x.data(), x.size(), slots, hops);
+    for (const int only : {0, 3, 4}) { // (asked for one version, it does not take the other)
+      Follower g(uid, 5e6, 0.4e6, only);
+      for (unsigned i = 0; i < 4 && !g.status().locked; i++) {
+        auto x = elrs_burst(m, syms, 5e6, 0.4e6 + 1e6 * ((ota == 4 ? kSyncChannel4 : kSyncChannel) - Follower::waits_on(only)), 0.4f, i, 5e-3);
+        g.feed(x.data(), x.size(), slots, hops);
+      }
+      CHECK(g.status().locked == (!other && (!only || only == ota)));
     }
-    CHECK(g.status().locked == !other);
     if (ota == 4 && !other) { // (one that says it is elsewhere in the order than on the channel it was heard on)
       b[1] = 1;
       if (m.bytes == kFullBytes) {
@@ -305,6 +308,11 @@ int main() {
   for (const int rate : {100, 333}) run([=] { follow(rate, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .mode = 1, .alternate = true}); });
   for (const int rate : {100, 250, 500}) run([=] { follow(rate, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .soon = true}); });
   run([] { follow(250, 1, 0, true, "test phrase", 0, 8192, {}, {.first = 3, .then = 4}); }), run([] { follow(333, 1, -20, true, "other phrase", 0, 8192, {-1, 5}, {.first = 4, .then = 3}); });
+  // Asked for its version only: 4's is waited for on its own channel then
+  for (const int rate : {50, 100, 150, 250, 333, 500})
+    for (const int ota : {3, 4}) run([=] { follow(rate, 1, 0, false, rate == 150 ? "other phrase" : "test phrase", 0, 8192, {}, {.first = ota, .then = ota, .other = true, .only = ota}); });
+  run([] { follow(250, 1, 0, true, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .only = 4}); }), run([] { follow(500, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .restart = true, .only = 4}); });
+  run([] { follow(100, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .soon = true, .only = 4}); }), run([] { follow(50, 4, 20, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .only = 4}); });
   for (const int rate : {250, 333, 500}) run([=] { neighbour(rate); }), run([=] { neighbour(rate, 4); });
   for (auto &f : all) f.get();
   return g_fail ? 1 : 0;

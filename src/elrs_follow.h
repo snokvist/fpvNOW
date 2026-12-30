@@ -67,13 +67,15 @@ public:
                              // 2 (ExpressLRS 4 only) 12 channels
   };
   // fs: 5e6 (what Demod and Scanner take). off_hz: where a channel's centre is in the samples while tuned to it.
-  Follower(const Uid &uid, double fs, double off_hz);
+  // only: ExpressLRS 3 or 4, and a link of the other version is not taken; 0: whichever is there. It waits on waits_on(only) then
+  Follower(const Uid &uid, double fs, double off_hz, int only = 0);
   ~Follower();
   Follower(const Follower &) = delete;
   Follower &operator=(const Follower &) = delete;
-  // Begin on kSyncChannel. Contiguous samples, in order. The slots that ended in them are added to slots, and to hops where to be
+  static constexpr int waits_on(int only = 0) { return only == 4 ? kSyncChannel4 : kSyncChannel; }
+  // Begin on waits_on(only). Contiguous samples, in order. The slots that ended in them are added to slots, and to hops where to be
   // next: in order, some 0.3 s ahead, never twice; a time already past means at once. After kLostS without a packet the link
-  // is lost: one hop (at 0) back to kSyncChannel. Hops given before it and not yet done are then void.
+  // is lost: one hop (at 0) back to it. Hops given before it and not yet done are then void.
   void feed(const std::complex<float> *x, size_t n, std::vector<Slot> &slots, std::vector<Hop> &hops);
   Status status() const;
 
