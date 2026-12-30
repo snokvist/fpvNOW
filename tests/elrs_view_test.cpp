@@ -125,12 +125,11 @@ int main() {
     fpv::ElrsView next(uart, air);
     show(next, s, 2, true);
     fpv::Overlay n;
-    n.menu.ready = true, next.show(n, s, "Listening.");
+    next.show(n, s, "Listening.");
     CHECK(n.quad.time == "0:09" || n.quad.time == "0:10");
-    CHECK(!n.menu.ready); // (armed: no scan by itself)
     // its end not heard: it was so long as was heard; armed again meanwhile: not known since when
-    g_now += 1800, show(next, s, 2, false), n = {}, n.menu.ready = true, next.show(n, s, "Listening.");
-    CHECK((n.quad.time == "\xc2\xb7 FLEW 0:09" || n.quad.time == "\xc2\xb7 FLEW 0:10") && n.menu.ready);
+    g_now += 1800, show(next, s, 2, false), n = {}, next.show(n, s, "Listening.");
+    CHECK(n.quad.time == "\xc2\xb7 FLEW 0:09" || n.quad.time == "\xc2\xb7 FLEW 0:10");
     show(next, s, 5, true), g_now += 1800, show(next, s, 2, true), n = {}, next.show(n, s, "Listening.");
     CHECK(n.quad.head.text == "ARMED" && n.quad.time.empty());
     s.elrs_link = -1;

@@ -173,8 +173,6 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
       o.quad = hud(*pick, wired);
       const Flight &f = _air.flights[pick->id];
       const std::string time = f.text(boot_s());
-      if (f.flies || (!pick->lost && pick->arm == 1)) // (nothing takes its pilot's picture away)
-        m.ready = false;
       if (!time.empty())
         o.quad.time = f.flies ? time : "\xc2\xb7 FLEW " + time;
       if (pick->lost && f.flies)

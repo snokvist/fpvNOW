@@ -59,8 +59,8 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
   signals and checks each for a picture; then it goes back to your channel, or to the strongest if you had picked none. What it found has
   signal bars on its channel's button, and is in the chart below: a column for each, as high as its bars (a click on it or its name
   watches it). A strong VTX's copy beside it is left out. The chart shows video only, not Wi-Fi or other noise.
-  With no picture this page scans by itself, once each time the menu is opened; Find camera and Camera channel do the same in digital. Not where a picture
-  may come or come back: within 5 s of a channel or camera chosen, or 30 s of a picture; nor while recording, or while the quad is known to be armed.
+  With no picture this page scans by itself, once each time the menu is opened; Find camera and Camera channel do the same in digital. It waits
+  5 s for a picture first, and where there was one from the channel or camera chosen it does not: then press Update.
 - **View:** aspect ratio (4:3, 16:9), the full-screen picture's figures (None, Minimal, Full) and their style (the HUD, or characters), full screen.
   **Sound** (on by default): the video transmitter's, from its carrier at 6.5 or 6.0 MHz (found by itself); short bursts of interference are bridged; silent where it has none or the signal is
   too weak for it. With two adapters, from the one that gives most of the picture.
@@ -128,7 +128,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
 Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and ends: `src/link_process.h`):
 
 - **Find camera:** the camera, and **Update** (a scan of every channel, 4 s): a click on one it found watches it. One that is linked to
-  another viewer, or has another key than yours, is opened with Retransmission off, and it stays off until you watch one of your own again or turn it on.
+  another viewer, or has another key than yours, is opened with Retransmission off, and it stays off until you turn it on.
 - **View:** the figures, the camera's **sound** (on by default; played about 40 ms after it comes, a lost or late piece made
   up for by the decoder), full screen.
 - **Signal:** **Retransmission** (on by default): the camera sends lost video again and adapts its bitrate. For that
@@ -150,7 +150,7 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   the camera goes back to the old one by itself. One set too low cannot be raised from here once the link is lost.
   **Auto**, where the camera has it, turns the power down while the signal is strong and up when it gets weak, with no trial.
 - **Camera channel:** the 25 channels, **Update**, and a chart of how busy each one was in the last scan (your camera's own video counts
-  too; one look of 140 ms each, so scan again before you trust a quiet one). A channel with a camera on it shows its name and signal: a click watches that camera (one that is another's turns Retransmission off, until you go back to yours). A click on a
+  too; one look of 140 ms each, so scan again before you trust a quiet one). A channel with a camera on it shows its name and signal: a click watches that camera (another's: with Retransmission off, as in Find camera). A click on a
   free one moves yours there, under the same conditions as Camera settings: a move takes both ends along and goes back by itself where the link does not
   hold. On the ground, not in flight.
 - **ELRS** (with a second 8812BU, the computer's own card or a receiver on USB): as analog's.

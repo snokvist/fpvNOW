@@ -185,11 +185,10 @@ void Menu::tick(const MenuState &st, double now) {
     _looks = mode, _looked = false;
   const bool page = open && !starting() && !_s.simulator && (_tab == 0 || (_s.digital && _tab == 4));
   _looked = _looked || st.scanning;
-  if (!page || _looked) {
-    _waits = 0;
-  } else if (_waits == 0) {
-    _waits = now;
-  } else if (now - _waits > 2 && st.ready && st.recording.empty()) {
+  const std::array chosen{_s.channel_mhz, _s.camera_id, _s.camera_channel};
+  if (!page || !st.ready || chosen != _chosen) {
+    _waits = now, _chosen = chosen;
+  } else if (!_looked && now - _waits > 5) { // (a picture may take that long to come)
     _looked = true;
     _a.scan();
   }
@@ -678,9 +677,7 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
         best = &f;
     return best;
   };
-  const auto looked = [&](double mhz) {
-    return st.scanning ? std::any_of(st.looked.begin(), st.looked.end(), [&](float m) { return std::abs(m - mhz) <= st.reach; }) : st.scanned || !found.empty();
-  };
+  const bool scanned = !st.scanning && (st.scanned || !found.empty());
   const auto name_of = [&](double mhz) {
     const Channel *ch = channel_at(static_cast<int>(std::lround(mhz)), _s.band);
     return ch ? ch->name() : std::to_string(static_cast<int>(std::lround(mhz)));
@@ -716,7 +713,7 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
   if (marked > 0) {
     const Found *f = at(marked);
     says(p, c, sy, name_of(marked), std::to_string(std::lround(marked)) + " MHz", f ? bars_for(f->snr_db) : -1,
-         on_it(marked, _s.channel_mhz) ? "Watching" : f ? "Video" : looked(marked) ? "No video" : "Not scanned");
+         on_it(marked, _s.channel_mhz) ? "Watching" : f ? "Video" : scanned ? "No video" : "Not scanned");
   }
   // The chart: the band from its lowest channel to its highest, a column of four blocks on each channel of the band chosen and on
   // each transmitter found, filled as its bars are
@@ -726,14 +723,10 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
   const bool chart = base - top >= dp(kChartRoomDp);
   if (chart) {
     const Rgba faint{1, 1, 1, 77 / 255.f}, cell{1, 1, 1, 43 / 255.f};
-    if (looked(marked) && marked > 0)
+    if (scanned && marked > 0)
       p.rect(x_of(marked) - dp(12), roof - dp(4), dp(24), 4 * step + dp(9), {1, 1, 1, 31 / 255.f}, dp(7));
-    if (st.scanning && !st.looked.empty()) { // where it is now
-      const float from = std::max(c.x, x_of(st.looked.back() - st.reach)), to = std::min(c.x + c.w, x_of(st.looked.back() + st.reach));
-      p.rect(from, roof - dp(4), to - from, 4 * step + dp(4), {1, 1, 1, 23 / 255.f}, dp(4));
-    }
     for (double m = kFrom + 4; m < kTo; m += 4)
-      looked(m) ? p.rect(x_of(m) - dp(2), base, dp(4), std::max(1.f, dp(0.7f)), faint) : p.rect(x_of(m) - dp(0.8f), base - dp(1), dp(1.7f), dp(1.7f), faint, dp(0.8f));
+      scanned ? p.rect(x_of(m) - dp(2), base, dp(4), std::max(1.f, dp(0.7f)), faint) : p.rect(x_of(m) - dp(0.8f), base - dp(1), dp(1.7f), dp(1.7f), faint, dp(0.8f));
     const float fade = st.scan_age >= 20 ? 0.5f : 1; // (an old scan)
     const auto column = [&](double mhz, int n) {
       for (int k = 0; k < 4; k++) {
@@ -745,7 +738,7 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
       }
     };
     for (const Channel &ch : chs)
-      if (looked(ch.mhz) && std::none_of(found.begin(), found.end(), [&](const Found &f) { return std::abs(x_of(f.mhz) - x_of(ch.mhz)) < 2 * half; }))
+      if (scanned && std::none_of(found.begin(), found.end(), [&](const Found &f) { return std::abs(x_of(f.mhz) - x_of(ch.mhz)) < 2 * half; }))
         column(ch.mhz, 0);
     for (const Found &f : found)
       column(f.mhz, std::max(1, bars_for(f.snr_db)));
@@ -908,8 +901,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
                                                                                                        // buttons stay under the finger)
   constexpr int kAcross = 9;
   constexpr auto kChannels = static_cast<int>(std::size(kCameraChannels));
-  // the camera on a channel: the one on the picture where it is now, another where the scan heard it (of two the stronger);
-  // yours too, when it is not heard where it should be (else it is what the scan saw before a move)
+  // the camera on a channel: the one chosen on its own, any other where the scan heard it (of two the stronger)
   struct On {
     std::string name;
     int bars = 0, id = 0;
@@ -920,7 +912,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
   const auto other = [&](int i) {
     const LinkRow *best = nullptr;
     for (const LinkRow &r : cameras)
-      if (r.channel == kCameraChannels[i] && (r.id != _s.camera_id || st.camera_bars == 0) && (!best || r.bars > best->bars))
+      if (r.channel == kCameraChannels[i] && (!best || r.bars > best->bars))
         best = &r;
     return best;
   };

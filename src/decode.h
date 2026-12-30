@@ -196,8 +196,6 @@ public:
   struct ScanState {
     bool done = false; // a scan has ended (since the last scan())
     int step = 0, steps = 0;
-    std::vector<float> looked; // MHz: the middle of each step begun, the one it is at last
-    float reach = 0;           // so far either side of it (MHz) a step looks
     std::vector<Scanner::Found> found;
   };
   ScanState scan_state() const;

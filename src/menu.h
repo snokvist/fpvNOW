@@ -8,7 +8,7 @@
 // (the binding phrase, the links heard, one chosen for the picture's figures).
 // Drawn anew each frame (immediate mode): what can be clicked is noted as it is drawn and looked up on a press.
 #pragma once
-#include <algorithm>
+#include <array>
 #include <functional>
 #include <map>
 #include <optional>
@@ -35,14 +35,6 @@ struct AdapterRow { // an adapter in the Signal tab: its name, its figures, and 
   bool operator==(const AdapterRow &) const = default;
 };
 
-// Since when nobody would miss the picture (s, steady_s): not for 5 s after a channel or camera was chosen or an adapter began, it may
-// be coming; not for 30 s after there was one, it may be back
-struct LookFrom {
-  double at = 0;
-  void chosen(double now) { at = std::max(at, now + 5); } // (another one than before: from a new LookFrom)
-  void seen(double now) { at = now + 30; }
-};
-
 struct LinkRow { // one to pick from: an ExpressLRS link in the ELRS tab, a camera in digital's Find camera tab
   int id;
   std::string title, detail;
@@ -63,10 +55,8 @@ struct MenuState {
   bool scanned = false;     // a scan has run since the start
   int scan_age = 0;         // ... so many minutes ago
   std::vector<Found> found; // the last scan's
-  std::vector<float> looked; // analog, while it scans: the middle of each step so far (MHz), the one it is at last
-  float reach = 0;           // ... and how far to either side a step looks
   bool can_scan = true;      // (analog: with an adapter on the picture)
-  bool ready = false;        // ... and a page may do it by itself (Menu::tick): it takes no picture away (LookFrom), and no quad is armed
+  bool ready = false;        // ... and a page may do it by itself (Menu::tick): there was no picture yet from the channel or camera chosen
   std::vector<AdapterRow> adapters; // the Signal tab's
   int gain_max = 63;
   bool elrs_tab = false;      // an adapter can listen for ExpressLRS: the ELRS tab
@@ -268,9 +258,10 @@ private:
   bool _stepping = false; // the last input was a step: where they are is shown
   enum class By { Keys, Pad, Sticks } _by = By::Keys; // ... and what it was made with
   int _marked = -1;       // the id of the thing they are on, as last drawn (-1: none, or it has no id)
-  int _looks = -1;        // tick's: the mode the menu is open in (-1: closed), whether it is done there, and since when it waits (0: it does not)
+  int _looks = -1;        // tick's: the mode the menu is open in (-1: closed), whether it is done there, and since when it waits, for what is chosen
   bool _looked = false;
   double _waits = 0;
+  std::array<int, 3> _chosen{};
   double _shut_at = 0;    // when a menu the sticks opened closes by itself (0: it does not)
   std::function<void(float x)> _dragging; // the slider under the pointer, while it is held
 };

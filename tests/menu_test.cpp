@@ -115,18 +115,19 @@ int main() {
     b.st.cameras = {{7, "", "", false, "0007", 44, 3}, {8, "", "", false, "0008", 40, 2}, {9, "", "", false, "0009", 40, 3}}, b.draw();
     CHECK(b.go("SS").empty());             // (its own)
     CHECK(b.go("DS") == "camera 9;");      // (of two the stronger)
-    CHECK(b.go("DS") == "move 44;");       // (where its own was when the scan ran)
-    b.st.camera_bars = 0, b.draw();        // (its own is not heard where it should be: the scan's word counts)
+    CHECK(b.go("DS") == "camera 7;");      // (its own, where the scan saw it)
+    b.st.camera_bars = 0, b.draw();        // (a fade changes no button)
     CHECK(b.go("S") == "camera 7;");
     b.st.camera_bars = 4;
     b.st.commands = false, b.draw();
-    CHECK(b.go("S").empty() && b.go("US") == "camera 9;");
+    CHECK(b.go("DS").empty() && b.go("US") == "camera 7;" && b.go("US") == "camera 9;"); // (nothing moves; watching needs no commands)
     b.st.scanning = b.st.commands = true, b.draw(); // (the last scan's are not shown while there is a new one, and nothing is moved)
     CHECK(b.go("S").empty());
     Bench n(true, 4); // no camera picked: in at Scan
     CHECK(n.go("SS") == "scan;");
   }
-  { // a page with Update scans by itself, once while the menu is open: not before that takes nothing away, not while recording, not on another page
+  { // a page with Update scans by itself 5 s after it was opened or something was chosen, once while the menu is open; not where there
+    // was a picture (ready), not on another page
     const auto wait = [](Bench &b, double s) {
       b.did.clear();
       for (int k = 0; k < s * 10; k++)
@@ -136,24 +137,17 @@ int main() {
     for (const auto &[digital, tab] : {std::pair(false, 0), std::pair(true, 0), std::pair(true, 4)}) {
       Bench b(digital, tab);
       CHECK(wait(b, 9).empty());
-      b.st.ready = true, b.st.recording = "0:12";
-      CHECK(wait(b, 9).empty());
-      b.st.recording.clear();
-      CHECK(wait(b, 0.2) == "scan;" && wait(b, 9).empty());
-      b.m.show(1), wait(b, 5), b.m.show(digital ? 4 : 0);
+      b.st.ready = true;
+      CHECK(wait(b, 4.5).empty());
+      (digital ? b.s.camera_channel : b.s.channel_mhz)++;
+      CHECK(wait(b, 4.5).empty() && wait(b, 1) == "scan;" && wait(b, 9).empty());
+      b.m.show(1), wait(b, 6), b.m.show(tab);
       CHECK(wait(b, 9).empty());
       b.m.open = false, wait(b, 1), b.m.open = true, b.m.show(1);
-      CHECK(wait(b, 5).empty());
+      CHECK(wait(b, 9).empty());
       b.m.show(tab);
-      CHECK(wait(b, 1.5).empty() && wait(b, 1) == "scan;"); // (not while it is only passed by)
+      CHECK(wait(b, 4.5).empty() && wait(b, 1) == "scan;"); // (not while it is only passed by)
     }
-    LookFrom f; // a channel chosen: soon; a picture: not for longer
-    f.seen(100);
-    CHECK(f.at == 130);
-    f.chosen(110);
-    CHECK(f.at == 130); // (the same channel pressed in a fade)
-    f = {}, f.chosen(110);
-    CHECK(f.at == 115);
   }
   { // one found is watched by a click on its name, on its column too; names over each other: each its own
     Bench b(false, 0);

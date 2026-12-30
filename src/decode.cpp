@@ -708,7 +708,6 @@ void Adapter::next_step(const wsdr::BankMeta &now) {
   }
   _scan_cfg = now.cfg;
   _scan_hw = std::round(hz / 5e6) * 5e6;
-  _scan_st.looked.push_back(static_cast<float>(_scan_hw / 1e6)), _scan_st.reach = _feed ? 7 : 16.5f;
   _scan_same = std::abs(now.centre_hz - _scan_hw) < 1e3;
   retune(hz);
 }

@@ -121,8 +121,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
           recorder.sound(opus, n, now_s());
         },
         [&](const now::AccessUnit &au, double t) { recorder.frame(au, t); });
-    LookFrom look_from;   // (Menu::tick)
-    look_from.chosen(steady_s());
+    bool seen = false;    // the camera chosen was heard on its channel: no page scans by itself any more
     int moving = 0;       // the channel the camera was last moved to (0: not moved)
     std::string key_said; // (what became of the key typed last)
     // ExpressLRS beside it, by the second 8812BU, which then does not help the link, or by the computer's own card
@@ -181,13 +180,10 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     actions.camera = [&](int id) {
       for (const LinkProcess::Camera &c : link->scanned().found)
         if (c.id == id) {
-          if (id != s.camera_id || c.channel != s.camera_channel)
-            look_from = {};
+          seen = seen && id == s.camera_id && c.channel == s.camera_channel;
           s.camera_id = id, s.camera_channel = c.channel, moving = 0;
           if (only_watch(c))
-            s.retransmit_back |= s.retransmit, s.retransmit = false;
-          else if (s.retransmit_back)
-            s.retransmit_back = false, s.retransmit = true;
+            s.retransmit = false;
           s.save();
           actions.link();
           break;
@@ -310,14 +306,9 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       m.headline = picture ? "" : "No video";
       m.detail = o.status.empty() ? "Watching " + name(s.camera_id, s.camera_channel) : link && live.known && !picked && !scan.running && link->problem().empty() ? "Pick a camera: click yours" : o.status;
       m.scanning = scan.running, m.scanned = scan.done, m.scan_step = scan.step, m.scan_steps = scan.steps, m.busy = scan.busy;
-      if (s.retransmit) // (turned on by hand)
-        s.retransmit_back = false;
       m.can_scan = link && live.known;
-      if (!m.can_scan)
-        look_from.chosen(steady_s());
-      else if (picture || live.received.value_or(0) > 0)
-        look_from.seen(steady_s());
-      m.ready = m.can_scan && steady_s() > look_from.at;
+      seen = seen || picture || live.received.value_or(0) > 0;
+      m.ready = m.can_scan && !seen;
       m.scan_age = scan.done ? static_cast<int>((steady_s() - scan.at) / 60) : 0;
       std::vector<LinkProcess::Camera> found = scan.found; // yours first, then the strongest: not all may fit
       std::stable_sort(found.begin(), found.end(), [](const LinkProcess::Camera &a, const LinkProcess::Camera &b) {
