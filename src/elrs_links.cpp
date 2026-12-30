@@ -199,6 +199,12 @@ void ElrsLinks::clear() {
   _channels = 0, _unread = false, followed = _flown = -1;
 }
 
+int ElrsLinks::flown() const {
+  std::lock_guard<std::mutex> g(_m);
+  const int picked = wanted;
+  return picked >= 0 ? picked : only_wanted ? -1 : _flown;
+}
+
 bool ElrsLinks::unread() const {
   std::lock_guard<std::mutex> g(_m);
   return _unread;

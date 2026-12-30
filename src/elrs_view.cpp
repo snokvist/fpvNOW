@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 #include "decode.h" // now_s
 #include "osd.h"
@@ -81,6 +82,14 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
     m.elrs_note += ls.empty() ? links.unread() ? " There seems to be a link at a rate that fpvNOW cannot read: F1000, F500, D500 or D250." : " Looking for links ..."
                                : s.simulator ? " Click yours to fly with it" : " Click the one to show";
   // the binding phrase: its link is "yours", and put on the picture when it is found (or the phrase is typed)
+  if (s.phrase != _phrase_was) {
+    _phrase_was = s.phrase;
+    if (s.simulator && !s.phrase.empty()) { // only its link flies from here on, or one clicked after it
+      _mine_was = -1;
+      if (std::exchange(s.elrs_link, -1) >= 0)
+        s.save();
+    }
+  }
   const ElrsLink *mine = nullptr;
   if (!s.phrase.empty())
     for (const ElrsLink &l : ls)
@@ -105,10 +114,11 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   m.stick_note = !s.uart && s.stick_link < 0 && s.elrs_link < 0 ? "First pick your link below"
                                                       : (s.stick_link < 0 ? std::string("Your radio moves") : b) + " this menu while disarmed";
   const ElrsLink *pick = wired, *steers = nullptr;
+  const int shown = s.simulator ? links.flown() : s.elrs_link; // (Sim: the one that flies the game, or none)
   for (const ElrsLink &l : ls) {
     if (l.id == s.stick_link)
       steers = &l;
-    if (s.elrs_link >= 0 ? l.id == s.elrs_link : !l.lost && (!pick || l.seen > pick->seen))
+    if (shown >= 0 || (s.simulator && !s.uart) ? l.id == shown : !l.lost && (!pick || l.seen > pick->seen))
       pick = &l;
   }
   if (s.uart || (steers && now - steers->mode_at > 5)) // (nothing says now that the quad stands: stick_nav.h)

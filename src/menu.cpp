@@ -379,6 +379,8 @@ float Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, const std
 }
 
 void Menu::link_rows(Painter &p, Rect c, float y, const std::vector<LinkRow> &rows, std::function<void(int id)> pick) {
+  if (rows.empty())
+    return;
   const float each = dp(kTileDp + kTileGapDp), room = c.y + c.h - y;
   size_t fit = rows.size();
   if (static_cast<float>(fit) * each - dp(kTileGapDp) > room) // (and a line that says how many more)

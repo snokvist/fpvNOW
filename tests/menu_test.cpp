@@ -349,6 +349,9 @@ int main() {
             b.m.press(700, y), low();
         CHECK(b.s.elrs_link == want);
       }
+    // ... and with nobody on the air
+    for (int h = 200; h <= 400; h += 20)
+      b.st.elrs = std::vector<LinkRow>(), b.m.draw(b.p, 1280, h, b.st, b.t += 0.03);
     // more of them than there is room for: a click on how many more leads to the others, and round to the first
     b.st.elrs.clear();
     for (int i = 1; i <= 9; i++)

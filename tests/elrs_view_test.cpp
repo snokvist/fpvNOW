@@ -152,6 +152,44 @@ int main() {
     u.phrase = "mine", v.show(o, u, "x");
     CHECK(v.links.only_wanted && v.links.wanted == -1);
   }
+  { // Sim, two radios on the air: the one shown is the one that flies, also when another is heard better
+    fpv::UartSticks none([] { return std::vector<std::string>{}; }, false);
+    fpv::StickNav air;
+    fpv::ElrsView v(none, air);
+    fpv::Settings u;
+    u.set_mode(2), u.uart = false, u.rx2 = fpv::Job::Elrs;
+    const auto say = [&](uint16_t seed, int ota) {
+      studio::elrs::Packet p{};
+      p.t = p.t_utc = g_now += 0.004, p.rate_hz = 250, p.seed = seed, p.type = studio::elrs::kSticks, p.ota = ota;
+      v.links.add({p}, g_now, 80);
+    };
+    const auto shown = [&] {
+      fpv::Overlay o;
+      v.show(o, u, "x");
+      int id = -1;
+      for (const fpv::LinkRow &r : o.menu.elrs)
+        if (r.shown)
+          id = r.id;
+      return id;
+    };
+    const auto both = [&] {
+      for (int i = 0; i < 100; i++)
+        say(kSeed, 3), i % 5 ? void() : say(0x1111, 4);
+    };
+    say(0x1111, 4), v.links.followed = kSeed, both();
+    CHECK(v.links.flown() == 0x1111 && shown() == 0x1111);
+    u.elrs_link = kSeed;
+    CHECK(shown() == kSeed && v.links.flown() == kSeed);
+    // a phrase typed after that, its radio off: nobody flies, and none is shown; one clicked then does
+    u.phrase = "mine";
+    CHECK(shown() == -1 && u.elrs_link == -1 && v.links.flown() == -1);
+    CHECK(shown() == -1);
+    u.elrs_link = 0x1111, shown();
+    CHECK(shown() == 0x1111 && v.links.flown() == 0x1111);
+    // (Analog: the phrase leaves the link picked alone until its own is there)
+    u.set_mode(0), u.elrs_link = kSeed, u.phrase = "other", shown();
+    CHECK(u.elrs_link == kSeed);
+  }
   { // the receiver on a serial port moves the menu, whatever the system clock says
     const int radio = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
     grantpt(radio), unlockpt(radio);
