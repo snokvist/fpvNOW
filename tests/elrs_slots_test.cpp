@@ -267,8 +267,8 @@ int main(int argc, char **argv) { // [a part of the names of the cases to run]
   cases.push_back({.name = "uneven, weak later: -9 dB", .rate = 50, .phrase = odd, .seconds = 14, .later = 2.F, .ratio = 4, .after = 55e-6, .silent = 0.5F, .least = 0.9});
   cases.push_back({.name = "uneven, folded 4 times, weak later", .rate = 500, .phrase = odd, .seconds = 3, .later = 1.4F, .ratio = 4, .after = 55e-6, .silent = 0.3F, .whole = true, .both = true, .least = 0.95});
   for (const double by : {0.28, -0.28})
-    for (const int rate : {500, 150})
-      cases.push_back({.name = by > 0 ? "uneven, its beat jumps later" : "uneven, its beat jumps back", .rate = rate, .phrase = odd, .ratio = 4, .after = 55e-6, .silent = 0.1F, .silent_first = 0.1F, .jump = by, .least = 0.93});
+    for (const int rate : {500, 333, 150})
+      cases.push_back({.name = by > 0 ? "uneven, its beat jumps later" : "uneven, its beat jumps back", .rate = rate, .phrase = odd, .ratio = rate == 333 ? 2 : 4, .after = 55e-6, .silent = rate == 333 ? 0.5F : 0.1F, .silent_first = 0.1F, .jump = by, .least = 0.93});
   cases.push_back({.name = "answers in every second slot later", .rate = 500, .phrase = odd, .ratio = 2});
   cases.push_back({.name = "12 dB louder later", .rate = 500, .phrase = odd, .louder = 4});
   cases.push_back({.name = "answers 7 dB under the noise of 5 MHz", .rate = 500, .phrase = odd, .answer = 0.063F, .answers_least = 0.8});

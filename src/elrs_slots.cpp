@@ -173,7 +173,7 @@ struct ElrsSlots::Impl {
   double off_[2] = {0, 0};
   void compare(long s, double x) {
     double off = x - at - static_cast<double>(s) * period;
-    const bool late = after(s) && off > kWobble * kChip;
+    const bool late = after(s) && off > kWobble * kChip && off < 0.1 * period; // (more: the radio began anew)
     if (late)
       off -= lag;
     if (std::abs(off) < (kWobble - 2) * kChip) // (it knows its time to some us)
@@ -182,9 +182,9 @@ struct ElrsSlots::Impl {
       return;
     off_[late] = 0;
     if (!late)
-      at += off, theirs.known = false;
-    else if (lag += off; lag > 0.1 * period)
-      lag = kLag;
+      at += off, theirs.known = false, unsure = after(s);
+    else
+      lag += off;
   }
 
   double hz_of(int ch) const { return (wide == 1 ? offset(ch) : channel_mhz(ch) * 1e6 - centre) + cfo; } // (one just outside the span folds back into it)
@@ -486,11 +486,11 @@ struct ElrsSlots::Impl {
   bool slot(long s, Packet &p) {
     const bool two_times = after(s);
     if (slot(s, p, two_times && waited ? lag : 0)) {
-      unsure = unsure && two_times && !waited;
+      unsure = unsure && two_times && !waited, off_[two_times && waited] = 0;
       return true;
     }
     if (two_times && slot(s, p, waited ? 0 : lag)) {
-      waited = !waited, unsure = false;
+      waited = !waited, unsure = unsure && !waited, off_[waited] = 0; // (late to this clock: then it is the others')
       return true;
     }
     if (unsure && slot(s, p, -lag)) {
