@@ -30,8 +30,6 @@ private:
   UartSticks &_uart;
   double _looked = 0; // (steady_s) when for serial ports last
   bool _ports = false;
-  int _mine_was = -1; // the link the binding phrase gave last (a new one is put on the picture)
-  std::string _phrase_was; // (another one typed in Sim: a link picked before it flies no more)
 };
 
 } // namespace fpv

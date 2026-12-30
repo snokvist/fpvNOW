@@ -907,8 +907,8 @@ float Menu::stick_rows(Painter &p, Rect c, float y, const MenuState &st) {
   divider();
   {
     const float h = setting_row(p, c, y, "Stick control", st.stick_note, dp(50));
-    toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.stick_link >= 0, [this](bool on) {
-      _s.stick_link = !on ? -1 : _s.uart ? 0 : _s.elrs_link; // (another link shown later does not take over; a receiver on a serial port has no id)
+    toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.stick_link >= 0, [this, waits = st.link_waits](bool on) {
+      _s.stick_link = !on ? -1 : _s.uart ? 0 : waits ? -1 : _s.elrs_link; // (another link shown later does not take over; a receiver on a serial port has no id)
       _s.save();
     });
     y += h;
@@ -934,11 +934,11 @@ void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
   if (_s.uart) // (one receiver, one link)
     return;
   divider();
-  y += text_row(p, c, y, "Your binding phrase", st.phrase_note, _s.phrase, "optional", _s.phrase.empty() ? std::function<void()>() : [this] { _s.phrase.clear(); });
+  y += text_row(p, c, y, "Your binding phrase", st.phrase_note, _s.phrase, "optional", _s.phrase.empty() ? std::function<void()>() : [this] { _s.phrase.clear(), _s.phrase_edits++; });
   // (a click puts it on the picture)
   const size_t rows = _items.size();
   link_rows(p, c, y, st.elrs, [this](int id) {
-    _s.elrs_link = id;
+    _s.elrs_link = id, _s.phrase_over = _s.phrase_edits;
     _s.save();
   });
   for (size_t i = rows; i < _items.size(); i++)
@@ -976,6 +976,7 @@ bool Menu::key(unsigned code, bool shift, const char *typed, double now) {
   if (_typing && (_tab == (_s.simulator ? 0 : elrs_tab()) || _typing == &_key)) { // a text field: every key
     std::string &t = *_typing;
     const bool key = _typing == &_key;
+    const size_t was = t.size();
     if (code == KEY_ENTER || code == KEY_KPENTER || code == KEY_ESC || code == KEY_BACK) {
       _typing = nullptr;
       if (key) { // (Esc and Back: left as it was)
@@ -988,6 +989,8 @@ bool Menu::key(unsigned code, bool shift, const char *typed, double now) {
         t.pop_back();
     } else if (typed[0] >= (key ? 0x20 : 0x21) && typed[0] < 0x7F && !typed[1] && t.size() < (key ? 63 : 128)) // (ASCII; ExpressLRS's has no spaces)
       t += typed[0];
+    if (!key && t.size() != was)
+      _s.phrase_edits++;
     return true;
   }
   _typing = nullptr;

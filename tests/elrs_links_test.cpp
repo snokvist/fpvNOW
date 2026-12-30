@@ -252,13 +252,13 @@ static void channels() {
   send(of4(kOther)), send(of4(kMine));
   CHECK(got.size() == 2 && got[0].ch[4] == 1792 && got[1].ch[4] == 191);
   // A binding phrase whose link was not heard yet: nobody else flies meanwhile
-  links.only_wanted = true, links.followed = kOther;
+  links.wanted = fpv::ElrsLinks::kNobody, links.followed = kOther;
   send(of4(kOther));
   CHECK(got.size() == 2);
   links.wanted = kOther;
   send(of4(kOther));
   CHECK(got.size() == 3);
-  links.wanted = -1, links.only_wanted = false;
+  links.wanted = -1;
   // Set to another rate: how many channels it had there says nothing, until its next sync packet
   got.clear(), links.clear(), links.followed = kMine;
   sync(kMine, 250, 1);

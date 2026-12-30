@@ -60,6 +60,7 @@ struct MenuState {
   std::string phrase_note;    // ... and under the binding phrase
   bool uart = false;      // a serial port is there, for a receiver
   std::string stick_note;     // ... and under Stick control
+  bool link_waits = false;    // Sim: the binding phrase's link was not heard yet, and the one picked before does not count meanwhile
   int stick_hold = 1;         // seconds the opening is held
   int stick_wait = 0;         // seconds until the sticks count; 0: not waiting
   std::vector<LinkRow> elrs;  // ... the links heard

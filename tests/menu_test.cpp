@@ -227,7 +227,7 @@ int main() {
     CHECK(e.s.phrase == "abc" && e.s.elrs_link == 7);
     CHECK(e.s.stick_link == -1); // (the last they get to: their own switch)
     e.go("SDDDDDS");
-    CHECK(e.s.elrs_link == 8);
+    CHECK(e.s.elrs_link == 8 && e.s.phrase_over == e.s.phrase_edits);
   }
   { // the switch takes the link shown then; another shown later does not take over. With none: it stays off
     Bench b(false, 4);
@@ -235,8 +235,9 @@ int main() {
     b.m.show(4), b.draw();
     b.go("SDDS");
     CHECK(b.s.stick_link == -1);
-    b.s.elrs_link = 7;
-    b.go("S");
+    b.s.elrs_link = 7, b.st.link_waits = true, b.draw(), b.go("S");
+    CHECK(b.s.stick_link == -1); // (it waits for the binding phrase's)
+    b.st.link_waits = false, b.draw(), b.go("S");
     b.s.elrs_link = 8, b.draw();
     CHECK(b.s.stick_link == 7 && Settings::load().stick_link == 7);
   }
@@ -270,6 +271,7 @@ int main() {
     };
     b.go("SDDDS");
     CHECK(key(KEY_X, "x") && key(KEY_LEFT) && key(KEY_UP) && key(KEY_Q, "q") && b.s.phrase == "xq");
+    CHECK(b.s.phrase_edits == 2);
     CHECK(key(KEY_BACK) && !key(KEY_X, "x") && b.s.phrase == "xq" && b.m.open);
     CHECK(key(KEY_BACK) && b.m.open && key(KEY_BACK) && !b.m.open && !key(KEY_BACK));
   }

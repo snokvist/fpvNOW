@@ -74,7 +74,7 @@ public:
   // The link its adapter is to go along with over the whole band, if it can (Settings::elrs_link; -1: the one heard most), and the one it does
   // go along with (-1: none, it stays where it is)
   std::atomic<int> wanted{-1}, followed{-1};
-  std::atomic<bool> only_wanted{false}; // while none is wanted, nobody's channels go to channels_to: a binding phrase is there, and its link was not heard yet
+  static constexpr int kNobody = -2; // wanted: as -1, but nobody's channels go to channels_to (a binding phrase is there, and its link was not heard yet)
   int flown() const; // the one whose channels go to channels_to now; -1: nobody's
   // Each stick packet's channels as it is read, on the adapter's thread: of `wanted`, or without one of the one `followed` last (one of ExpressLRS 4 is never followed: of the
   // first that has named itself, until it is lost); never of another link that is heard, or two radios would fly by turns. Not before all of its channels are known (Unpacker). In ExpressLRS 4: the sticks and the arm switch, the others stay

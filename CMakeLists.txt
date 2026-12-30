@@ -231,6 +231,8 @@ add_executable(timing_test tests/timing_test.cpp)
 target_link_libraries(timing_test PRIVATE elrs kp fpvdroid_extra wsdrcore nlohmann_json::nlohmann_json PkgConfig::FONTS)
 target_compile_options(timing_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME timing COMMAND timing_test)
+get_property(all_tests DIRECTORY PROPERTY TESTS)
+set_tests_properties(${all_tests} PROPERTIES ENVIRONMENT "XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-config") # (none gets to the settings of the one who runs them)
 set_tests_properties(fine_lines hud PROPERTIES SKIP_RETURN_CODE 77) # (no graphics without a window)
 
 # Measuring what is done to the picture (not built by default): fields out of the decoder, and Fine lines on them

@@ -154,7 +154,6 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
   if (const int f = followed; f >= 0 && !(flies() && flies()->four)) // (another radio that is switched on does not take over from it)
     _flown = f;
   const int picked = wanted;
-  const bool none = picked < 0 && only_wanted;
   _scanned = t_utc, _fed_at = now_s(), _channels = channels, _unread = unread;
   for (const studio::elrs::Packet &p : pk) {
     auto [it, fresh] = _links.try_emplace(p.seed);
@@ -188,7 +187,7 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
       telemetry(l, p);
     }
     RcChannels c{true, {}, l.out.dbm, l.out.lq};
-    if (!late && channels_of(l, p, c.ch) && channels_to && !none && p.seed == (picked >= 0 ? picked : _flown))
+    if (!late && channels_of(l, p, c.ch) && channels_to && picked != kNobody && p.seed == (picked >= 0 ? picked : _flown))
       channels_to(c);
   }
 }
@@ -202,7 +201,7 @@ void ElrsLinks::clear() {
 int ElrsLinks::flown() const {
   std::lock_guard<std::mutex> g(_m);
   const int picked = wanted;
-  return picked >= 0 ? picked : only_wanted ? -1 : _flown;
+  return picked >= 0 ? picked : picked == kNobody ? -1 : _flown;
 }
 
 bool ElrsLinks::unread() const {
