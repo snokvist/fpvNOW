@@ -339,6 +339,16 @@ int main() {
         b.m.press(700, y), b.draw();
       CHECK(b.s.elrs_link == want);
     }
+    // ... in a low window too, where there is no room for one
+    for (const int h : {800, 560, 420, 390, 360}) // (the menu shrinks with it, down to 448)
+      for (const int want : {8, 7}) {
+        const auto low = [&] { b.m.draw(b.p, 1280, h, b.st, b.t += 0.03); };
+        low();
+        for (int round = 0; round < 3 && b.s.elrs_link != want; round++)
+          for (float y = static_cast<float>(h) + 60; y > 200 && b.s.elrs_link != want; y -= 12)
+            b.m.press(700, y), low();
+        CHECK(b.s.elrs_link == want);
+      }
     // more of them than there is room for: a click on how many more leads to the others, and round to the first
     b.st.elrs.clear();
     for (int i = 1; i <= 9; i++)

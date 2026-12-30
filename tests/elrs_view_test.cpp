@@ -141,6 +141,17 @@ int main() {
     v.links.add({}, g_now, 80, true);
     CHECK(look(true, true, true).menu.elrs_note.find("cannot read") != std::string::npos);
   }
+  { // a binding phrase whose link is not heard: a simulator gets nobody else's sticks
+    fpv::UartSticks none([] { return std::vector<std::string>{}; }, false);
+    fpv::StickNav air;
+    fpv::ElrsView v(none, air);
+    fpv::Settings u;
+    fpv::Overlay o;
+    v.show(o, u, "x");
+    CHECK(!v.links.only_wanted);
+    u.phrase = "mine", v.show(o, u, "x");
+    CHECK(v.links.only_wanted && v.links.wanted == -1);
+  }
   { // the receiver on a serial port moves the menu, whatever the system clock says
     const int radio = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
     grantpt(radio), unlockpt(radio);

@@ -176,12 +176,16 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     else
       a.park();
   };
+  bool own_due = false;
+  const auto own_wants = [&] { // Sim: the computer's own card from Wi-Fi or back to it, once nothing has it open
+    if (o.own && own_due && !listener.leaving())
+      own_due = false, o.own->want(s.card == Job::Elrs);
+  };
   actions.jobs = [&] {
     if (o.sim) { // (the radio's: what one source had is free before the other takes it; listen_for_sim goes on)
-      listener.close();
+      listener.leave();
       elrs.links.clear();
-      if (o.own)
-        o.own->want(s.card == Job::Elrs);
+      own_due = true, own_wants();
     }
     const bool rx2 = replay.empty() && adapters.size() >= 2 && s.rx2 == Job::Elrs && !has_cu;
     const Job own = card && card->on() ? o.sim ? Job::Picture : s.card : Job::Off;
@@ -222,14 +226,19 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   const auto listen_for_sim = [&] {
     if (!s.simulator) // (it is being left: the settings are the other one's)
       return;
+    if (listener.left())
+      elrs.links.clear(); // (what came in as it was let go)
+    if (listener.leaving())
+      return;
     if (o.own && o.own->settle())
-      o.own->want(s.card == Job::Elrs);
+      own_due = true;
+    own_wants();
     if (s.card == Job::Elrs && o.own && o.own->on())
       listener.run(o.own, "", s.gain_db);
     else if (s.rx2 == Job::Elrs)
       listener.run(nullptr, "", s.gain_db);
     else
-      listener.close();
+      listener.leave();
   };
   // The card's stream has given up though the card is there (it hung): opened again as well, on a thread of its own, as to
   // close a hung one takes seconds, and so does each of its tries. Found lost again without a sample: ever later

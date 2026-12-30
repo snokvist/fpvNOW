@@ -829,7 +829,8 @@ void sim_radio() {
   o.sim = true, o.own = &own;
   std::atomic<bool> stop{false};
   int step = 0;
-  double since = 0;
+  double since = 0, longest = 0, last = 0;
+  g_slow = true; // (the 8812CU takes a second to close: neither the picture nor the menu waits for it)
   const auto held = [](const char *place) {
     const std::lock_guard g(g_m);
     return g_held.count(place) > 0;
@@ -839,30 +840,31 @@ void sim_radio() {
     CHECK(t - since < 6);
     if (t - since > 6)
       return true;
+    longest = std::max(longest, t - std::exchange(last, t));
+    CHECK(!own.ours || !held("3-1")); // (taken only once the other one is free)
     const auto offers = [&](fpv::AdapterRow::Kind k) { return std::any_of(v.menu.adapters.begin(), v.menu.adapters.end(), [&](const fpv::AdapterRow &r) { return r.kind == k; }); };
     if (step == 0 && t > 2.5) { // on UART: nothing is opened, and both are offered
       CHECK(!held("2-1") && !held("3-1") && offers(fpv::AdapterRow::Kind::Elrs) && offers(fpv::AdapterRow::Kind::Card) && v.menu.adapters.size() == 2 && !own.ours);
       s.uart = false, s.rx2 = fpv::Job::Elrs, fpv::g_menu.jobs(), next();
     } else if (step == 1 && held("3-1") && v.menu.elrs_note.find("Looking for links") != std::string::npos) { // the 8812CU first
       CHECK(!held("2-1"));
+      s.rx2 = fpv::Job::Picture, s.card = fpv::Job::Elrs, fpv::g_menu.jobs(), next();
+    } else if (step == 2 && own.ours && own.tried > 0 && v.menu.elrs_note.rfind("try ", 0) == 0) { // (why it does not open: there is no Signal tab to say it)
+      s.card = fpv::Job::Off, s.rx2 = fpv::Job::Elrs, fpv::g_menu.jobs(), next();
+    } else if (step == 3 && held("3-1")) {
+      CHECK(!own.ours);
       const std::lock_guard g(g_m);
       std::erase_if(g_devs, [](const Dev &d) { return d.cu; });
       next(), usb_changed();
-    } else if (step == 2 && held("2-1")) { // unplugged: the other one
-      s.rx2 = fpv::Job::Picture, s.card = fpv::Job::Elrs, fpv::g_menu.jobs();
-      CHECK(!held("2-1"));
-      next();
-    } else if (step == 3 && own.ours && own.tried > 0 && v.menu.elrs_note.rfind("try ", 0) == 0) { // (why it does not open: there is no Signal tab to say it)
-      s.card = fpv::Job::Off, fpv::g_menu.jobs();
-      CHECK(!own.ours);
-      next();
-    } else if (step == 4 && t - since > 1.2) {
+    } else if (step == 4 && held("2-1")) { // unplugged: the other one
+      s.rx2 = fpv::Job::Picture, fpv::g_menu.jobs(), next();
+    } else if (step == 5 && t - since > 1.2) {
       CHECK(!held("2-1") && !own.ours && v.menu.elrs_note == "Off");
       next();
     }
-    return step == 5;
+    return step == 6;
   };
-  CHECK(fpv::run_analog(win, s, sound, rec, &sim, uart, air, o, 0, "", stop).empty() && step == 5);
+  CHECK(fpv::run_analog(win, s, sound, rec, &sim, uart, air, o, 0, "", stop).empty() && step == 6 && longest < 0.5);
   CHECK(g_held.empty());
 }
 

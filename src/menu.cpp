@@ -382,7 +382,7 @@ void Menu::link_rows(Painter &p, Rect c, float y, const std::vector<LinkRow> &ro
   const float each = dp(kTileDp + kTileGapDp), room = c.y + c.h - y;
   size_t fit = rows.size();
   if (static_cast<float>(fit) * each - dp(kTileGapDp) > room) // (and a line that says how many more)
-    fit = static_cast<size_t>(std::max(0.f, (room - dp(18)) / each));
+    fit = static_cast<size_t>(std::max(1.f, (room - dp(18)) / each)); // (one always: else none could be picked)
   const size_t from = std::min(_rows_from, rows.size() - fit), end = from + fit; // (the last ones: as many, so that "more" stays where it is)
   for (size_t i = from; i < end; i++) {
     const LinkRow &r = rows[i];

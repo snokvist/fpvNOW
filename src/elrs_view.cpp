@@ -71,7 +71,6 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   const UartSticks::State uart = _uart.look(boot_s());
   const ElrsLink *wired = uart.link ? &*uart.link : nullptr;
   const bool listening = !listens.empty() && !s.uart;
-  links.wanted = s.elrs_link;
   m.elrs_note = s.uart ? uart.words : listening ? listens : deaf(s);
   if (const int f = links.followed; listening && f >= 0) {
     std::snprintf(b, sizeof b, "Reads link %04X packet by packet.", f);
@@ -92,6 +91,7 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
     s.save();
   }
   _mine_was = mine ? mine->id : -1;
+  links.wanted = s.elrs_link, links.only_wanted = !s.phrase.empty();
   if (s.phrase.empty())
     m.phrase_note = "Finds and shows your own link. Forgotten when fpvNOW ends";
   else if (mine)

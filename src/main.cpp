@@ -141,14 +141,18 @@ int main(int argc, char **argv) {
       const bool digital = mode == 1, trial = !analog.replay.empty() || !video_in.empty() || seconds > 0;
       analog.sim = mode == 2;
       const auto simulator = [&]() -> std::string { // (its socket is there only while it is on; the receiver's sticks go to it)
-        if (card)
-          card->settle(), card->want(s.card == fpv::Job::Elrs); // (the first: it may just have come from Wi-Fi, and would not go back)
+        const auto card_listens = [&](bool on) {
+          if (card)
+            card->settle(), card->want(on); // (the first: it may just have come from Wi-Fi, and would not go back)
+        };
         std::optional<fpv::SimCard> game;
         try {
           game.emplace(sim::kSocket);
         } catch (const std::exception &e) {
+          card_listens(false);
           return e.what();
         }
+        card_listens(s.card == fpv::Job::Elrs);
         const struct Passing { // (ends before `game` does, whatever happens)
           fpv::UartSticks &u;
           ~Passing() { u.pass_on({}); }

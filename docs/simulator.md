@@ -35,7 +35,7 @@ Over the air a packet is with the game about 3 ms after its end (99 %: under 10;
 ## What it keeps to itself
 
 Sim's menu has two tabs: **Sim** (its game, your radio and where it is heard, the ground OSD, stick control) and **View**. It always listens on R5, 5806 MHz (`--mhz` for another, for once)
-and shows the game's camera's shape, and has its own **Radio** and **Stick control**; those of Analog and Digital come back as they were. The filters are Analog's, as set in its **Picture** tab. fpvNOW does not start with
+and shows the game's camera's shape, and has its own **Radio**, link and **Stick control**; those of Analog and Digital come back as they were. The filters are Analog's, as set in its **Picture** tab. fpvNOW does not start with
 it again: it starts with the real one used last. No adapter is opened while it is on, but for one that listens to your radio.
 
 Not there yet: digital video from the game, a scan (it has no adapter to scan with) and the transmitter's sound. The test picture is not in the release package.

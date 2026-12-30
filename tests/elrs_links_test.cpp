@@ -245,6 +245,20 @@ static void channels() {
   t += 3;
   send(of4(kOther)), send(of4(kOther)), send(of4(kMine));
   CHECK(got.size() > 2 && got.back().ch[4] == 191);
+  // ... or without anyone followed: gone, and another one is switched on
+  got.clear(), links.clear();
+  send(of4(kMine));
+  t += 3;
+  send(of4(kOther)), send(of4(kMine));
+  CHECK(got.size() == 2 && got[0].ch[4] == 1792 && got[1].ch[4] == 191);
+  // A binding phrase whose link was not heard yet: nobody else flies meanwhile
+  links.only_wanted = true, links.followed = kOther;
+  send(of4(kOther));
+  CHECK(got.size() == 2);
+  links.wanted = kOther;
+  send(of4(kOther));
+  CHECK(got.size() == 3);
+  links.wanted = -1, links.only_wanted = false;
   // Set to another rate: how many channels it had there says nothing, until its next sync packet
   got.clear(), links.clear(), links.followed = kMine;
   sync(kMine, 250, 1);

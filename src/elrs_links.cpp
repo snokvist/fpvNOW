@@ -147,11 +147,14 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
       l.recent.clear(), l.last = std::min(l.last, t_utc);
   if (tap && !pk.empty())
     tap(pk);
-  const auto flies = _links.find(static_cast<uint16_t>(_flown));
-  const bool four = _flown >= 0 && flies != _links.end() && flies->second.four && t_utc < flies->second.last + kLost;
-  if (const int f = followed; f >= 0 && !four) // (another radio that is switched on does not take over from it)
+  const auto flies = [&]() -> const State * { // the one flown, while it is heard
+    const auto l = _links.find(static_cast<uint16_t>(_flown));
+    return _flown >= 0 && l != _links.end() && t_utc < l->second.last + kLost ? &l->second : nullptr;
+  };
+  if (const int f = followed; f >= 0 && !(flies() && flies()->four)) // (another radio that is switched on does not take over from it)
     _flown = f;
   const int picked = wanted;
+  const bool none = picked < 0 && only_wanted;
   _scanned = t_utc, _fed_at = now_s(), _channels = channels, _unread = unread;
   for (const studio::elrs::Packet &p : pk) {
     auto [it, fresh] = _links.try_emplace(p.seed);
@@ -170,7 +173,7 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
       l.unpacker.forget();
     const bool late = p.t_utc < l.last; // (the Scanner had it after the slot reader had the next one)
     l.last = std::max(l.last, p.t_utc);
-    if (p.ota == 4 && (l.four = true) && _flown < 0)
+    if (p.ota == 4 && (l.four = true) && !flies())
       _flown = p.seed;
     const int type = p.type;
     if (type == studio::elrs::kSync && p.ota == 3 && !std::exchange(l.named, true)) // (what was read of it before, with "wide" switches as another's: Scanner)
@@ -185,7 +188,7 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
       telemetry(l, p);
     }
     RcChannels c{true, {}, l.out.dbm, l.out.lq};
-    if (!late && channels_of(l, p, c.ch) && channels_to && p.seed == (picked >= 0 ? picked : _flown))
+    if (!late && channels_of(l, p, c.ch) && channels_to && !none && p.seed == (picked >= 0 ? picked : _flown))
       channels_to(c);
   }
 }

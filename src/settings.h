@@ -19,6 +19,8 @@ struct OwnSettings { // what a simulator has of its own: these are those of the 
   // the adapters' jobs: the second USB adapter's (Off: digital's only; the simulator's: Elrs, or not used), the computer's own card's; one at most on Elrs
   Job rx2 = Job::Picture, card = Job::Off;
   int stick_link = -1; // (0: the receiver on a serial port) the one whose sticks move through the menu while it is disarmed (stick_nav.h); -1: none
+  // ExpressLRS: the link whose figures are on the picture (the simulator's: that flies): its id (ElrsLink::id); -1: none chosen, the one heard best
+  int elrs_link = -1;
 };
 
 struct Settings : OwnSettings {
@@ -43,9 +45,7 @@ struct Settings : OwnSettings {
   // signal
   bool gain_auto = true; // automatic gain (fpvNOW's for the 8812BUs: Adapter::steer_gain); else gain_db
   int gain_db = 20;       // Manual's; also where Auto starts, scans and ExpressLRS
-  // ExpressLRS: the link whose figures are on the picture: its id (ElrsLink::id); -1: none chosen, the one heard best
-  int elrs_link = -1;
-  // ... the binding phrase typed in the ELRS tab: marks the link it gives "yours" and puts it on the picture. Kept until
+  // ExpressLRS: the binding phrase typed in the ELRS tab: marks the link it gives "yours" and puts it on the picture. Kept until
   // fpvNOW ends, never saved
   std::string phrase;
   // digital video: the camera (its link id, its Wi-Fi channel), whether lost video is sent again (then this end transmits),
@@ -61,7 +61,7 @@ struct Settings : OwnSettings {
   void save() const;
 
 private:
-  OwnSettings _away{false, kSimMhz, 'R', false, true, Job::Picture, Job::Off, -1}; // the simulator's while a real one is on, and the other way round
+  OwnSettings _away{false, kSimMhz, 'R', false, true, Job::Picture, Job::Off, -1, -1}; // the simulator's while a real one is on, and the other way round
 };
 
 std::string config_dir(); // where the settings are
