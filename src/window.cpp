@@ -511,6 +511,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       }
       if (!(o == ov))
         ov = std::move(o), dirty = true;
+      p.menu->tick(ov.menu, now);
       const hdz::Osd g = osd::grid(ov, now);
       if (std::memcmp(g.cell, p.osd_grid.cell, sizeof g.cell) != 0) // (blinking too)
         p.osd_grid = g, p.osd_boxes = osd::boxes(g), dirty = true;

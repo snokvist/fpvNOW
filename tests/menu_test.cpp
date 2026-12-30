@@ -115,6 +115,29 @@ int main() {
     Bench n(true, 4); // no camera picked: in at Scan
     CHECK(n.go("SS") == "scan;");
   }
+  { // a page with Update scans by itself, once, when no picture comes: not over a picture, not on another page, nor before it can
+    const auto wait = [](Bench &b, double s) {
+      b.did.clear();
+      for (int k = 0; k < s * 10; k++)
+        b.m.tick(b.st, b.t += 0.1);
+      return b.did;
+    };
+    for (const auto &[digital, tab] : {std::pair(false, 0), std::pair(true, 0), std::pair(true, 4)}) {
+      Bench b(digital, tab);
+      CHECK(wait(b, 5).empty());
+      b.st.ready = true;
+      CHECK(wait(b, 1.5).empty() && wait(b, 1) == "scan;" && wait(b, 9).empty());
+      b.m.show(1), wait(b, 5);
+      b.st.picture = true, b.m.show(tab);
+      CHECK(wait(b, 5).empty());
+      b.st.picture = false; // (it goes while the page is open: left alone)
+      CHECK(wait(b, 9).empty());
+      b.m.open = false, wait(b, 1), b.m.open = true;
+      CHECK(wait(b, 3) == "scan;");
+      b.m.show(1);
+      CHECK(wait(b, 5).empty());
+    }
+  }
   { // one found is watched by a click on its name, on its column too; names over each other: each its own
     Bench b(false, 0);
     b.s.band = 'F', b.st.scanned = true, b.st.found = {{5740, 30}, {5760, 30}, {5780, 30}, {5800, 30}}, b.draw();

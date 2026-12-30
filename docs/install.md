@@ -72,8 +72,8 @@ sudo apt install libfftw3-single3 libusb-1.0-0 gstreamer1.0-plugins-base gstream
 
 ## First start
 
-- **Analog:** open the menu (click the picture, or press M), **Channel**, and pick yours, or **Scan**.
-- **Digital:** choose **Digital** at the top of the menu, then **Find camera**, **Scan**, and click your camera. For its settings, enter its passphrase
+- **Analog:** open the menu (click the picture, or press M), **Channel**, and pick yours. With no picture it looks for transmitters by itself; **Update** looks again.
+- **Digital:** choose **Digital** at the top of the menu, then **Find camera**, and click your camera once it is found. For its settings, enter its passphrase
   as the **Camera key** (Camera settings).
 - Try everything on the ground first. Changing the TX adapter, the camera's channel or its video quality stops the picture for some seconds.
 

@@ -179,6 +179,21 @@ bool Menu::idle(double now) {
   return _shut_at > 0 && now > _shut_at && nav(Nav::Close, now);
 }
 
+void Menu::tick(const MenuState &st, double now) {
+  const int page = !open || starting() || _s.simulator || (_tab != 0 && !(_s.digital && _tab == 4)) ? -1 : _tab + 10 * _s.mode();
+  if (page != _looks)
+    _looks = page, _looked = false, _waits = 0;
+  _looked = _looked || st.scanning || st.picture; // (a picture is not taken away)
+  if (page < 0 || _looked || !st.ready) {
+    _waits = 0;
+  } else if (_waits == 0) {
+    _waits = now;
+  } else if (now - _waits > 2) {
+    _looked = true;
+    _a.scan();
+  }
+}
+
 void Menu::dropdown(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick) {
   p.rect(r.x, r.y, r.w, r.h, skin::kFillStrong, r.h / 2);
   const int px = sp(13.5f);
@@ -474,7 +489,7 @@ void Menu::over(Painter &p, const MenuState &st) {
 
 void Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, const std::string &what) {
   const int bpx = sp(14);
-  const std::string label = "Scan";
+  const std::string label = "Update";
   const Rect b{c.x, y, p.width(label, bpx) + 2 * dp(18), dp(kScanRowDp)};
   p.rect(b.x, b.y, b.w, b.h, st.scanning || !st.can_scan ? skin::kFill : skin::kFillStrong, b.h / 2);
   p.outline(b.x, b.y, b.w, b.h, skin::kStroke, b.h / 2, std::max(1.f, dp(1)));
@@ -484,14 +499,14 @@ void Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, const std:
       if (!busy)
         _a.scan();
     });
-    _items.back().does = st.scanning ? "" : "Scan";
+    _items.back().does = st.scanning ? "" : "Update";
   }
   const std::string words = !st.can_scan                             ? "Needs an adapter on Video (Signal)"
                             : st.scanning                            ? "Scanning " + std::to_string(st.scan_step) + " of " + std::to_string(st.scan_steps)
                             : !st.scanned                            ? "Looks for " + what + " on every channel"
                             : st.found.empty() && st.cameras.empty() ? "No " + what + " found on any channel"
-                            : st.scan_age < 1                        ? "Scanned just now"
-                                                                     : "Last scan " + std::to_string(st.scan_age) + " min ago";
+                            : st.scan_age < 1                        ? "Updated just now"
+                                                                     : "Updated " + std::to_string(st.scan_age) + " min ago";
   p.text(b.x + b.w + dp(14), b.y + b.h / 2 + dp(4.5f), words, sp(12.5f), skin::kText2);
 }
 
@@ -693,7 +708,7 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
     if (chosen)
       _start = static_cast<int>(_items.size()) - 1;
   }
-  // Scan, and what it is doing
+  // Update, and what the scan is doing
   const float sy = c.y + dp(kRowDp) + dp(kTilesTopDp) + 2 * dp(kTileDp) + dp(kTileGapDp) + dp(kScanTopDp);
   scan_row(p, c, sy, st, "video");
   if (marked > 0) {
@@ -943,7 +958,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
   }
   y += 3 * ch_h + 2 * gap + dp(12);
   if (st.camera_channel == 0)
-    _start = static_cast<int>(_items.size()); // (none picked: in at Scan)
+    _start = static_cast<int>(_items.size()); // (none picked: in at Update)
   scan_row(p, c, y, st, "cameras");
   if (marked >= 0) {
     const On it = there(marked);

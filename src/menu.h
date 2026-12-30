@@ -3,7 +3,7 @@
 // and at its foot the picture, small, with the status dot and headline over its top left: a click on it closes the
 // menu), the chosen tab's settings on the right in a card, and the status line along the top, EXIT at its end. It
 // changes the Settings itself (and saves them) and tells its Actions which kind of thing changed; it knows nothing
-// of the radio. The tabs that apply here: Channel (band, the eight channels, Scan and what it found), View, Picture,
+// of the radio. The tabs that apply here: Channel (band, the eight channels, Update and what a scan found), View, Picture,
 // Signal (the gain, and each adapter: its figures and its job); and with a second adapter or the MediaTek card, ELRS
 // (the binding phrase, the links heard, one chosen for the picture's figures).
 // Drawn anew each frame (immediate mode): what can be clicked is noted as it is drawn and looked up on a press.
@@ -57,6 +57,8 @@ struct MenuState {
   std::vector<float> looked; // analog, while it scans: the middle of each step so far (MHz), the one it is at last
   float reach = 0;           // ... and how far to either side a step looks
   bool can_scan = true;      // (analog: with an adapter on the picture)
+  bool picture = false;      // one worth keeping: not the scraps of a transmitter on another channel
+  bool ready = false;        // ... and it would begin now: a page with Update may do it by itself (Menu::tick)
   std::vector<AdapterRow> adapters; // the Signal tab's
   int gain_max = 63;
   bool elrs_tab = false;      // an adapter can listen for ExpressLRS: the ELRS tab
@@ -91,7 +93,7 @@ struct MenuState {
 
 struct MenuActions { // (one not set: nothing to do)
   std::function<void()> tune = [] {};      // Settings::channel_mhz changed
-  std::function<void()> scan = [] {};      // Scan pressed
+  std::function<void()> scan = [] {};      // Update pressed, or by itself (Menu::tick)
   std::function<void()> picture = [] {};   // comb, smooth lines, hold torn or vsync changed
   std::function<void()> gain = [] {};      // gain_auto or gain_db changed
   std::function<void()> fullscreen = [] {}; // the full screen switch
@@ -142,6 +144,8 @@ public:
   // only is passed over, and a menu they opened closes by itself (idle) after some time without a step. True: taken
   bool nav(Nav n, double now, bool sticks = false);
   bool idle(double now); // true: it closed
+  // Often, open or not: a page that shows what is on the air scans once by itself when it has been open for 2 s and no picture came
+  void tick(const MenuState &st, double now);
   // Keys (evdev codes): Esc closes; Tab and Shift+Tab change the tab; the arrows and Enter: nav; typed: what the key types in
   // the keyboard's layout (UTF-8), for a text field while it is being typed in (printable ASCII; Enter or Esc ends that).
   // True: taken.
@@ -181,9 +185,9 @@ private:
   void dropdown(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   void drop_list(Painter &p, float w, float h);
   void toggle(Painter &p, Rect r, bool on, std::function<void(bool)> set);
-  // Scan and what it is doing (what: what it looks for, "video"), from y
+  // Update and what the scan is doing (what: what it looks for, "video"), from y
   void scan_row(Painter &p, Rect c, float y, const MenuState &st, const std::string &what);
-  // The channel the steps are on, in words at the right end of Scan's row (bars: -1: none)
+  // The channel the steps are on, in words at the right end of Update's row (bars: -1: none)
   void says(Painter &p, Rect c, float y, const std::string &name, const std::string &mhz, int bars, const std::string &words);
   // What was found, over the columns of a tab's chart: a name each at its x, higher where it would lie on another, with a line down
   // to `floor` (none over `top`). act: a click, or Select, on it (none: it only shows)
@@ -255,6 +259,9 @@ private:
   bool _stepping = false; // the last input was a step: where they are is shown
   enum class By { Keys, Pad, Sticks } _by = By::Keys; // ... and what it was made with
   int _marked = -1;       // the id of the thing they are on, as last drawn (-1: none, or it has no id)
+  int _looks = -1;        // tick's: the page that is open (-1: none that scans), whether it is done with it, and since when it waits (0: it does not)
+  bool _looked = false;
+  double _waits = 0;
   double _shut_at = 0;    // when a menu the sticks opened closes by itself (0: it does not)
   std::function<void(float x)> _dragging; // the slider under the pointer, while it is held
 };

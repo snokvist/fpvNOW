@@ -296,14 +296,14 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       else if (link && !live.known)
         o.status = "Starting the link";
       else if (link && !picked)
-        o.status = "Pick a camera: click the picture, then Scan";
+        o.status = "Pick a camera: click the picture";
       else if (!picture)
         o.status = live.received.value_or(0) > 0 ? "Video is coming in, no picture yet" : "No video from the camera on channel " + std::to_string(s.camera_channel);
       MenuState &m = o.menu;
       m.tone = picture ? MenuState::Tone::Locked : MenuState::Tone::Searching;
-      m.headline = picture ? "" : "No video";
-      m.detail = o.status.empty() ? "Watching " + name(s.camera_id, s.camera_channel) : link && live.known && !picked && !scan.running && link->problem().empty() ? "Pick a camera: Scan, then click yours" : o.status;
-      m.scanning = scan.running, m.scanned = scan.done, m.scan_step = scan.step, m.scan_steps = scan.steps, m.busy = scan.busy;
+      m.headline = picture ? "" : "No video", m.picture = picture;
+      m.detail = o.status.empty() ? "Watching " + name(s.camera_id, s.camera_channel) : link && live.known && !picked && !scan.running && link->problem().empty() ? "Pick a camera: click yours" : o.status;
+      m.scanning = scan.running, m.scanned = scan.done, m.scan_step = scan.step, m.scan_steps = scan.steps, m.busy = scan.busy, m.ready = link && live.known;
       m.scan_age = scan.done ? static_cast<int>((steady_s() - scan.at) / 60) : 0;
       std::vector<LinkProcess::Camera> found = scan.found; // yours first, then the strongest: not all may fit
       std::stable_sort(found.begin(), found.end(), [](const LinkProcess::Camera &a, const LinkProcess::Camera &b) {
@@ -360,7 +360,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         moving = live.moving_to;
       m.move_note = link && link->busy()                    ? link->said()
                     : live.moving_to > 0                      ? "Moving to channel " + std::to_string(moving) + ": it goes back by itself if the link does not hold there"
-                    : !picked                               ? "Scan, then press your camera"
+                    : !picked                               ? "Press your camera once it is found"
                     : !live.commands                        ? "Press a camera to watch it. Moving yours: " + lower(locked(live, picked, s.retransmit, m.has_key, false))
                     : moving > 0 && moving != s.camera_channel ? "The link did not hold on channel " + std::to_string(moving) + ": back on " + std::to_string(s.camera_channel)
                                                             : "Press a camera to watch it, or a free channel to move yours there. If the link does not hold, it comes back after 10 s. Do it on the ground";

@@ -54,11 +54,12 @@ they came (the camera's own OSD is in its picture); analog video is encoded on t
 
 The switch over the tabs: **Analog** or **Digital**, kept for the next start, or **Sim**, which is not ([a game's quad, as analog](simulator.md)). Analog's tabs:
 
-- **Channel:** the band (R F A B E L), its eight channels (a click watches one), and **Scan**: the first adapter on the picture, the
+- **Channel:** the band (R F A B E L), its eight channels (a click watches one), and **Update**, a scan: the first adapter on the picture, the
   built-in Wi-Fi too, retunes through fpvDROID's plan (5645-5945 MHz, then the low band, about 30 steps, some seconds), finds the
-  signals and checks each for a picture; then the channel watched before if it was seen, else the strongest. What it found has
+  signals and checks each for a picture; then it goes back to your channel, or to the strongest if you had picked none. What it found has
   signal bars on its channel's button, and is in the chart below: a column for each, as high as its bars (a click on it or its name
   watches it). A strong VTX's copy beside it is left out. The chart shows video only, not Wi-Fi or other noise.
+  Open for 2 s with no picture, this page scans once by itself, as Find camera and Camera channel do in digital. A picture is never taken away by itself.
 - **View:** aspect ratio (4:3, 16:9), the full-screen picture's figures (None, Minimal, Full) and their style (the HUD, or characters), full screen.
   **Sound** (on by default): the video transmitter's, from its carrier at 6.5 or 6.0 MHz (found by itself); short bursts of interference are bridged; silent where it has none or the signal is
   too weak for it. With two adapters, from the one that gives most of the picture.
@@ -125,7 +126,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
 
 Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and ends: `src/link_process.h`):
 
-- **Find camera:** the camera, and **Scan** (every channel, 4 s): a click on one it found watches it. One that is linked to
+- **Find camera:** the camera, and **Update** (a scan of every channel, 4 s): a click on one it found watches it. One that is linked to
   another viewer, or has another key than yours, is opened with Retransmission off, and it stays off until you turn it on.
 - **View:** the figures, the camera's **sound** (on by default; played about 40 ms after it comes, a lost or late piece made
   up for by the decoder), full screen.
@@ -147,7 +148,7 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   correction**, **recording** on its memory card and recording from power-on. A new power is on trial: kept after 10 s of good link and picture (a higher one: any picture), else
   the camera goes back to the old one by itself. One set too low cannot be raised from here once the link is lost.
   **Auto**, where the camera has it, turns the power down while the signal is strong and up when it gets weak, with no trial.
-- **Camera channel:** the 25 channels, **Scan**, and a chart of how busy each one was in the last scan (your camera's own video counts
+- **Camera channel:** the 25 channels, **Update**, and a chart of how busy each one was in the last scan (your camera's own video counts
   too; one look of 140 ms each, so scan again before you trust a quiet one). A channel with a camera on it shows its name and signal: a click watches that camera. A click on a
   free one moves yours there, under the same conditions as Camera settings: a move takes both ends along and goes back by itself where the link does not
   hold. On the ground, not in flight.
