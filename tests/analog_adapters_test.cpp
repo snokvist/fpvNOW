@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "../src/analog.h"
+#include "../src/elrs_view.h"
 #include "../src/card.h"
 #include "../src/decode.h"
 #include "../src/elrs_listener.h"
@@ -298,7 +299,7 @@ std::string run(const char *name, const std::vector<Dev> &devs, const std::set<s
   fpv::Sound sound;
   fpv::Recorder rec;
   fpv::UartSticks uart([] { return std::vector<std::string>{}; }, false);
-  fpv::StickNav air;
+  fpv::Air air;
   fpv::AnalogOptions o;
   o.adapters = adapters, o.replay = replay;
   std::atomic<bool> stop{false};
@@ -877,7 +878,7 @@ void sim_radio() {
   fpv::Sound sound;
   fpv::Recorder rec;
   fpv::UartSticks uart([] { return std::vector<std::string>{}; }, false);
-  fpv::StickNav air;
+  fpv::Air air;
   SdrCard sim;
   OwnCard own;
   fpv::AnalogOptions o;

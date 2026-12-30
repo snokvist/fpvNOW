@@ -60,19 +60,22 @@ static HudPanel hud(const ElrsLink &l, bool wired) {
   return h;
 }
 
-std::string ElrsView::flight(const ElrsLink &l) {
-  Flight &f = _flight;
-  if (f.id != l.id)
-    f = {}, f.id = l.id;
-  const double now = steady_s();
-  if (!l.lost && l.steady_arm == 0) {
-    if (f.flies)
-      f.was = now - f.since;
-    f.stood = true, f.flies = false;
-  } else if (!l.lost && l.steady_arm == 1 && f.stood && !f.flies) {
-    f.flies = true, f.since = now;
-  }
-  const double s = f.flies ? now - f.since : f.stood ? f.was : -1;
+void Flight::note(const ElrsLink &l, double now) {
+  if (l.lost || l.steady_arm < 0)
+    return;
+  if (flies && (l.steady_arm == 0 || now - heard > 60)) // (its end was not heard: at least so long)
+    was = heard - since, flies = false;
+  if (now - heard > 60)
+    stood = false;
+  if (l.steady_arm == 0)
+    stood = true;
+  else if (stood && !flies)
+    flies = true, since = now;
+  heard = now;
+}
+
+std::string Flight::text(double now) const {
+  const double s = flies ? now - since : stood ? was : -1;
   if (s < 0)
     return "";
   char b[24];
@@ -136,11 +139,14 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   }
   if (s.uart || (steers && now - steers->mode_at > 5)) // (nothing says now that the quad stands: stick_nav.h)
     m.stick_hold = StickNav::kLandedS, m.stick_note += ", once the throttle was low for " + std::to_string(StickNav::kLandedS) + " s";
-  o.nav = _sticks.step(steers, now), m.stick_wait = _sticks.wait();
+  o.nav = _air.step(steers, now), m.stick_wait = _air.wait();
   if (s.uart)
     o.nav = uart.nav, m.stick_wait = uart.wait;
+  if (wired)
+    _air.flights[wired->id].note(*wired, boot_s());
   if (listening || wired) {
     for (const ElrsLink &l : ls) {
+      _air.flights[l.id].note(l, boot_s());
       std::snprintf(b, sizeof b, "Link %04X \xc2\xb7 %d Hz%s", l.id, l.rate, &l == mine ? " \xc2\xb7 yours" : "");
       std::string d;
       if (l.lost) {
@@ -165,10 +171,13 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
       std::snprintf(b, sizeof b, wired ? "ELRS UART" : "ELRS %d Hz", pick->rate);
       o.osd.push_back(pick->lost ? Figure{"ELRS lost", 2} : Figure{b});
       o.quad = hud(*pick, wired);
-      const std::string time = flight(*pick);
+      const Flight &f = _air.flights[pick->id];
+      const std::string time = f.text(boot_s());
+      if (f.flies || (!pick->lost && pick->arm == 1)) // (nothing takes its pilot's picture away)
+        m.ready = false;
       if (!time.empty())
-        o.quad.time = _flight.flies ? time : "\xc2\xb7 FLEW " + time;
-      if (pick->lost && _flight.flies)
+        o.quad.time = f.flies ? time : "\xc2\xb7 FLEW " + time;
+      if (pick->lost && f.flies)
         o.osd.push_back({"Armed " + time, 1});
       if (!pick->lost && s.hud && s.hud_moves) // (each one the middle of its last three: one read wrong moves nothing)
         std::copy(pick->steady, pick->steady + 4, o.lean.begin());
@@ -187,8 +196,8 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
         if (!pick->mode.empty())
           o.osd.push_back({pick->mode});
         if (pick->arm >= 0)
-          o.osd.push_back(pick->arm ? Figure{_flight.flies ? "Armed " + time : "Armed", 1} : Figure{"Disarmed"});
-        if (!_flight.flies && !time.empty())
+          o.osd.push_back(pick->arm ? Figure{f.flies ? "Armed " + time : "Armed", 1} : Figure{"Disarmed"});
+        if (!f.flies && !time.empty())
           o.osd.push_back({"Flew " + time});
         if (pick->sticks[0] >= 0)
           std::copy(pick->sticks, pick->sticks + 4, o.sticks.begin());

@@ -98,6 +98,14 @@ int main() {
     b.st.commands = true, b.st.camera_channel = 60, b.draw();
     CHECK(b.go("SSS").empty());
     CHECK(b.go("DS") == "move 64;");
+    const auto first = [&](const char *note) { // where the first button begins: whatever is said over it
+      b.st.move_note = note, b.did.clear(), b.draw();
+      for (float y = 60; y < 400; y++)
+        if (b.m.press(640, y), b.m.release(), !b.did.empty())
+          return y;
+      return 0.f;
+    };
+    CHECK(first("Short") > 0 && first("Short") == first("Press a camera to watch it, or a free channel to move yours there. If the link does not hold, it comes back after 10 s. Do it on the ground"));
     b.st.camera_channel = 64, b.draw();
     CHECK(b.go("S").empty());
   }
@@ -113,12 +121,12 @@ int main() {
     b.st.camera_bars = 4;
     b.st.commands = false, b.draw();
     CHECK(b.go("S").empty() && b.go("US") == "camera 9;");
-    b.st.scanning = true, b.draw(); // (the last scan's are not shown while there is a new one)
+    b.st.scanning = b.st.commands = true, b.draw(); // (the last scan's are not shown while there is a new one, and nothing is moved)
     CHECK(b.go("S").empty());
     Bench n(true, 4); // no camera picked: in at Scan
     CHECK(n.go("SS") == "scan;");
   }
-  { // a page with Update scans by itself, once, when no picture comes: not over a picture, not on another page, nor before it can
+  { // a page with Update scans by itself, once while the menu is open: not before that takes nothing away, not while recording, not on another page
     const auto wait = [](Bench &b, double s) {
       b.did.clear();
       for (int k = 0; k < s * 10; k++)
@@ -127,23 +135,23 @@ int main() {
     };
     for (const auto &[digital, tab] : {std::pair(false, 0), std::pair(true, 0), std::pair(true, 4)}) {
       Bench b(digital, tab);
-      CHECK(wait(b, 5).empty());
-      b.st.ready = true;
-      CHECK(wait(b, 1.5).empty() && wait(b, 1) == "scan;" && wait(b, 9).empty());
-      b.m.show(1), wait(b, 5), b.m.show(tab);
-      CHECK(wait(b, 9).empty()); // (once while the menu is open)
-      b.m.show(digital ? 4 : 0);
       CHECK(wait(b, 9).empty());
-      b.m.open = false, wait(b, 1), b.m.open = true;
-      b.st.picture = true, b.m.show(tab);
-      CHECK(wait(b, 5).empty());
-      b.st.picture = false; // (it goes while the page is open: left alone)
+      b.st.ready = true, b.st.recording = "0:12";
       CHECK(wait(b, 9).empty());
-      b.m.open = false, wait(b, 1), b.m.open = true;
-      CHECK(wait(b, 3) == "scan;");
-      b.m.show(1);
+      b.st.recording.clear();
+      CHECK(wait(b, 0.2) == "scan;" && wait(b, 9).empty());
+      b.m.show(1), wait(b, 5), b.m.show(digital ? 4 : 0);
+      CHECK(wait(b, 9).empty());
+      b.m.open = false, wait(b, 1), b.m.open = true, b.m.show(1);
       CHECK(wait(b, 5).empty());
+      b.m.show(tab);
+      CHECK(wait(b, 1.5).empty() && wait(b, 1) == "scan;"); // (not while it is only passed by)
     }
+    LookFrom f; // a channel chosen: soon; a picture: not for longer
+    f.seen(100);
+    CHECK(f.at == 130);
+    f.chosen(110);
+    CHECK(f.at == 115);
   }
   { // one found is watched by a click on its name, on its column too; names over each other: each its own
     Bench b(false, 0);

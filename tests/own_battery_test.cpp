@@ -34,6 +34,8 @@ int main() {
   says("10", "Charging", {}, "on the charger");
   put("dmi/id/product_name", "A laptop");
   says("9", "Discharging", {"PC 9%", 2}, "another computer");
+  put("power_supply/BAT0/type", "Battery"), put("power_supply/BAT0/capacity", "97"), put("power_supply/BAT0/status", "Not charging");
+  says("6", "Discharging", {}, "one of two is empty");
   std::filesystem::remove_all(dir);
   return failed ? 1 : 0;
 }

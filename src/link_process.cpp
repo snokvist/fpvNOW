@@ -239,8 +239,12 @@ void LinkProcess::follow_setting(bool picture, bool clean) {
 void LinkProcess::tick(bool picture, bool clean) {
   read_live();
   follow_setting(picture, clean);
-  if (_live_at > _started && _live.channel > 0 && _want.camera == _runs.camera && _want.channel == _runs.channel)
-    _want.channel = _runs.channel = _live.channel; // (a move that held)
+  if (_live_at > _started && _live.channel > 0 && _want.camera == _runs.camera && _want.channel == _runs.channel && _live.channel != _want.channel) { // (a move that held)
+    _want.channel = _runs.channel = _live.channel;
+    for (Camera &c : _scan.found) // (it is not where the scan saw it any more)
+      if (c.id == _want.camera)
+        c.channel = _live.channel;
+  }
   if (_scan.running)
     read_scan();
   const double now = steady_s();

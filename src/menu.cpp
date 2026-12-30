@@ -184,12 +184,12 @@ void Menu::tick(const MenuState &st, double now) {
   if (mode != _looks)
     _looks = mode, _looked = false;
   const bool page = open && !starting() && !_s.simulator && (_tab == 0 || (_s.digital && _tab == 4));
-  _looked = _looked || st.scanning || (page && st.picture); // (a picture is not taken away)
-  if (!page || _looked || !st.ready) {
+  _looked = _looked || st.scanning;
+  if (!page || _looked) {
     _waits = 0;
   } else if (_waits == 0) {
     _waits = now;
-  } else if (now - _waits > 2) {
+  } else if (now - _waits > 2 && st.ready && st.recording.empty()) {
     _looked = true;
     _a.scan();
   }
@@ -502,7 +502,7 @@ void Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, const std:
     });
     _items.back().does = st.scanning ? "" : "Update";
   }
-  const std::string words = !st.can_scan                             ? "Needs an adapter on Video (Signal)"
+  const std::string words = !st.can_scan                             ? _s.digital ? "Waits for the link" : "Needs an adapter on Video (Signal)"
                             : st.scanning && st.scan_step < 1        ? "Scanning"
                             : st.scanning                            ? "Scanning " + std::to_string(st.scan_step) + " of " + std::to_string(st.scan_steps)
                             : !st.scanned                            ? "Looks for " + what + " on every channel"
@@ -904,7 +904,8 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
 }
 
 void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
-  float y = c.y + setting_row(p, c, c.y, "The camera's channel", st.move_note, 0);
+  float y = c.y + std::max(setting_row(p, c, c.y, "The camera's channel", st.move_note, 0), dp(76)); // (two lines, also where the words need one: the
+                                                                                                       // buttons stay under the finger)
   constexpr int kAcross = 9;
   constexpr auto kChannels = static_cast<int>(std::size(kCameraChannels));
   // the camera on a channel: the one on the picture where it is now, another where the scan heard it (of two the stronger);
@@ -948,14 +949,14 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
       const float room = t.w - dp(8) - p.width(words, sp(14)) - dp(4) - dp(7); // (little, in a narrow window)
       bars(p, t.x + t.w - dp(7), t.y + dp(18), std::min(dp(2.5f), room / 6.1f), it.bars, on ? kGoodOnLight : skin::kAccent, on ? kDimOnLight : skin::kFillStrong);
     }
-    hit(t, dp(12), [this, ch, on, id = it.id, can = st.commands] {
+    hit(t, dp(12), [this, ch, on, id = it.id, can = st.commands && !st.scanning] {
       if (id > 0)
         _a.camera(id);
       else if (!on && can)
         _a.move(ch);
     });
     _items.back().id = kTileId + i;
-    _items.back().does = on ? "" : it.id > 0 ? "Watch " + it.name : st.commands ? "Move camera to " + words : "";
+    _items.back().does = on ? "" : it.id > 0 ? "Watch " + it.name : st.commands && !st.scanning ? "Move camera to " + words : "";
     if (on)
       _start = static_cast<int>(_items.size()) - 1;
   }
@@ -967,7 +968,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
     const On it = there(marked);
     const int b = busy(marked);
     says(p, c, y, std::to_string(kCameraChannels[marked]), std::to_string(5000 + 5 * kCameraChannels[marked]) + " MHz", -1,
-         (it.name.empty() ? "" : "Camera " + it.name + (mine(marked) ? ", watching" : "") + " \xc2\xb7 ") +
+         (it.name.empty() ? "" : "Camera " + it.name + (!mine(marked) ? "" : it.bars > 0 ? ", watching" : ", not heard") + " \xc2\xb7 ") +
              (b < 0 ? "Not scanned" : std::array{"Quiet", "A little busy", "Busy", "Very busy"}[static_cast<size_t>(level(b))]));
   } else if (!st.busy.empty() && !st.scanning) { // (what the columns are)
     const std::string words = "How busy";

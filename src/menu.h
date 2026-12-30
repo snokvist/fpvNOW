@@ -34,6 +34,14 @@ struct AdapterRow { // an adapter in the Signal tab: its name, its figures, and 
   bool operator==(const AdapterRow &) const = default;
 };
 
+// Since when nobody would miss the picture (s, steady_s): not for 5 s after a channel or camera was chosen or an adapter began, it may
+// be coming; not for 30 s after there was one, it may be back
+struct LookFrom {
+  double at = 0;
+  void chosen(double now) { at = now + 5; }
+  void seen(double now) { at = now + 30; }
+};
+
 struct LinkRow { // one to pick from: an ExpressLRS link in the ELRS tab, a camera in digital's Find camera tab
   int id;
   std::string title, detail;
@@ -57,8 +65,7 @@ struct MenuState {
   std::vector<float> looked; // analog, while it scans: the middle of each step so far (MHz), the one it is at last
   float reach = 0;           // ... and how far to either side a step looks
   bool can_scan = true;      // (analog: with an adapter on the picture)
-  bool picture = false;      // one worth keeping: not the scraps of a transmitter on another channel
-  bool ready = false;        // ... and it would begin now: a page with Update may do it by itself (Menu::tick)
+  bool ready = false;        // ... and a page may do it by itself (Menu::tick): it takes no picture away (LookFrom), and no quad is armed
   std::vector<AdapterRow> adapters; // the Signal tab's
   int gain_max = 63;
   bool elrs_tab = false;      // an adapter can listen for ExpressLRS: the ELRS tab

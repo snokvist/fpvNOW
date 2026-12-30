@@ -88,11 +88,11 @@ void Scanner::analyse(double centre_hz) {
     check(centre_hz, h.offset_hz, h.width_hz, h.snr_db);
 }
 
-// At 20 MS/s: a carrier at each of the step's channels, where there is one. How strong: about its middle, over the step's floor (read_carrier's
-// own figure is the strongest point near by, so a transmitter's edge reads as much as its middle). Of those too near for two
+// At 20 MS/s: a carrier at each of the step's channels, where there is one. How strong: 3 MHz either side of its middle, over the step's floor (less, and it would
+// depend on how bright the picture is; read_carrier's own figure is the strongest point near by, so a transmitter's edge reads as much as its middle). Of those too near for two
 // transmitters the strongest: the others are its edges
 void Scanner::analyse_channels(double centre_hz, const std::vector<float> &db) {
-  constexpr double kSpanHz = 4e6, kPassHz = 8.5e6, kMiddleHz = 1e6, kApartHz = 7e6;
+  constexpr double kSpanHz = 4e6, kPassHz = 8.5e6, kMiddleHz = 3e6, kApartHz = 7e6;
   const double bin = _fs / static_cast<double>(db.size());
   const auto at = [&](size_t i) { return (static_cast<double>(i) - static_cast<double>(db.size()) / 2) * bin; };
   std::vector<float> band;
@@ -111,7 +111,7 @@ void Scanner::analyse_channels(double centre_hz, const std::vector<float> &db) {
     double sum = 0;
     int n = 0;
     for (size_t i = 0; i < db.size(); i++)
-      if (std::abs(at(i) - *r.centre_hz) <= kMiddleHz && std::abs(at(i)) > kp::kDcNotchHz)
+      if (std::abs(at(i) - *r.centre_hz) <= kMiddleHz && std::abs(at(i)) > kp::kDcNotchHz && std::abs(at(i)) <= kPassHz)
         sum += std::pow(10., db[i] / 10.), n++;
     if (n > 0)
       there.emplace_back(static_cast<float>(10 * std::log10(sum / n)) - floor, *r.centre_hz);
@@ -143,7 +143,10 @@ void Scanner::check(double centre_hz, double offset_hz, double width_hz, float s
   // weaker). A transmitter that is there itself and so much weaker would be under that one's image anyway
   if (_fs != kFs)
     std::erase_if(_found, [&, all = _found](const Found &f) {
-      return std::any_of(all.begin(), all.end(), [&](const Found &g) { return std::abs(std::abs(f.mhz - g.mhz) - _fs / 1e6) < 5 && g.snr_db > f.snr_db + 22; });
+      const bool copy = std::any_of(all.begin(), all.end(), [&](const Found &g) { return std::abs(std::abs(f.mhz - g.mhz) - _fs / 1e6) < 5 && g.snr_db > f.snr_db + 22; });
+      if (copy)
+        std::fprintf(stderr, "scan: %.1f MHz taken as a stronger VTX folded in\n", f.mhz);
+      return copy;
     });
   std::sort(_found.begin(), _found.end(), [](const Found &a, const Found &b) { return a.mhz < b.mhz; });
 }

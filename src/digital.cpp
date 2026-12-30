@@ -108,7 +108,7 @@ const char *locked(const LinkProcess::Live &l, bool picked, bool retransmit, boo
 
 } // namespace
 
-std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &recorder, Card *card, UartSticks &uart, StickNav &air, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
+std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &recorder, Card *card, UartSticks &uart, Air &air, const std::string &video_in, int adapters, double seconds, const std::string &log, std::atomic<bool> &stop) {
   std::string why;
   try {
     const std::string in = video_in.empty() ? "@fpvnow-video-" + std::to_string(getpid()) : video_in;
@@ -121,6 +121,9 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
           recorder.sound(opus, n, now_s());
         },
         [&](const now::AccessUnit &au, double t) { recorder.frame(au, t); });
+    LookFrom look_from;   // (Menu::tick)
+    look_from.chosen(steady_s());
+    bool put_off = false; // Retransmission, for a camera that can only be watched: on again with the next that is not
     int moving = 0;       // the channel the camera was last moved to (0: not moved)
     std::string key_said; // (what became of the key typed last)
     // ExpressLRS beside it, by the second 8812BU, which then does not help the link, or by the computer's own card
@@ -181,7 +184,9 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         if (c.id == id) {
           s.camera_id = id, s.camera_channel = c.channel, moving = 0;
           if (only_watch(c))
-            s.retransmit = false;
+            put_off |= s.retransmit, s.retransmit = false;
+          else if (put_off)
+            put_off = false, s.retransmit = true;
           s.save();
           actions.link();
           break;
@@ -301,9 +306,17 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         o.status = live.received.value_or(0) > 0 ? "Video is coming in, no picture yet" : "No video from the camera on channel " + std::to_string(s.camera_channel);
       MenuState &m = o.menu;
       m.tone = picture ? MenuState::Tone::Locked : MenuState::Tone::Searching;
-      m.headline = picture ? "" : "No video", m.picture = picture;
+      m.headline = picture ? "" : "No video";
       m.detail = o.status.empty() ? "Watching " + name(s.camera_id, s.camera_channel) : link && live.known && !picked && !scan.running && link->problem().empty() ? "Pick a camera: click yours" : o.status;
-      m.scanning = scan.running, m.scanned = scan.done, m.scan_step = scan.step, m.scan_steps = scan.steps, m.busy = scan.busy, m.ready = link && live.known;
+      m.scanning = scan.running, m.scanned = scan.done, m.scan_step = scan.step, m.scan_steps = scan.steps, m.busy = scan.busy;
+      if (s.retransmit) // (turned on by hand)
+        put_off = false;
+      m.can_scan = link && live.known;
+      if (!m.can_scan)
+        look_from.chosen(steady_s());
+      else if (picture || live.received.value_or(0) > 0)
+        look_from.seen(steady_s());
+      m.ready = m.can_scan && steady_s() > look_from.at;
       m.scan_age = scan.done ? static_cast<int>((steady_s() - scan.at) / 60) : 0;
       std::vector<LinkProcess::Camera> found = scan.found; // yours first, then the strongest: not all may fit
       std::stable_sort(found.begin(), found.end(), [](const LinkProcess::Camera &a, const LinkProcess::Camera &b) {
