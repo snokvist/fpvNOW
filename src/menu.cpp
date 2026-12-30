@@ -1173,7 +1173,7 @@ float Menu::elrs_source(Painter &p, Rect c, float y, const MenuState &st) {
   }
   offer(kCard, "Built-in", card);
   offer(kRx2, only ? "USB" : "RX2", rx2 || only);
-  offer(kUart, "UART", st.uart);
+  offer(kUart, "UART", true); // (also with none plugged in: once left it would be gone. Its words say so)
   const float cw = dp(74) * static_cast<float>(of.size()), h = setting_row(p, c, y, _s.simulator ? "Radio" : "Source", st.elrs_note + (_s.digital && rx2 ? "\nOn the ground: RX2 on or off can stop the picture for about 10 s" : ""), cw);
   const int at = static_cast<int>(std::find(of.begin(), of.end(), now) - of.begin());
   segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, words, at, [this, of](int i) {

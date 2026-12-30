@@ -64,7 +64,6 @@ struct MenuState {
   std::string sim_note;       // Sim's: its game
   std::string elrs_note;      // ... its words over the links
   std::string phrase_note;    // ... and under the binding phrase
-  bool uart = false;      // a serial port is there, for a receiver
   std::string stick_note;     // ... and under Stick control
   bool link_waits = false;    // Sim: the binding phrase's link was not heard yet, and the one picked before does not count meanwhile
   int stick_hold = 1;         // seconds the opening is held

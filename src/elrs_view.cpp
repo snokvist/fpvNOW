@@ -89,7 +89,7 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   const double now = now_s();
   if (const double t = steady_s(); t - _looked > 1)
     _looked = t, _ports = !CrsfSerial::ports().empty();
-  m.uart = _ports || s.uart, m.elrs_tab = m.elrs_tab || m.uart;
+  m.elrs_tab = m.elrs_tab || _ports || s.uart;
   _uart.set(s.uart, s.stick_link == 0);
   const UartSticks::State uart = _uart.look(boot_s());
   const ElrsLink *wired = uart.link ? &*uart.link : nullptr;
