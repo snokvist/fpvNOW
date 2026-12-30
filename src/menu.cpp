@@ -180,11 +180,12 @@ bool Menu::idle(double now) {
 }
 
 void Menu::tick(const MenuState &st, double now) {
-  const int page = !open || starting() || _s.simulator || (_tab != 0 && !(_s.digital && _tab == 4)) ? -1 : _tab + 10 * _s.mode();
-  if (page != _looks)
-    _looks = page, _looked = false, _waits = 0;
-  _looked = _looked || st.scanning || st.picture; // (a picture is not taken away)
-  if (page < 0 || _looked || !st.ready) {
+  const int mode = open ? _s.mode() : -1;
+  if (mode != _looks)
+    _looks = mode, _looked = false;
+  const bool page = open && !starting() && !_s.simulator && (_tab == 0 || (_s.digital && _tab == 4));
+  _looked = _looked || st.scanning || (page && st.picture); // (a picture is not taken away)
+  if (!page || _looked || !st.ready) {
     _waits = 0;
   } else if (_waits == 0) {
     _waits = now;
@@ -502,6 +503,7 @@ void Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, const std:
     _items.back().does = st.scanning ? "" : "Update";
   }
   const std::string words = !st.can_scan                             ? "Needs an adapter on Video (Signal)"
+                            : st.scanning && st.scan_step < 1        ? "Scanning"
                             : st.scanning                            ? "Scanning " + std::to_string(st.scan_step) + " of " + std::to_string(st.scan_steps)
                             : !st.scanned                            ? "Looks for " + what + " on every channel"
                             : st.found.empty() && st.cameras.empty() ? "No " + what + " found on any channel"

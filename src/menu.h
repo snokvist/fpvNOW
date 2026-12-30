@@ -144,7 +144,8 @@ public:
   // only is passed over, and a menu they opened closes by itself (idle) after some time without a step. True: taken
   bool nav(Nav n, double now, bool sticks = false);
   bool idle(double now); // true: it closed
-  // Often, open or not: a page that shows what is on the air scans once by itself when it has been open for 2 s and no picture came
+  // Often, open or not: a page that shows what is on the air scans by itself when it has been there for 2 s and no picture came: once
+  // while the menu is open
   void tick(const MenuState &st, double now);
   // Keys (evdev codes): Esc closes; Tab and Shift+Tab change the tab; the arrows and Enter: nav; typed: what the key types in
   // the keyboard's layout (UTF-8), for a text field while it is being typed in (printable ASCII; Enter or Esc ends that).
@@ -259,7 +260,7 @@ private:
   bool _stepping = false; // the last input was a step: where they are is shown
   enum class By { Keys, Pad, Sticks } _by = By::Keys; // ... and what it was made with
   int _marked = -1;       // the id of the thing they are on, as last drawn (-1: none, or it has no id)
-  int _looks = -1;        // tick's: the page that is open (-1: none that scans), whether it is done with it, and since when it waits (0: it does not)
+  int _looks = -1;        // tick's: the mode the menu is open in (-1: closed), whether it is done there, and since when it waits (0: it does not)
   bool _looked = false;
   double _waits = 0;
   double _shut_at = 0;    // when a menu the sticks opened closes by itself (0: it does not)

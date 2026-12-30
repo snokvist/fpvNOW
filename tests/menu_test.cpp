@@ -130,7 +130,11 @@ int main() {
       CHECK(wait(b, 5).empty());
       b.st.ready = true;
       CHECK(wait(b, 1.5).empty() && wait(b, 1) == "scan;" && wait(b, 9).empty());
-      b.m.show(1), wait(b, 5);
+      b.m.show(1), wait(b, 5), b.m.show(tab);
+      CHECK(wait(b, 9).empty()); // (once while the menu is open)
+      b.m.show(digital ? 4 : 0);
+      CHECK(wait(b, 9).empty());
+      b.m.open = false, wait(b, 1), b.m.open = true;
       b.st.picture = true, b.m.show(tab);
       CHECK(wait(b, 5).empty());
       b.st.picture = false; // (it goes while the page is open: left alone)

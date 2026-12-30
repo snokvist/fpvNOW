@@ -59,7 +59,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
   signals and checks each for a picture; then it goes back to your channel, or to the strongest if you had picked none. What it found has
   signal bars on its channel's button, and is in the chart below: a column for each, as high as its bars (a click on it or its name
   watches it). A strong VTX's copy beside it is left out. The chart shows video only, not Wi-Fi or other noise.
-  Open for 2 s with no picture, this page scans once by itself, as Find camera and Camera channel do in digital. A picture is never taken away by itself.
+  Open for 2 s with no picture, this page scans by itself, once each time the menu is opened; Find camera and Camera channel do the same in digital. A picture is never taken away by itself.
 - **View:** aspect ratio (4:3, 16:9), the full-screen picture's figures (None, Minimal, Full) and their style (the HUD, or characters), full screen.
   **Sound** (on by default): the video transmitter's, from its carrier at 6.5 or 6.0 MHz (found by itself); short bursts of interference are bridged; silent where it has none or the signal is
   too weak for it. With two adapters, from the one that gives most of the picture.
