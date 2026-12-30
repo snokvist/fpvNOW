@@ -4,7 +4,7 @@ From [wsdr-studio](https://github.com/snokvist/wsdr-studio), commit `eb025d79a4c
 (2026-12-25), GPL-2.0-only as this project (LICENSE at the top). Copies: a fix made here or there is carried over by hand.
 
 - `elrs.cpp`, `elrs.h` (`src/`): the ExpressLRS decoder, **changed here** (2026-12-26, not yet carried over there): the links' own
-  seeds with "wide" switches and in ExpressLRS 4 (`Scanner::Impl::named`, `sync`, `wide`; the rates 100, 150, 333 and 500 Hz, `from_full`; `Packet::type`, `ota`; `seed_matches`), and the demodulator's
+  seeds with "wide" switches and in ExpressLRS 4 (`Scanner::Impl::named`, `sync`, `wide`; the rates 100, 150, 333 and 500 Hz, `from_full`; `Packet::type`, `ota`, `nonce`; `seed_matches`), and the demodulator's
   filters in two calls and in stretches that stay in the cache (`begin`, `more`: faster, the same to the bit), and a packet's copy on another channel no longer starts
   its link anew (`since`); and since 2026-12-27 a known link is followed into the noise (`follow`, `weak`, `heard`), both antennas are used, and a link at a rate that is not read is told (`unread`); a link whose phrase is known counts from its first packet (`expect`); since 2026-12-28 also a link whose UID ends in an even byte is read, about every second one: its chirps are mirrored (`Impl::mirror`), and a followed packet that a Wi-Fi burst has cut (`others`); the demodulator can go along while a burst comes in (`open`, `go_on`), and at 5 MS/s its two filters are one (`more_5`: the same symbols, a seventh of the time on a small ARM core). `dsp.h` is not a copy: the one declaration it needs.
 - `kp/` (`src/kp/`): each line's quality (`line_quality.*`, unchanged) and the merge of several adapters' pictures

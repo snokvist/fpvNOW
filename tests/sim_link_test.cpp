@@ -58,18 +58,6 @@ static int greet(const std::string &name, uint16_t version, sim::Video video, si
   return ok ? w.answer : -1;
 }
 
-// The computer's own card, which was still being taken from Wi-Fi when Sim was picked
-struct RealCard : fpv::Card {
-  RealCard() : Card("Card", "C", "") {}
-  bool taken = false; // ... and is now, just so
-  int back = 0;
-  bool on() const override { return taken; }
-  std::unique_ptr<fpv::Adapter> open(int, double, const kp::PictureOpts &, fpv::Picture &) override { return nullptr; }
-  void want(bool on) override { back += !on; }
-  bool settle() override { return std::exchange(taken, false); }
-  std::string words() const override { return ""; }
-};
-
 int main() {
   const std::string socket = "@fpvnow-sim-test-" + std::to_string(getpid());
   fpv::Sound sound;
@@ -197,13 +185,6 @@ int main() {
     waits.reset();
     CHECK(fpv::steady_s() - t < 3);
     close(s);
-  }
-  { // the real card goes back to Wi-Fi once it can
-    RealCard real;
-    fpv::SimCard sim(socket + "-card", &real);
-    CHECK(!sim.settle() && real.back == 0);
-    real.taken = true;
-    CHECK(!sim.settle() && real.back == 1 && !sim.settle() && real.back == 1);
   }
   std::printf("%s; %llu banks lost, the simulator fell behind %llu times\n", failed ? "FAILED" : "ok", static_cast<unsigned long long>(rx->lost_banks()), static_cast<unsigned long long>(game->late()));
   return failed != 0;

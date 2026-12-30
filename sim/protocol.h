@@ -30,8 +30,8 @@ struct Welcome {
 };
 static_assert(sizeof(Hello) == 40 && sizeof(Welcome) == 8);
 
-// After the Welcome, from fpvNOW: the radio's channels, a message for each of its receiver's packets as it comes (up to 1000 a second), and
-// while the radio is not heard ten a second that say so. None for longer than that: as not heard. Messages of another
+// After the Welcome, from fpvNOW: the radio's channels, a message for each packet as it comes (up to 1000 a second), and
+// with a receiver on UART, while the radio is not heard, ten a second that say so. None for half a second: as not heard. Messages of another
 // kind or size are to be left out
 struct Rc {
   static constexpr uint16_t kKind = 1;

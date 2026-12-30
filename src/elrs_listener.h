@@ -98,6 +98,7 @@ public:
     }
     _error.clear(), _next = 0, _wait = 2;
   }
+  bool leaving() const { return _leaving.valid(); } // (until left() has said so)
   bool left() { // leave() has ended (said once)
     if (!_leaving.valid() || _leaving.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
       return false;

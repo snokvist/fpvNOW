@@ -71,7 +71,6 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   const UartSticks::State uart = _uart.look(boot_s());
   const ElrsLink *wired = uart.link ? &*uart.link : nullptr;
   const bool listening = !listens.empty() && !s.uart;
-  links.wanted = s.elrs_link;
   m.elrs_note = s.uart ? uart.words : listening ? listens : deaf(s);
   if (const int f = links.followed; listening && f >= 0) {
     std::snprintf(b, sizeof b, "Reads link %04X packet by packet.", f);
@@ -80,18 +79,21 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   const std::vector<ElrsLink> ls = listening ? links.list() : std::vector<ElrsLink>{};
   if (listening)
     m.elrs_note += ls.empty() ? links.unread() ? " There seems to be a link at a rate that fpvNOW cannot read: F1000, F500, D500 or D250." : " Looking for links ..."
-                               : " Click the one to show";
-  // the binding phrase: its link is "yours", and put on the picture when it is found (or the phrase is typed)
+                               : s.simulator ? " Click yours to fly with it" : " Click the one to show";
+  // the binding phrase: its link is "yours", and the one picked (saved once it is found), until another is clicked
+  const bool by_phrase = !s.phrase.empty() && s.phrase_over != s.phrase_edits;
   const ElrsLink *mine = nullptr;
   if (!s.phrase.empty())
     for (const ElrsLink &l : ls)
       if (studio::elrs::seed_matches(l.id, s.phrase))
         mine = &l;
-  if (mine && mine->id != _mine_was && s.elrs_link != mine->id) {
+  if (mine && by_phrase && s.elrs_link != mine->id) {
     s.elrs_link = mine->id;
     s.save();
   }
-  _mine_was = mine ? mine->id : -1;
+  // (Sim, and it was not heard yet: a link picked before does not fly meanwhile. It stays picked, for when the phrase is gone)
+  const bool waits = s.simulator && by_phrase && !(s.elrs_link >= 0 && studio::elrs::seed_matches(static_cast<uint16_t>(s.elrs_link), s.phrase));
+  links.wanted = waits ? ElrsLinks::kNobody : s.elrs_link, m.link_waits = waits;
   if (s.phrase.empty())
     m.phrase_note = "Finds and shows your own link. Forgotten when fpvNOW ends";
   else if (mine)
@@ -102,13 +104,14 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
     std::snprintf(b, sizeof b, "Link %04X moves", s.stick_link);
   if (s.uart)
     std::snprintf(b, sizeof b, "The receiver moves");
-  m.stick_note = !s.uart && s.stick_link < 0 && s.elrs_link < 0 ? "First pick your link below"
+  m.stick_note = !s.uart && s.stick_link < 0 && (waits || s.elrs_link < 0) ? "First pick your link below"
                                                       : (s.stick_link < 0 ? std::string("Your radio moves") : b) + " this menu while disarmed";
   const ElrsLink *pick = wired, *steers = nullptr;
+  const int shown = s.simulator ? links.flown() : s.elrs_link; // (Sim: the one that flies the game, or none)
   for (const ElrsLink &l : ls) {
     if (l.id == s.stick_link)
       steers = &l;
-    if (s.elrs_link >= 0 ? l.id == s.elrs_link : !l.lost && (!pick || l.seen > pick->seen))
+    if (shown >= 0 || (s.simulator && !s.uart) ? l.id == shown : !l.lost && (!pick || l.seen > pick->seen))
       pick = &l;
   }
   if (s.uart || (steers && now - steers->mode_at > 5)) // (nothing says now that the quad stands: stick_nav.h)
@@ -163,8 +166,8 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
         if (pick->sticks[0] >= 0)
           std::copy(pick->sticks, pick->sticks + 4, o.sticks.begin());
       }
-    } else if (s.elrs_link >= 0) {
-      std::snprintf(b, sizeof b, "ELRS %04X not heard", s.elrs_link);
+    } else if (shown >= 0) {
+      std::snprintf(b, sizeof b, "ELRS %04X not heard", shown);
       o.osd.push_back({b, 1});
       o.quad.rows = {{{b, 1}}};
     }

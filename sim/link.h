@@ -19,7 +19,7 @@
 
 namespace sim {
 
-struct Sticks { // the radio's, as last heard by fpvNOW's receiver on UART
+struct Sticks { // the radio's, as last heard by fpvNOW: by a receiver on UART, or over the air
   bool heard = false;         // not (for half a second): the rest is worth nothing, the quad has to come down
   std::array<float, 16> ch{}; // -1 .. 1: roll, pitch, throttle, yaw, the arm switch, ..
   int dbm = 0, lq = 0;        // the receiver's signal, its link quality in %

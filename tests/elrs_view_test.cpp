@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <vector>
@@ -62,6 +63,10 @@ Steps show(fpv::ElrsView &v, fpv::Settings &s, double seconds, std::optional<boo
 } // namespace
 
 int main() {
+  char dir[] = "/tmp/fpvnow-view-test-XXXXXX"; // (what is picked is saved)
+  if (!mkdtemp(dir))
+    return 1;
+  setenv("XDG_CONFIG_HOME", dir, 1);
   fpv::UartSticks uart([] { return std::vector<std::string>{}; }, false);
   fpv::Settings s;
   s.stick_link = kSeed;
@@ -140,6 +145,84 @@ int main() {
     CHECK(look(true, true, true).menu.elrs_note.find("Looking for links") != std::string::npos);
     v.links.add({}, g_now, 80, true);
     CHECK(look(true, true, true).menu.elrs_note.find("cannot read") != std::string::npos);
+  }
+  { // a binding phrase whose link is not heard: a simulator gets nobody else's sticks
+    fpv::UartSticks none([] { return std::vector<std::string>{}; }, false);
+    fpv::StickNav air;
+    fpv::ElrsView v(none, air);
+    fpv::Settings u;
+    fpv::Overlay o;
+    v.show(o, u, "x");
+    CHECK(v.links.wanted == -1);
+    u.set_mode(2), u.uart = false, u.phrase = "mine", v.show(o, u, "x");
+    CHECK(v.links.wanted == fpv::ElrsLinks::kNobody);
+  }
+  { // Sim, two radios on the air: the one shown is the one that flies, also when another is heard better
+    fpv::UartSticks none([] { return std::vector<std::string>{}; }, false);
+    fpv::StickNav air;
+    fpv::ElrsView v(none, air);
+    fpv::Settings u;
+    u.set_mode(2), u.uart = false, u.rx2 = fpv::Job::Elrs;
+    const auto type = [&](const char *phrase) { u.phrase = phrase, u.phrase_edits++; };       // (as Menu)
+    const auto click = [&](int id) { u.elrs_link = id, u.phrase_over = u.phrase_edits; };
+    const auto say = [&](uint16_t seed, int ota) {
+      studio::elrs::Packet p{};
+      p.t = p.t_utc = g_now += 0.004, p.rate_hz = 250, p.seed = seed, p.type = studio::elrs::kSticks, p.ota = ota;
+      v.links.add({p}, g_now, 80);
+    };
+    const auto shown = [&] {
+      fpv::Overlay o;
+      v.show(o, u, "x");
+      int id = -1;
+      for (const fpv::LinkRow &r : o.menu.elrs)
+        if (r.shown)
+          id = r.id;
+      return id;
+    };
+    const auto both = [&] {
+      for (int i = 0; i < 100; i++)
+        say(kSeed, 3), i % 5 ? void() : say(0x1111, 4);
+    };
+    say(0x1111, 4), v.links.followed = kSeed, both();
+    CHECK(v.links.flown() == 0x1111 && shown() == 0x1111);
+    u.elrs_link = kSeed;
+    CHECK(shown() == kSeed && v.links.flown() == kSeed);
+    // a phrase typed after that, its radio off: nobody flies, and none is shown; one clicked then does
+    type("mine");
+    CHECK(shown() == -1 && v.links.flown() == -1);
+    CHECK(u.elrs_link == kSeed); // (kept: the phrase is forgotten when fpvNOW ends, or with its last letter)
+    {
+      fpv::Overlay o; // (Stick control does not take it either)
+      v.show(o, u, "x");
+      CHECK(o.menu.link_waits && o.menu.stick_note.rfind("First pick", 0) == 0);
+    }
+    type("");
+    CHECK(shown() == kSeed && v.links.flown() == kSeed);
+    type("mine"), shown(), click(0x1111);
+    CHECK(shown() == 0x1111 && v.links.flown() == 0x1111);
+    { // ... also after another mode
+      u.set_mode(0), u.set_mode(2);
+      fpv::ElrsView again(none, air);
+      fpv::Overlay o;
+      again.show(o, u, "x");
+      CHECK(again.links.flown() == 0x1111);
+    }
+    // its radio is switched on: the one clicked goes on, until a phrase is typed again
+    const auto uid = studio::elrs::uid_of_phrase("mine");
+    const uint16_t own = static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3) & 0x3FFF;
+    CHECK(studio::elrs::seed_matches(own, "mine"));
+    say(own, 3);
+    CHECK(shown() == 0x1111);
+    u.set_mode(0), type(""), type("mine"), u.set_mode(2); // (in Analog: it counts here too)
+    CHECK(shown() == own && v.links.flown() == own && u.elrs_link == own);
+    // and taken away letter by letter: nobody else in between or after
+    for (const char *less : {"min", "mi", "m", ""}) {
+      type(less);
+      CHECK(shown() == (*less ? -1 : own) && u.elrs_link == own);
+    }
+    // (Analog: the phrase leaves the link picked alone until its own is there)
+    u.set_mode(0), u.elrs_link = kSeed, type("other"), shown();
+    CHECK(u.elrs_link == kSeed);
   }
   { // the receiver on a serial port moves the menu, whatever the system clock says
     const int radio = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);

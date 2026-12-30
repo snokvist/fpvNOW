@@ -60,6 +60,7 @@ struct MenuState {
   std::string phrase_note;    // ... and under the binding phrase
   bool uart = false;      // a serial port is there, for a receiver
   std::string stick_note;     // ... and under Stick control
+  bool link_waits = false;    // Sim: the binding phrase's link was not heard yet, and the one picked before does not count meanwhile
   int stick_hold = 1;         // seconds the opening is held
   int stick_wait = 0;         // seconds until the sticks count; 0: not waiting
   std::vector<LinkRow> elrs;  // ... the links heard
@@ -188,6 +189,7 @@ private:
   bool starting() const { return _s.mode() != _mode; }
   int elrs_tab() const { return _s.simulator ? 2 : _s.digital ? 5 : 4; } // (Sim has none)
   int _tab = 0, _tabs = 4; // (_tabs: as last drawn)
+  size_t _rows_from = 0;   // the first of the links or cameras shown, when there is no room for all
   std::string *_typing = nullptr; // the text field that takes the keys: the binding phrase's or the key's
   std::string _key;               // the camera's key as it is typed (told of at Enter)
   float _dp = 1;

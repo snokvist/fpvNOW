@@ -43,18 +43,27 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   const auto sound_on = [&] { sound.set(s.sound ? Sound::Of::Analog : Sound::Of::Off); };
   sound_on();
   ElrsView elrs(uart, air); // ExpressLRS: the second 8812BU's job, or the card's
+  elrs.links.channels_to = o.sticks;
   bool rx2_elrs = false;
   // An RTL8812CU is there: RX2's ExpressLRS is its job, and the 8812BUs stay on the picture, also when it goes away while it has the job (a loose
   // cable is not to cost the picture an adapter). Looked for when something on USB changes. One that may not be opened: as if it were not there
   Listener listener(sound, recorder, elrs.links);
-  std::string usb_was = replay.empty() && !o.sim ? usb_devices() : "";
+  std::string usb_was = replay.empty() ? usb_devices() : "";
   bool cu_there = false, cu_shut = false;
+  bool usb_elrs = false; // Sim: one on USB that can listen is there
   double usb_at = steady_s(); // (changed last)
   const auto look_for_cu = [&] {
     const std::vector<Plugged> v = plugged_8812cus(true);
     cu_there = std::any_of(v.begin(), v.end(), [](const Plugged &p) { return p.can_open; }), cu_shut = !cu_there && !v.empty();
   };
-  if (replay.empty() && !o.sim)
+  const auto look_for_any = [&] {
+    std::vector<Plugged> v = plugged_8812cus(true), bu = plugged_8812bus(true);
+    v.insert(v.end(), bu.begin(), bu.end());
+    usb_elrs = std::any_of(v.begin(), v.end(), [](const Plugged &p) { return p.can_open; });
+  };
+  if (o.sim)
+    look_for_any();
+  else if (replay.empty())
     look_for_cu();
   bool has_cu = cu_there;
   const auto cu_elrs = [&] { return has_cu && s.rx2 == Job::Elrs; };
@@ -167,7 +176,17 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     else
       a.park();
   };
+  bool own_due = false;
+  const auto own_wants = [&] { // Sim: the computer's own card from Wi-Fi or back to it, once nothing has it open
+    if (o.own && own_due && !listener.leaving())
+      own_due = false, o.own->want(s.card == Job::Elrs);
+  };
   actions.jobs = [&] {
+    if (o.sim) { // (the radio's: what one source had is free before the other takes it; listen_for_sim goes on)
+      listener.leave();
+      elrs.links.clear();
+      own_due = true, own_wants();
+    }
     const bool rx2 = replay.empty() && adapters.size() >= 2 && s.rx2 == Job::Elrs && !has_cu;
     const Job own = card && card->on() ? o.sim ? Job::Picture : s.card : Job::Off;
     const bool other = rx2 != rx2_elrs || own != card_job || (listener.on() && !cu_elrs());
@@ -202,6 +221,24 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     }
     if (card)
       card->want(s.card != Job::Off);
+  };
+  // Sim, often: its picture takes no adapter, so any may listen for the radio
+  const auto listen_for_sim = [&] {
+    if (!s.simulator) // (it is being left: the settings are the other one's)
+      return;
+    if (listener.left())
+      elrs.links.clear(); // (what came in as it was let go)
+    if (listener.leaving())
+      return;
+    if (o.own && o.own->settle())
+      own_due = true;
+    own_wants();
+    if (s.card == Job::Elrs && o.own && o.own->on())
+      listener.run(o.own, "", s.gain_db);
+    else if (s.rx2 == Job::Elrs)
+      listener.run(nullptr, "", s.gain_db);
+    else
+      listener.leave();
   };
   // The card's stream has given up though the card is there (it hung): opened again as well, on a thread of its own, as to
   // close a hung one takes seconds, and so does each of its tries. Found lost again without a sample: ever later
@@ -385,7 +422,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   // The figures, in fpvDROID's words: the channel's on the left (its name, frequency, format, how old the picture is
   // on the screen), the link's on the right (each adapter's lines' S/N and, merged, its share; the lock; the gain);
   // and what the menu shows
-  const auto overlay = [&, o_sim = o.sim] {
+  const auto overlay = [&, o_sim = o.sim, own = o.own] {
     Overlay o;
     MenuState &m = o.menu;
     char b[96];
@@ -493,17 +530,32 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
                 : !card_rx               ? card->idle_words()
                 : card_job == Job::Elrs ? card_rx->lost() ? stopped() : elrs.adapter_words(card_rx->lost_banks())
                                       : video(*card_rx, card->tag, static_cast<size_t>(card_slot));
-      m.adapters.push_back({Kind::Card, card->title(), words});
+      if (!o_sim)
+        m.adapters.push_back({Kind::Card, card->title(), words});
+    }
+    if (o_sim) { // (not shown: what its Radio offers)
+      if (own)
+        m.adapters.push_back({Kind::Card, own->title(), ""});
+      if (usb_elrs)
+        m.adapters.push_back({Kind::Elrs, "", ""});
     }
     if (!adapters.empty() || card_rx)
       m.gain_max = std::max(1, (adapters.empty() ? card_rx : adapters[0])->gain_max());
     m.can_scan = !adapters.empty();
     m.elrs_tab = replay.empty() && (adapters.size() >= 2 || has_cu || card);
-    elrs.show(o, s, (rx2_elrs && not_open[1].empty()) || (cu_elrs() && listener.on()) ? ElrsView::rx2() : card_job == Job::Elrs ? ElrsView::card(*card) : "");
-    if (cu_elrs() && !listener.on() && !s.uart)
-      o.menu.elrs_note = listener.deaf(s);
-    else if (card && s.card == Job::Elrs && card_job != Job::Elrs && !s.uart && !card->words().empty())
-      o.menu.elrs_note = card->words(); // (being taken from Wi-Fi, or why not)
+    if (o_sim) {
+      elrs.show(o, s, !listener.on() ? "" : own && s.card == Job::Elrs ? ElrsView::card(*own) : ElrsView::rx2());
+      if (!listener.on() && s.card == Job::Elrs)
+        m.elrs_note = !own ? "This computer's own Wi-Fi cannot listen" : own->words().empty() ? listener.words(elrs) : own->words();
+      else if (!listener.on() && s.rx2 == Job::Elrs)
+        m.elrs_note = listener.words(elrs);
+    } else {
+      elrs.show(o, s, (rx2_elrs && not_open[1].empty()) || (cu_elrs() && listener.on()) ? ElrsView::rx2() : card_job == Job::Elrs ? ElrsView::card(*card) : "");
+      if (cu_elrs() && !listener.on() && !s.uart)
+        o.menu.elrs_note = listener.deaf(s);
+      else if (card && s.card == Job::Elrs && card_job != Job::Elrs && !s.uart && !card->words().empty())
+        o.menu.elrs_note = card->words(); // (being taken from Wi-Fi, or why not)
+    }
     std::string latency;
     if (lock >= 0) {
       left.push_back({pal ? "PAL" : "NTSC"});
@@ -646,6 +698,15 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
               if (listener.left() && !rx2_elrs && !cu_elrs() && card_job != Job::Elrs)
                 elrs.links.clear(); // (what came in as it was let go)
             }
+            if (o.sim) {
+              if (std::string usb = usb_devices(); usb != usb_was || (!usb_elrs && now < usb_at + 10)) {
+                if (usb != usb_was)
+                  listener.soon(), usb_at = now;
+                usb_was = std::move(usb);
+                look_for_any();
+              }
+              listen_for_sim();
+            }
             if (cu_elrs())
               listener.run(nullptr, "", s.gain_db, true);
             if (adapters.empty() && card_job == Job::Off && seconds <= 0) { // (one plugged in now, or again; one that did not open: every 30 s)
@@ -671,7 +732,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
               line("adapter " + std::to_string(i), *adapters[i]);
             if (card_job == Job::Picture)
               line(card->name, *card_rx);
-            if (rx2_elrs || cu_elrs() || card_job == Job::Elrs)
+            if (rx2_elrs || cu_elrs() || card_job == Job::Elrs || listener.on())
               elrs.log(now - t0);
           }
           return stop.load() || !why.empty() || s.mode() != (o.sim ? 2 : 0) || (seconds > 0 && now > t0 + seconds);

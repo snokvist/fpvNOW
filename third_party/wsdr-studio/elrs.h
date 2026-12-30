@@ -113,6 +113,7 @@ struct Packet {
   int type = 0; // what it is (kSticks ..), in ExpressLRS 4 too, where byte 0 alone does not say it
   double cfo_hz = 0; // its carrier against its channel's (Demod::Info)
   int ota = 0;  // its link's OTA version, 3 or 4; 0: not known yet (no sync packet so far; one of version 3)
+  int nonce = -1; // its link's packet counter, 0 .. 255, with it; -1: not known (the Scanner does not say it, fpvNOW's ElrsSlots does)
 };
 
 // A whole span's samples to the packets of the ExpressLRS links in it. A short-time spectrum gives the power in
