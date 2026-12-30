@@ -127,7 +127,7 @@ int main(int argc, char **argv) {
   try {
     fpv::Window win(s, fullscreen);
     if (menu_tab >= 0)
-      win.show_menu(s.simulator ? menu_tab == 1 : menu_tab == 4 && s.digital ? 5 : menu_tab);
+      win.show_menu(s.simulator ? menu_tab == 1 : menu_tab);
     std::fprintf(stderr, "window: %s\n", win.describe().c_str());
     // (for as long as fpvNOW runs: their ends can wait, on a sound server that hangs or a slow disk; and made before
     // this thread has its priority: theirs is an ordinary one)

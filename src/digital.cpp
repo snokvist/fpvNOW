@@ -69,12 +69,7 @@ int bars_of(double dbm) { return dbm >= -60 ? 4 : dbm >= -70 ? 3 : dbm >= -78 ? 
 bool only_watch(const LinkProcess::Camera &c) { return c.other_ground || c.key == "other"; }
 
 LinkRow row(const LinkProcess::Camera &c, bool shown) {
-  std::string d = std::to_string(c.rssi) + " dBm";
-  if (c.key == "ours")
-    d += " \xc2\xb7 has your key";
-  if (only_watch(c))
-    d += std::string(" \xc2\xb7 ") + (c.other_ground ? "linked to another viewer" : "has another key") + ": opens without Retransmission";
-  return {c.id, name(c.id, c.channel), d, shown, short_name(c.id), c.channel, bars_of(c.rssi)};
+  return {c.id, "", c.other_ground ? ", has another viewer" : c.key == "other" ? ", has another key" : c.key == "ours" ? ", has your key" : "", shown, short_name(c.id), c.channel, bars_of(c.rssi)};
 }
 
 const char *heard(const LinkProcess::Live &l) {
@@ -97,7 +92,7 @@ const char *key_words(const std::string &camera_has, bool saved) {
 
 // Why the camera takes no commands: the first thing that is missing (beside_key: said where the key is typed in)
 const char *locked(const LinkProcess::Live &l, bool picked, bool retransmit, bool saved, bool beside_key) {
-  return !picked           ? "Pick a camera first (Find camera)"
+  return !picked           ? "Pick a camera first (Channel)"
          : !retransmit     ? "Turn on Retransmission first (Signal)"
          : !l.up           ? "Waiting for the camera to hear this adapter"
          : l.key == "none" ? "The camera has no key, so its settings cannot be changed from here"

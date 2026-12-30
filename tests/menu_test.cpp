@@ -94,7 +94,7 @@ int main() {
     CHECK(b.go("BB").empty() && !b.m.open);
   }
   { // the camera's channel: in at its own, where Select does nothing; after a move the mark is still on the one taken
-    Bench b(true, 4);
+    Bench b(true, 0);
     b.st.commands = true, b.st.camera_channel = 60, b.draw();
     CHECK(b.go("SSS").empty());
     CHECK(b.go("DS") == "move 64;");
@@ -110,7 +110,7 @@ int main() {
     CHECK(b.go("S").empty());
   }
   { // a channel with a camera on it: that one is watched; a free one: the camera goes there, where it takes commands
-    Bench b(true, 4);
+    Bench b(true, 0);
     b.s.camera_id = 7, b.st.camera = "x", b.st.camera_name = "0007", b.st.camera_channel = 36, b.st.camera_bars = 4, b.st.commands = true;
     b.st.cameras = {{7, "", "", false, "0007", 44, 3}, {8, "", "", false, "0008", 40, 2}, {9, "", "", false, "0009", 40, 3}}, b.draw();
     CHECK(b.go("SS").empty());             // (its own)
@@ -123,8 +123,14 @@ int main() {
     CHECK(b.go("DS").empty() && b.go("US") == "camera 7;" && b.go("US") == "camera 9;"); // (nothing moves; watching needs no commands)
     b.st.scanning = b.st.commands = true, b.draw(); // (the last scan's are not shown while there is a new one, and nothing is moved)
     CHECK(b.go("S").empty());
-    Bench n(true, 4); // no camera picked: in at Scan
+    Bench n(true, 0); // no camera picked: in at Update, and what was found is next
     CHECK(n.go("SS") == "scan;");
+    n.st.cameras = {{8, "", "", false, "0008", 40, 2}, {9, "", "", false, "0009", 40, 3}}, n.draw();
+    CHECK(n.go("DS") == "camera 8;" && n.go("DS") == "camera 9;"); // (each of two on a channel)
+    n.st.camera = "x", n.st.camera_name = "0009", n.st.camera_channel = 40, n.st.camera_bars = 3, n.st.cameras[1].shown = true, n.draw();
+    CHECK(n.go("S").empty() && n.go("BSS").empty()); // (the one watched)
+    n.go(std::string(24, 'D'));
+    CHECK(n.go("S") == "scan;" && n.go("DS") == "camera 8;"); // (the other, on the same channel)
   }
   { // a page with Update scans by itself 5 s after it was opened or something was chosen, once while the menu is open; not where there
     // was a picture (ready), not on another page
@@ -134,7 +140,7 @@ int main() {
         b.m.tick(b.st, b.t += 0.1);
       return b.did;
     };
-    for (const auto &[digital, tab] : {std::pair(false, 0), std::pair(true, 0), std::pair(true, 4)}) {
+    for (const auto &[digital, tab] : {std::pair(false, 0), std::pair(true, 0)}) {
       Bench b(digital, tab);
       CHECK(wait(b, 9).empty());
       b.st.ready = true;
@@ -191,11 +197,11 @@ int main() {
   }
   { // rows that change places: the mark goes with its own, and to the tabs when that is gone
     Bench b(true, 0);
-    b.st.can_scan = true, b.st.cameras = {{1, "A", "", false}, {2, "B", "", false}}, b.draw();
+    b.st.cameras = {{1, "", "", false, "A", 40, 3}, {2, "", "", false, "B", 44, 3}}, b.draw();
     b.go("SDD");
-    b.st.cameras = {{3, "C", "", false}, {1, "A", "", false}, {2, "B", "", false}}, b.draw();
+    b.st.cameras = {{3, "", "", false, "C", 36, 3}, {1, "", "", false, "A", 40, 3}, {2, "", "", false, "B", 44, 3}}, b.draw();
     CHECK(b.go("S") == "camera 2;");
-    b.st.cameras = {{3, "C", "", false}, {1, "A", "", false}, {4, "D", "", false}}, b.draw();
+    b.st.cameras = {{3, "", "", false, "C", 36, 3}, {1, "", "", false, "A", 40, 3}, {4, "", "", false, "D", 44, 3}}, b.draw();
     CHECK(b.go("S").empty());
   }
   { // a scan finds one more between those there: the mark stays on its own
@@ -258,8 +264,8 @@ int main() {
     CHECK(c.s.card == Job::Off && !c.s.uart);
   }
   { // the card that carries the digital link is not offered
-    Bench b(true, 5);
-    b.st.elrs_tab = true, b.st.adapters = {{AdapterRow::Kind::Card, "Card", "", true}}, b.s.card = Job::Picture, b.m.show(5), b.draw();
+    Bench b(true, 4);
+    b.st.elrs_tab = true, b.st.adapters = {{AdapterRow::Kind::Card, "Card", "", true}}, b.s.card = Job::Picture, b.m.show(4), b.draw();
     b.go("SS");
     CHECK(b.s.card == Job::Picture);
     b.st.tx_ports = {"1", kCardPlace}, b.st.tx_names = {"a", "b"}, b.st.tx_port = kCardPlace, b.draw(); // (one on USB, but this still does)

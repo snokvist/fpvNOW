@@ -37,7 +37,7 @@ runs the adapters without the kernel.
 
 1. Plug the adapter in, on a USB 3 port, and start **fpvNOW**.
 2. Click the picture, or press **M**: the menu.
-3. **Analog:** Channel, then yours: with no picture it looks for transmitters by itself, else press **Update**. **Digital:** Find camera, then your camera once it is found. **Sim:** the game starts by itself. Take the battery out of your real quad first, then pick under **Radio** where fpvNOW hears yours.
+3. **Analog:** Channel, then yours: with no picture it looks for transmitters by itself, else press **Update**. **Digital:** Channel, then your camera once it is found. **Sim:** the game starts by itself. Take the battery out of your real quad first, then pick under **Radio** where fpvNOW hears yours.
 
 | Analog: channels | Digital: the link |
 |---|---|

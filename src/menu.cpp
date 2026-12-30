@@ -18,7 +18,7 @@ namespace {
 
 const char *kTabs[] = {"Channel", "View", "Picture", "Signal", "ELRS"}; // (ELRS: with an adapter for it)
 const char *kSimTabs[] = {"Sim", "View"};
-const char *kDigitalTabs[] = {"Find camera", "View", "Signal", "Camera settings", "Camera channel", "ELRS"};
+const char *kDigitalTabs[] = {"Channel", "View", "Signal", "Camera settings", "ELRS"};
 
 // fpvDROID's sizes (dp; MenuView.kt and Widgets.kt)
 constexpr float kRailDp = 204, kTabDp = 42, kTabGapDp = 2, kCardGapDp = 12, kRadiusDp = 22, kPagePadDp = 20;
@@ -183,7 +183,7 @@ void Menu::tick(const MenuState &st, double now) {
   const int mode = open ? _s.mode() : -1;
   if (mode != _looks)
     _looks = mode, _looked = false;
-  const bool page = open && !starting() && !_s.simulator && (_tab == 0 || (_s.digital && _tab == 4));
+  const bool page = open && !starting() && !_s.simulator && _tab == 0;
   _looked = _looked || st.scanning;
   const std::array chosen{_s.channel_mhz, _s.camera_id, _s.camera_channel};
   if (!page || !st.ready || chosen != _chosen) {
@@ -361,11 +361,10 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   if (_tab == elrs_tab())
     page_elrs(p, c, st);
   else switch (_tab) {
-  case 0: _s.simulator ? page_sim(p, c, st) : _s.digital ? page_cameras(p, c, st) : page_channel(p, c, st); break;
+  case 0: _s.simulator ? page_sim(p, c, st) : _s.digital ? page_camera_channel(p, c, st) : page_channel(p, c, st); break;
   case 1: page_view(p, c, st); break;
   case 2: _s.digital ? page_link(p, c, st) : page_picture(p, c); break;
-  case 3: _s.digital ? page_camera(p, c, st) : page_signal(p, c, st); break;
-  default: page_camera_channel(p, c, st); break;
+  default: _s.digital ? page_camera(p, c, st) : page_signal(p, c, st); break;
   }
   if (starting()) // (its page: nobody there yet to do it)
     _items.resize(static_cast<size_t>(_page));
@@ -502,7 +501,7 @@ void Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, const std:
     _items.back().does = st.scanning ? "" : "Update";
   }
   const std::string words = !st.can_scan                             ? _s.digital ? "Waits for the link" : "Needs an adapter on Video (Signal)"
-                            : st.scanning && st.scan_step < 1        ? "Scanning"
+                            : st.scanning && (st.scan_step < 1 || st.scan_steps < 1) ? "Scanning"
                             : st.scanning                            ? "Scanning " + std::to_string(st.scan_step) + " of " + std::to_string(st.scan_steps)
                             : !st.scanned                            ? "Looks for " + what + " on every channel"
                             : st.found.empty() && st.cameras.empty() ? "No " + what + " found on any channel"
@@ -781,15 +780,6 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
   tags(p, c, top, roof - dp(1), dp(2.6f), names);
 }
 
-void Menu::page_cameras(Painter &p, Rect c, const MenuState &st) {
-  float y = c.y;
-  if (!st.camera.empty())
-    y += setting_row(p, c, y, st.camera, st.camera_note, 0) + dp(kScanTopDp);
-  scan_row(p, c, y, st, "cameras");
-  y += dp(kScanRowDp) + dp(kScanTopDp);
-  link_rows(p, c, y, st.cameras, [this](int id) { _a.camera(id); });
-}
-
 void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
   const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
@@ -901,36 +891,39 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
 }
 
 void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
-  float y = c.y + std::max(setting_row(p, c, c.y, "The camera's channel", st.move_note, 0), dp(76)); // (two lines, also where the words need one: the
+  float y = c.y + std::max(setting_row(p, c, c.y, st.camera.empty() ? "No camera picked" : st.camera, st.camera_note + (st.camera_note.empty() ? "" : ". ") + st.move_note, 0), dp(76)); // (two lines, also where the words need one: the
                                                                                                        // buttons stay under the finger)
   constexpr int kAcross = 9;
   constexpr auto kChannels = static_cast<int>(std::size(kCameraChannels));
-  // the camera on a channel: the one chosen on its own, any other where the scan heard it (of two the stronger)
-  struct On {
-    std::string name;
-    int bars = 0, id = 0;
-  };
-  static const std::vector<LinkRow> none;
-  const std::vector<LinkRow> &cameras = st.scanning ? none : st.cameras;
+  // the cameras: the one chosen (id 0) on its channel, the others where the scan heard them
+  std::vector<LinkRow> cameras;
+  if (st.camera_channel > 0)
+    cameras.push_back({0, "", "", true, st.camera_name, st.camera_channel, st.camera_bars});
+  if (!st.scanning)
+    std::copy_if(st.cameras.begin(), st.cameras.end(), std::back_inserter(cameras), [](const LinkRow &r) { return !r.shown; });
   const auto mine = [&](int i) { return kCameraChannels[i] == st.camera_channel; };
-  const auto there = [&](int i) {
-    On best;
-    if (mine(i))
-      return On{st.camera_name, st.camera_bars, 0};
+  const auto there = [&](int i) { // on its button: the one chosen, else the strongest
+    LinkRow best{};
     for (const LinkRow &r : cameras)
-      if (r.channel == kCameraChannels[i] && r.bars > best.bars) // (1 at least)
-        best = {r.name, r.bars, r.id};
+      if (r.channel == kCameraChannels[i] && !best.shown && (r.shown || r.bars > best.bars)) // (1 at least)
+        best = r;
     return best;
   };
   const auto busy = [&](int i) { return !st.scanning && static_cast<size_t>(i) < st.busy.size() ? st.busy[static_cast<size_t>(i)] : -1; };
   const auto level = [](int percent) { return percent < 10 ? 0 : percent < 25 ? 1 : percent < 50 ? 2 : 3; };
-  const int marked = _marked >= kTileId && _marked < kTileId + kChannels ? _marked - kTileId : -1;
+  int marked = _marked >= kTileId && _marked < kTileId + kChannels ? _marked - kTileId : -1;
+  LinkRow named = marked >= 0 ? there(marked) : LinkRow{}; // (the camera marked, by its button or its name in the chart)
+  for (const LinkRow &r : cameras)
+    if (r.id > 0 && r.id == _marked)
+      named = r, marked = static_cast<int>(std::find(std::begin(kCameraChannels), std::end(kCameraChannels), r.channel) - std::begin(kCameraChannels));
+  if (marked >= kChannels)
+    marked = -1;
   const float gap = dp(8), w = (c.w - (kAcross - 1) * gap) / kAcross, ch_h = dp(40);
   for (int i = 0; i < kChannels; i++) {
     const int ch = kCameraChannels[i];
     const Rect t{c.x + static_cast<float>(i % kAcross) * (w + gap), y + static_cast<float>(i / kAcross) * (ch_h + gap), w, ch_h};
     const bool on = mine(i);
-    const On it = there(i);
+    const LinkRow it = there(i);
     const std::string words = std::to_string(ch);
     p.rect(t.x, t.y, t.w, t.h, on ? kChosen : skin::kFill, dp(12));
     if (it.name.empty()) {
@@ -957,10 +950,9 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
     _start = static_cast<int>(_items.size()); // (none picked: in at Update)
   scan_row(p, c, y, st, "cameras");
   if (marked >= 0) {
-    const On it = there(marked);
     const int b = busy(marked);
     says(p, c, y, std::to_string(kCameraChannels[marked]), std::to_string(5000 + 5 * kCameraChannels[marked]) + " MHz", -1,
-         (it.name.empty() ? "" : "Camera " + it.name + (!mine(marked) ? "" : it.bars > 0 ? ", watching" : ", not heard") + " \xc2\xb7 ") +
+         (named.name.empty() ? "" : "Camera " + named.name + (!named.shown ? named.detail : named.bars > 0 ? ", watching" : ", not heard") + " \xc2\xb7 ") +
              (b < 0 ? "Not scanned" : std::array{"Quiet", "A little busy", "Busy", "Very busy"}[static_cast<size_t>(level(b))]));
   } else if (!st.busy.empty() && !st.scanning) { // (what the columns are)
     const std::string words = "How busy";
@@ -995,10 +987,11 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
     const std::string words = std::to_string(kCameraChannels[i]);
     p.text(x_of(i) - p.width(words, sp(10)) / 2, base + dp(12), words, sp(10), mine(i) || i == marked || (b >= 0 && level(b) == 0) ? skin::kText : skin::kText3);
   }
-  std::vector<Tag> names;
+  std::vector<Tag> names; // (each camera its own, also of two on one channel: a click watches it)
   for (int i = 0; i < kChannels; i++)
-    if (const On it = there(i); !it.name.empty())
-      names.push_back({x_of(i), it.name, it.bars, mine(i), -1, {}, ""});
+    for (const LinkRow &r : cameras)
+      if (r.channel == kCameraChannels[i])
+        names.push_back({x_of(i), r.name, r.bars, r.shown, r.id, r.shown ? std::function<void()>() : [this, id = r.id] { _a.camera(id); }, "Watch " + r.name});
   tags(p, c, top, roof - dp(3), dp(2.6f), names);
   if (st.busy.empty() && !st.scanning)
     see_first(p, c, roof + step, "Find cameras and free channels", "A scan takes a few seconds. The picture is away meanwhile");

@@ -35,7 +35,7 @@ struct AdapterRow { // an adapter in the Signal tab: its name, its figures, and 
   bool operator==(const AdapterRow &) const = default;
 };
 
-struct LinkRow { // one to pick from: an ExpressLRS link in the ELRS tab, a camera in digital's Find camera tab
+struct LinkRow { // one to pick from: an ExpressLRS link in the ELRS tab, a camera in digital's Channel tab
   int id;
   std::string title, detail;
   bool shown; // the one on the picture
@@ -123,7 +123,7 @@ public:
   // (the mark on the switch stays there, although REC may come or go before it; on REC: to the tabs)
   void tell(MenuActions a) { if (_focus >= 0 && _focus < _page) _to_switch = _focus == _page - 1, _focus = kOnTabs; release(), _a = std::move(a), _hits.clear(), _items.clear(), _page = _start = 0, _inside = false, _mode = _s.mode(), _chosen = {-1}; } // (what was drawn before: another's)
   bool open = false;
-  void show(int tab) { open = true, _tab = tab, _typing = nullptr, _dropped = false; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel, 5 ELRS; Sim: 0 Sim, 1 View)
+  void show(int tab) { open = true, _tab = tab, _typing = nullptr, _dropped = false; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera settings, 4 ELRS; Sim: 0 Sim, 1 View)
   bool fullscreen = false; // (the window's, for the switch)
   // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over()).
   // now: seconds on a clock that is never set, for what moves
@@ -158,7 +158,6 @@ private:
     std::function<void(float x, float y)> act;
   };
   void page_channel(Painter &p, Rect c, const MenuState &st);
-  void page_cameras(Painter &p, Rect c, const MenuState &st);
   void page_link(Painter &p, Rect c, const MenuState &st);
   void page_camera(Painter &p, Rect c, const MenuState &st);
   void page_camera_channel(Painter &p, Rect c, const MenuState &st);
@@ -219,9 +218,9 @@ private:
   Settings &_s;
   MenuActions _a;
   bool starting() const { return _s.mode() != _mode; }
-  int elrs_tab() const { return _s.simulator ? 2 : _s.digital ? 5 : 4; } // (Sim has none)
+  int elrs_tab() const { return _s.simulator ? 2 : 4; } // (Sim has none)
   int _tab = 0, _tabs = 4; // (_tabs: as last drawn)
-  size_t _rows_from = 0;   // the first of the links or cameras shown, when there is no room for all
+  size_t _rows_from = 0;   // the first of the links shown, when there is no room for all
   std::string *_typing = nullptr; // the text field that takes the keys: the binding phrase's or the key's
   std::string _key;               // the camera's key as it is typed (told of at Enter)
   float _dp = 1;
