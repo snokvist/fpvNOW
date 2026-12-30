@@ -120,7 +120,7 @@ class Menu {
 public:
   explicit Menu(Settings &s) : _s(s) {}
   // (the mark on the switch stays there, although REC may come or go before it; on REC: to the tabs)
-  void tell(MenuActions a) { if (_focus >= 0 && _focus < _page) _to_switch = _focus == _page - 1, _focus = kOnTabs; release(), _a = std::move(a), _hits.clear(), _items.clear(), _page = _start = 0, _inside = false, _mode = _s.mode(); } // (what was drawn before: another's)
+  void tell(MenuActions a) { if (_focus >= 0 && _focus < _page) _to_switch = _focus == _page - 1, _focus = kOnTabs; release(), _a = std::move(a), _hits.clear(), _items.clear(), _page = _start = 0, _inside = false, _mode = _s.mode(), _chosen = {-1}; } // (what was drawn before: another's)
   bool open = false;
   void show(int tab) { open = true, _tab = tab, _typing = nullptr, _dropped = false; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel, 5 ELRS; Sim: 0 Sim, 1 View)
   bool fullscreen = false; // (the window's, for the switch)
@@ -142,7 +142,7 @@ public:
   // only is passed over, and a menu they opened closes by itself (idle) after some time without a step. True: taken
   bool nav(Nav n, double now, bool sticks = false);
   bool idle(double now); // true: it closed
-  // Often, open or not: a page that shows what is on the air scans by itself when it has been there for 2 s and no picture came: once
+  // Often, open or not: a page that shows what is on the air scans by itself once it has waited 5 s for a picture (MenuState::ready): once
   // while the menu is open
   void tick(const MenuState &st, double now);
   // Keys (evdev codes): Esc closes; Tab and Shift+Tab change the tab; the arrows and Enter: nav; typed: what the key types in

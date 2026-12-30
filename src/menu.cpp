@@ -909,18 +909,14 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
   static const std::vector<LinkRow> none;
   const std::vector<LinkRow> &cameras = st.scanning ? none : st.cameras;
   const auto mine = [&](int i) { return kCameraChannels[i] == st.camera_channel; };
-  const auto other = [&](int i) {
-    const LinkRow *best = nullptr;
-    for (const LinkRow &r : cameras)
-      if (r.channel == kCameraChannels[i] && (!best || r.bars > best->bars))
-        best = &r;
-    return best;
-  };
   const auto there = [&](int i) {
+    On best;
     if (mine(i))
       return On{st.camera_name, st.camera_bars, 0};
-    const LinkRow *r = other(i);
-    return r ? On{r->name, r->bars, r->id} : On{};
+    for (const LinkRow &r : cameras)
+      if (r.channel == kCameraChannels[i] && r.bars > best.bars) // (1 at least)
+        best = {r.name, r.bars, r.id};
+    return best;
   };
   const auto busy = [&](int i) { return !st.scanning && static_cast<size_t>(i) < st.busy.size() ? st.busy[static_cast<size_t>(i)] : -1; };
   const auto level = [](int percent) { return percent < 10 ? 0 : percent < 25 ? 1 : percent < 50 ? 2 : 3; };

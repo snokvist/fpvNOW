@@ -148,6 +148,12 @@ int main() {
       b.m.show(tab);
       CHECK(wait(b, 4.5).empty() && wait(b, 1) == "scan;"); // (not while it is only passed by)
     }
+    Bench b(true, 0); // switched to analog, whose adapter takes a while to open: the 5 s begin there
+    b.st.ready = true, wait(b, 3), b.s.digital = false, b.t += 4;
+    MenuActions now;
+    now.scan = [&b] { b.did += "scan;"; };
+    b.m.tell(now);
+    CHECK(wait(b, 4.5).empty() && wait(b, 1) == "scan;");
   }
   { // one found is watched by a click on its name, on its column too; names over each other: each its own
     Bench b(false, 0);
