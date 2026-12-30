@@ -11,8 +11,9 @@ namespace fpv {
 
 namespace {
 // Of a step at 20 MS/s: a channel this far from its middle is looked at there, as a picture is watched (Adapter::for_chip: the chip
-// disturbs what is near its own centre; the filter ends at 8 to 9 MHz)
-constexpr double kNearHz = 2.5e6, kFarHz = 7e6;
+// disturbs what is near its own centre; and kp::read_carrier wants 2 MHz free on either side of a carrier, up to 8.5 MHz). On the chip's
+// 5 MHz grid every channel has such a step, over it or under it
+constexpr double kNearHz = 2.5e6, kFarHz = 5e6;
 bool in_step(double channel_mhz, double centre_hz) {
   const double off = std::abs(channel_mhz * 1e6 - centre_hz);
   return off >= kNearHz && off <= kFarHz;
@@ -25,9 +26,12 @@ std::vector<double> Scanner::channel_plan() {
     mhz.push_back(c.mhz);
   std::sort(mhz.begin(), mhz.end());
   while (!mhz.empty()) { // (as far over the lowest one left as it goes: others over it are in the step too)
-    const double hz = std::floor((mhz.front() * 1e6 + kFarHz) / 5e6) * 5e6;
+    const double low = mhz.front();
+    double hz = std::floor((low * 1e6 + kFarHz) / 5e6) * 5e6;
+    while (!in_step(low, hz) && hz > low * 1e6 - kFarHz)
+      hz -= 5e6;
     plan.push_back(hz);
-    std::erase_if(mhz, [&](double c) { return in_step(c, hz); });
+    std::erase_if(mhz, [&](double c) { return c == low || in_step(c, hz); });
   }
   std::stable_partition(plan.begin(), plan.end(), [](double hz) { return hz > 5635e6; }); // (the common bands first)
   return plan;
@@ -84,18 +88,41 @@ void Scanner::analyse(double centre_hz) {
     check(centre_hz, h.offset_hz, h.width_hz, h.snr_db);
 }
 
-// At 20 MS/s: a carrier at each of the step's channels, where there is one
+// At 20 MS/s: a carrier at each of the step's channels, where there is one. How strong: about its middle, over the step's floor (read_carrier's
+// own figure is the strongest point near by, so a transmitter's edge reads as much as its middle). Of those too near for two
+// transmitters the strongest: the others are its edges
 void Scanner::analyse_channels(double centre_hz, const std::vector<float> &db) {
-  constexpr double kSpanHz = 4e6, kPassHz = 8.5e6;
-  std::vector<double> seen; // (one carrier can be near two channels)
+  constexpr double kSpanHz = 4e6, kPassHz = 8.5e6, kMiddleHz = 1e6, kApartHz = 7e6;
+  const double bin = _fs / static_cast<double>(db.size());
+  const auto at = [&](size_t i) { return (static_cast<double>(i) - static_cast<double>(db.size()) / 2) * bin; };
+  std::vector<float> band;
+  for (size_t i = 0; i < db.size(); i++)
+    if (std::abs(at(i)) <= kPassHz)
+      band.push_back(db[i]);
+  std::nth_element(band.begin(), band.begin() + static_cast<std::ptrdiff_t>(band.size() / 10), band.end());
+  const float floor = band[band.size() / 10];
+  std::vector<std::pair<float, double>> there; // how strong, where
   for (const kp::FpvChannel &c : kp::fpv_channels()) {
     if (!in_step(c.mhz, centre_hz))
       continue;
     const kp::CarrierReading r = kp::read_carrier(db, _fs, c.mhz * 1e6 - centre_hz, kSpanHz, kPassHz);
-    if (!r.centre_hz || std::any_of(seen.begin(), seen.end(), [&](double o) { return std::abs(o - *r.centre_hz) < 1e6; }))
+    if (!r.centre_hz)
       continue;
-    seen.push_back(*r.centre_hz);
-    check(centre_hz, *r.centre_hz, 0, r.snr_db);
+    double sum = 0;
+    int n = 0;
+    for (size_t i = 0; i < db.size(); i++)
+      if (std::abs(at(i) - *r.centre_hz) <= kMiddleHz && std::abs(at(i)) > kp::kDcNotchHz)
+        sum += std::pow(10., db[i] / 10.), n++;
+    if (n > 0)
+      there.emplace_back(static_cast<float>(10 * std::log10(sum / n)) - floor, *r.centre_hz);
+  }
+  std::sort(there.rbegin(), there.rend());
+  std::vector<double> taken;
+  for (const auto &[snr_db, hz] : there) {
+    if (std::any_of(taken.begin(), taken.end(), [&, o = hz](double t) { return std::abs(t - o) < kApartHz; }))
+      continue;
+    taken.push_back(hz);
+    check(centre_hz, hz, 0, snr_db);
   }
 }
 

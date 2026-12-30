@@ -1,12 +1,55 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The scan (src/scan.h) of a card that gives 20 MS/s: every channel is looked at where a picture is watched from, and noise is no video.
+// The scan (src/scan.h) of a card that gives 20 MS/s: every channel is looked at where a picture is watched from, noise is no
+// video, and of transmitters on every channel (the simulator's, several at once) each is found, once, and nothing beside them.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <future>
 #include <random>
+#include <string>
 
 #include <fpvdroid/analog.h>
 
+#include "../sim/transmitter.h"
 #include "../src/scan.h"
+#include "../src/unpack.h"
+
+// What is wrong with a scan of transmitters on these channels, one of them (weak) so many dB under the others
+static std::string scan(const std::vector<const kp::FpvChannel *> &on, float weaker = 0) {
+  constexpr size_t kN = 8192;
+  std::vector<uint8_t> grey(720 * 576 * 4, 120);
+  std::vector<sim::Transmitter> tx;
+  for (size_t i = 0; i < on.size(); i++)
+    tx.emplace_back(sim::Transmitter::Standard::Pal, [&] { return sim::Image{grey.data(), 720, 576}; });
+  std::vector<uint8_t> words(kN * 8);
+  std::vector<std::complex<float>> a(kN), b(kN), sum(kN);
+  fpv::Scanner s;
+  s.start(fpv::Scanner::kSlowFs);
+  for (double hz = s.next(); hz > 0; hz = s.next())
+    for (uint64_t k = 0;; k++) {
+      std::fill(sum.begin(), sum.end(), std::complex<float>{});
+      for (size_t i = 0; i < on.size(); i++) {
+        const double off = on[i]->mhz * 1e6 - hz;
+        if (std::abs(off) > 19e6 && i > 0) // (nothing of it in the step; the first one's noise is the air's)
+          continue;
+        const float cn = 35, level = i == 0 ? 1 : std::pow(10.f, -weaker / 20);
+        tx[i].make(kN, off, {cn, cn}, words.data());
+        fpv::unpack(words.data(), kN, a.data(), b.data());
+        for (size_t n = 0; n < kN; n++)
+          sum[n] += a[n] * level;
+      }
+      if (s.take(sum.data(), kN, k, hz))
+        break;
+    }
+  std::string wrong;
+  for (const kp::FpvChannel *c : on)
+    if (std::none_of(s.found().begin(), s.found().end(), [&](const auto &f) { return std::abs(f.mhz - c->mhz) < 2; }))
+      wrong += std::string(" ") + c->name + " not found";
+  for (const auto &f : s.found())
+    if (std::none_of(on.begin(), on.end(), [&](const auto *c) { return std::abs(f.mhz - c->mhz) < 2; }))
+      wrong += " " + std::to_string(f.mhz) + " is nobody's";
+  return wrong + (s.found().size() == on.size() ? "" : " (" + std::to_string(s.found().size()) + " found of " + std::to_string(on.size()) + ")");
+}
 
 int main() {
   int failed = 0;
@@ -15,7 +58,7 @@ int main() {
   for (const kp::FpvChannel &c : kp::fpv_channels()) {
     bool in = false;
     for (const double hz : plan)
-      in |= std::abs(c.mhz * 1e6 - hz) >= 2.5e6 && std::abs(c.mhz * 1e6 - hz) <= 7e6;
+      in |= std::abs(c.mhz * 1e6 - hz) >= 2.5e6 && std::abs(c.mhz * 1e6 - hz) <= 5e6;
     check(in, c.name);
   }
   for (const double hz : plan)
@@ -36,5 +79,21 @@ int main() {
         return std::printf("FAIL a step does not end\n"), 1;
     }
   check(steps == static_cast<int>(plan.size()) && steps == s.steps() && s.found().empty(), "noise");
+  // R and L all at once; the other bands' channels are 19 or 20 MHz apart: every other one
+  std::vector<std::vector<const kp::FpvChannel *>> groups;
+  for (const char band : std::string("RLABEF"))
+    for (int half = 0; half < (band == 'R' || band == 'L' ? 1 : 2); half++) {
+      groups.emplace_back();
+      for (const kp::FpvChannel &c : kp::fpv_channels())
+        if (c.name[0] == band && (band == 'R' || band == 'L' || (c.name[1] - '1') % 2 == half))
+          groups.back().push_back(&c);
+    }
+  std::vector<std::future<std::string>> runs;
+  for (const auto &g : groups)
+    runs.push_back(std::async(std::launch::async, [&g] { return scan(g); }));
+  runs.push_back(std::async(std::launch::async, [&] { return scan({groups[0][5], groups[0][3]}, 20); })); // (R4, far weaker than R6)
+  for (size_t i = 0; i < runs.size(); i++)
+    if (const std::string wrong = runs[i].get(); !wrong.empty())
+      failed++, std::printf("FAIL transmitters, group %zu:%s\n", i, wrong.c_str());
   return failed ? 1 : 0;
 }
