@@ -24,7 +24,7 @@ Sim's **Radio** says where fpvNOW hears yours. Every packet goes on to the game 
 
 - **UART** (the default): an ExpressLRS receiver on USB, all 16 channels.
 - **USB**: an RTL8812CU or RTL8812BU listens over the air, no receiver needed; an RTL8812CU first. **Built-in**: the computer's own card does, where fpvNOW knows it (no Wi-Fi meanwhile). Turn your radio on:
-  after some seconds its link is there, and the game has it. With other radios about, click yours (**2 more** under the list shows the next ones), or type your binding phrase: only that one flies, also when it is off.
+  after some seconds its link is there, and the game has it (up to 9 while your quad answers it; its battery is to be out anyway). With other radios about, click yours (**2 more** under the list shows the next ones), or type your binding phrase: only that one flies, also when it is off.
   What it cannot read is as in the ELRS tab ([using.md](using.md#analog)). It has all the channels your radio sends: at 50, 150, 250 and 500 Hz twelve. ExpressLRS 4: the sticks and the arm switch only
   (from its source, not tried), so no channel to put you back at the start.
 
