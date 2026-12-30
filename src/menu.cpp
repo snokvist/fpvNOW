@@ -905,7 +905,8 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
   float y = c.y + setting_row(p, c, c.y, "The camera's channel", st.move_note, 0);
   constexpr int kAcross = 9;
   constexpr auto kChannels = static_cast<int>(std::size(kCameraChannels));
-  // the camera on a channel: the one on the picture where it is now, another where the scan heard it (of two the stronger)
+  // the camera on a channel: the one on the picture where it is now, another where the scan heard it (of two the stronger);
+  // yours too, when it is not heard where it should be (else it is what the scan saw before a move)
   struct On {
     std::string name;
     int bars = 0, id = 0;
@@ -916,7 +917,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
   const auto other = [&](int i) {
     const LinkRow *best = nullptr;
     for (const LinkRow &r : cameras)
-      if (r.channel == kCameraChannels[i] && (r.id != _s.camera_id || st.camera.empty()) && (!best || r.bars > best->bars))
+      if (r.channel == kCameraChannels[i] && (r.id != _s.camera_id || st.camera_bars == 0) && (!best || r.bars > best->bars))
         best = &r;
     return best;
   };

@@ -103,11 +103,14 @@ int main() {
   }
   { // a channel with a camera on it: that one is watched; a free one: the camera goes there, where it takes commands
     Bench b(true, 4);
-    b.s.camera_id = 7, b.st.camera = "x", b.st.camera_name = "0007", b.st.camera_channel = 36, b.st.commands = true;
+    b.s.camera_id = 7, b.st.camera = "x", b.st.camera_name = "0007", b.st.camera_channel = 36, b.st.camera_bars = 4, b.st.commands = true;
     b.st.cameras = {{7, "", "", false, "0007", 44, 3}, {8, "", "", false, "0008", 40, 2}, {9, "", "", false, "0009", 40, 3}}, b.draw();
     CHECK(b.go("SS").empty());             // (its own)
     CHECK(b.go("DS") == "camera 9;");      // (of two the stronger)
     CHECK(b.go("DS") == "move 44;");       // (where its own was when the scan ran)
+    b.st.camera_bars = 0, b.draw();        // (its own is not heard where it should be: the scan's word counts)
+    CHECK(b.go("S") == "camera 7;");
+    b.st.camera_bars = 4;
     b.st.commands = false, b.draw();
     CHECK(b.go("S").empty() && b.go("US") == "camera 9;");
     b.st.scanning = true, b.draw(); // (the last scan's are not shown while there is a new one)
