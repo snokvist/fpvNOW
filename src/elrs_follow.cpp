@@ -42,8 +42,9 @@ static int number4(int rate_hz) {
 struct Follower::Impl {
   Uid uid;
   double fs, off;
+  const int only; // the version asked for; 0: either
   const std::array<uint8_t, kHopLength> seq3, seq4;
-  int ota = 3; // the link's version
+  int ota = only ? only : 3; // the link's version
   std::vector<std::complex<float>> ring, x;
   uint64_t have = 0;
   Scanner scan;
@@ -69,18 +70,18 @@ struct Follower::Impl {
   size_t in_last = 0;
   Status st;
 
-  Impl(const Uid &u, double f, double o) : uid(u), fs(f), off(o), seq3(hop_sequence(u, 3)), seq4(hop_sequence(u, 4)), ring(size_t{1} << 20),
+  Impl(const Uid &u, double f, double o, int v) : uid(u), fs(f), off(o), only(v), seq3(hop_sequence(u, 3)), seq4(hop_sequence(u, 4)), ring(size_t{1} << 20),
     own16_3(static_cast<uint16_t>((u[4] << 8 | u[5]) ^ 3)), own16_4(static_cast<uint16_t>((u[4] << 8 | u[5]) ^ 4 << 8)), own3(own16_3 & 0x3FFF), own4(own16_4 & 0x3FFF) {
     const uint8_t none[kFullBytes] = {0};
     uint8_t some[kBytes];
     from_full(none, some); // (its table takes some 0.1 s the first time: not while packets come in)
-    scan.expect(own3, own4);
+    only ? scan.expect(only == 4 ? own4 : own3) : scan.expect(own3, own4);
     search();
   }
 
   void search() {
     m = nullptr, st.locked = false;
-    scan.reset(fs, channel_mhz(kSyncChannel) * 1e6 - off);
+    scan.reset(fs, channel_mhz(waits_on(only)) * 1e6 - off);
     scan.gap();
   }
   long hop_of(long slot) const { return (nonce0 + slot) / m->hop_every - nonce0 / m->hop_every; }
@@ -96,7 +97,7 @@ struct Follower::Impl {
   // name that one: they are not begun with, and it goes on with the next ones)
   int begins(const Packet &p) const {
     const int v = p.type == kSync ? ours(p.bytes, p.seed) : 0;
-    if (v && p.bytes[1] >= kHopLength)
+    if ((v && p.bytes[1] >= kHopLength) || (only && v != only))
       return 0;
     return v == 4 && (p.bytes[3] != number4(p.rate_hz) || seq4[p.bytes[1]] != std::lround(p.mhz - channel_mhz(0))) ? 0 : v;
   }
@@ -122,7 +123,7 @@ struct Follower::Impl {
     was = 2, was_until = at + kWas * fs; // (its receiver may be behind already)
     take_sync(p.bytes);
     k = 1, begun = false, heard = have, there = 0;
-    planned = ota == 4 && channel(0) != kSyncChannel ? -1 : 0; // (4: it is still beside this hop's channel)
+    planned = ota == 4 && channel(0) != waits_on(only) ? -1 : 0; // (4: it is still beside this hop's channel)
     last.reset(), in_last = 0;
     st = {true, ota, p.rate_hz, ratio, 0, 0, 0, 0, st.locks + 1};
   }
@@ -274,14 +275,14 @@ struct Follower::Impl {
     if (static_cast<double>(have - heard) > kLostS * fs || restarted) {
       restarted = false;
       search();
-      hops.push_back({0, kSyncChannel});
+      hops.push_back({0, waits_on(only)});
       return;
     }
     plan(hops);
   }
 };
 
-Follower::Follower(const Uid &uid, double fs, double off_hz) : _d(std::make_unique<Impl>(uid, fs, off_hz)) {}
+Follower::Follower(const Uid &uid, double fs, double off_hz, int only) : _d(std::make_unique<Impl>(uid, fs, off_hz, only)) {}
 Follower::~Follower() = default;
 void Follower::feed(const std::complex<float> *x, size_t n, std::vector<Slot> &slots, std::vector<Hop> &hops) {
   while (n) { // (in pieces: the ring holds 0.2 s)
