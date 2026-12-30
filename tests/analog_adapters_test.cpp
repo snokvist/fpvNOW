@@ -28,6 +28,8 @@
 #include "../src/decode.h"
 #include "../src/elrs_listener.h"
 #include "../src/recorder.h"
+#include "../sim/transmitter.h"
+#include "../src/pci_feed.h"
 #include "mt_card.h" // (Receiver has one: its constructor here wants to know what it is)
 #include "mt_chip.h"
 #include "../src/sound.h"
@@ -405,6 +407,45 @@ void cu_gone() {
     return step == 4 || t > 12;
   }, nullptr, fpv::Job::Elrs);
   CHECK(why.empty() && step == 4 && starts);
+}
+
+void card_watched() { // a picture from the computer's card: its lock is told and no page scans over it, whatever the card still says of before
+  const auto feed = std::make_unique<fpv::PciFeed>(); // (large)
+  fpv::PciFeed &f = *feed;
+  struct FeedCard : fpv::Card {
+    fpv::PciFeed &f;
+    explicit FeedCard(fpv::PciFeed &f) : Card("MT7922", "MT7922", "all"), f(f) {}
+    bool on() const override { return true; }
+    std::unique_ptr<fpv::Adapter> open(int slot, double gain_db, const kp::PictureOpts &opts, fpv::Picture &pic) override { return std::make_unique<fpv::Adapter>(slot, f, gain_db, opts, pic); }
+    void want(bool) override {}
+    bool settle() override { return false; }
+    std::string words() const override { return "It stopped, and is back with Wi-Fi"; }
+  } card(f);
+  std::atomic<bool> end{false};
+  std::thread sends([&] {
+    const std::vector<uint8_t> grey(720 * 576 * 4, 120);
+    sim::Transmitter vtx(sim::Transmitter::Standard::Pal, [&] { return sim::Image{grey.data(), 720, 576}; });
+    const double from = fpv::now_s();
+    uint64_t gen = 1, seq = 0;
+    double at = 0;
+    for (uint64_t n = 0; !end; n++) {
+      const double hz = std::round((f.want_hz > 1e9 ? f.want_hz.load() : 5810e6) / 5e6) * 5e6;
+      if (hz != at)
+        at = hz, gen++, seq = 0;
+      f.meta[n % 512] = {seq++, from + static_cast<double>(n) * 8192 / 20e6, hz, gen};
+      vtx.make(8192, std::clamp(5806e6 - hz, -19e6, 19e6), {30, 30}, f.data[n % 512]);
+      f.put = n + 1, fpv::feed_wake(f);
+      while (fpv::now_s() < from + static_cast<double>(n + 1) * 8192 / 20e6)
+        usleep(200);
+    }
+  });
+  bool watched = false;
+  run("card watched", {}, {}, 1, [&](double t, const fpv::Overlay &o) {
+    watched = o.menu.can_scan && !o.menu.ready && o.menu.tone == fpv::MenuState::Tone::Locked;
+    return watched || t > 10;
+  }, &card, fpv::Job::Picture, {}, fpv::Job::Picture);
+  end = true, sends.join();
+  CHECK(watched);
 }
 
 void card_says() { // the computer's card that is not to be had for ExpressLRS: the page has its own words
@@ -967,6 +1008,7 @@ int main() {
   cases.push_back(sim_radio);
   cases.push_back(cu_gone);
   cases.push_back(card_says);
+  cases.push_back(card_watched);
   cases.push_back(listener_waits);
   cases.push_back(cu_shut);
   cases.push_back(cu_slow);

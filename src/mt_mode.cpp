@@ -121,7 +121,9 @@ bool MtCard::link(const std::vector<std::string> &args) {
     for (std::string s; std::getline(in, s);)
       if (!s.empty() && !_stopping)
         last = s;
-    if (mt_card().empty())
+    if (code == 75) // (EX_TEMPFAIL: not taken)
+      _said = last;
+    else if (mt_card().empty())
       _said = "It could not be given back to Wi-Fi: restart the computer. (" + last + ")";
     else if (!_stopping)
       _said = "It stopped, and is back with Wi-Fi: " + (last.empty() ? "it ended with " + std::to_string(code) : last);
@@ -162,6 +164,8 @@ void MtCard::want(bool sdr) {
     _stopping = true, flock(_fd, LOCK_UN);
     return;
   }
+  if (sdr)
+    _said.clear(); // (the link's: another job now)
   if (!_switching && (sdr ? !on() : _ours))
     _mode.start(sdr), _switching = true;
 }

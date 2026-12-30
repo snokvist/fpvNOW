@@ -541,7 +541,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         s.card = Job::Off;
         actions.jobs();
       }
-      std::string words = card->words();
+      std::string words = card_rx && card->on() ? "" : card->words(); // (receiving here: what it does; its lock comes from video(), so nothing may stand before that)
       if (words.empty())
         words = !card_error.empty() ? "It did not open: " + card_error
                 : !card_rx               ? card->idle_words()

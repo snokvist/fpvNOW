@@ -204,7 +204,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       if (link)
         link->tick(picture, rate.fps > 15 && rate.damaged < 20);
       const bool on_card = link && link->on_card();
-      if (card && !on_card && (had_card || card->settle() || card_elrs() != card_asked))
+      if (card && s.digital && !on_card && (had_card || card->settle() || card_elrs() != card_asked))
         card_job(); // (the link has let go of it; chosen anew meanwhile; or a second one on USB came or went)
       if (!s.digital)
         ; // (it is let go)

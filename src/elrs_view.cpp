@@ -196,7 +196,7 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
         if (pick->arm >= 0)
           o.osd.push_back(pick->arm ? Figure{f.flies ? "Armed " + time : "Armed", 1} : Figure{"Disarmed"});
         if (!f.flies && !time.empty())
-          o.osd.push_back({"Flew " + time});
+          o.osd.push_back({"Flight " + time});
         if (pick->sticks[0] >= 0)
           std::copy(pick->sticks, pick->sticks + 4, o.sticks.begin());
       }
