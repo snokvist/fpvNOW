@@ -128,7 +128,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
 Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and ends: `src/link_process.h`):
 
 - **Find camera:** the camera, and **Update** (a scan of every channel, 4 s): a click on one it found watches it. One that is linked to
-  another viewer, or has another key than yours, is opened with Retransmission off, and it stays off until you turn it on.
+  another viewer, or has another key than yours, is opened with Retransmission off, and it stays off until you watch one of your own again or turn it on.
 - **View:** the figures, the camera's **sound** (on by default; played about 40 ms after it comes, a lost or late piece made
   up for by the decoder), full screen.
 - **Signal:** **Retransmission** (on by default): the camera sends lost video again and adapts its bitrate. For that

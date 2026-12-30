@@ -150,6 +150,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   look_from.chosen(steady_s());
   std::vector<Found> found;
   const auto tune = [&] {
+    if (mhz != s.channel_mhz)
+      look_from = {};
     mhz = s.channel_mhz;
     scanning = false;
     held = 0, look_from.chosen(steady_s());

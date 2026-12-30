@@ -8,6 +8,7 @@
 // (the binding phrase, the links heard, one chosen for the picture's figures).
 // Drawn anew each frame (immediate mode): what can be clicked is noted as it is drawn and looked up on a press.
 #pragma once
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <optional>
@@ -38,7 +39,7 @@ struct AdapterRow { // an adapter in the Signal tab: its name, its figures, and 
 // be coming; not for 30 s after there was one, it may be back
 struct LookFrom {
   double at = 0;
-  void chosen(double now) { at = now + 5; }
+  void chosen(double now) { at = std::max(at, now + 5); } // (another one than before: from a new LookFrom)
   void seen(double now) { at = now + 30; }
 };
 

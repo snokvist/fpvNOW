@@ -92,7 +92,7 @@ int main(int argc, char **argv) {
       }
       s.camera_id = static_cast<int>(id), s.digital = true;
     }
-    else if (a == "--view-only") s.retransmit = false; // ... nothing is sent
+    else if (a == "--view-only") s.retransmit = s.retransmit_back = false; // ... nothing is sent
     else if (a == "--tx-qdb") { // ... the transmit power, in quarter dB under the adapter's own
       if (std::sscanf(next(), "%d", &s.tx_qdb) != 1 || s.tx_qdb < -127 || s.tx_qdb > 0) {
         std::fprintf(stderr, "--tx-qdb wants -127..0\n");

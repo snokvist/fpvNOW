@@ -123,7 +123,6 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         [&](const now::AccessUnit &au, double t) { recorder.frame(au, t); });
     LookFrom look_from;   // (Menu::tick)
     look_from.chosen(steady_s());
-    bool put_off = false; // Retransmission, for a camera that can only be watched: on again with the next that is not
     int moving = 0;       // the channel the camera was last moved to (0: not moved)
     std::string key_said; // (what became of the key typed last)
     // ExpressLRS beside it, by the second 8812BU, which then does not help the link, or by the computer's own card
@@ -182,11 +181,13 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     actions.camera = [&](int id) {
       for (const LinkProcess::Camera &c : link->scanned().found)
         if (c.id == id) {
+          if (id != s.camera_id || c.channel != s.camera_channel)
+            look_from = {};
           s.camera_id = id, s.camera_channel = c.channel, moving = 0;
           if (only_watch(c))
-            put_off |= s.retransmit, s.retransmit = false;
-          else if (put_off)
-            put_off = false, s.retransmit = true;
+            s.retransmit_back |= s.retransmit, s.retransmit = false;
+          else if (s.retransmit_back)
+            s.retransmit_back = false, s.retransmit = true;
           s.save();
           actions.link();
           break;
@@ -310,7 +311,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       m.detail = o.status.empty() ? "Watching " + name(s.camera_id, s.camera_channel) : link && live.known && !picked && !scan.running && link->problem().empty() ? "Pick a camera: click yours" : o.status;
       m.scanning = scan.running, m.scanned = scan.done, m.scan_step = scan.step, m.scan_steps = scan.steps, m.busy = scan.busy;
       if (s.retransmit) // (turned on by hand)
-        put_off = false;
+        s.retransmit_back = false;
       m.can_scan = link && live.known;
       if (!m.can_scan)
         look_from.chosen(steady_s());

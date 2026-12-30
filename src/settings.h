@@ -54,6 +54,7 @@ struct Settings : OwnSettings {
   // the transmit power in quarter dB under the adapter's own
   int camera_id = 0, camera_channel = 0; // (0: none picked yet)
   bool retransmit = true;
+  bool retransmit_back = false; // it is off only for a camera that is another's: on again with the next that is not
   int tx_qdb = 0;
   std::string tx_port; // the adapter that carries the link, so the one that transmits: a USB one by its port (Plugged::place), kCardPlace: the computer's own card; "": none chosen
   bool sound = true; // the camera's or the video transmitter's, played

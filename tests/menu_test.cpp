@@ -151,6 +151,8 @@ int main() {
     f.seen(100);
     CHECK(f.at == 130);
     f.chosen(110);
+    CHECK(f.at == 130); // (the same channel pressed in a fade)
+    f = {}, f.chosen(110);
     CHECK(f.at == 115);
   }
   { // one found is watched by a click on its name, on its column too; names over each other: each its own
