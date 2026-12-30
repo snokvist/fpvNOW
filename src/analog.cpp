@@ -502,6 +502,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     elrs.show(o, s, (rx2_elrs && not_open[1].empty()) || (cu_elrs() && listener.on()) ? ElrsView::rx2() : card_job == Job::Elrs ? ElrsView::card(*card) : "");
     if (cu_elrs() && !listener.on() && !s.uart)
       o.menu.elrs_note = listener.deaf(s);
+    else if (card && s.card == Job::Elrs && card_job != Job::Elrs && !s.uart && !card->words().empty())
+      o.menu.elrs_note = card->words(); // (being taken from Wi-Fi, or why not)
     std::string latency;
     if (lock >= 0) {
       left.push_back({pal ? "PAL" : "NTSC"});

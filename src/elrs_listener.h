@@ -27,6 +27,7 @@ public:
   // Often, while one is to listen: the card (on), or null: one on USB that is not at `not_on` (the link's: LinkProcess::port).
   // only_cu: no 8812BU (analog's, which are on the picture); one that keeps failing is tried less and less often then (every 30 s at most)
   void run(Card *card, const std::string &not_on, double gain_db, bool only_cu = false) {
+    _closed = false;
     if (_leaving.valid() && !left())
       return;
     const double now = steady_s();
@@ -110,16 +111,16 @@ public:
     if (_opening.valid())
       _opening.wait(), _opening = {};
     _rx.reset();
-    _error.clear(), _next = 0;
+    _error.clear(), _next = 0, _closed = true;
   }
   void set_gain(double db) {
     if (_rx)
       _rx->set_gain(db);
   }
   bool on() const { return _rx != nullptr; }
-  // While it does not listen: it is being opened (MEASURED: 7 s for an 8812CU), or why not
-  std::string deaf(const Settings &s) const { return _error.empty() ? "The adapter is starting: this takes up to 10 s" : ElrsView::deaf(s); }
-  std::string words(const ElrsView &v) const { return _rx ? v.adapter_words(_rx->lost_banks()) : _error.empty() ? "Starting" : _error; }
+  // While it does not listen: it is being opened (MEASURED: 7 s for an 8812CU, and one let go of is closed first), or why not
+  std::string deaf(const Settings &s) const { return _error.empty() && !_closed ? "The adapter is starting: this takes about 10 s" : ElrsView::deaf(s); }
+  std::string words(const ElrsView &v) const { return _rx ? v.adapter_words(_rx->lost_banks()) : !_error.empty() ? _error : _closed ? "Waits for the link" : "Starting"; }
 
 private:
   Picture _none; // (an adapter's fields go to one: it gives none here)
@@ -127,6 +128,7 @@ private:
   std::atomic<bool> _stop{false};
   std::unique_ptr<Adapter> _rx;
   std::string _error;
+  bool _closed = false; // (close() was last: nothing is being opened)
   double _next = 0, _wait = 2;
   std::future<std::unique_ptr<Adapter>> _opening; // (last: waited for before what it uses goes)
   std::future<void> _leaving;

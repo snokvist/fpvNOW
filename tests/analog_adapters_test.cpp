@@ -25,6 +25,7 @@
 #include "../src/analog.h"
 #include "../src/card.h"
 #include "../src/decode.h"
+#include "../src/elrs_listener.h"
 #include "../src/recorder.h"
 #include "mt_card.h" // (Receiver has one: its constructor here wants to know what it is)
 #include "mt_chip.h"
@@ -369,23 +370,54 @@ const std::vector<Dev> kWithCu{{2, 1}, {2, 2}, {1, 5, false, true}};
 void cu_gone() {
   int step = 0;
   double at = 0;
+  bool starts = false;
   const std::string why = run("an 8812CU gone and back", kWithCu, {}, 2, [&](double t, const fpv::Overlay &o) {
     CHECK(has(o, "RX1 searching") && has(o, "RX2 searching"));
     const auto &rows = o.menu.adapters;
     CHECK(rows.size() == 3 && rows[2].title == "RTL8812CU");
     const std::lock_guard g(g_m);
+    if (step == 0 && t < 0.5) // (opened after the first second)
+      starts = o.menu.elrs_note.find("is starting") != std::string::npos;
     if (step == 0 && g_held.count("1-5"))
       step = 1, at = t;
     else if (step == 1 && t > at + 0.5)
       step = 2, at = t, g_devs = kOneBus, usb_changed();
     else if (step == 2 && t > at + 3) {
-      CHECK(rows.size() == 3 && rows[2].detail.find("gone") != std::string::npos && g_opens["2-2"] == 1);
+      CHECK(rows.size() == 3 && rows[2].detail.find("gone") != std::string::npos && o.menu.elrs_note.find("does not listen") != std::string::npos && g_opens["2-2"] == 1);
       step = 3, g_devs = kWithCu, usb_changed();
     } else if (step == 3 && g_opens["1-5"] == 2)
       step = 4;
     return step == 4 || t > 12;
   }, nullptr, fpv::Job::Elrs);
-  CHECK(why.empty() && step == 4);
+  CHECK(why.empty() && step == 4 && starts);
+}
+
+void card_says() { // the computer's card that is not to be had for ExpressLRS: the page has its own words
+  NoCard card;
+  CHECK(run("ExpressLRS on a card that does not come", kOneBus, {}, 2, [&](double t, const fpv::Overlay &o) {
+    CHECK(o.menu.elrs_note == card.words());
+    return t > 0.2;
+  }, &card, fpv::Job::Picture, {}, fpv::Job::Elrs).empty());
+}
+
+void listener_waits() { // digital's closes it as long as it is not to listen: it is not "starting" then
+  g_case = "a listener that waits";
+  {
+    const std::lock_guard g(g_m);
+    g_devs = kWithCu, g_others.clear();
+  }
+  fpv::Recorder rec;
+  fpv::Sound sound;
+  fpv::ElrsLinks links;
+  fpv::Settings s;
+  s.rx2 = fpv::Job::Elrs;
+  fpv::Listener l(sound, rec, links);
+  l.close();
+  CHECK(l.deaf(s) == fpv::ElrsView::deaf(s));
+  l.run(nullptr, "", 20, true);
+  CHECK(!l.on() && l.deaf(s).find("is starting") != std::string::npos);
+  l.close();
+  CHECK(l.deaf(s) == fpv::ElrsView::deaf(s));
 }
 
 void cu_shut() { // one that may not be opened leaves ExpressLRS to RX2, until it may
@@ -824,6 +856,8 @@ int main() {
     cases.push_back([d] { one_busy(d[1], d[0], false); });
   }
   cases.push_back(cu_gone);
+  cases.push_back(card_says);
+  cases.push_back(listener_waits);
   cases.push_back(cu_shut);
   cases.push_back(cu_slow);
   // Each in a process of its own, all at once: they only wait
