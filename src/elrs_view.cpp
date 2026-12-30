@@ -174,7 +174,7 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
       const Flight &f = _air.flights[pick->id];
       const std::string time = f.text(boot_s());
       if (!time.empty())
-        o.quad.time = f.flies ? time : "\xc2\xb7 FLEW " + time;
+        o.quad.time = f.flies ? time : "\xc2\xb7 FLIGHT " + time;
       if (pick->lost && f.flies)
         o.osd.push_back({"Armed " + time, 1});
       if (!pick->lost && s.hud && s.hud_moves) // (each one the middle of its last three: one read wrong moves nothing)
