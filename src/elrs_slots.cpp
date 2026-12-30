@@ -437,7 +437,7 @@ struct ElrsSlots::Impl {
       if (q != 0 && (q != place << 8 || packet_type(raw) != kSticks))
         return false;
     }
-    p.type = packet_type(p.bytes), p.seed = static_cast<uint16_t>(link), p.ota = 3;
+    p.type = packet_type(p.bytes), p.seed = static_cast<uint16_t>(link), p.ota = 3, p.nonce = static_cast<int>((nonce + s) & 255);
     return true;
   }
   // (a wrong one passes the CRC once in 16384 times: it is a guess then, and few symbols agree. MEASURED: 0.78 and more of 5000 right ones)
@@ -760,7 +760,7 @@ struct ElrsSlots::Impl {
     };
     read_slots();
     for (size_t i = 0; i < pk.size(); i++) {
-      const Packet &p = pk[i];
+      Packet &p = pk[i];
       if (p.seed != link)
         continue;
       const double x = place(p);
@@ -772,7 +772,7 @@ struct ElrsSlots::Impl {
             pk.erase(pk.begin() + static_cast<long>(i--));
             continue;
           }
-          give(no, x), told(p);
+          give(no, x), told(p), p.nonce = no;
         }
         // (a transmitter that began anew says so)
         if (p.type == kSync && (static_cast<uint8_t>(nonce + k) != p.bytes[2] || (index + hop_of(k) + kHopLength) % kHopLength != p.bytes[1]))

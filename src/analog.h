@@ -3,6 +3,7 @@
 // them can listen for an ExpressLRS link instead.
 #pragma once
 #include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,10 @@ struct AnalogOptions {
   bool scan = false;               // start with a scan
   std::vector<std::string> replay; // recordings in place of the adapters
   bool sim = false;                // `card` is a simulator (sim_card.h): it alone, always on the picture, whatever the settings say of a card
+  // ... whose menu's Radio may name an adapter on USB or the computer's own card (own; null: none): that listens to ExpressLRS, and each packet's
+  // channels go to sticks, from its thread
+  Card *own = nullptr;
+  std::function<void(const RcChannels &)> sticks;
 };
 
 // air: what the sticks heard over the air were last known to do, kept over a switch (as uart keeps its own).

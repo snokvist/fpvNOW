@@ -49,7 +49,7 @@ struct Case {
   // out
   int found = 0; // answers the Scanner saw by itself
   int asked = 0, answers = 0;
-  int sent = 0, read = 0, wrong = 0, twice = 0, alone = 0;
+  int sent = 0, read = 0, wrong = 0, twice = 0, alone = 0, miscounted = 0;
   double from = 0, back = 0, db = 0;
   float db_first = 0, db_last = 0; // the last packet's of each half
 };
@@ -161,6 +161,7 @@ static void run(Case &c) {
     if (c.retune && away > 0 && away == t)
       sc.reset(c.whole ? fpv::ElrsSlots::scan_fs(fs) : fs, centre), sl.reset(fs, centre);
     pk.clear();
+    const bool along = sl.follows() >= 0; // (the packet it begins with has no counter yet)
     const double utc = 1000 + e + (away > 0 ? 0.4e-3 : 0); // (a new run's stamps are not quite the old one's)
     if (c.whole) { // (as Adapter::elrs_bank)
       const size_t each = static_cast<size_t>(fs / fpv::ElrsSlots::scan_fs(fs));
@@ -196,6 +197,8 @@ static void run(Case &c) {
         c.wrong++;
       else if (got[k]++)
         c.twice++;
+      if (c.wrong == 0 && (p.nonce >= 0 ? p.nonce != (k & 255) : along && sl.follows() >= 0 && t > c.seconds - 1))
+        c.miscounted++;
       (t < c.seconds / 2 ? c.db_first : c.db_last) = p.type == kTelemetry ? (t < c.seconds / 2 ? c.db_first : c.db_last) : p.db;
       c.alone += sl.follows() < 0, c.db += static_cast<double>(p.db), sum++;
     }
@@ -264,10 +267,12 @@ int main() {
   }
   int failed = 0;
   for (const Case &c : cases) {
-    const bool ok = c.from > 0 && c.sent > 50 && c.read >= c.least * c.sent && c.wrong == 0 && c.twice == 0 && c.answers >= c.answers_least * c.asked && std::abs(c.db_last - c.db_first - 20 * std::log10(c.louder)) < (c.later > 0 ? 99 : 2) && (!c.retune || (c.back > 0 && c.back < 1)) && (!c.other || (c.back > 0 && c.back < 7));
+    const bool ok = c.from > 0 && c.sent > 50 && c.read >= c.least * c.sent && c.wrong == 0 && c.twice == 0 && c.miscounted == 0 && c.answers >= c.answers_least * c.asked && std::abs(c.db_last - c.db_first - 20 * std::log10(c.louder)) < (c.later > 0 ? 99 : 2) && (!c.retune || (c.back > 0 && c.back < 1)) && (!c.other || (c.back > 0 && c.back < 7));
     failed += !ok;
     std::printf("%s %3d Hz, %s: %d of %d read (%.1f %%), %d wrong, %d twice, %.0f dB; known from %.2f s", ok ? "ok  " : "FAIL", c.rate, c.name, c.read, c.sent, 100. * c.read / std::max(c.sent, 1), c.wrong, c.twice, c.db, c.from);
     std::printf("; answers %d of %d (the Scanner alone %d)", c.answers, c.asked, c.found);
+    if (c.miscounted)
+      std::printf("; %d with another packet counter", c.miscounted);
     std::printf(c.retune ? ", again %.2f s after the retune\n" : c.other ? ", the other one %.2f s after the change\n" : "\n", c.back);
   }
   std::printf(failed ? "%d FAILED\n" : "ok\n", failed);

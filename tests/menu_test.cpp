@@ -309,15 +309,49 @@ int main() {
     MenuActions a;
     a.tune = a.scan = a.gain = a.jobs = a.sound = [&b] { b.did += "radio;"; };
     b.m.tell(a), b.m.show(0), b.m.not_drawn(), b.draw();
-    b.go("S"), b.go("S");
-    CHECK(!b.s.ground_osd && b.did.empty()); // (the page's first: Ground OSD)
+    b.go("SDS");
+    CHECK(!b.s.ground_osd && b.did.empty()); // (the page's second, after Radio: Ground OSD)
     b.go("DS");
     CHECK(b.s.stick_link == 0);
     const bool moves = b.s.hud_moves;
     b.m.show(1), b.m.not_drawn(), b.draw(), b.go("SDDS"); // (Figures, Figure style, HUD moves)
     CHECK(b.s.hud_moves != moves && b.did.empty() && b.s.uart && b.s.mode() == 2);
+    // Radio: an adapter on USB in place of the receiver; the real one's jobs stay
+    b.st.adapters = {{AdapterRow::Kind::Elrs, "", ""}};
+    b.m.show(0), b.m.not_drawn(), b.draw(), b.go("SSUS"); // (Off, USB, UART: one back)
+    CHECK(!b.s.uart && b.s.rx2 == Job::Elrs && b.s.stick_link == -1 && b.did == "radio;" && b.s.mode() == 2);
+    // ... the computer's own card: it stays the one that transmits in digital
+    b.st.adapters = {{AdapterRow::Kind::Card, "", ""}}, b.s.tx_port = kCardPlace;
+    b.m.show(0), b.m.not_drawn(), b.draw(), b.go("SSUS");
+    CHECK(b.s.card == Job::Elrs && b.s.tx_port == kCardPlace);
+    // the binding phrase is on this page here: a letter is its, not a shortcut
+    int typed = 0;
+    for (float y = 40; y < 780; y += 8) {
+      b.m.press(1100, y);
+      typed += b.m.key(KEY_Q, false, "q", b.t);
+      b.draw();
+    }
+    CHECK(typed > 0 && b.s.phrase == std::string(static_cast<size_t>(typed), 'q'));
+    // two radios on the air, and the sticks move the menu: both are there to be clicked
+    b.s.phrase.clear(), b.s.stick_link = 7, b.st.elrs = {{7, "a", "", true}, {8, "b", "", false}}, b.draw();
+    for (const int want : {8, 7}) {
+      for (float y = 40; y < 780 && b.s.elrs_link != want; y += 8)
+        b.m.press(700, y), b.draw();
+      CHECK(b.s.elrs_link == want);
+    }
+    // more of them than there is room for: a click on how many more leads to the others, and round to the first
+    b.st.elrs.clear();
+    for (int i = 1; i <= 9; i++)
+      b.st.elrs.push_back({i, "x", "", false});
+    b.draw();
+    for (const int want : {9, 1}) {
+      for (int round = 0; round < 12 && b.s.elrs_link != want; round++)
+        for (float y = 790; y > 300 && b.s.elrs_link != want; y -= 25) // (from below: first on how many more, which is about as high)
+          b.m.press(700, y), b.draw();
+      CHECK(b.s.elrs_link == want);
+    }
     b.s.set_mode(0), b.draw();
-    CHECK(b.s.channel_mhz == 5658 && !b.s.uart);
+    CHECK(b.s.channel_mhz == 5658 && !b.s.uart && b.s.rx2 == Job::Picture);
   }
   { // opened by the sticks it closes by itself, by a hand it does not; a key makes it the hand's
     Bench b(false, 0);

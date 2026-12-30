@@ -15,10 +15,17 @@
 #include <vector>
 
 #include "../third_party/wsdr-studio/elrs.h"
+#include "elrs_channels.h"
 
 namespace fpv {
 
 constexpr double kElrsHz = 2440e6; // the band's centre: 2400.4 .. 2479.4 MHz, all of it at 80 MS/s, half at 40
+
+struct RcChannels { // a radio's, as they came: from a receiver on a serial port, as that says it, or over the air (ElrsLinks::channels_to)
+  bool heard = false; // its transmitter; without: the channels are the last ones, or none
+  Channels ch{};
+  int dbm = 0, lq = 0; // the receiver's (over the air: its quad's, when that answers)
+};
 
 // A link as of now
 struct ElrsLink {
@@ -67,6 +74,10 @@ public:
   // The link its adapter is to go along with over the whole band, if it can (Settings::elrs_link; -1: the one heard most), and the one it does
   // go along with (-1: none, it stays where it is)
   std::atomic<int> wanted{-1}, followed{-1};
+  // Each stick packet's channels as it is read, on the adapter's thread: of `wanted`, or without one of the one `followed` last (one of ExpressLRS 4 is never followed: of the
+  // first that has named itself, until it is lost); never of another link that is heard, or two radios would fly by turns. Not before all of its channels are known (Unpacker). In ExpressLRS 4: the sticks and the arm switch, the others stay
+  // at rest. Set before an adapter listens
+  std::function<void(const RcChannels &)> channels_to;
   std::function<void(const std::vector<studio::elrs::Packet> &)> tap; // (for a test: each batch of packets, on the adapter's thread)
 
 private:
@@ -79,10 +90,15 @@ private:
     ElrsLink out;
     double last = 0;
     bool named = false; // a sync packet has come: it is the link's own ID
+    bool four = false;  // it is one of ExpressLRS 4
     std::deque<Recent> recent; // the last 2 s
     Steady steady;
     // the telemetry being read: the CRSF frame's chunks so far, the index due next, the last data packet, the last gaps
     int other = 0; // packets in a row at another rate
+    Unpacker unpacker;
+    bool told = false;    // a sync packet has come at this rate, and said:
+    int ratio = 0;        // as its last sync packet had them: 1 packet in so many is telemetry's (0: none),
+    bool sixteen = false; // "hybrid" switches (at an 8-channel rate: 16 channels)
     std::vector<uint8_t> frame;
     size_t last_n = 0; // its last chunk's bytes
     int want = 1;
@@ -90,9 +106,11 @@ private:
     std::deque<double> gaps;
   };
   void telemetry(State &l, const studio::elrs::Packet &p);
+  static bool channels_of(State &l, const studio::elrs::Packet &p, Channels &ch); // false: it has none, or not all are known yet
   mutable std::mutex _m;
   std::map<uint16_t, State> _links;
   std::vector<uint16_t> _order;
+  int _flown = -1; // the link whose channels go on when none is wanted: followed last. (The slot reader can lose it for a moment, and the Scanner still hears it)
   double _scanned = 0, _fed_at = 0;
   int _channels = 0;
   bool _unread = false;

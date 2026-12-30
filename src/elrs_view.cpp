@@ -80,7 +80,7 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   const std::vector<ElrsLink> ls = listening ? links.list() : std::vector<ElrsLink>{};
   if (listening)
     m.elrs_note += ls.empty() ? links.unread() ? " There seems to be a link at a rate that fpvNOW cannot read: F1000, F500, D500 or D250." : " Looking for links ..."
-                               : " Click the one to show";
+                               : s.simulator ? " Click yours to fly with it" : " Click the one to show";
   // the binding phrase: its link is "yours", and put on the picture when it is found (or the phrase is typed)
   const ElrsLink *mine = nullptr;
   if (!s.phrase.empty())

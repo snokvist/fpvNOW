@@ -216,6 +216,10 @@ Another transmitter in place of the first, with a phrase of its own: its packets
 has 5 MS/s now on every link of an 8812BU: 98.9 and 98.4 % at 500 Hz. An 8812CU on a link that slow says so (not tried). An RTL8822C keeps two fields of its receive filters (0x810, 0x88C) as at 80 MHz when it goes back to 20 (read on an 8812CU);
 the Steam Deck's program puts them back (not run). An MT7921, and an MT7922 with the older driver: one antenna at 80 MS/s, 97.6 % on the MT7922. An RTL8812EU's module has no reception at 2.4 GHz: not offered.
 
+**Sim's sticks over the air, 2026-12-30** (Steam Deck's own card, a real radio in the same room at 100 Hz, 1 slot in 4 left free, disarmed): `tests/elrs_live.cpp --card 1`, 14 s: each of the 75 stick packets a second handed on
+(73 to 75), in the middle 3.0 ms after its last chirp, 99 % within 3.7 to 9.2 ms from second to second (by the samples' own time stamps); 25 % of a core. At 150 Hz 100 to 113 of 112, after 2.7 ms. Through `fpvnow --sim` to a program at the game's end that counts them: 73 to 75 a second from the third second on, the longest gap
+31 ms (a free slot is 20), never "not heard". Not tried: a flight, the game itself with it, the adapters on USB with it, a receiver that answers but for some seconds.
+
 **A switch of an 8812BU between ELRS and the picture, 2026-12-29:** 146 to 154 ms (54 times, a link on the air). Before, 380 to 530 ms after 5 MS/s: the chip's CPU was switched off at the end of a run, and with it off the
 calibration's mailbox does not answer: the TX calibration failed in 52 of 102 (after 40 MS/s in 7 of 82). It now rests and stays on: none failed of 189.
 

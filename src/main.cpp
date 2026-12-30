@@ -142,10 +142,10 @@ int main(int argc, char **argv) {
       analog.sim = mode == 2;
       const auto simulator = [&]() -> std::string { // (its socket is there only while it is on; the receiver's sticks go to it)
         if (card)
-          card->settle(), card->want(false); // (the first: it may just have come from Wi-Fi, and would not go back)
+          card->settle(), card->want(s.card == fpv::Job::Elrs); // (the first: it may just have come from Wi-Fi, and would not go back)
         std::optional<fpv::SimCard> game;
         try {
-          game.emplace(sim::kSocket, card.get());
+          game.emplace(sim::kSocket);
         } catch (const std::exception &e) {
           return e.what();
         }
@@ -154,10 +154,12 @@ int main(int argc, char **argv) {
           ~Passing() { u.pass_on({}); }
         } passing{uart};
         uart.pass_on([&](const fpv::RcChannels &c) { game->sticks(c); });
+        fpv::AnalogOptions with = analog;
+        with.sticks = [&](const fpv::RcChannels &c) { game->sticks(c); }, with.own = card.get();
         std::optional<fpv::GameProcess> ours; // (ends first)
         if (const std::string p = fpv::GameProcess::installed(); !p.empty())
           ours.emplace(p, [&] { return !game->game().empty(); }, [&](std::string w) { game->waits(std::move(w)); });
-        return fpv::run_analog(win, s, sound, recorder, &*game, uart, air, analog, seconds, log, g_stop);
+        return fpv::run_analog(win, s, sound, recorder, &*game, uart, air, with, seconds, log, g_stop);
       };
       const std::string why = mode == 2 ? simulator() : digital ? fpv::run_digital(win, s, sound, recorder, card.get(), uart, air, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, card.get(), uart, air, analog, seconds, log, g_stop);
       if (!why.empty() && why != said)

@@ -59,6 +59,19 @@ int main() {
     t.set_mode(2), t.set_mode(2);
     CHECK(t.mode() == 2 && t.channel_mhz == 5806 && t.band == 'R' && !t.wide && t.uart && t.stick_link == 0);
   }
+  // ... and where its radio is heard: over the air, with the link that steers; the real one's adapters keep their jobs
+  s.set_mode(0), s.rx2 = fpv::Job::Picture, s.card = fpv::Job::Elrs, s.set_mode(2);
+  CHECK(s.uart && s.rx2 != fpv::Job::Elrs && s.card == fpv::Job::Off);
+  s.uart = false, s.rx2 = fpv::Job::Elrs, s.stick_link = 0x1234, s.save();
+  {
+    fpv::Settings t = fpv::Settings::load();
+    CHECK(t.card == fpv::Job::Elrs && t.rx2 == fpv::Job::Picture && t.stick_link == 77);
+    t.set_mode(2);
+    CHECK(!t.uart && t.rx2 == fpv::Job::Elrs && t.card == fpv::Job::Off && t.stick_link == 0x1234);
+    t.rx2 = fpv::Job::Picture, t.card = fpv::Job::Elrs, t.stick_link = 0, t.save(); // (0: a receiver on a serial port's)
+    t = fpv::Settings::load(), t.set_mode(2);
+    CHECK(!t.uart && t.rx2 != fpv::Job::Elrs && t.card == fpv::Job::Elrs && t.stick_link == -1);
+  }
   s.set_mode(0), s.save();
   // No file may grow: every write fails, but opening and renaming do not
   std::signal(SIGXFSZ, SIG_IGN);

@@ -55,6 +55,11 @@ Settings Settings::load() {
     bool sticks = false;
     get(j, "sim_sticks", sticks);
     s._away.stick_link = sticks ? 0 : -1;
+    std::string from = "uart"; // (where the simulator has its sticks from)
+    get(j, "sim_elrs", from), get(j, "sim_stick_link", s._away.stick_link);
+    s._away.uart = from == "uart", s._away.rx2 = from == "usb" ? Job::Elrs : Job::Picture, s._away.card = from == "card" ? Job::Elrs : Job::Off;
+    if (s._away.uart != (s._away.stick_link == 0))
+      s._away.stick_link = -1; // (another source's)
     get(j, "wide", s.wide);
     get(j, "info", info);
     s.info = info == "none" ? Info::None : info == "minimal" ? Info::Minimal : Info::Full;
@@ -109,11 +114,12 @@ void Settings::save() const {
   mkdir(d.substr(0, d.rfind('/')).c_str(), 0700);
   mkdir(d.c_str(), 0700);
   const OwnSettings &real = simulator ? _away : *this, &sim = simulator ? *this : _away;
-  const nlohmann::json j = {{"digital", real.digital}, {"channel_mhz", real.channel_mhz}, {"band", std::string(1, real.band)}, {"sim_sticks", sim.stick_link >= 0},
+  const nlohmann::json j = {{"digital", real.digital}, {"channel_mhz", real.channel_mhz}, {"band", std::string(1, real.band)}, {"sim_sticks", sim.uart && sim.stick_link == 0 /* (for a version from before) */}, {"sim_stick_link", sim.stick_link},
+                            {"sim_elrs", sim.uart ? "uart" : sim.rx2 == Job::Elrs ? "usb" : sim.card == Job::Elrs ? "card" : "off"},
                             {"wide", real.wide}, {"info", info_name(info)}, {"ground_osd", ground_osd}, {"hud", hud}, {"hud_moves", hud_moves},
                             {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_frames", hold_frames}, {"hold_torn", hold_frames > 0 /* (for a version from before) */},
                             {"weak_recovery", weak_recovery}, {"noise_filter", noise_filter}, {"fine_lines", fine_lines}, {"sound_trap", sound_trap}, {"auto_levels", auto_levels}, {"vsync", vsync},
-                            {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(rx2)}, {"mt", job_name(card)}, {"elrs_uart", real.uart},
+                            {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(real.rx2)}, {"mt", job_name(real.card)}, {"elrs_uart", real.uart},
                             {"elrs_link", elrs_link}, {"stick_link", real.stick_link}, {"camera_id", camera_id}, {"camera_channel", camera_channel},
                             {"retransmit", retransmit}, {"tx_qdb", tx_qdb}, {"tx_port", tx_port}, {"sound", sound}};
   const std::string tmp = d + "/settings.json.tmp";

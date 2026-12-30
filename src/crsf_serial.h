@@ -14,12 +14,6 @@
 
 namespace fpv {
 
-struct RcChannels { // what a receiver on a serial port says, as it says it
-  bool heard = false;           // its transmitter; without: the channels are the last ones, or none
-  std::array<uint16_t, 16> ch{}; // 172 .. 1811, the middle 992
-  int dbm = 0, lq = 0;
-};
-
 class CrsfSerial {
 public:
   // The serial ports on USB, without the Steam Deck's own controller, which has one too (dev, sys: other folders for the tests)

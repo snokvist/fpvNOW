@@ -188,6 +188,7 @@ private:
   bool starting() const { return _s.mode() != _mode; }
   int elrs_tab() const { return _s.simulator ? 2 : _s.digital ? 5 : 4; } // (Sim has none)
   int _tab = 0, _tabs = 4; // (_tabs: as last drawn)
+  size_t _rows_from = 0;   // the first of the links or cameras shown, when there is no room for all
   std::string *_typing = nullptr; // the text field that takes the keys: the binding phrase's or the key's
   std::string _key;               // the camera's key as it is typed (told of at Enter)
   float _dp = 1;

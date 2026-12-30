@@ -8,14 +8,17 @@
 //   ... --mhz 5806: on a video channel instead, for its banks lost and restarts, and how good the picture is without ELRS before it (--switch: after)
 #include <time.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <memory>
+#include <mutex>
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "../src/decode.h"
 #include "../src/card.h"
@@ -61,6 +64,17 @@ int main(int argc, char **argv) {
           std::fprintf(f, "%02x", full ? p.full[i] : p.bytes[i]);
         std::fprintf(f, "\n");
       }
+  };
+  // What a simulator gets (ElrsLinks::channels_to): how many, and how long after the packet's last chirp. (One batch at a time: the tap comes first)
+  std::mutex late_m;
+  std::vector<double> late;
+  std::vector<studio::elrs::Packet> batch;
+  fpv::Channels last{};
+  const auto log_packets = links.tap;
+  links.tap = [&](const std::vector<studio::elrs::Packet> &pk) { log_packets(pk), batch = pk; };
+  links.channels_to = [&](const fpv::RcChannels &c) {
+    const std::lock_guard<std::mutex> l(late_m);
+    late.push_back(fpv::now_s() - batch.back().t_utc - batch.back().dur_us * 1e-6), last = c.ch;
   };
   std::signal(SIGINT, [](int) { ended = 1; }); // (else a card would stay in SDR mode, without Wi-Fi)
   std::signal(SIGTERM, [](int) { ended = 1; });
@@ -130,6 +144,13 @@ int main(int argc, char **argv) {
       std::printf("%2d s: %d channels, follows %d;", s, links.channels(), links.followed.load());
       for (const auto &l : links.list())
         std::printf(" %04x %d Hz seen %d%% %.0f dB%s", l.id, l.rate, l.seen, static_cast<double>(l.db), l.lost ? " lost" : "");
+      {
+        const std::lock_guard<std::mutex> l(late_m);
+        std::sort(late.begin(), late.end());
+        if (!late.empty())
+          std::printf("; handed on %zu, after %.1f ms (99 %%: %.1f), channels %d %d %d %d %d %d", late.size(), 1e3 * late[late.size() / 2], 1e3 * late[late.size() * 99 / 100], last[0], last[1], last[2], last[3], last[4], last[5]);
+        late.clear();
+      }
       std::printf("\n"), std::fflush(stdout);
     }
     clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c1);

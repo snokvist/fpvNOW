@@ -383,7 +383,8 @@ void Menu::link_rows(Painter &p, Rect c, float y, const std::vector<LinkRow> &ro
   size_t fit = rows.size();
   if (static_cast<float>(fit) * each - dp(kTileGapDp) > room) // (and a line that says how many more)
     fit = static_cast<size_t>(std::max(0.f, (room - dp(18)) / each));
-  for (size_t i = 0; i < fit; i++) {
+  const size_t from = std::min(_rows_from, rows.size() - fit), end = from + fit; // (the last ones: as many, so that "more" stays where it is)
+  for (size_t i = from; i < end; i++) {
     const LinkRow &r = rows[i];
     const Rect t{c.x, y, c.w, dp(kTileDp)};
     p.rect(t.x, t.y, t.w, t.h, r.shown ? Rgba{1, 1, 1, 235 / 255.f} : skin::kFill, dp(14));
@@ -396,8 +397,12 @@ void Menu::link_rows(Painter &p, Rect c, float y, const std::vector<LinkRow> &ro
     _items.back().id = r.id;
     y += each;
   }
-  if (fit < rows.size())
-    p.text(c.x, y + dp(12.5f), std::to_string(rows.size() - fit) + " more", sp(12.5f), skin::kText2);
+  if (fit < rows.size()) { // (a click: the next ones, and from the first again)
+    const std::string more = std::to_string(rows.size() - (end - from)) + " more";
+    p.text(c.x, y + dp(12.5f), more, sp(12.5f), skin::kText2);
+    hit({c.x, y, c.w, dp(18)}, dp(6), [this, next = end < rows.size() ? end : 0] { _rows_from = next; });
+    _items.back().id = 0x40000;
+  }
 }
 
 float Menu::slider(Painter &p, Rect c, float y, const std::string &value, float t, float step, std::function<void(float t)> set) {
@@ -835,7 +840,7 @@ float Menu::elrs_source(Painter &p, Rect c, float y, const MenuState &st) {
   offer(kCard, "Built-in", card);
   offer(kRx2, only ? "USB" : "RX2", rx2 || only);
   offer(kUart, "UART", st.uart);
-  const float cw = dp(74) * static_cast<float>(of.size()), h = setting_row(p, c, y, "Source", st.elrs_note + (_s.digital && rx2 ? "\nOn the ground: RX2 on or off can stop the picture for about 10 s" : ""), cw);
+  const float cw = dp(74) * static_cast<float>(of.size()), h = setting_row(p, c, y, _s.simulator ? "Radio" : "Source", st.elrs_note + (_s.digital && rx2 ? "\nOn the ground: RX2 on or off can stop the picture for about 10 s" : ""), cw);
   const int at = static_cast<int>(std::find(of.begin(), of.end(), now) - of.begin());
   segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, words, at, [this, of](int i) {
     const Of to = of[static_cast<size_t>(i)];
@@ -846,8 +851,8 @@ float Menu::elrs_source(Painter &p, Rect c, float y, const MenuState &st) {
       _s.rx2 = to == kRx2 ? Job::Elrs : Job::Picture;
     if (to == kCard || _s.card == Job::Elrs)
       _s.card = to == kCard ? Job::Elrs : Job::Off;
-    if (to == kCard && _s.tx_port == kCardPlace)
-      _s.tx_port.clear(); // (never the one that transmits)
+    if (to == kCard && _s.tx_port == kCardPlace && !_s.simulator)
+      _s.tx_port.clear(); // (never the one that transmits; the simulator's radio changes nothing of digital's)
     _s.save();
     _a.jobs();
   });
@@ -905,19 +910,18 @@ float Menu::stick_rows(Painter &p, Rect c, float y, const MenuState &st) {
       _s.save();
     });
     y += h;
-    if (_s.stick_link >= 0)
+    if (_s.stick_link >= 0 && !(_s.simulator && !_s.uart && st.elrs.size() > 1)) // (several links in Sim: the room is theirs, to click one)
       y += stick_help(p, c, y, st.stick_hold);
   }
   return y;
 }
 
-// Its game and the radio, as they are: there is nothing to choose
+// Its game, and the radio as in the ELRS tab
 void Menu::page_sim(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
   y += setting_row(p, c, y, "Game", st.sim_note, 0);
   p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
-  y += setting_row(p, c, y, "Radio", st.elrs_note, 0);
-  stick_rows(p, c, y, st);
+  page_elrs(p, {c.x, y, c.w, c.y + c.h - y}, st);
 }
 
 void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
@@ -967,7 +971,7 @@ void Menu::release() {
 bool Menu::key(unsigned code, bool shift, const char *typed, double now) {
   if (!open)
     return _typing = nullptr, false;
-  if (_typing && (_tab == elrs_tab() || _typing == &_key)) { // a text field: every key
+  if (_typing && (_tab == (_s.simulator ? 0 : elrs_tab()) || _typing == &_key)) { // a text field: every key
     std::string &t = *_typing;
     const bool key = _typing == &_key;
     if (code == KEY_ENTER || code == KEY_KPENTER || code == KEY_ESC || code == KEY_BACK) {

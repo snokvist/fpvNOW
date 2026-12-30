@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "../src/decode.h"
 #include "../src/elrs_links.h"
@@ -140,8 +141,128 @@ static void named() {
   CHECK(ids() == "13368 4660 13624 ");
 }
 
+// The channels handed on, packet by packet: of the link picked, or without one of the one its adapter goes along with; all known, or none
+static void channels() {
+  constexpr uint16_t kMine = 0x1234, kOther = 0x0777;
+  fpv::ElrsLinks links;
+  std::vector<fpv::RcChannels> got;
+  links.channels_to = [&](const fpv::RcChannels &c) { got.push_back(c); };
+  double t = 1000;
+  const auto packet = [&](uint16_t seed, int rate, int type) {
+    studio::elrs::Packet p;
+    p.t = p.t_utc = t += 1.0 / rate, p.rate_hz = rate, p.seed = seed, p.type = type, p.ota = 3, p.bytes[0] = static_cast<uint8_t>(type);
+    return p;
+  };
+  // sticks at both ends, armed; the switch k (AUX2 on) at v, "hybrid"
+  const auto hybrid = [&](uint16_t seed, int k, int v, bool arm = true) {
+    studio::elrs::Packet p = packet(seed, 250, kSticks);
+    p.bytes[1] = 0xff, p.bytes[2] = 0x03; // (roll 1023, pitch 0, throttle 0, yaw 0)
+    p.bytes[6] = static_cast<uint8_t>(arm << 7 | k << 3 | v), set_crc(p.bytes, seed);
+    return p;
+  };
+  const auto send = [&](const studio::elrs::Packet &p) { links.add({p}, t, 80); };
+  for (int k = 0; k < 7; k++)
+    send(hybrid(kMine, k, 0));
+  CHECK(got.empty()); // (heard, but nobody picked it, and no adapter goes along with it)
+  links.followed = kMine;
+  send(hybrid(kMine, 0, 5));
+  CHECK(got.size() == 1 && got[0].heard && got[0].ch[0] == 1811 && got[0].ch[1] == 172 && got[0].ch[2] == 172 && got[0].ch[4] == 1792 && got[0].ch[5] == 1792 && got[0].ch[6] == 191);
+  for (int k = 0; k < 7; k++)
+    send(hybrid(kOther, k, 0));
+  CHECK(got.size() == 1);
+  links.wanted = kOther; // (picked: it, though the adapter still goes along with the other one)
+  send(hybrid(kMine, 1, 0)), send(hybrid(kOther, 1, 7, false));
+  CHECK(got.size() == 2 && got[1].ch[4] == 191 && got[1].ch[6] == 992);
+  links.wanted = 0x0001; // (one that is not on the air: nobody else flies instead)
+  send(hybrid(kMine, 1, 0)), send(hybrid(kOther, 1, 0));
+  CHECK(got.size() == 2);
+  links.wanted = -1;
+  { // one that was found later than the next one: left out
+    const studio::elrs::Packet late = hybrid(kMine, 0, 0), next = hybrid(kMine, 1, 0, false);
+    send(next), send(late);
+    CHECK(got.size() == 3 && got[2].ch[4] == 191);
+  }
+  t += 3; // lost for a while: its switches may be elsewhere now
+  for (int k = 0; k < 7; k++)
+    CHECK((send(hybrid(kMine, k, 0)), got.size() == (k < 6 ? 3 : 4)));
+  links.followed = -1; // (the slot reader has lost it for a moment)
+  send(hybrid(kMine, 1, 0)), send(hybrid(kOther, 1, 0));
+  CHECK(got.size() == 5);
+  links.followed = kMine;
+  // "wide": which switch, says the packet counter; without it the switches stay as they were, and are not guessed at first
+  const auto sync = [&](uint16_t seed, int rate, int how) {
+    studio::elrs::Packet p = packet(seed, rate, kSync);
+    p.bytes[3] = static_cast<uint8_t>(how), send(p);
+  };
+  got.clear();
+  t += 3;
+  for (int n = 0; n < 16; n++) { // (nor taken before a sync packet said the telemetry ratio: they have a bit less with much of it)
+    studio::elrs::Packet p = packet(kMine, 250, kSticks);
+    p.bytes[6] = 127, set_crc(p.bytes, static_cast<uint16_t>(kMine ^ (n % 4 + 1) << 8)), p.nonce = n;
+    send(p);
+  }
+  CHECK(got.empty());
+  sync(kMine, 250, 0);
+  for (int n = 0; n < 32; n++) {
+    studio::elrs::Packet p = packet(kMine, 250, kSticks);
+    p.bytes[6] = static_cast<uint8_t>(n < 24 ? 127 : 0x80), set_crc(p.bytes, static_cast<uint16_t>(kMine ^ (n % 4 + 1) << 8));
+    p.nonce = n < 8 || n >= 24 ? -1 : n;
+    send(p);
+  }
+  CHECK(got.size() == 17 && got[8].ch[4] == 191 && got.back().ch[5] == 1792 && got.back().ch[11] == 1792 && got.back().ch[4] == 1792);
+  // 13 bytes, 16 channels: the second set comes as kData; not before a sync packet said how many there are
+  got.clear(), links.clear(), links.followed = kMine;
+  const auto full = [&](bool second) {
+    studio::elrs::Packet p = packet(kMine, 333, second ? kData : kSticks);
+    p.full[0] = static_cast<uint8_t>(second ? 0x40 : 0), p.full[1] = second ? 0xff : 0, p.full[2] = second ? 0x03 : 0;
+    from_full(p.full, p.bytes);
+    return p;
+  };
+  for (int k = 0; k < 20; k++)
+    send(full(k & 1));
+  CHECK(got.empty());
+  sync(kMine, 333, 1);
+  for (int k = 0; k < 8; k++)
+    send(full(k & 1));
+  CHECK(got.size() == 5 && got.back().ch[8] == 2046 && got.back().ch[0] == 0);
+  // ExpressLRS 4: the sticks and the arm switch, the others at rest
+  got.clear(), links.clear(), links.followed = kMine;
+  studio::elrs::Packet four = hybrid(kMine, 0, 5);
+  four.ota = 4, send(four), four.type = kData, send(four);
+  CHECK(got.size() == 1 && got[0].ch[0] == 1811 && got[0].ch[4] == 1792 && got[0].ch[5] == 191);
+  // ... it is never followed: it flies all the same, and another radio takes over only when it is gone
+  got.clear(), links.clear();
+  const auto of4 = [&](uint16_t seed) { // (kMine armed, kOther not)
+    studio::elrs::Packet p = hybrid(seed, 0, 5, seed == kMine);
+    p.ota = 4;
+    return p;
+  };
+  send(of4(kMine)), send(of4(kOther));
+  CHECK(got.size() == 1);
+  links.followed = kOther;
+  send(of4(kMine)), send(of4(kOther));
+  CHECK(got.size() == 2 && got[1].ch[4] == 1792);
+  t += 3;
+  send(of4(kOther)), send(of4(kOther)), send(of4(kMine));
+  CHECK(got.size() > 2 && got.back().ch[4] == 191);
+  // Set to another rate: how many channels it had there says nothing, until its next sync packet
+  got.clear(), links.clear(), links.followed = kMine;
+  sync(kMine, 250, 1);
+  for (int k = 0; k < 7; k++)
+    send(hybrid(kMine, k, 0));
+  CHECK(got.size() == 1);
+  for (int k = 0; k < 20; k++)
+    send(full(k & 1));
+  CHECK(got.size() == 1);
+  sync(kMine, 333, 0);
+  for (int k = 0; k < 8; k++)
+    send(full(k & 1));
+  CHECK(got.size() == 6 && got.back().ch[0] == 2046 && got.back().ch[8] != 2046); // (12 channels: the second set has the sticks too)
+}
+
 int main() {
   named();
+  channels();
   battery();
   clock_back();
   fpv::g_now = 1000;
