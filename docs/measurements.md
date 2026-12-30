@@ -222,7 +222,11 @@ the Steam Deck's program puts them back (not run). An MT7921, and an MT7922 with
 
 **Sim's sticks over the air, 2026-12-30** (Steam Deck's own card, a real radio in the same room at 100 Hz, 1 slot in 4 left free, disarmed): `tests/elrs_live.cpp --card 1`, 14 s: each of the 75 stick packets a second handed on
 (73 to 75), in the middle 3.0 ms after its last chirp, 99 % within 3.7 to 9.2 ms from second to second (by the samples' own time stamps); 25 % of a core. At 150 Hz 100 to 113 of 112, after 2.7 ms. Through `fpvnow --sim` to a program at the game's end that counts them: 73 to 75 a second from the third second on, the longest gap
-31 ms (a free slot is 20), never "not heard". Not tried: a flight, the game itself with it, the adapters on USB with it, a receiver that answers but for some seconds.
+31 ms (a free slot is 20), never "not heard". Not tried: the adapters on USB with it.
+
+**... and flown, 2026-12-30** (the Deck, the game itself, the same radio, now at 150 Hz, no quad on; main fb65cc0): the pilot saw no lag, and armed and went back to the start by the radio. In 298 s the picture never stood still for more than 28 ms; in a run of
+46 s in which **Radio** was switched off and on twice, 35 ms. Disarmed, just before: 139 to 142 stick packets a second at the game's end (15 of 16 slots are 141), the longest gap 16 ms; with `elrs_live` (7ad95ed) in the middle 2.6 to 2.8 ms after the last chirp, 99 % within 4 ms.
+While a quad answers the radio, the sticks are back only 6 to 9 s after Radio is switched on, else after some 3 s (likely the radio then sends fewer sync packets). With a phrase typed that is not the radio's nothing reached the game until its link was clicked. Not tried: a flight at another rate.
 
 **A switch of an 8812BU between ELRS and the picture, 2026-12-29:** 146 to 154 ms (54 times, a link on the air). Before, 380 to 530 ms after 5 MS/s: the chip's CPU was switched off at the end of a run, and with it off the
 calibration's mailbox does not answer: the TX calibration failed in 52 of 102 (after 40 MS/s in 7 of 82). It now rests and stays on: none failed of 189.
