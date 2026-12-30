@@ -50,7 +50,7 @@ public:
   Decoder(FrameSink sink, PictureKeeper keep, const DecoderOpts &o, const std::atomic<PictureOpts> &picture)
       : o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs), drawer(kPictureWidth, fs, filter_colour),
         sep(LineSeparator::make(filter_colour, o.half_floats && half::cpu_has_fp16())),
-        filt(fs, o.colour), snap(filt), clock(fs), flip(fs),
+        filt(fs, o.colour), snap(filt), clock(fs), misread(fs, o.force_invert, o.std_force),
         out(kPictureWidth, o.fields, std::move(sink), std::move(keep)), torn(fs),
         pic_levels(fs), strays(fs), hold(fs, o.coast ? o.coast_s : 0) {
     acq.resize(static_cast<size_t>(fs * kAcqS));
@@ -136,9 +136,7 @@ public:
       float *const mb = sync_ring.piece(n);  // the sync path
       filt.run(R, d, pn, mb, comb, piece_rings);
       sync_ring.written(n, pn);
-      // (forced upside down, there is no other way up to acquire it)
-      if (!o.force_invert)
-        if (const std::optional<UpsideDown::Scores> s = flip.feed(mb, pn, poor(), levels.sign)) upside_down(*s);
+      if (const std::optional<PulseLock> p = misread.feed(mb, pn, poor(), levels.sign, std_)) acquired_wrong(*p);
       for (size_t k = 0; k < pn;) {
         k += acquiring ? stretch_run(mb + k, pn - k) : quiet_run(mb + k, pn - k);
         if (k < pn) track(mb[k++]);
@@ -237,7 +235,7 @@ private:
   bool acquiring = true;
   uint64_t acq_missed = 0;  // fpvDROID: acquisitions that found nothing, and the mean of the last one's stretch (MHz):
   float acq_mean = 0;       // where the signal lies, for the channel filter (channel_filter.h)
-  UpsideDown flip;  // fpvDROID: while the lock is poor, is the signal plainly the other way up? (acquire.h)
+  Misread misread;  // fpvDROID: while the lock is poor, is the signal not what it was taken for? (acquire.h)
   // The field being drawn, a row at a time, and the frames it goes out in (deinterlace.h); which field that is (-1:
   // none), and the line it began at
   FieldFrames out;
@@ -282,9 +280,10 @@ private:
   // hold goes by, which has to see the noise rise within a few lines (the colour and the channel filter go by a
   // field's lines)
   float snr_now = 0;
-  // The sync depth of better times, while nearly every line finds its hsync: a weak signal does not show it (the
-  // discriminator is then captured by the noise part of the time, and tip and blanking both shrink towards the
-  // middle of the band). For the front end's channel filter (sync).
+  // The sync depth of better times: what the levels had learnt when nearly every line last found its hsync, kept
+  // through a lost lock (0: none yet). A weak signal does not show it (the discriminator is then captured by the noise
+  // part of the time, and tip and blanking both shrink towards the middle of the band). For the front end's channel
+  // filter (sync).
   float depth_ref = 0;
   SyncSamples sync_now() const { return {sync_ring, n}; }  // the sync path's samples as the pulse tracking has them
   // Is the signal a faint one: held by the fold now, or within the last two fields? Such a signal shows the
@@ -350,7 +349,8 @@ private:
     count_line(locked);
     sync_read = o.hold ? SyncReading::of(sync_now(), ls, fs, std_->fsc) : std::nullopt;
     LineLevels sync;
-    if (!hold.holding()) {  // (held by the fold, the levels are the fold's)
+    // (held by the fold, the levels are the fold's; but a line whose sync is as deep as the transmitter's has its say)
+    if (!hold.holding() || levels.learnt_depth() > 0) {
       const float was = levels.tip;
       sync = levels.look(R, ls);
       if (sync.jumped) {
@@ -523,7 +523,16 @@ private:
   // hold, which takes such a signal over long before: when nothing has shown the grid to be right for half a
   // second, neither the lines' own hsyncs nor the fold, or coasting for as long as the lock had lasted
   // (LineHold::lost), whether the fold holds the grid or not, and however often it was re-phased meanwhile.
+  // And lost when the lines are as long as the other standard's: a camera of that one has taken the last one's place on
+  // the channel (another quad's, or by a switch between two), and the line clock has gone with its lines. (Drawn on as
+  // the last one's, a PAL picture was an NTSC one with its last rows missing and its colours wrong, for good.) Noise does
+  // not pull the clock over the middle between the two, which takes 300 lines' hsyncs all to one side (LineClock::follow).
   void check_lost() {
+    if (o.std_force == 0 && &nearest_std(T / fs * 1e6) != std_) {
+      KP_LOGI("video: lost lock (its lines are %.3f us long, not %s's), re-acquiring", T / fs * 1e6, std_->name);
+      restart_acquisition();
+      return;
+    }
     if (o.hold) {
       if (hold.lost(T, lines)) {
         KP_LOGI("video: lost lock (nothing has shown the line grid right for %.1f s, %s), re-acquiring",
@@ -544,11 +553,10 @@ private:
   // acquisition). Not while acquiring.
   bool poor() const { return recent_n >= 256 && 2 * recent_locked < recent_n; }
 
-  // The signal is plainly the other way up from how it was acquired (UpsideDown): it is acquired again.
-  void upside_down(const UpsideDown::Scores &s) {
-    KP_LOGI("video: lost lock (upside down: the signal scores %.2f the other way up, %.2f the way it was acquired), "
-            "re-acquiring",
-            s.other, s.own);
+  // The signal is plainly another than it was acquired as (Misread): it is acquired again.
+  void acquired_wrong(const PulseLock &is) {
+    KP_LOGI("video: lost lock (it was taken for %s, sync %s end; it is %s, sync %s end, score %.2f), re-acquiring",
+            std_->name, levels.sign > 0 ? "low" : "high", is.std->name, is.sign > 0 ? "low" : "high", is.by.score);
     restart_acquisition();
   }
 
@@ -582,7 +590,7 @@ private:
     acquiring = true;
     signal_moved();
     acq_n = 0;
-    flip.restart();
+    misread.restart();
     lines = lines_locked = 0;
     cur_field = -1;
     out.restart();
@@ -843,9 +851,8 @@ private:
         }
         snr_now = noise.snr(depth, SyncNoise::kEvery);
       }
-      // (lines >= 128: the first 64 lines after an acquisition count as found before they are)
-      if (hold.clean() && lines >= 128 && depth > 0.2f) depth_ref += (depth_ref > 0 ? 1.f / 16 : 1.f) * (depth - depth_ref);
     }
+    if (const float learnt = levels.learnt_depth(); learnt > 0 && hold.clean()) depth_ref = learnt;
     const LineHold::Verdict v = hold.line(s, {line_start, next, line_idx, line_in_field(), lines, broad, T, levels.sign,
                                               {levels.tip, levels.blank}, snr_now});
     T = v.T;
