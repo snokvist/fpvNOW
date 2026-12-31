@@ -345,7 +345,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
           m.tx_note += ". The other one is on ELRS";
       }
       if (two() || rx2_elrs())
-        m.adapters.push_back({AdapterRow::Kind::Second, "Second adapter", rx2_elrs() ? listener.words(elrs) : s.rx2 == Job::Off ? "Not used" : !live.known ? "Starting" : live.second ? "Helps to receive the video" : "Not helping now"});
+        m.adapters.push_back({AdapterRow::Kind::Second, "Second adapter", rx2_elrs() ? listener.words(elrs) : s.rx2 == Job::Off ? "Not used" : !live.known ? "Starting" : live.second ? "Helps to receive the video" : s.camera_width == 10 ? "Not helping: not every adapter can do 10 MHz" : "Not helping now"});
       if (card) {
         const std::string why = card->words();
         m.adapters.push_back({AdapterRow::Kind::Card, card->title(), card_video() && !card_tx() && !link->adapters().empty() ? "Takes over when no USB adapter is plugged in"
