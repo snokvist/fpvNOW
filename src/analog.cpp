@@ -139,10 +139,10 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   Timing timing(log);
   std::string why;
 
-  // What the menu does: a channel watched by every adapter; a scan by the first (the others parked), then the channel
-  // it chose; the decoders' switches; the gain
-  bool scanning = false, scanned = false;
-  double scanned_at = 0;
+  // What the menu does: a channel watched by every adapter; a scan by one of them (the others parked), then that
+  // channel again; the decoders' switches; the gain
+  Adapter *scans = nullptr; // the one that scans (null: no scan runs)
+  double scanned_at = 0;    // when the last scan ended (0: none has yet)
   float held = 0;     // the share of lines locked, over some 2 s, as of held_at
   double held_at = 0;
   bool seen = false; // there was a picture on this channel: no page scans by itself any more
@@ -150,7 +150,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   const auto tune = [&] {
     seen = seen && mhz == s.channel_mhz;
     mhz = s.channel_mhz;
-    scanning = false;
+    scans = nullptr;
     held = 0;
     for (Adapter *a : watching())
       a->tune(mhz * 1e6);
@@ -166,12 +166,11 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     const auto a = std::find_if(v.begin(), v.end(), [](const Adapter *x) { return !x->lost(); });
     return a == v.end() ? nullptr : *a;
   };
-  Adapter *scans = nullptr; // (while scanning)
   actions.scan = [&] {
     Adapter *const by = scanner();
     if (!by)
       return;
-    scanning = true, scanned = false, scans = by;
+    scans = by, scanned_at = 0;
     for (Adapter *a : watching())
       if (a != by)
         a->park();
@@ -180,14 +179,12 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   // The adapters' jobs as the settings say (the menu's Signal tab): the second 8812BU to ExpressLRS and back; the card
   // the same once it is on, closed when Off
   const auto to_job = [&](Adapter &a, Job job) {
-    if (&a == scans) // (its scan ends with its old job)
-      scanning = false;
     if (job == Job::Elrs) {
       a.listen_elrs(&elrs.links);
       return;
     }
     a.set_picture(picture_opts()); // (as set meanwhile: the picture's settings reach only the adapters on it)
-    if (mhz > 0 && !scanning)
+    if (mhz > 0 && !scans)
       a.tune(mhz * 1e6);
     else
       a.park();
@@ -426,7 +423,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     }
     if (!st.done)
       return;
-    scanning = false, scanned = true, scanned_at = steady_s();
+    scans = nullptr, scanned_at = steady_s();
     if (s.mode() != 0) // (switched meanwhile: the settings are the other one's)
       return;
     if (best && s.channel_mhz <= 0)
@@ -442,21 +439,21 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     Overlay o;
     MenuState &m = o.menu;
     char b[96];
-    if (scanning) {
+    if (scans) {
       const std::vector<Adapter *> on = watching();
-      const bool there = std::count(on.begin(), on.end(), scans) > 0; // (the card may have been taken off the picture, and be gone)
+      const bool there = std::count(on.begin(), on.end(), scans) > 0; // (it may have another job now, or be gone)
       const Adapter::ScanState st = there ? scans->scan_state() : Adapter::ScanState{};
       if (there && (st.done || !scans->lost())) {
         scan_goes(st), m.scan_step = st.step, m.scan_steps = st.steps, m.scan_mhz = st.mhz;
       } else { // (no step will come, and none is to once it is back)
-        scanning = false;
+        Adapter *const was = std::exchange(scans, nullptr);
         if (s.channel_mhz > 0)
           tune();
         else if (there)
-          scans->park();
+          was->park();
       }
     }
-    m.scanning = scanning, m.scanned = scanned, m.found = found, m.scan_age = scanned ? static_cast<int>((steady_s() - scanned_at) / 60) : 0;
+    m.scanning = scans != nullptr, m.found = found, m.scan_age = scanned_at > 0 ? static_cast<int>((steady_s() - scanned_at) / 60) : -1;
     const Channel *ch = mhz > 0 ? channel_at(static_cast<int>(std::lround(mhz)), s.band) : nullptr;
     o.card = ch ? ch->name() : "";
     std::vector<Figure> left, right;
@@ -502,7 +499,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
           lost = card->name + ": " + stopped();
           return stopped();
         }
-      } else if (st.acquiring || scanning || mhz <= 0) {
+      } else if (st.acquiring || scans || mhz <= 0) {
         without(name + " searching", 1);
       } else {
         if (st.lock_recent > lock)
@@ -541,7 +538,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         s.card = Job::Off;
         actions.jobs();
       }
-      std::string words = card->words();
+      std::string words = card_rx && card->on() ? "" : card->words(); // (receiving here: what it does; its lock comes from video(), so nothing may stand before that)
       if (words.empty())
         words = !card_error.empty() ? "It did not open: " + card_error
                 : !card_rx               ? card->idle_words()
@@ -559,7 +556,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     if (!adapters.empty() || card_rx)
       m.gain_max = std::max(1, (adapters.empty() ? card_rx : adapters[0])->gain_max());
     m.can_scan = scanner() != nullptr;
-    m.ready = m.can_scan && replay.empty() && !o_sim && !seen;
+    m.ready = m.can_scan && replay.empty() && !seen;
     m.elrs_tab = replay.empty() && (adapters.size() >= 2 || has_cu || card);
     if (o_sim) {
       elrs.show(o, s, !listener.on() ? "" : own && s.card == Job::Elrs ? ElrsView::card(*own) : ElrsView::rx2());
@@ -589,7 +586,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     } else {
       timing.forget_recent();
       m.tone = MenuState::Tone::Searching;
-      if (scanning) {
+      if (scans) {
         o.status = "Scanning: looking for video on every channel";
         m.headline = "Scanning";
       } else if (adapters.empty() && card_job != Job::Picture) {
@@ -640,7 +637,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     }
     m.detail = o_sim ? m.sim_note : o.status.empty() ? "Watching " + (ch ? ch->name() + ", " : std::string()) + std::to_string(static_cast<int>(std::lround(mhz))) + " MHz" +
                                       (latency.empty() ? "" : ", " + latency)
-                : mhz <= 0 && !adapters.empty() && !scanning ? "Pick a channel, or Update"
+                : mhz <= 0 && !adapters.empty() && !scans ? "Pick a channel, or Update"
                                 : o.status;
     // the same for the HUD: the lock large, a bar for each of two receivers
     if (s.info != Info::None && (mhz > 0 || !hud_rx.empty())) {

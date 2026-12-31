@@ -8,6 +8,7 @@
 // (the binding phrase, the links heard, one chosen for the picture's figures).
 // Drawn anew each frame (immediate mode): what can be clicked is noted as it is drawn and looked up on a press.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <map>
@@ -37,10 +38,9 @@ struct AdapterRow { // an adapter in the Signal tab: its name, its figures, and 
 
 struct LinkRow { // one to pick from: an ExpressLRS link in the ELRS tab, a camera in digital's Channel tab
   int id;
-  std::string title, detail;
+  std::string title, detail; // (a camera's title: short, for its channel's button)
   bool shown; // the one on the picture
-  std::string name = {};     // a camera's, short: for its channel's button
-  int channel = 0, bars = 0; // ... where the scan heard it, and how well (0 to 4)
+  int channel = 0, bars = 0; // a camera's: where the scan heard it, and how well (0 to 4)
   bool operator==(const LinkRow &) const = default;
 };
 
@@ -53,8 +53,7 @@ struct MenuState {
   bool scanning = false;
   int scan_step = 0, scan_steps = 0;
   double scan_mhz = 0;      // analog: where it is
-  bool scanned = false;     // a scan has run since the start
-  int scan_age = 0;         // ... so many minutes ago
+  int scan_age = -1;        // the last scan ended so many minutes ago; -1: none has yet, or one runs
   std::vector<Found> found; // the last scan's
   bool can_scan = true;      // (analog: with an adapter on the picture)
   bool ready = false;        // ... and a page may do it by itself (Menu::tick): there was no picture yet from the channel or camera chosen
@@ -135,6 +134,7 @@ public:
   // Pointer: press, drag (with the button down) and release, in window pixels (press: with the menu open)
   void press(float x, float y);
   void drag(float x);
+  bool point(float x, float y); // the pointer is there, no button down (-1, -1: it left): true: over something else now, to be drawn
   void release();
   // One step. On the rail Up and Down go through the tabs (over them Analog and Digital, then REC; under them the
   // preview, where Select closes the menu), Select goes into the page, Back closes the menu. On the page they go through what can be set, Select does it (of two it takes the other
@@ -174,32 +174,43 @@ private:
   void ring(Painter &p, Rect r, float radius, bool inside);
   void go(int tab);
   struct Item;
+  int pointed(const std::vector<Item> &items) const; // the id of the page's one under the pointer (-1: none, or it has none)
   void focus(Painter &p, const std::vector<Item> &before); // where the steps are, over the page
   void contours(Painter &p, float x0, float w, float h, Rect rail, Rect card); // the lines behind the two
   // What the keys, the buttons or the sticks do now, under the card: only while the steps are by them, and for what was used last
-  void hints(Painter &p, float x, float y, bool under);
+  void hints(Painter &p, float x, float y);
   void segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   // The one selected; a click opens the list of all under it (drawn last, over the page: drop_list)
   void dropdown(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   void drop_list(Painter &p, float w, float h);
   void toggle(Painter &p, Rect r, bool on, std::function<void(bool)> set);
-  // Update and what the scan is doing (what: what it looks for, "video"), from y
-  void scan_row(Painter &p, Rect c, float y, const MenuState &st, const std::string &what);
-  // The channel the steps are on, in words at the right end of Update's row (bars: -1: none)
-  void says(Painter &p, Rect c, float y, const std::string &name, const std::string &mhz, int bars, const std::string &words);
+  // Update and what the scan is doing, from y; the words only where they end before `until`
+  void scan_row(Painter &p, Rect c, float y, const MenuState &st, float until);
+  // The channel the steps are on, in words at the right end of Update's row (bars: 0: none); returns where it begins
+  float says(Painter &p, Rect c, float y, const std::string &name, int mhz, int bars, const std::string &words);
   // What was found, over the columns of a tab's chart: a name each at its x, higher where it would lie on another, with a line down
   // to `floor` (none over `top`). act: a click, or Select, on it (none: it only shows)
   struct Tag {
     float x = 0;
     std::string name;
-    int bars = -1;   // (-1: none)
+    int bars = 0;    // (0: none)
     bool on = false; // the one on the picture
     int id = -1;
     std::function<void()> act;
     std::string does;
+    float grown = 1; // (grown())
   };
   void tags(Painter &p, Rect c, float top, float floor, float unit, const std::vector<Tag> &tags);
-  void see_first(Painter &p, Rect c, float y, const std::string &title, const std::string &words); // where a chart will be
+  // The two Channel pages' own: the first row's two lines (the note no wider than w)
+  void heading(Painter &p, Rect c, const std::string &title, const std::string &note, float w);
+  // A channel's button: white: chosen; filled: someone is there; pointed: the pointer is on it, or the steps on its name in the chart
+  void tile(Painter &p, Rect t, bool chosen, bool pointed, bool there);
+  void column(Painter &p, float x, float half, float base, int n, Rgba lit, float grown); // four blocks, n of them lit
+  void under(Painter &p, float x, float base, const std::string &name, int px, bool lit, bool watched); // a channel's name and mark under the chart
+  float grown(int id); // how far what a scan has found has come up since it was first drawn, 0 to 1 (id: any, but not another within 3 of it)
+  // Where the scan is, x: it glides there with a trail, half: so much it sees on either side; gone soon after the scan's end
+  void light(Painter &p, Rect c, float x, float half, float y, float h);
+  void see_first(Painter &p, Rect c, float y, const std::string &title); // where a chart will be
   static constexpr int kTileId = 0x10000; // (+ which one: a channel's button)
   // The rows to pick from, a tile each as far as they fit, the one shown lit
   void link_rows(Painter &p, Rect c, float y, const std::vector<LinkRow> &rows, std::function<void(int id)> pick);
@@ -210,6 +221,9 @@ private:
   float text_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, std::string &text, const char *hint,
                  std::function<void()> forget);
   float setting_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float control_w, float pad = 9);
+  float switch_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, bool on, std::function<void(bool)> set, float pad = 9);
+  float choice_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float each, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick, float pad = 9);
+  void divider(Painter &p, Rect c, float y); // between two rows
   void bars(Painter &p, float right, float bottom, float unit, int n, Rgba lit, Rgba dim);
   float dp(float v) const { return v * _dp; }
   int sp(float v) const { return static_cast<int>(v * _dp + 0.5f); }
@@ -225,6 +239,16 @@ private:
   float _dp = 1;
   PropWash _wash;
   bool _moving = false;
+  double _now = 0; // draw's
+  struct Light {
+    bool on = false;            // (the scan runs)
+    double since = 0;           // ... or not, since
+    float at = -1;              // where it is; -1: not drawn yet
+    double drawn = 0;           // ... then
+    float lit(double now) const { return on ? 1 : std::max(0.f, 1 - static_cast<float>((now - since) / 0.35)); } // (it goes out)
+  } _light;
+  std::map<int, double> _born;  // grown()'s: since when each is drawn
+  float _px = -1, _py = -1;     // the pointer
   int _mode = 0; // (Settings::mode: whose actions _a are; the settings say another one: that one is about to start)
   int _drawn_tab = -1; // (as last drawn, the digital ones from 10 on, Sim's from 20; -1: not open)
   Rect _preview;
@@ -256,9 +280,9 @@ private:
   bool _inside = false;
   bool _stepping = false; // the last input was a step: where they are is shown
   enum class By { Keys, Pad, Sticks } _by = By::Keys; // ... and what it was made with
-  int _marked = -1;       // the id of the thing they are on, as last drawn (-1: none, or it has no id)
-  int _looks = -1;        // tick's: the mode the menu is open in (-1: closed), whether it is done there, and since when it waits, for what is chosen
-  bool _looked = false;
+  int _marked = -1;       // the id of the thing they, or the pointer, are on, as last drawn (-1: none, or it has no id)
+  int _looks = -1;        // tick's: the mode the menu is open in (-1: closed), and since when it waits there (kLooked: no more), for what is chosen
+  static constexpr double kLooked = 1e300;
   double _waits = 0;
   std::array<int, 3> _chosen{};
   double _shut_at = 0;    // when a menu the sticks opened closes by itself (0: it does not)

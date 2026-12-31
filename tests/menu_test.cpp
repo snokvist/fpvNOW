@@ -77,7 +77,7 @@ int main() {
   if (!mkdtemp(dir))
     return 1;
   setenv("XDG_CONFIG_HOME", dir, 1);
-  { // in at the channel chosen; Scan stays marked while it scans, and a second Select does nothing
+  { // in at the channel chosen; Update stays marked while it scans, and a second Select does nothing
     Bench b(false, 0);
     CHECK(b.go("SDDDS") == "tune 5732;"); // (none chosen: from the bands on; R1, R2, R3 behind them)
     b.go("DDDDD");
@@ -99,6 +99,8 @@ int main() {
     Bench b(true, 0);
     b.st.commands = true, b.st.camera_channel = 60, b.draw();
     CHECK(b.go("SSS").empty());
+    CHECK(b.go("DSUS").empty());           // (not scanned: it may not be free)
+    b.st.scan_age = 0, b.draw();
     CHECK(b.go("DS") == "move 64;");
     const auto first = [&](const char *note) { // where the first button begins: whatever is said over it
       b.st.move_note = note, b.did.clear(), b.draw();
@@ -113,8 +115,8 @@ int main() {
   }
   { // a channel with a camera on it: that one is watched; a free one: the camera goes there, where it takes commands
     Bench b(true, 0);
-    b.s.camera_id = 7, b.st.camera = "x", b.st.camera_name = "0007", b.st.camera_channel = 36, b.st.camera_bars = 4, b.st.commands = true;
-    b.st.cameras = {{7, "", "", false, "0007", 44, 3}, {8, "", "", false, "0008", 40, 2}, {9, "", "", false, "0009", 40, 3}}, b.draw();
+    b.s.camera_id = 7, b.st.camera = "x", b.st.camera_name = "0007", b.st.camera_channel = 36, b.st.camera_bars = 4, b.st.commands = true, b.st.scan_age = 0;
+    b.st.cameras = {{7, "0007", "", false, 44, 3}, {8, "0008", "", false, 40, 2}, {9, "0009", "", false, 40, 3}}, b.draw();
     CHECK(b.go("SS").empty());             // (its own)
     CHECK(b.go("DS") == "camera 9;");      // (of two the stronger)
     CHECK(b.go("DS") == "camera 7;");      // (its own, where the scan saw it)
@@ -123,11 +125,11 @@ int main() {
     b.st.camera_bars = 4;
     b.st.commands = false, b.draw();
     CHECK(b.go("DS").empty() && b.go("US") == "camera 7;" && b.go("US") == "camera 9;"); // (nothing moves; watching needs no commands)
-    b.st.scanning = b.st.commands = true, b.draw(); // (what a scan has found is watched at once; nothing is moved meanwhile)
+    b.st.scanning = b.st.commands = true, b.st.scan_age = -1, b.draw(); // (what a scan has found is watched at once; nothing is moved meanwhile)
     CHECK(b.go("S") == "camera 9;" && b.go("US").empty() && b.go("DDDS").empty());
     Bench n(true, 0); // no camera picked: in at Update, and what was found is next
     CHECK(n.go("SS") == "scan;");
-    n.st.cameras = {{8, "", "", false, "0008", 40, 2}, {9, "", "", false, "0009", 40, 3}}, n.draw();
+    n.st.cameras = {{8, "0008", "", false, 40, 2}, {9, "0009", "", false, 40, 3}}, n.draw();
     CHECK(n.go("DS") == "camera 8;" && n.go("DS") == "camera 9;"); // (each of two on a channel)
     n.st.camera = "x", n.st.camera_name = "0009", n.st.camera_channel = 40, n.st.camera_bars = 3, n.st.cameras[1].shown = true, n.draw();
     CHECK(n.go("S").empty() && n.go("BSS").empty()); // (the one watched)
@@ -142,30 +144,67 @@ int main() {
         b.m.tick(b.st, b.t += 0.1);
       return b.did;
     };
-    for (const auto &[digital, tab] : {std::pair(false, 0), std::pair(true, 0)}) {
-      Bench b(digital, tab);
+    for (const bool digital : {false, true}) {
+      Bench b(digital, 0);
       CHECK(wait(b, 9).empty());
       b.st.ready = true;
       CHECK(wait(b, 4.5).empty());
       (digital ? b.s.camera_channel : b.s.channel_mhz)++;
       CHECK(wait(b, 4.5).empty() && wait(b, 1) == "scan;" && wait(b, 9).empty());
-      b.m.show(1), wait(b, 6), b.m.show(tab);
+      b.m.show(1), wait(b, 6), b.m.show(0);
       CHECK(wait(b, 9).empty());
       b.m.open = false, wait(b, 1), b.m.open = true, b.m.show(1);
       CHECK(wait(b, 9).empty());
-      b.m.show(tab);
+      b.m.show(0);
       CHECK(wait(b, 4.5).empty() && wait(b, 1) == "scan;"); // (not while it is only passed by)
     }
-    Bench b(true, 0); // switched to analog, whose adapter takes a while to open: the 5 s begin there
-    b.st.ready = true, wait(b, 3), b.s.digital = false, b.t += 4;
+    Bench b(true, 0); // switched to analog, whose adapter takes a while to open: the 5 s begin there, also where digital was still scanning
+    b.st.ready = true, wait(b, 3), b.st.scanning = true, wait(b, 1), b.s.digital = false, wait(b, 1), b.t += 4, b.st.scanning = false;
     MenuActions now;
     now.scan = [&b] { b.did += "scan;"; };
     b.m.tell(now);
     CHECK(wait(b, 4.5).empty() && wait(b, 1) == "scan;");
   }
+  { // the pointer: something else under it is told once; not while the steps are in use, and not once it left
+    Bench b(true, 0);
+    b.st.camera_channel = 60, b.st.camera_name = "0007", b.draw();
+    const float x = 380, y = 190; // (channel 36)
+    CHECK(b.m.point(x, y) && !b.m.point(x + 2, y) && b.m.point(x + 95, y) && b.m.point(-1, -1) && !b.m.point(-1, -1));
+    b.go("S");
+    CHECK(!b.m.point(x, y) && !b.m.point(x + 2, y)); // (the steps are in use: not for a touch of the table)
+    CHECK(b.m.point(x + 95, y) && !b.m.point(x + 97, y)); // moved: the pointer's again
+    b.m.open = false;
+    CHECK(!b.m.point(x + 95, y));
+  }
+  { // the scan's light and what comes up in it are drawn again and again; soon after the scan nothing moves
+    for (const bool digital : {false, true}) {
+      Bench b(digital, 0);
+      const auto rests = [&](double s) {
+        for (int k = 0; k < s * 30; k++)
+          b.draw();
+        return !b.m.moving();
+      };
+      CHECK(rests(2));
+      b.st.scanning = true, b.st.scan_steps = 25;
+      for (int k = 1; k < 20; k++) {
+        b.st.scan_step = k, b.st.scan_mhz = 5645 + 15 * k, b.st.busy.assign(25, -1), std::fill_n(b.st.busy.begin(), k, 30);
+        if (k > 9)
+          b.st.found = {{5732, 30}}, b.st.cameras = {{9, "0009", "", false, 44, 3}};
+        CHECK(!rests(0.2));
+      }
+      b.st.scanning = false, b.st.scan_age = 0;
+      CHECK(!rests(0.1) && rests(0.6));
+      b.st.found.push_back({5800, 30}), b.draw(); // (without a scan: at once)
+      CHECK(!b.m.moving());
+      b.st.scanning = true, b.draw(); // the other mode chosen while it scans: its page shows nothing of this one's scan
+      CHECK(!rests(1));
+      b.s.digital = !digital;
+      CHECK(rests(2));
+    }
+  }
   { // one found is watched by a click on its name, on its column too; names over each other: each its own
     Bench b(false, 0);
-    b.s.band = 'F', b.st.scanned = true, b.st.found = {{5740, 30}, {5760, 30}, {5780, 30}, {5800, 30}}, b.draw();
+    b.s.band = 'F', b.st.scan_age = 0, b.st.found = {{5740, 30}, {5760, 30}, {5780, 30}, {5800, 30}}, b.draw();
     for (const int want : {5740, 5760, 5780, 5800}) {
       const float x = 360 + static_cast<float>(want - 5350) / 620 * 868.6f;
       b.did.clear(), b.m.press(x, 640), b.m.release(), b.draw();
@@ -199,11 +238,11 @@ int main() {
   }
   { // rows that change places: the mark goes with its own, and to the tabs when that is gone
     Bench b(true, 0);
-    b.st.cameras = {{1, "", "", false, "A", 40, 3}, {2, "", "", false, "B", 44, 3}}, b.draw();
+    b.st.cameras = {{1, "A", "", false, 40, 3}, {2, "B", "", false, 44, 3}}, b.draw();
     b.go("SDD");
-    b.st.cameras = {{3, "", "", false, "C", 36, 3}, {1, "", "", false, "A", 40, 3}, {2, "", "", false, "B", 44, 3}}, b.draw();
+    b.st.cameras = {{3, "C", "", false, 36, 3}, {1, "A", "", false, 40, 3}, {2, "B", "", false, 44, 3}}, b.draw();
     CHECK(b.go("S") == "camera 2;");
-    b.st.cameras = {{3, "", "", false, "C", 36, 3}, {1, "", "", false, "A", 40, 3}, {4, "", "", false, "D", 44, 3}}, b.draw();
+    b.st.cameras = {{3, "C", "", false, 36, 3}, {1, "A", "", false, 40, 3}, {4, "D", "", false, 44, 3}}, b.draw();
     CHECK(b.go("S").empty());
   }
   { // a scan finds one more between those there: the mark stays on its own

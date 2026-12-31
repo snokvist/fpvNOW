@@ -117,7 +117,7 @@ int main() {
     q = panel(2, true);
     CHECK(q.head.text == "ARMED" && (q.time == "1:14" || q.time == "1:15"));
     q = panel(30, false);
-    CHECK(q.head.text == "DISARMED" && (q.time == "\xc2\xb7 FLEW 1:14" || q.time == "\xc2\xb7 FLEW 1:15"));
+    CHECK(q.head.text == "DISARMED" && (q.time == "\xc2\xb7 FLIGHT 1:14" || q.time == "\xc2\xb7 FLIGHT 1:15"));
     q = panel(5, true);
     CHECK(q.time == "0:04" || q.time == "0:05");
     // another pilot's link shown for a while, and a switch between Analog and Digital: its time goes on
@@ -129,7 +129,7 @@ int main() {
     CHECK(n.quad.time == "0:09" || n.quad.time == "0:10");
     // its end not heard: it was so long as was heard; armed again meanwhile: not known since when
     g_now += 1800, show(next, s, 2, false), n = {}, next.show(n, s, "Listening.");
-    CHECK(n.quad.time == "\xc2\xb7 FLEW 0:09" || n.quad.time == "\xc2\xb7 FLEW 0:10");
+    CHECK(n.quad.time == "\xc2\xb7 FLIGHT 0:09" || n.quad.time == "\xc2\xb7 FLIGHT 0:10");
     show(next, s, 5, true), g_now += 1800, show(next, s, 2, true), n = {}, next.show(n, s, "Listening.");
     CHECK(n.quad.head.text == "ARMED" && n.quad.time.empty());
     s.elrs_link = -1;

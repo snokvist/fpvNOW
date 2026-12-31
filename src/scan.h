@@ -27,7 +27,7 @@ public:
   static constexpr int kSettleBanks = 40;  // ~8 ms after a retune (fpvDROID's Steps; at 20 MS/s 16)
   static constexpr double kCapture = 0.09; // s a step (60 ms acquisition + ~300 lines)
 
-  void start(double fs = kFs); // a new scan at so many samples a second (kFs or kSlowFs): its plan, nothing found
+  void start(double fs); // a new scan at so many samples a second (kFs or kSlowFs): its plan, nothing found
   static std::vector<double> channel_plan(); // at kSlowFs: every channel is in the good part of a step, away from its middle
   double next(); // the next step to retune to (Hz); 0: the scan is over
   // A bank of the step's own retune: path A's samples, its number (a gap starts the capture over) and its hardware

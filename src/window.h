@@ -49,7 +49,7 @@ struct HudPanel {
     bool operator==(const Bar &) const = default;
   };
   Figure head;       // in the line along the top (level 1: in the live orange)
-  std::string time;  // ... after it: how long the quad flies, or flew
+  std::string time;  // ... after it: how long the quad flies, or its flight was
   Figure big;        // the figure to be read at a glance
   std::string unit;  // ... its unit
   Figure beside;     // at the big one's far side
