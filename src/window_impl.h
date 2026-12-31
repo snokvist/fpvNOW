@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The window's insides, shared by window.cpp (the picture, the OSD, the menu, the loop, what input does) and its two
-// display servers, window_wayland.cpp and window_x11.cpp.
+// display servers, window_wayland.cpp and window_x11.cpp, or the screen without one, window_kms.cpp.
 #pragma once
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
@@ -19,6 +19,7 @@
 #include "osd.h"
 #include "own_battery.h"
 #include "painter.h"
+#include "screen_mode.h"
 #include "window.h"
 
 namespace fpv {
@@ -27,11 +28,16 @@ namespace fpv {
 struct Host {
   virtual ~Host() = default;
   virtual EGLDisplay egl_display() = 0;
+  virtual EGLint visual() const { return 0; } // the EGLConfig has to have this EGL_NATIVE_VISUAL_ID (0: any)
   virtual EGLSurface egl_surface(EGLDisplay ed, EGLConfig cfg) = 0; // the window's, at the Impl's w x h
   virtual void resize() {}                                         // (to the Impl's new w x h)
   virtual void set_fullscreen(bool on) = 0;
   virtual void update_pointer() {} // (hidden over the picture at full screen)
   virtual void set_vsync(bool on) = 0;
+  // What the screen and the board can show, for the menu; empty: the system's business
+  virtual std::vector<ScreenMode> modes() { return {}; }
+  // 0 0 0: by itself; hz 0: the highest of that size. Impl's w and h are the new ones after it. False: refused, the one before stays
+  virtual bool set_mode(int, int, double) { return false; }
   // Swaps, with field's record (nullptr: no field in it) for the server to report on; returns the time it was swapped
   virtual double swap(const Shown *field) = 0;
   // Waits up to ms for the server's events (dispatched here) or, with want_field, the decoders' fd: true if a field
@@ -43,6 +49,7 @@ struct Host {
 
 std::unique_ptr<Host> wayland_host(Window::Impl &p, bool fullscreen); // throws with no compositor
 std::unique_ptr<Host> x11_host(Window::Impl &p, bool fullscreen);     // ... with no X server
+std::unique_ptr<Host> kms_host(Window::Impl &p);                      // ... with no screen, or another program on it
 
 struct GpuFrame;
 

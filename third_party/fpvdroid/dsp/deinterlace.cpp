@@ -340,7 +340,7 @@ void FieldFrames::emit(int y0, int y1, const LineTimes &t) {
     _frame.finished();
   }
   if (!_sink) return;
-  const Frame f{_frame.now->data(), _w, H, y0, y1, t, _frame.rest()};
+  const Frame f{_frame.now->data(), _w, H, y0, y1, t, _frame.rest(), {}, _fields ? _field : -1};
   _sink(f);
   if (done && _keep) _frame.offer(_keep, f);  // kept: the next picture's lines below come from it
 }

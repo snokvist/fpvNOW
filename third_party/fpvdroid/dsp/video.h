@@ -45,6 +45,8 @@ struct Frame {
   const uint8_t *rest = nullptr;  // the picture before, whole, for the lines from y1 down; null: they are in data
   // What is shown over the picture and is not in it: HDZero's OSD. Null: nothing.
   std::shared_ptr<const PictureLayer> layer = {};
+  // The analog decoder's fields: which one it was drawn from, as DecoderStats::field counts them. -1: not from one alone
+  int field = -1;
   // Lines [lo, hi) of the picture as it stands into dst (rows of width * 4 bytes, line 0 first)
   void copy_rows(uint8_t *dst, int lo, int hi) const {
     const size_t stride = static_cast<size_t>(width) * 4;

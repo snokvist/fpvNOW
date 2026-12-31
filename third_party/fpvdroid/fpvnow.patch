@@ -8,7 +8,7 @@
  
  namespace kp {
  
-@@ -61,8 +62,14 @@
+@@ -61,8 +62,14 @@ public:
      const float *v = reinterpret_cast<const float *>(x);  // (real, imaginary, real, ...)
      v4f s[4] = {};
      const size_t whole = n - n % kPlaces;
@@ -33,7 +33,7 @@
  
  namespace kp {
  
-@@ -18,6 +19,23 @@
+@@ -18,6 +19,23 @@ KP_LANE_FN inline CarrierStrength::Power CarrierStrength::power(IqAt<typename N:
    const V most = N::all(N::kHalf ? 6e4f : 1e30f);
    v4f in = {}, out = {}, squares[2] = {};
    int i = 0;
@@ -57,7 +57,7 @@
    for (; i + kSide * kN <= n; i += kSide * kN) {
      V a[kSide], b[kSide];
      for (int v = 0; v < kSide; v++) {
-@@ -40,6 +58,16 @@
+@@ -40,6 +58,16 @@ KP_LANE_FN inline CarrierStrength::Power CarrierStrength::power(IqAt<typename N:
    return p;
  }
  
@@ -74,7 +74,7 @@
  void CarrierStrength::begin() {
    _lately = 0;
    _last = {};
-@@ -60,8 +88,7 @@
+@@ -60,8 +88,7 @@ void CarrierStrength::measure(IqAt<typename N::T> y, IqAt<typename N::T> x, int
    const auto middle = [&each, whole = std::max(n / kBlock, 1)](auto of) {
      float v[kMost / kBlock];
      for (int b = 0; b < whole; b++) v[b] = static_cast<float>(of(each[b]));
@@ -86,7 +86,7 @@
    const double off = middle([](const Power &p) { return p.out / p.n; });
 --- a/third_party/fpvdroid/dsp/carrier_track.cpp
 +++ b/third_party/fpvdroid/dsp/carrier_track.cpp
-@@ -53,8 +53,54 @@
+@@ -53,8 +53,54 @@ template <class N> void CarrierTrack<N>::tuned(double by, const float taps[kFirT
  
  // n samples from y on, each turned back by all the steps up to its own, into (zr, zq). (Four vectors side by side, as the
  // discriminator has them.)
@@ -141,7 +141,7 @@
    using V = typename N::V;
    using W = typename Turns<N>::W;
    using S = typename Turns<N>::S;
-@@ -149,7 +195,7 @@
+@@ -149,7 +195,7 @@ void CarrierTrack<N>::strokes(IqAt<T> z, int n, float takes, const typename N::W
        const float alone = std::max(kStroke * takes * noise[i / CarrierStrength::kBlock], 1e-4f);
        const T *t = taken + i / 4;
        const V over = N::load(t - 1) + N::load(t) + N::load(t + 1) - N::all(kSignal[0] * alone);
@@ -150,7 +150,7 @@
        const V share = over * N::all(1 / ((kSignal[1] - kSignal[0]) * alone));
        V s[kSide];
        std::memcpy(s, steps + i + 2, sizeof s);
-@@ -197,6 +243,13 @@
+@@ -197,6 +243,13 @@ void CarrierTrack<N>::demod(IqAt<T> y, IqAt<T> x, int n, SignalLines lines, floa
    typedef std::make_signed_t<typename N::Whole> Four __attribute__((vector_size(4 * sizeof(typename N::Whole))));
    back += kFirst;
    discriminate<N>(_fr.data() + kFirst, _fq.data() + kFirst, n, k, [=](int i) KP_LANE_FN {
@@ -174,7 +174,7 @@
  
  namespace kp {
  
-@@ -439,12 +440,27 @@
+@@ -439,12 +440,27 @@ void Combiner::combine_block(cf *a, const cf *b, size_t n, bool hole) {
    const std::array<AdapterLines::Places, 2> sums = {AdapterLines::sum(a, n), AdapterLines::sum(b, n)};
    static_assert(kStill % AdapterLines::kPlaces == 0);
    const v4f krs[2] = {load4(w.k.re), load4(w.k.re + 4)}, kis[2] = {load4(w.k.im), load4(w.k.im + 4)};
@@ -204,7 +204,7 @@
        const v4f x0 = load4(x + 2 * i), x1 = load4(x + 2 * i + 4), y0 = load4(y + 2 * i), y1 = load4(y + 2 * i + 4);
 --- a/third_party/fpvdroid/dsp/deinterlace.cpp
 +++ b/third_party/fpvdroid/dsp/deinterlace.cpp
-@@ -35,6 +35,8 @@
+@@ -35,6 +35,8 @@ inline v16b all16(uint8_t x) { return v16b{} + x; }
  inline v16b mean(v16b a, v16b b) {
  #if defined(__SSE2__)
    return reinterpret_cast<v16b>(_mm_avg_epu8(reinterpret_cast<__m128i>(a), reinterpret_cast<__m128i>(b)));
@@ -213,7 +213,7 @@
  #else
    return __builtin_convertvector((__builtin_convertvector(a, v16w) + __builtin_convertvector(b, v16w) + 1) >> 1, v16b);
  #endif
-@@ -42,8 +44,17 @@
+@@ -42,8 +44,17 @@ inline v16b mean(v16b a, v16b b) {
  // ... and these are one instruction each too, or two or three without one for it
  inline v16b least(v16b a, v16b b) { return a < b ? a : b; }
  inline v16b most(v16b a, v16b b) { return a < b ? b : a; }
@@ -231,7 +231,7 @@
  inline v16b apart(v16b a, v16b b) { return most(a, b) - least(a, b); }
  inline bool none(v16b a) {
    const v2q h = reinterpret_cast<v2q>(a);
-@@ -325,7 +336,7 @@
+@@ -325,11 +336,11 @@ void FieldFrames::emit(int y0, int y1, const LineTimes &t) {
    const int H = _std->window.frame_lines();
    const bool done = y1 >= H;
    if (done) {
@@ -240,6 +240,11 @@
      _frame.finished();
    }
    if (!_sink) return;
+-  const Frame f{_frame.now->data(), _w, H, y0, y1, t, _frame.rest()};
++  const Frame f{_frame.now->data(), _w, H, y0, y1, t, _frame.rest(), {}, _fields ? _field : -1};
+   _sink(f);
+   if (done && _keep) _frame.offer(_keep, f);  // kept: the next picture's lines below come from it
+ }
 --- a/third_party/fpvdroid/dsp/deinterlace.h
 +++ b/third_party/fpvdroid/dsp/deinterlace.h
 @@ -1,6 +1,7 @@
@@ -250,7 +255,7 @@
  #include <cstdint>
  #include <vector>
  
-@@ -83,7 +84,8 @@
+@@ -83,7 +84,8 @@ public:
    // once there are a strip's worth of them. Final: with smooth lines the frame line below an upper field's row is made
    // with the row after it too.
    void drawn(int64_t k, double t, PictureOpts pic);
@@ -260,7 +265,7 @@
  
  private:
    void put_part(int y1, PictureOpts pic);
-@@ -106,7 +108,7 @@
+@@ -106,7 +108,7 @@ private:
    std::vector<double> _row_t;  // when the samples each of the field's rows was drawn from were taken (LineTimes)
    PictureInHand _frame;        // the picture being drawn, and the one before while the keeper has it (emit)
    Deinterlacer _deint;
@@ -279,7 +284,7 @@
  #include <vector>
  
  #include "adapter_lines.h"
-@@ -119,6 +120,9 @@
+@@ -119,6 +120,9 @@ private:
    void tune() {
      const double hz = _shift + (_chan ? _chan->centre() : 0.f) * 1e6, turns = std::round(hz / _fs_in * kTab);
      _zero_mhz = static_cast<float>((turns / kTab * _fs_in - _shift) / 1e6);
@@ -289,7 +294,7 @@
      const int places = _decimate ? 2 : 1, n = kTab / places;
      for (int o = 0; o < places; o++) {
        for (auto &v : _table[o]) v.resize(static_cast<size_t>(2 * n));
-@@ -203,11 +207,21 @@
+@@ -203,11 +207,21 @@ private:
    }
  
    // The mixer at 20 MS/s
@@ -311,7 +316,7 @@
          const Singles<N> x = singles<N>(in, i);
          const V ci = N::load(c + i), si = N::load(s + i);
          N::store(r + i, x.r * ci - x.q * si);
-@@ -311,6 +325,7 @@
+@@ -311,6 +325,7 @@ private:
    // the odd ones (at half their size). Twice over, for a chunk that starts anywhere in it.
    std::vector<T> _table[2][2];
    double _turns = 0;    // how often it turns
@@ -329,7 +334,7 @@
  
  namespace kp {
  
-@@ -23,8 +24,8 @@
+@@ -23,8 +24,8 @@ template <class N> struct Angle {
    KP_LANE_FN V angle(V ratio, V y, V x) const {
      const V s = ratio * ratio;
      V a = ratio + ratio * (((p3 * s + p2) * s + p1) * s);
@@ -340,7 +345,7 @@
      return signed_as(a, y);
    }
  
-@@ -43,8 +44,56 @@
+@@ -43,8 +44,56 @@ template <class N> struct Angle {
  // core, and it looks no more than a hundred or so instructions ahead for others to do meanwhile. MEASURED (LG G7,
  // 16-bit floats, eight outputs): 92 cycles with one, 61 with two, 40 with four, on a Cortex-A75; 92, 58 and 48 on an A55.
  constexpr int kDiscriminatorOver = 32;
@@ -645,7 +650,7 @@
    using V = typename N::V;
    constexpr int kN = N::kN, kMiddle = kFirHistory / 2;
    constexpr int kFirst = kFront - kFirHistory, kLast = kFront;  // an output's window, in what is read from s - kFront on
-@@ -13,7 +38,7 @@
+@@ -13,7 +38,7 @@ template <class N> void EvenFir<N>::run(const T *s, int n, T *out) const {
    N::run([=]() KP_LANE_FN {
      V h[kMiddle / kN + 1];
      for (int i = 0; i <= kMiddle / kN; i++) h[i] = N::load(taps + kN * i);
@@ -656,7 +661,7 @@
        for (int v = 0; v < kVectors; v++)
 --- a/third_party/fpvdroid/dsp/even_fir.h
 +++ b/third_party/fpvdroid/dsp/even_fir.h
-@@ -11,8 +11,13 @@
+@@ -11,8 +11,13 @@ constexpr int kFirTaps = 23, kFirHistory = kFirTaps - 1;  // (kFirHistory: the s
  template <class N> class EvenFir {
  public:
    using T = typename N::T;
@@ -674,7 +679,7 @@
  
 --- a/third_party/fpvdroid/dsp/frame_comb.cpp
 +++ b/third_party/fpvdroid/dsp/frame_comb.cpp
-@@ -30,7 +30,7 @@
+@@ -30,7 +30,7 @@ template <typename N> void FrameComb<N>::line(int at, T *qr, T *qi, const T *yl,
        const V r = N::load(qr + x), i = N::load(qi + x), y = N::load(yl + x);
        const V r0 = N::load(br + x), i0 = N::load(bi + x), dr = r - r0, di = i - i0, d2 = dr * dr + di * di;
        // (most of a picture has nothing in it that turned over: a sky, a wall)
@@ -704,7 +709,7 @@
  #else
 --- a/third_party/fpvdroid/dsp/lanes.h
 +++ b/third_party/fpvdroid/dsp/lanes.h
-@@ -91,6 +91,9 @@
+@@ -91,6 +91,9 @@ struct Lanes32 {
    // kN 32-bit floats at p; and v's entries as such, four at a time: f(where in v they are, the four)
    KP_LANE_FN static V from_floats(const float *p) { return load4(p); }
    template <typename F> KP_LANE_FN static void wide(V v, F f) { f(0, v); }
@@ -714,7 +719,7 @@
    // A row's entries from p on, K vectors of them, for a filter's windows: from<At>(v) is the kN from entry At + kN v on
    template <int K> struct Windows {
      const T *p;
-@@ -150,14 +153,13 @@
+@@ -150,14 +153,13 @@ struct Lanes16 {
      return v;
    }
    KP_LANE_FN static void store(T *p, V v) { std::memcpy(p, &v, sizeof v); }
@@ -733,7 +738,7 @@
    }
    KP_LANE_FN static V all(float x) {
      const _Float16 h = static_cast<_Float16>(x);
-@@ -188,9 +190,20 @@
+@@ -188,9 +190,20 @@ struct Lanes16 {
    }
    template <int I> KP_LANE_FN static V splat(V v) { return __builtin_shufflevector(v, v, I, I, I, I, I, I, I, I); }
    KP_HALF_CODE static inline V from_floats(const float *p) { return reinterpret_cast<V>(half::load8f(p)); }
@@ -766,7 +771,7 @@
  
  namespace kp {
  
-@@ -85,7 +86,7 @@
+@@ -85,7 +86,7 @@ template <typename N> class Separator final : public LineSeparator {
    static constexpr int kN = N::kN;
  
  public:
@@ -775,7 +780,7 @@
    void set_std(const VideoStd &s) override;
    void sync_snr(float snr) override { set_luma_mhz(roll_off(snr)); }
    void forget() override;
-@@ -93,6 +94,7 @@
+@@ -93,6 +94,7 @@ public:
    std::optional<Burst> take(const SampleRings &R, double ls, Place at, const BrightnessScale &scale) override;
    void refer(const LineColour &c) override;
    void pass(Place at) override { next(at); }
@@ -783,7 +788,7 @@
    bool draw(uint32_t *row, BlackWhite bw) override;
    void lost_row(int field, int64_t k) override { _drawn.lost(field, k); }
  
-@@ -151,8 +153,8 @@
+@@ -151,8 +153,8 @@ private:
    // How many threes of samples a line's pixels are made from (onto_grid): one for every two of them, and as many more
    // as the last pixel's taps reach on. And how many are read: whole vectors of them.
    static constexpr int kThrees = kEntries + (kTaps + 1) / 3, kThreesRead = (kThrees + kN - 1) & ~(kN - 1);
@@ -794,7 +799,7 @@
    // take()'s passes
    void onto_grid(Line &l, const float *ring, double between);
    template <bool LOW> void bands(Line &l, int x0, int x1);
-@@ -191,8 +193,11 @@
+@@ -191,8 +193,11 @@ private:
    static_assert(kCT / 2 < 16 && kYT / 2 < 16 && kLT / 2 < 8);
    bool _roll = false;    // the brightness is rolled off ...
    float _roll_mhz = 0;   // ... from here
@@ -808,7 +813,7 @@
    // A line's colour band and low brightness are made whole only if it is in colour (take, bands). Whether the line
    // refer() had last was: take() takes the next to be so too, and refer() makes them whole after all where it was
    // not and the line is.
-@@ -215,11 +220,11 @@
+@@ -215,11 +220,11 @@ private:
  
  }  // namespace
  
@@ -823,7 +828,7 @@
  }
  
  namespace {
-@@ -309,11 +314,12 @@
+@@ -309,11 +314,12 @@ template <typename N> void Separator<N>::forget() {
    }
    _frame_comb.forget();
    _drawn = {};
@@ -837,7 +842,7 @@
    Line &l = _line[_last];
    l.at = at;
    l.have = l.col = false;
-@@ -388,6 +394,30 @@
+@@ -388,6 +394,30 @@ template <typename N> template <bool LOW> void Separator<N>::bands(Line &l, int
        }
      };
      int x = x0;
@@ -868,7 +873,7 @@
      for (; x + 3 * kN <= x1; x += 3 * kN) pass.template operator()<3>(x);
      for (; x < x1; x += kN) pass.template operator()<1>(x);
    });
-@@ -447,6 +477,23 @@
+@@ -447,6 +477,23 @@ template <typename N> void Separator<N>::onto_grid(Line &l, const float *ring, d
        for (int g = 0; g < VECTORS; g++) N::store(s0 + x + kN * g, a[g]), N::store(s1 + x + kN * g, b[g]);
      };
      int x = 0;
@@ -892,7 +897,7 @@
      for (; x + 4 * kN <= kEntries; x += 4 * kN) pass.template operator()<4>(x);
      for (; x < kEntries; x += kN) pass.template operator()<1>(x);
    };
-@@ -495,8 +542,13 @@
+@@ -495,8 +542,13 @@ template <typename N> void Separator<N>::refer(const LineColour &c) {
    l.k_uv = 0.215f * l.scale.span / std::max(_kept * c.size, 1e-6f);
    const bool whole = _was_col;  // (as take() found it for this line)
    _was_col = l.col;
@@ -907,7 +912,7 @@
    // Two turns in one: off the subcarrier to baseband (bands), and from the oscillator onto the reference
    const V rr = N::all(l.rr), ri = N::all(l.ri), v = N::all(l.v);
    const T *ec = _ec[0].data(), *es = _es[0].data();
-@@ -573,6 +625,17 @@
+@@ -573,6 +625,17 @@ template <typename N> void Separator<N>::fir(const T *in, T *out, const T *h, in
      V hv[k + 1];
      for (int t = 0; t <= k; t++) hv[t] = N::all(N::value(h[t]));
      int x = 0;
@@ -927,7 +932,7 @@
    });
 --- a/third_party/fpvdroid/dsp/line_separator.h
 +++ b/third_party/fpvdroid/dsp/line_separator.h
-@@ -60,7 +60,9 @@
+@@ -60,7 +60,9 @@ public:
    // filter: what the front end's channel filter took of the colour at each brightness while it is in
    // (filter_colour.h), which is given back
    // half: in 16-bit floats (DecoderOpts::half_floats, on a core that has them)
@@ -938,7 +943,7 @@
    virtual ~LineSeparator() = default;
    virtual void set_std(const VideoStd &s) = 0;
    // How clean the sync reads now (SyncNoise::snr): the noisier, the less of the brightness's fine detail is kept
-@@ -81,6 +83,11 @@
+@@ -81,6 +83,11 @@ public:
    virtual void refer(const LineColour &c) = 0;
    // ... or a line that is not picture: nothing of it is kept but its place.
    virtual void pass(Place at) = 0;
@@ -952,7 +957,7 @@
    // from it (Place). False, and nothing drawn: it is not lag() rows above the one that ended last. The brightness
 --- a/third_party/fpvdroid/dsp/pixels.h
 +++ b/third_party/fpvdroid/dsp/pixels.h
-@@ -16,7 +16,8 @@
+@@ -16,7 +16,8 @@ inline v4u byte_of(v4f z) {
    z = z * 255.f;
    z = z < lo ? lo : z;
    z = hi < z ? hi : z;
@@ -1003,7 +1008,7 @@
  #include "drawn_levels.h"
  #include "field_rhythm.h"
  #include "filter_colour.h"
-@@ -49,9 +50,9 @@
+@@ -49,9 +50,9 @@ class Decoder final : public AnalogDecoder {
  public:
    Decoder(FrameSink sink, PictureKeeper keep, const DecoderOpts &o, const std::atomic<PictureOpts> &picture)
        : o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs), drawer(kPictureWidth, fs, filter_colour),
@@ -1016,7 +1021,7 @@
          pic_levels(fs), strays(fs), hold(fs, o.coast ? o.coast_s : 0) {
      acq.resize(static_cast<size_t>(fs * kAcqS));
      set_std(o.std_force == 2 ? kPal : kNtsc);
-@@ -67,7 +68,7 @@
+@@ -67,7 +68,7 @@ public:
      s.lines = lines;
      s.lines_locked = lines_locked;
      s.fields = fields_seen;
@@ -1025,7 +1030,7 @@
      s.acquisitions = acquisitions;
      s.losses = losses;
      s.line_us = T / fs * 1e6;
-@@ -105,7 +106,9 @@
+@@ -105,7 +106,9 @@ public:
      return {acquiring, sync_snr(), levels.tip, levels.blank, depth_ref, levels.sign, acq_missed, acq_mean};
    }
    void filtered_by(ChannelFilter::Shape f) override {
@@ -1036,7 +1041,7 @@
    }
  
    // A block of discriminator output, MHz.
-@@ -209,7 +212,9 @@
+@@ -209,7 +212,9 @@ private:
    // With the comb filter (PictureOpts::comb): the whole-line separator (line_separator.h), in place of the notch
    // chain and LineDrawer, off the discriminator's output as it is. It draws each line once the lines it is combed
    // with are in: one line late (NTSC, with the lines above and below it) or two (PAL, with the lines two away).
@@ -1047,7 +1052,7 @@
    bool comb = false;          // the lines go through it (refresh_switches)
    uint64_t stream_epoch = 0;  // bumped where the sample stream may have jumped: lines across it don't comb
    BurstLock burst;  // fpvDROID: colour. The reference the lines' bursts give (PAL: and each line's V switch)
-@@ -238,7 +243,6 @@
+@@ -238,7 +243,6 @@ private:
    Misread misread;  // fpvDROID: while the lock is poor, is the signal not what it was taken for? (acquire.h)
    // The field being drawn, a row at a time, and the frames it goes out in (deinterlace.h); which field that is (-1:
    // none), and the line it began at
@@ -1055,7 +1060,7 @@
    int cur_field = -1;
    int64_t field_line0 = 0;
    uint64_t fields_seen = 0;
-@@ -480,12 +484,11 @@
+@@ -480,12 +484,11 @@ private:
      rhythm.reset();
      T = s.T_us * 1e-6 * fs;
      hold.set_std(T);
@@ -1069,7 +1074,7 @@
      stream_epoch++;
      drawer.set_std(s);
      burst.set_std(&s == &kPal);
-@@ -504,7 +507,7 @@
+@@ -504,7 +507,7 @@ private:
      // back (it draws each a line or two late) are not drawn: their rows keep what the picture before had.
      filters_change([&] { comb = pic.comb; });
      stream_epoch++;
@@ -1078,7 +1083,7 @@
    }
  
    void count_line(bool locked) {
-@@ -593,7 +596,7 @@
+@@ -593,7 +596,7 @@ private:
      misread.restart();
      lines = lines_locked = 0;
      cur_field = -1;
@@ -1087,7 +1092,7 @@
      recent_n = recent_locked = recent_pos = 0;
      line_start = -1;
      levels.restart();
-@@ -696,8 +699,8 @@
+@@ -696,8 +699,8 @@ private:
    void notch_line(LineInfo &l, bool torn_line) {
      l.colour = colour(filt.burst(R, l.ls), torn_line);
      if (!to_draw(l.k)) return;
@@ -1098,7 +1103,7 @@
    }
  
    // ... through the whole-line separator (line_separator.h): the line onto the pixel grid, and its burst from
-@@ -706,12 +709,12 @@
+@@ -706,12 +709,12 @@ private:
    // lines after the picture's last bring its last rows.)
    void comb_line(const LineInfo &l, bool picture, bool torn_line) {
      const LineSeparator::Place at{l.field, l.k, stream_epoch, fields_seen};
@@ -1116,7 +1121,7 @@
    }
  
    // Is the signal a clean one, by the last lines' sync? (Without the hold its snr is not measured: it counts as clean.)
-@@ -730,15 +733,11 @@
+@@ -730,15 +733,11 @@ private:
      return c;
    }
  
@@ -1136,7 +1141,7 @@
  
    // The line in hand is closed, and the next begins at next_start. moved: its sync was at other levels than the
    // kept ones (end_line).
-@@ -847,7 +846,7 @@
+@@ -847,7 +846,7 @@ private:
        if (noise.round()) {
          if (const float snr = noise.snr(depth); snr > 0) {
            burst.sync_snr(snr);  // (colour goes by it ...
@@ -1145,7 +1150,7 @@
          }
          snr_now = noise.snr(depth, SyncNoise::kEvery);
        }
-@@ -868,8 +867,8 @@
+@@ -868,8 +867,8 @@ private:
    // A field begins, at line s.line (the first of its vertical sync): the one before it is done. (Or it is the one in
    // hand, moved before it had a line of picture: that is no picture of its own.)
    void start_field(FieldStart s) {
@@ -1158,7 +1163,16 @@
      fields_seen++;
 --- a/third_party/fpvdroid/dsp/video.h
 +++ b/third_party/fpvdroid/dsp/video.h
-@@ -180,6 +180,13 @@
+@@ -45,6 +45,8 @@ struct Frame {
+   const uint8_t *rest = nullptr;  // the picture before, whole, for the lines from y1 down; null: they are in data
+   // What is shown over the picture and is not in it: HDZero's OSD. Null: nothing.
+   std::shared_ptr<const PictureLayer> layer = {};
++  // The analog decoder's fields: which one it was drawn from, as DecoderStats::field counts them. -1: not from one alone
++  int field = -1;
+   // Lines [lo, hi) of the picture as it stands into dst (rows of width * 4 bytes, line 0 first)
+   void copy_rows(uint8_t *dst, int lo, int hi) const {
+     const size_t stride = static_cast<size_t>(width) * 4;
+@@ -180,6 +182,13 @@ struct DecoderOpts {
    // so does every core without it and every other machine (the PC, the browser). Off (kp_replay --demod-float): 32-bit
    // throughout, to compare. docs/development.md, "The analog front end and the comb in 16-bit floats".
    bool half_floats = true;
