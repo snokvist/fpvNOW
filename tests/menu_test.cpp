@@ -261,6 +261,22 @@ int main() {
     CHECK(clicks(b).find("fec=on") != std::string::npos);
     b.st.commands = false, b.st.camera_name = "0008", b.draw(); // (another camera's are not shown for it)
     CHECK(clicks(b).empty());
+    const auto key_at = [](Bench &b) { // how far down the key's row is: under the settings, where there are any
+      for (int y = 80; y < 800; y += 8)
+        for (int x = 340; x < 1250; x += 20)
+          if (b.did.clear(), b.m.press(static_cast<float>(x), static_cast<float>(y)), b.m.release(), b.did.rfind("key", 0) == 0)
+            return y;
+      return 0;
+    };
+    Bench other(true, 3), none(true, 3); // (nor when that one takes commands and has said none itself)
+    for (Bench *o : {&other, &none})
+      o->st.has_key = o->st.commands = true, o->st.quality = "auto", o->st.camera_name = "0007";
+    other.st.settings = {{"fec", "auto"}, {"rec_boot", "0"}}, other.draw(), none.draw();
+    const int with = key_at(other);
+    other.st.settings.clear(), other.draw();
+    CHECK(key_at(other) == with); // (its own stay)
+    other.st.camera_name = "0008", other.draw();
+    CHECK(key_at(none) > 0 && with > key_at(none) && key_at(other) == key_at(none));
   }
   { // the one chosen is heard by the scan on its channel at the other width: its button watches it there; not while it is heard where it is
     Bench b(true, 0);

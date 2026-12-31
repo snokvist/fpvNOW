@@ -953,7 +953,7 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
     dim(!st.commands || st.settings.empty(), {c.x, from, c.w, y - from}); // (it says them again a moment after a change)
   }
   key_row();
-  if (const std::string words = !st.commands ? st.locked_note : st.settings.empty() && !_was.settings.empty() ? "The camera does not say its other settings just now" : !st.setting_note.empty() || !_was.settings.empty() ? st.setting_note : "Camera power, error correction and recording need waybeam-now's wbn_set on the camera"; !words.empty())
+  if (const std::string words = !st.commands ? st.locked_note : !st.setting_note.empty() || !st.settings.empty() ? st.setting_note : !_was.settings.empty() ? "The camera does not say its other settings just now" : "Camera power, error correction and recording need waybeam-now's wbn_set on the camera"; !words.empty())
     for (const std::string &l : p.wrap(words, sp(12.5f), c.w))
       p.text(c.x, y += dp(19), l, sp(12.5f), skin::kText2);
 }

@@ -303,7 +303,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       m.tone = picture ? MenuState::Tone::Locked : MenuState::Tone::Searching;
       m.headline = picture ? "" : scan.running ? "Scanning" : "No video";
       m.detail = o.status.empty() ? "Watching " + name(s.camera_id, s.camera_channel, s.camera_width) : link && live.known && !picked && !scan.running && link->problem().empty() ? "Pick a camera: click yours" : o.status;
-      if (picture || !live.known || live.received.value_or(0) > 0 || live.moving_to > 0 || scan.running)
+      if (picture || !live.known || live.up || live.received.value_or(0) > 0 || live.moving_to > 0 || scan.running)
         heard_at = steady_s();
       if (seen && !too_narrow && steady_s() > heard_at + 10) // (another link mode may stop the picture for that long)
         m.detail += ". Update (Channel) looks for it"; // (it may be on another channel or width)
