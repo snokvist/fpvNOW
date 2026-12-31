@@ -310,7 +310,9 @@ void LinkProcess::tick(bool picture, bool clean) {
     _finding = std::async(std::launch::async, [this, tried = _usb2] {
       if (!tried)
         usb3_8812bus({}, _stop); // (nothing to do with each at USB 3)
-      return plugged_digital(true);
+      const std::vector<Plugged> there = plugged_digital(true);
+      _camera_only = there.empty() ? plugged_camera_only() : "";
+      return there;
     });
   }
 }
@@ -392,8 +394,10 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   const Plugged *a = card ? nullptr : link_adapter(there, _want.tx_port);
   _on_port = card ? kCardPlace : a ? a->place() : "";
   if ((!a && !card) || access(program.c_str(), X_OK) != 0) {
-    const std::string other = there.empty() ? plugged_camera_only() : "";
-    _problem = a || card ? program + " is missing" : !other.empty() ? "An " + other + " is for the camera only: plug in another adapter" : there.empty() ? "No adapter found: plug one in" : "The adapter cannot be opened";
+    _problem = a || card              ? program + " is missing"
+               : !_camera_only.empty() ? "An " + _camera_only + " is for the camera only: plug in another adapter"
+               : there.empty()        ? "No adapter found: plug one in"
+                                      : "The adapter cannot be opened";
     _next = steady_s() + 1;
     return;
   }

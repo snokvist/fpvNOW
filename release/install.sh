@@ -125,7 +125,7 @@ check() {
   done
   [ ! -e "$RULES" ] || cmp -s "$SRC/system/70-fpvnow.rules" "$RULES" || note "the access rules are another version's: ./install.sh --system"
   for d in /dev/ttyACM* /dev/ttyUSB*; do [ ! -e "$d" ] || [ -r "$d" ] || note "$d may not be opened (only for an ELRS receiver there): ./install.sh --system, then plug it in again"; done
-  [ $n = 0 ] && note "no USB adapter that fpvNOW knows is plugged in"
+  [ $n = 0 ] && note "no USB adapter that fpvNOW can use is plugged in"
   [ -n "$STEAMOS" ] && { [ -e "$KEEP" ] && ok "fpvNOW's system files are kept over SteamOS updates" || note "a SteamOS update will take the system files away: ./install.sh --system adds them to the keep list"; }
   local c; if c=$(card); then
     [ -e /run/devourer-direct.json ] && bad "the built-in RTL8822CE is in use, or was not given back: end fpvNOW, else restart the computer"
