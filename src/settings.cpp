@@ -80,6 +80,9 @@ Settings Settings::load() {
     get(j, "sound_trap", s.sound_trap);
     get(j, "auto_levels", s.auto_levels);
     get(j, "vsync", s.vsync);
+    get(j, "screen_w", s.screen_w), get(j, "screen_h", s.screen_h), get(j, "screen_hz", s.screen_hz);
+    if (s.screen_w <= 0 || s.screen_h <= 0 || !(s.screen_hz > 0))
+      s.screen_w = s.screen_h = 0, s.screen_hz = 0;
     get(j, "gain_auto", s.gain_auto);
     get(j, "gain_db", s.gain_db);
     std::string rx2 = job_name(s.rx2), card = job_name(s.card);
@@ -120,7 +123,7 @@ void Settings::save() const {
                             {"sim_elrs", sim.uart ? "uart" : sim.rx2 == Job::Elrs ? "usb" : sim.card == Job::Elrs ? "card" : "off"},
                             {"wide", real.wide}, {"info", info_name(info)}, {"ground_osd", ground_osd}, {"hud", hud}, {"hud_moves", hud_moves},
                             {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_frames", hold_frames}, {"hold_torn", hold_frames > 0 /* (for a version from before) */},
-                            {"weak_recovery", weak_recovery}, {"noise_filter", noise_filter}, {"fine_lines", fine_lines}, {"sound_trap", sound_trap}, {"auto_levels", auto_levels}, {"vsync", vsync},
+                            {"weak_recovery", weak_recovery}, {"noise_filter", noise_filter}, {"fine_lines", fine_lines}, {"sound_trap", sound_trap}, {"auto_levels", auto_levels}, {"vsync", vsync}, {"screen_w", screen_w}, {"screen_h", screen_h}, {"screen_hz", screen_hz},
                             {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(real.rx2)}, {"mt", job_name(real.card)}, {"elrs_uart", real.uart},
                             {"elrs_link", real.elrs_link}, {"stick_link", real.stick_link}, {"camera_id", camera_id}, {"camera_channel", camera_channel}, {"camera_width", camera_width},
                             {"retransmit", retransmit}, {"tx_qdb", tx_qdb}, {"tx_port", tx_port}, {"sound", sound}};

@@ -96,6 +96,17 @@ int main() {
     CHECK(b.m.open);
     CHECK(b.go("BB").empty() && !b.m.open);
   }
+  { // the screen's size and rate, on a board: a list in the full screen switch's place, then Keep there
+    Bench b(false, 1);
+    int kept = 0;
+    ScreenModes screen({}, [&](const ScreenMode &m) { return b.did += "set " + m.name() + ";", true; }, [&](const ScreenMode &) { kept++; });
+    screen.there({{1920, 1080, 60, true}, {1920, 1080, 50}, {1280, 720, 60}});
+    b.m.screen = &screen;
+    b.draw();
+    CHECK(b.go("SDDDDDSDDS") == "set 1920x1080, 50 Hz;" && screen.trial() && kept == 0);
+    CHECK(b.go("S").empty() && !screen.trial() && kept == 1 && b.s.screen_w == 0); // (saving it is the window's)
+    CHECK(b.go("SUUS") == "set Auto;" && b.go("B").empty() && screen.trial());
+  }
   { // the camera's channel: in at its own, where Select does nothing; after a move the mark is still on the one taken
     Bench b(true, 0);
     b.st.commands = true, b.st.camera_channel = 60, b.draw();

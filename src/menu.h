@@ -18,6 +18,7 @@
 
 #include "painter.h"
 #include "propwash.h"
+#include "screen_mode.h"
 #include "settings.h"
 
 namespace fpv {
@@ -33,6 +34,7 @@ struct AdapterRow { // an adapter in the Signal tab: its name, its figures, and 
                                               // computer's own card: Off (Wi-Fi) or Video (digital: where it can). ELRS: by the ELRS tab's Source
   std::string title, detail;
   bool video = false; // the card can carry the digital link
+  bool elrs = true;   // ... can listen for ExpressLRS
   bool operator==(const AdapterRow &) const = default;
 };
 
@@ -126,6 +128,7 @@ public:
   bool open = false;
   void show(int tab) { open = true, _tab = tab, _typing = nullptr, _dropped = false; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera settings, 4 ELRS; Sim: 0 Sim, 1 View)
   bool fullscreen = false; // (the window's, for the switch)
+  ScreenModes *screen = nullptr; // the window's, where fpvNOW has the screen to itself: its choice in place of that switch
   // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over()).
   // now: seconds on a clock that is never set, for what moves
   Rect draw(Painter &p, int w, int h, const MenuState &st, double now);

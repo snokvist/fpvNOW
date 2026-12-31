@@ -23,6 +23,8 @@ bool mt_sdr_module();
 
 class MtMode {
 public:
+  MtMode() = default;
+  MtMode(std::string dir, std::string lacks) : _dir(std::move(dir)), _lacks(std::move(lacks)) {} // another card's two scripts: their folder beside fpvnow; what to say where they are not
   ~MtMode() { wait(); }
   void start(bool sdr); // to SDR mode, or back to Wi-Fi (one at a time)
   void wait();
@@ -31,6 +33,7 @@ public:
   bool to_sdr() const { return _sdr; } // what the last start() was for
   std::string message() const;         // the script's last line of output, or why it did not run
 private:
+  const std::string _dir, _lacks;
   std::atomic<State> _state{State::Idle};
   std::atomic<bool> _sdr{false};
   mutable std::mutex _m;

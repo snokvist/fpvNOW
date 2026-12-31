@@ -38,9 +38,9 @@ bool mt_sdr_module() {
 }
 
 // A script of waybeam-sdr's (a release has a path relative to fpvnow; an absolute one stays as it is)
-static std::string tool(const char *name) {
+static std::string tool(const char *name, const std::string &dir = FPVNOW_MT_SDR "/tools") {
   std::error_code ec;
-  return (std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / FPVNOW_MT_SDR / "tools" / name).string();
+  return (std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / dir / name).string();
 }
 
 std::string MtMode::message() const {
@@ -58,10 +58,11 @@ void MtMode::start(bool sdr) {
     return;
   wait();
   _sdr = sdr;
-  const std::string script = tool(sdr ? "sdr-up.sh" : "sdr-down.sh");
+  const char *which = sdr ? "sdr-up.sh" : "sdr-down.sh";
+  const std::string script = _dir.empty() ? tool(which) : tool(which, _dir);
   if (access(script.c_str(), X_OK) != 0) {
     std::lock_guard<std::mutex> l(_m);
-    _message = script + " is not there (docs/build.md: A MediaTek card)";
+    _message = _lacks.empty() ? script + " is not there (docs/build.md: A MediaTek card)" : _lacks;
     _state = State::Failed;
     return;
   }

@@ -353,7 +353,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
                               : on_card              ? "Carries the link"
                               : card_elrs()          ? listener.words(elrs)
                                                      : card->idle_words(),
-                              can_carry});
+                              can_carry, card->elrs()});
       }
       m.elrs_tab = !m.adapters.empty();
       // (one that was lost: its links' figures say so; one that never listened: none)

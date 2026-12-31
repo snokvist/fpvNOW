@@ -150,7 +150,8 @@ public:
   // card: beside pci_rx, whose core is kept free (bind_to_core); else from a simulator (sim_card.h)
   Adapter(int index, PciFeed &feed, double gain_db, const kp::PictureOpts &opts, Picture &pic, bool card = true);
   // Or a simulator (sim_card.h), which calls bank() by way of `from`; it sends no sound. feed: its frequency and gain alone
-  Adapter(int index, PciFeed &feed, std::shared_ptr<BankSink> from, double gain_db, const kp::PictureOpts &opts, Picture &pic);
+  // aic: or an AIC8800D80 (aic_card.h), likewise: one antenna, 4+4 bits a sample (aic_samples.h), its chip's gain control when Automatic (want_igi -1, else dB)
+  Adapter(int index, PciFeed &feed, std::shared_ptr<BankSink> from, double gain_db, const kp::PictureOpts &opts, Picture &pic, bool aic = false);
   // A bank for the decoder, copied; false: it was written over meanwhile (whole() is asked after the copy), and is left out
   template <class Whole> bool bank(const uint8_t *data, size_t bytes, const wsdr::BankMeta &m, Whole whole) {
     std::unique_ptr<Bank> b = spare();
@@ -219,6 +220,8 @@ private:
   void read_feed(); // (_player)
   bool _replaying = false;
   PciFeed *_feed = nullptr;
+  bool _aic = false;
+  size_t samples(const Bank &b) const { return _aic ? b.bytes : b.bytes / 8; }
   bool _bind = false; // its decoder threads to their core (bind_to_core)
   std::thread _player;
   void decode(const Bank &b);
@@ -230,7 +233,8 @@ private:
   // the antennas, runs the demodulator (FrontEnd::demod) and has the sound and the Sound filter,
   // _decoder the line quality and the picture decoder (FrontEnd::decode), as fpvDROID's FrontEnd allows
   struct Job {
-    std::vector<std::complex<float>> a; // the joined samples (for the line quality)
+    std::vector<std::complex<float>> a; // the joined samples (for the line quality; an AIC8800D80's: every kThin-th)
+    size_t n = 0;                       // how many there were
     kp::Demodulated d;                  // the discriminator's output, and the samples lost just before it (its cut)
   };
   void decoder();
@@ -297,6 +301,8 @@ private:
   uint64_t _next_seq = 0;
   std::shared_ptr<kp::Combiner> _comb = std::make_shared<kp::Combiner>();
   std::unique_ptr<kp::LineQuality> _lq;
+  std::mutex _lq_m; // (the drawing can have a thread of its own, and asks it: decode.cpp, kDrawThread)
+  std::atomic<bool> _acquiring{true}, _upper{false}; // ... and these, as the decoder last had them
   std::unique_ptr<kp::FrontEnd> _fe;
   std::mutex _fe_m;
   mutable std::mutex _stats_m; // (held for a copy only: _fe_m is held for a whole bank's decoding, and the window asks)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "decode.h"
+#include "aic_samples.h"
 
 #include <fcntl.h>
 #include <pthread.h>
@@ -42,6 +43,18 @@ double boot_s() {
   clock_gettime(CLOCK_BOOTTIME, &t);
   return static_cast<double>(t.tv_sec) + 1e-9 * static_cast<double>(t.tv_nsec);
 }
+// The decoder's drawing on a thread of its own: for processors on which one core is too slow for it (a Cortex-A55), and there it takes some 13 % more
+// work in all. The pictures then come on that thread
+#ifndef FPVNOW_DRAW_THREAD
+#ifdef __aarch64__
+#define FPVNOW_DRAW_THREAD true
+#else
+#define FPVNOW_DRAW_THREAD false
+#endif
+#endif
+static constexpr bool kDrawThread = FPVNOW_DRAW_THREAD;
+static constexpr size_t kThin = 4; // an AIC8800D80's samples: one of so many for the line quality and the level (its processor has little time)
+
 double steady_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 const char *raise_priority() {
@@ -236,13 +249,13 @@ Adapter::Adapter(int index, PciFeed &feed, double gain_db, const kp::PictureOpts
   _player = std::thread([this] { read_feed(); });
 }
 
-Adapter::Adapter(int index, PciFeed &feed, std::shared_ptr<BankSink> from, double gain_db, const kp::PictureOpts &opts, Picture &pic)
+Adapter::Adapter(int index, PciFeed &feed, std::shared_ptr<BankSink> from, double gain_db, const kp::PictureOpts &opts, Picture &pic, bool aic)
     : _from(std::move(from)), _i(index), _freq(0), _pic(pic), _rx(std::make_shared<Logger>()) {
-  _feed = &feed;
+  _feed = &feed, _aic = aic;
   _opts = opts;
   _rs.freq = feed.want_hz;
-  _caps.gain_max = wsdr::Receiver::gain_max(true), _caps.chip = "PCIe card";
-  _rs.gain_db = _gain = std::min(gain_db, _caps.gain_max);
+  _caps.gain_max = aic ? 54 : wsdr::Receiver::gain_max(true), _caps.chip = aic ? "AIC8800D80" : "PCIe card";
+  _rs.gain_db = _gain = std::min(gain_db, _caps.gain_max), _rs.agc = aic;
   _caps.min_rate_sel = 1; // (continuous)
   _mode = Mode::Park;
   _thread = std::thread([this] { run(); });
@@ -415,6 +428,7 @@ Adapter::~Adapter() {
   }
   _jcv.notify_one();
   _decoder_thread.join();
+  _fe.reset(); // (its drawing's thread too, while what it draws into is there)
   _rx.close();
 }
 
@@ -516,7 +530,7 @@ wsdr::RxSettings Adapter::for_chip() const {
   s.rest_us = _mode == Mode::Elrs ? 1000 : 0; // (not for a picture: it would be so much later)
   if (_mode == Mode::Watch && _mt)
     s.freq = std::floor((s.freq - 4e6) / 5e6) * 5e6;
-  else if (_mode == Mode::Watch && _caps.min_rate_sel <= 1)
+  else if (_mode == Mode::Watch && _caps.min_rate_sel <= 1 && !_aic) // (an AIC8800D80: right on it, at any MHz, and the decoder has no turning to do)
     s.freq = std::ceil((s.freq + (_feed ? 3e6 : 4e6)) / 5e6) * 5e6;
   return s;
 }
@@ -524,7 +538,7 @@ wsdr::RxSettings Adapter::for_chip() const {
 void Adapter::apply() {
   const wsdr::RxSettings s = for_chip();
   if (_feed)
-    _feed->want_hz = s.freq, _feed->want_igi = wsdr::Receiver::igi_for(s.gain_db, true);
+    _feed->want_hz = s.freq, _feed->want_igi = !_aic ? wsdr::Receiver::igi_for(s.gain_db, true) : s.agc ? -1 : static_cast<int>(std::lround(s.gain_db));
   else if (!_replaying && !_away)
     _rx.set(s);
 }
@@ -554,8 +568,9 @@ void Adapter::tune(double hz) {
 
 void Adapter::set_gain(double db) {
   std::lock_guard<std::mutex> l(_set_m);
-  if (_rs.agc)
+  if (_rs.agc && !_aic)
     return;
+  _rs.agc = false;
   _rs.gain_db = _gain = std::min(db, _caps.gain_max);
   apply();
 }
@@ -567,6 +582,8 @@ int Adapter::gain_now() const {
 
 void Adapter::steer_gain() {
   std::lock_guard<std::mutex> l(_set_m);
+  if (_aic && !_rs.agc) // (its chip's own control)
+    return _rs.agc = true, apply();
   const float lv = _level;
   if (_replaying || _rs.agc || lost() || _mode != Mode::Watch || lv < -150 || (lv >= -22 && lv <= -7)) // (-150: no level yet)
     return;
@@ -613,6 +630,8 @@ bool Adapter::too_slow_for_elrs() const {
 }
 
 void Adapter::unpack_a(const Bank &b) {
+  if (_aic)
+    return aic_floats(b.data.data(), b.bytes, 1, _a);
   const size_t n = b.bytes / 8;
   _a.resize(n);
   for (size_t k = 0; k < n; k++) {
@@ -767,7 +786,7 @@ void Adapter::run() {
       else if (mode == Mode::Elrs)
         elrs_bank(*b);
       // (not decoding: the merge is not to wait for this adapter)
-      _pic.none(_i, b->meta.t_utc + static_cast<double>(b->bytes / 8) / b->meta.fs);
+      _pic.none(_i, b->meta.t_utc + static_cast<double>(samples(*b)) / b->meta.fs);
     }
     std::lock_guard<std::mutex> l(_m);
     _spare.push_back(std::move(b));
@@ -776,7 +795,7 @@ void Adapter::run() {
 
 void Adapter::decode(const Bank &b) {
   const wsdr::BankMeta &m = b.meta;
-  const size_t n = b.bytes / 8;
+  const size_t n = samples(b);
   {
     std::lock_guard<std::mutex> l(_jm);
     if (_jobs.size() > 512) { // (_decoder 100 ms behind: this bank goes, and the next one finds it missing)
@@ -803,22 +822,29 @@ void Adapter::decode(const Bank &b) {
     // (the carrier within the stream: a bank from before a retune can have it far outside, and the weights come out NaN)
     const double clock_hz = _bu ? kp::AdapterLines::clock_from(m.centre_hz) : 0;
     _comb->reset(kp::Combiner::Stream{_fs, std::clamp(_freq - m.centre_hz, -_fs / 2, _fs / 2), clock_hz});
+    _fe.reset(); // (its drawing is over)
     // (with the comb filter a PAL line is drawn two lines later)
-    _lq = std::make_unique<kp::LineQuality>(_fs, kp::LineQuality::kLag + (opts.comb ? 2 * kp::LineQuality::kLine : 0));
+    _lq = std::make_unique<kp::LineQuality>(_aic ? _fs / kThin : _fs, kp::LineQuality::kLag + (opts.comb ? 2 * kp::LineQuality::kLine : 0));
     _fe = std::make_unique<kp::FrontEnd>(
         _fs, _freq - m.centre_hz,
         [this](const kp::Frame &f) { // (to the merge: in strips, also with one adapter, or whole fields)
+          if constexpr (kDrawThread)
+            [[maybe_unused]] static thread_local const char *const raised = raise_priority();
           const bool strips = _pic.strips();
-          if (f.times.t_first <= 0 || f.y1 <= f.y0 || _fe->stats().acquiring || (!strips && !f.finished()))
+          if (f.times.t_first <= 0 || f.y1 <= f.y0 || (kDrawThread ? _acquiring.load() : _fe->stats().acquiring) || (!strips && !f.finished()))
             return;
           _q.resize(f.height, kp::LineQuality::kNone);
-          _lq->rows(f, _q);
+          {
+            std::lock_guard<std::mutex> q(_lq_m);
+            _lq->rows(f, _q);
+          }
           if (f.finished())
             note_picture();
-          const bool upper = _fe->stats().field == 1; // (a field's last lines go out before the next begins)
+          const bool upper = kDrawThread ? _upper.load() : _fe->stats().field == 1; // (a field's last lines go out before the next begins)
           strips ? _pic.strip(_i, f, _q, upper) : _pic.field(_i, f, _q, upper);
         },
-        kp::DecoderOpts{.clock_hz = clock_hz}, opts);
+        kp::DecoderOpts{.full_scale = _aic ? kAicFull : 2048, .clock_hz = clock_hz, .draw_thread = kDrawThread}, opts);
+    _acquiring = true;
     note_stats(_fe->stats());
     _next_seq = m.seq;
   } else if (m.seq != _next_seq) { // banks lost in between
@@ -826,15 +852,29 @@ void Adapter::decode(const Bank &b) {
     _comb->cut();
   }
   _next_seq = m.seq + 1;
-  std::vector<kp::cf> &a = _in.as_floats(n);
-  _b.resize(n);
-  unpack(b.data.data(), n, a.data(), _b.data());
+  if (!_aic) {
+    std::vector<kp::cf> &a = _in.as_floats(n);
+    _b.resize(n);
+    unpack(b.data.data(), n, a.data(), _b.data());
+  } else {
+    aic_floats(b.data.data(), n, kThin, _a);
+#ifdef __aarch64__
+    if (_fe->takes_halves()) {
+      _in.as_halves(n);
+      kp::aic8800_halves(b.data.data(), n, _in.r.data(), _in.i.data());
+    } else
+#endif
+      aic_floats(b.data.data(), n, 1, _in.as_floats(n));
+  }
+  std::vector<kp::cf> &a = _aic ? _a : _in.iq; // (an AIC8800D80's: the few)
   {
+    const size_t each = _aic ? 4 : 16, count = (a.size() + each - 1) / each;
+    const double full = _aic ? kAicFull : 2048;
     double pa = 0, pb = 0;
-    for (size_t k = 0; k < n; k += 16)
+    for (size_t k = 0; k < a.size(); k += each)
       pa += std::norm(a[k]), pb += m.paths > 1 ? std::norm(_b[k]) : 0;
-    const double p = std::max(pa, pb) / static_cast<double>((n + 15) / 16);
-    const float lv = static_cast<float>(10 * std::log10(std::max(p, 1e-9) / (2048.0 * 2048.0)));
+    const double p = std::max(pa, pb) / static_cast<double>(count);
+    const float lv = static_cast<float>(10 * std::log10(std::max(p, 1e-9) / (full * full)));
     const float w = static_cast<float>(static_cast<double>(n) / _fs / 0.512); // (half a second)
     _level = _level < -900 ? lv : _level * (1 - w) + lv * w;
     _centre = m.centre_hz;
@@ -854,18 +894,19 @@ void Adapter::decode(const Bank &b) {
   if (!j)
     j = std::make_unique<Job>();
   _fe->demod(_in, j->d, cut);
-  j->a.swap(a); // (demod() has read them; the next bank is written over all of what is there now)
+  j->a.swap(a), j->n = n; // (demod() has read them; the next bank is written over all of what is there now)
   j->d.t_end = m.t_utc + static_cast<double>(n) / _fs; // the capture time of the bank's last sample
   // The sound, and the Sound filter after it, on this thread. MEASURED on a Steam Deck: with the filter on _decoder its own
   // card's strips came late (6 to 8 % over 5 ms, under 1 % so); on a weak signal, where this thread has the most to do,
   // an 8812BU's runs differed as much among themselves as between the two
-  if (!_from && _pic.sound_from(_i)) { // (the discriminator's output: 20 MS/s, of 40 or 20; before the Sound filter takes it out)
+  const bool sounds = !_from || _aic; // (a simulator has none)
+  if (sounds && _pic.sound_from(_i)) { // (the discriminator's output: 20 MS/s, of 40 or 20; before the Sound filter takes it out)
     _fm.skip(j->d.cut.lost);
     _fm.feed(j->d.d.data(), j->d.d.size(), [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, j->d.t_end, _fm.carrier()); });
   }
   // (not while the demodulator follows a weak signal's carrier, which gives d.noisy: this thread has the most to do then,
   // and the stripes are gone from the picture long before)
-  if (!_from && _pic.sound_trap() && j->d.noisy.empty())
+  if (sounds && _pic.sound_trap() && j->d.noisy.empty())
     _trap.tune(_pic.sound_carrier()), _trap.run(j->d.d.data(), j->d.d.size());
   {
     std::lock_guard<std::mutex> l(_jm);
@@ -896,18 +937,22 @@ void Adapter::decoder() {
     }
     {
       std::lock_guard<std::mutex> l(_fe_m);
-      if (j->d.cut.lost)
-        _lq->lost();
-      _lq->feed(j->a.data(), j->a.size(), j->d.t_end);
+      {
+        std::lock_guard<std::mutex> q(_lq_m);
+        if (j->d.cut.lost)
+          _lq->lost();
+        _lq->feed(j->a.data(), j->a.size(), j->d.t_end);
+      }
       _fe->decode(j->d);
       const kp::DecoderStats st = _fe->stats();
+      _acquiring = st.acquiring, _upper = st.field == 1;
       note_stats(st);
       if (st.acquiring) // (searching gives no fields: the other adapter is not to wait for it)
         _pic.none(_i, j->d.t_end);
       // Following a weak carrier, the decoder can hold on to noise once the signal is gone, or to a wrong start: with
       // under half of the lines locked (averaged over 0.7 s), it starts anew. A weak
       // picture has over 80 %, one barely to be made out about 60
-      _locked += st.acquiring || !_follow ? 1 - _locked : (st.lock_recent - _locked) * static_cast<float>(j->a.size() / _fs / 0.7);
+      _locked += st.acquiring || !_follow ? 1 - _locked : (st.lock_recent - _locked) * static_cast<float>(static_cast<double>(j->n) / _fs / 0.7);
       if (_locked < 0.5f)
         _locked = 1, _redo = true;
     }

@@ -1086,7 +1086,24 @@ void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
     y += switch_row(p, c, y, "Sound", !st.sound ? "No sound coming in" : _s.digital ? "From the camera's microphone" : "From the video transmitter", _s.sound, [this](bool on) { _s.sound = on, _s.save(), _a.sound(); });
     divider(p, c, y);
   }
-  switch_row(p, c, y, "Full screen", "Also F, F11 or a double click", fullscreen, [this](bool) { _a.fullscreen(); });
+  if (!screen || !screen->any()) {
+    switch_row(p, c, y, "Full screen", "Also F, F11 or a double click", fullscreen, [this](bool) { _a.fullscreen(); });
+    return;
+  }
+  const float w = dp(200), h = setting_row(p, c, y, "Screen", screen->words(_now), w);
+  const Rect at{c.x + c.w - w, y + (h - dp(kRowDp)) / 2, w, dp(kRowDp)};
+  std::vector<std::string> names;
+  for (const ScreenMode &m : screen->list())
+    names.push_back(m.name());
+  if (screen->trial()) { // (a button in the list's place: what was picked is kept with the same key pressed again)
+    p.rect(at.x, at.y, at.w, at.h, skin::kWhite, at.h / 2);
+    const std::string keep = "Keep";
+    p.text(at.x + (at.w - p.width(keep, sp(13.5f))) / 2, at.y + at.h / 2 + dp(4.5f), keep, sp(13.5f), skin::kOnLight);
+    hit(at, at.h / 2, [this] { screen->keep(); });
+    _items.back().does = "Keep";
+  } else {
+    dropdown(p, at, names, screen->at(), [this](int i) { screen->pick(i, _now); });
+  }
 }
 
 void Menu::page_picture(Painter &p, Rect c) {
@@ -1179,7 +1196,7 @@ float Menu::elrs_source(Painter &p, Rect c, float y, const MenuState &st) {
   for (const AdapterRow &r : st.adapters) {
     rx2 |= r.kind == AdapterRow::Kind::Second, only |= r.kind == AdapterRow::Kind::Elrs;
     // (not while it carries the digital link: that would be gone)
-    card |= r.kind == AdapterRow::Kind::Card && !(_s.digital && r.video && (_s.tx_port == kCardPlace || st.tx_port == kCardPlace || (_s.card == Job::Picture && st.tx_ports.empty())));
+    card |= r.kind == AdapterRow::Kind::Card && r.elrs && !(_s.digital && r.video && (_s.tx_port == kCardPlace || st.tx_port == kCardPlace || (_s.card == Job::Picture && st.tx_ports.empty())));
   }
   offer(kCard, "Built-in", card);
   offer(kRx2, only ? "USB" : "RX2", rx2 || only);

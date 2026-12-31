@@ -545,11 +545,11 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
                 : card_job == Job::Elrs ? card_rx->lost() ? stopped() : elrs.adapter_words(card_rx->lost_banks())
                                       : video(*card_rx, card->tag, static_cast<size_t>(card_slot));
       if (!o_sim)
-        m.adapters.push_back({Kind::Card, card->title(), words});
+        m.adapters.push_back({Kind::Card, card->title(), words, false, card->elrs()});
     }
     if (o_sim) { // (not shown: what its Radio offers)
       if (own)
-        m.adapters.push_back({Kind::Card, own->title(), ""});
+        m.adapters.push_back({Kind::Card, own->title(), "", false, own->elrs()});
       if (usb_elrs)
         m.adapters.push_back({Kind::Elrs, "", ""});
     }
@@ -557,7 +557,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       m.gain_max = std::max(1, (adapters.empty() ? card_rx : adapters[0])->gain_max());
     m.can_scan = scanner() != nullptr;
     m.ready = m.can_scan && replay.empty() && !seen;
-    m.elrs_tab = replay.empty() && (adapters.size() >= 2 || has_cu || card);
+    m.elrs_tab = replay.empty() && (adapters.size() >= 2 || has_cu || (card && card->elrs()));
     if (o_sim) {
       elrs.show(o, s, !listener.on() ? "" : own && s.card == Job::Elrs ? ElrsView::card(*own) : ElrsView::rx2());
       if (!listener.on() && s.card == Job::Elrs)

@@ -20,7 +20,7 @@ constexpr int kSpan = 256;          // samples worked on together, and of one pl
 constexpr size_t kNoise = 1 << 17;  // (0.5 MB: more would take the cache from the decoder)
 
 // The two functions with nearly all of the work, twice on a PC: also for processors with AVX2 and FMA, chosen as the program starts
-#ifdef __x86_64__
+#if defined(__x86_64__) && !defined(__SANITIZE_THREAD__) // (which such a choice does not start under)
 #define FAST __attribute__((target_clones("default", "arch=x86-64-v3")))
 #else
 #define FAST

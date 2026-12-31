@@ -6,6 +6,7 @@
 
 #include <cstdio>
 
+#include "aic_card.h"
 #include "mt_mode.h"
 #include "pci_card.h"
 
@@ -18,6 +19,8 @@ std::unique_ptr<Card> find_card() {
     return std::make_unique<MtCard>(mt, mt_at);
   if (const std::string at = PciCard::find(); !at.empty())
     return std::make_unique<PciCard>(at);
+  if (AicCard::there())
+    return std::make_unique<AicCard>();
   return nullptr;
 }
 
