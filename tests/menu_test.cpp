@@ -51,6 +51,7 @@ struct Bench {
     a.transmitter = [this] { did += "tx " + s.tx_port + ";"; };
     a.move = [this](int ch) { did += "move " + std::to_string(ch) + ";"; };
     a.camera = [this](int id) { did += "camera " + std::to_string(id) + ";"; };
+    a.quality = [this](const std::string &q) { did += "quality " + q + ";"; };
     a.key = [this](const std::string &k) { did += "key '" + k + "';"; };
     a.setting = [this](const std::string &k, const std::string &v) { did += k + "=" + v + ";"; };
     m.tell(a);
@@ -220,9 +221,69 @@ int main() {
     b.st.commands = true, b.st.quality = "8000";
     b.st.settings = {{"txpwr_auto", "0"}, {"txpwr_qdb", "-48"}, {"fec", "auto"}, {"card", "1"}, {"rec", "0"}, {"rec_boot", "0"}};
     b.draw();
-    CHECK(b.go("SDSDDS") == "txpwr_qdb=-12;");
+    CHECK(b.go("SDDSDDS") == "txpwr_qdb=-12;");
     CHECK(b.go("SDD").empty());
     b.st.settings.erase("txpwr_auto"), b.draw();
+    CHECK(b.go("S").empty());
+  }
+  { // the link modes by the channel's width, in two rows; with an adapter without 10 MHz that row is there too, and does nothing
+    Bench b(true, 3);
+    b.st.commands = b.st.has_10 = true, b.st.quality = "4000", b.st.settings = {{"fec", "auto"}};
+    b.draw();
+    CHECK(b.go("SDS") == "quality 1500;");
+    b.st.quality = "1500", b.draw();
+    CHECK(b.go("S").empty() && b.go("USDS") == "quality auto60;"); // (the one it has; back to 20 MHz)
+    Bench w(true, 3);
+    w.st.commands = true, w.st.quality = "4000", w.st.settings = {{"fec", "auto"}};
+    w.draw();
+    CHECK(w.go("SDS").empty() && w.go("USUS") == "quality auto60;");
+  }
+  { // the camera takes no commands for a while: its settings stay where they are, and neither a click nor a step does anything
+    const auto clicks = [](Bench &b) { // what clicks all over the page do, but for the key's
+      b.did.clear();
+      for (float y = 80; y < 800; y += 8)
+        for (float x = 340; x < 1250; x += 20)
+          if (b.m.press(x, y), b.m.release(), b.did.rfind("key", 0) == 0)
+            b.did.clear();
+      return b.did;
+    };
+    Bench b(true, 3);
+    b.st.camera_name = "0007", b.st.has_10 = b.st.commands = true, b.st.quality = "auto", b.st.locked_note = "Changing";
+    b.st.settings = {{"txpwr_auto", "1"}, {"txpwr_qdb", "-48"}, {"fec", "auto"}, {"card", "1"}, {"rec", "0"}, {"rec_boot", "0"}};
+    b.draw();
+    CHECK(clicks(b).find("quality 1500") != std::string::npos && b.did.find("fec=on") != std::string::npos);
+    CHECK(b.go("SDS") == "quality 1500;");
+    b.st.commands = false, b.st.quality.clear(), b.st.settings.clear(), b.draw();
+    CHECK(b.go("SS").empty() && clicks(b).empty());
+    b.st.commands = true, b.st.quality = "1500", b.draw(); // (its settings come a moment later)
+    CHECK(clicks(b).find("quality auto") != std::string::npos && b.did.find("fec") == std::string::npos);
+    b.st.settings = {{"fec", "auto"}}, b.draw();
+    CHECK(clicks(b).find("fec=on") != std::string::npos);
+    b.st.commands = false, b.st.camera_name = "0008", b.draw(); // (another camera's are not shown for it)
+    CHECK(clicks(b).empty());
+    const auto key_at = [](Bench &b) { // how far down the key's row is: under the settings, where there are any
+      for (int y = 80; y < 800; y += 8)
+        for (int x = 340; x < 1250; x += 20)
+          if (b.did.clear(), b.m.press(static_cast<float>(x), static_cast<float>(y)), b.m.release(), b.did.rfind("key", 0) == 0)
+            return y;
+      return 0;
+    };
+    Bench other(true, 3), none(true, 3); // (nor when that one takes commands and has said none itself)
+    for (Bench *o : {&other, &none})
+      o->st.has_key = o->st.commands = true, o->st.quality = "auto", o->st.camera_name = "0007";
+    other.st.settings = {{"fec", "auto"}, {"rec_boot", "0"}}, other.draw(), none.draw();
+    const int with = key_at(other);
+    other.st.settings.clear(), other.draw();
+    CHECK(key_at(other) == with); // (its own stay)
+    other.st.camera_name = "0008", other.draw();
+    CHECK(key_at(none) > 0 && with > key_at(none) && key_at(other) == key_at(none));
+  }
+  { // the one chosen is heard by the scan on its channel at the other width: its button watches it there; not while it is heard where it is
+    Bench b(true, 0);
+    b.s.camera_id = 7, b.st.camera = "x", b.st.camera_name = "0007", b.st.camera_channel = 60, b.st.camera_width = 20, b.st.scan_age = 0;
+    b.st.cameras = {{7, "0007", "", false, 60, 3, 10}}, b.draw();
+    CHECK(b.go("SS") == "camera 7;");
+    b.st.camera_bars = 3, b.draw();
     CHECK(b.go("S").empty());
   }
   { // the link drops: what is left there is the key, and the next Select does not forget it

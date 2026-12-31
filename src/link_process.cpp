@@ -164,7 +164,7 @@ void LinkProcess::read_scan() {
         if (const auto k = std::find(std::begin(kCameraChannels), std::end(kCameraChannels), o.at("ch").get<int>()); k != std::end(kCameraChannels) && o.at("busy_pct").is_number())
           _scan.busy[static_cast<size_t>(k - std::begin(kCameraChannels))] = o.at("busy_pct");
     for (const auto &h : j.at("hits"))
-      _scan.found.push_back({std::stoi(h.at("id").get<std::string>(), nullptr, 16), h.at("ch"), h.at("rssi"), h.at("km"), h.at("view_only_why") == "other_ground"});
+      _scan.found.push_back({std::stoi(h.at("id").get<std::string>(), nullptr, 16), h.at("ch"), h.at("width"), h.at("rssi"), h.at("km"), h.at("view_only_why") == "other_ground"});
   } catch (const std::exception &) { // (no answer: asked again at the next tick)
   }
 }
@@ -279,11 +279,14 @@ bool LinkProcess::let_go() {
 void LinkProcess::tick(bool picture, bool clean) {
   read_live();
   follow_setting(picture, clean);
-  if (_live_at > _started && _live.channel > 0 && _want.camera == _runs.camera && _want.channel == _runs.channel && _live.channel != _want.channel) { // (a move that held)
-    _want.channel = _runs.channel = _live.channel;
+  // (not one on trial; an adapter without 10 says nothing about the camera's, unless it hears it)
+  const int width = _live.moving_to == 0 && (_live.has_10 || _live.received.value_or(0) > 0) ? _live.width : _want.width;
+  if (_live_at > _started && _live.channel > 0 && _want.camera == _runs.camera && _want.channel == _runs.channel && _want.width == _runs.width &&
+      (_live.channel != _want.channel || width != _want.width)) { // (a move or a change of width that held)
+    _want.channel = _runs.channel = _live.channel, _want.width = _runs.width = width;
     for (Camera &c : _scan.found) // (it is not where the scan saw it any more)
       if (c.id == _want.camera)
-        c.channel = _live.channel;
+        c.channel = _live.channel, c.width = width;
   }
   if (_scan.running)
     read_scan();
@@ -408,10 +411,11 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   const auto second = std::find_if(there.begin(), there.end(), [&](const Plugged &p) { return p.can_open && &p != a; });
   const std::string adapter = card ? card->link_adapter() : usb_spec(*a), ear = _want.adapters > 1 && second != there.end() ? usb_spec(*second) : "";
   const std::string state = card ? config_dir() + "/card" : _dir; // (root's files, there)
-  std::filesystem::remove(state + "/channel", ec); // (what a move left: it would go before --channel)
+  for (const char *left : {"/channel", "/width"}) // (what a move left: it would go before --channel and --width)
+    std::filesystem::remove(state + left, ec);
   char id[8];
   std::snprintf(id, sizeof id, "%04x", _want.camera);
-  std::vector<std::string> args{program, "--adapter", adapter, "--role", "1", "--link-id", id, "--channel", std::to_string(_want.channel),
+  std::vector<std::string> args{program, "--adapter", adapter, "--role", "1", "--link-id", id, "--channel", std::to_string(_want.channel), "--width", std::to_string(_want.width),
                                 "--state", state, "--video-out", _video, "--live-out", _live_name, "--http-local", "--http-port", std::to_string(_port = free_port())};
   const now::KnownAdapter *known = a ? now::known_adapter(a->vid, a->pid) : nullptr;
   if (const int km = known ? std::min(kRangeKm, now::range_km_max(*known)) : kRangeKm; km > 0) // (one that cannot wait longer: refused with it)
@@ -427,7 +431,7 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   const auto started = [&](const std::string &on) {
     _runs = _want, _asked = false, _started = steady_s();
     _problem.clear();
-    std::fprintf(stderr, "now_link: %s%s%s, camera %s on channel %d, %s\n", on.c_str(), ear.empty() ? "" : ", helped by ", ear.c_str(), id, _want.channel,
+    std::fprintf(stderr, "now_link: %s%s%s, camera %s on channel %d%s, %s\n", on.c_str(), ear.empty() ? "" : ", helped by ", ear.c_str(), id, _want.channel, _want.width == 10 ? " at 10 MHz" : "",
                  _want.retransmit ? "retransmission on (transmits)" : "receives only");
   };
   if (card) {
@@ -490,6 +494,11 @@ void LinkProcess::read_live() {
   const auto number = [&](const char *k) { return j.contains(k) && j[k].is_number_integer() ? j[k].get<int>() : 0; };
   l.channel = number("ch"), l.commands = number("cj") == 1;
   l.moving_to = text("jp").empty() || text("jp") == "idle" ? 0 : number("jc");
+  l.width = number("width") == 10 ? 10 : 20;
+  if (const auto w = j.find("widths"); w != j.end() && w->is_array())
+    l.has_10 = std::find(w->begin(), w->end(), 10) != w->end();
+  if (const auto w = j.find("width_change"); w != j.end() && w->is_object())
+    l.width_failed = w->value("state", "") == "reverted" || w->value("state", "") == "refused" ? w->value("n", 1) : 0;
   l.quality = j.contains("auto60") ? "auto60" : j.contains("auto") ? "auto" : number("cap") > 0 ? std::to_string(number("cap")) : "";
   if (const auto s = j.find("set"); s != j.end() && s->is_object())
     for (const auto &[k, v] : s->items())

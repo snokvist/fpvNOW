@@ -20,7 +20,7 @@ namespace fpv {
 
 class Card;
 
-// The Wi-Fi channels a camera can be on (now_link's: 5 GHz, 20 MHz)
+// The Wi-Fi channels a camera can be on (now_link's: 5 GHz, 20 MHz wide; in its 1500 kbit/s mode 10, which one at 20 does not hear)
 inline constexpr int kCameraChannels[] = {36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165};
 
 // The camera's key, kept in a file only its owner can read. typed: the camera's passphrase (8 to 63 printable ASCII
@@ -34,6 +34,7 @@ class LinkProcess {
 public:
   struct Config {
     int camera = 0, channel = 0; // its link id and Wi-Fi channel
+    int width = 20;              // ... in MHz: 20 or 10 (an adapter without 10 runs at 20 all the same)
     bool retransmit = true;      // false: nothing is sent at all (now_link --mute)
     int tx_qdb = 0;              // the transmit power, in quarter dB under the chip's own (0: that)
     int adapters = 2;            // at most: one the link's, the second, a USB one, only receives (now_link --ear)
@@ -49,7 +50,10 @@ public:
     std::string key;                                   // whose the camera holds: "ours", "other", "none", "" unknown
     bool other_ground = false;                         // the camera is linked to another one
     bool second = false;                               // the second adapter receives too
-    int channel = 0, moving_to = 0;                    // where the link is; a move under way (0: none)
+    int channel = 0, moving_to = 0;                    // where the link is; a move or a change of width under way (0: none)
+    int width = 20;                                    // MHz, in use now
+    bool has_10 = false;                               // the adapter can do 10 too
+    int width_failed = 0;                              // the last change of it, by now_link's count, did not come about: back as it was; 0: none, or it did
     bool commands = false;                             // the camera takes some: both ways, the same key
     std::string quality;                               // the camera's, as quality() takes it; "" unknown
     // The camera's settings, as setting() names them (waybeam-now's docs/ARCHITECTURE.md, wbn_set); empty: it does not say them
@@ -58,7 +62,7 @@ public:
   };
 
   struct Camera {
-    int id, channel, rssi;
+    int id, channel, width, rssi;
     std::string key;   // as Live::key
     bool other_ground; // linked to another viewer
   };
@@ -76,11 +80,12 @@ public:
   LinkProcess &operator=(const LinkProcess &) = delete;
   void set(const Config &c); // only another power: the link goes on; else started again with it
   void restart() { _runs.adapters = 0, _next = _card_from = 0; } // (with a new key; on another adapter)
-  void scan();                              // every channel for cameras: about 4 s, no picture meanwhile, nothing sent
+  void scan();                              // every channel for cameras, at 20 and then at 10 MHz: about 8 s, no picture meanwhile, nothing sent
   const Scan &scanned() const { return _scan; } // the last scan
   // Commands to the camera, which keeps them (Live::commands: when it takes them; Live says what came of them)
+  // "1500" is at 10 MHz: to it and from it both ends change together, as for a move
   // Neither while a setting is asked for: they stop the picture a new transmit power is tried by
-  void quality(const std::string &q) { if (!busy()) ask("POST /mode?kbps=" + q); } // "auto", "auto60" or kbit/s: "4000", "8000", "12000"
+  void quality(const std::string &q) { if (!busy()) ask("POST /mode?kbps=" + q); } // "auto", "auto60" or kbit/s: "1500", "4000", "8000", "12000"
   void move(int channel) { if (!busy()) ask("POST /jump?channel=" + std::to_string(channel)); } // both ends; back by themselves where it does not hold
   // One of the camera's settings: "fec", "on". One at a time: until busy() is over, another is not taken. A new transmit
   // power ("txpwr_qdb") is on trial: the camera goes back to the old one after 20 s unless it is told to keep it, which
@@ -88,7 +93,8 @@ public:
   void setting(const std::string &name, const std::string &value);
   bool busy() const { return _ask.n > 0; }
   const std::string &said() const { return _said; } // what becomes of it, or became of the last one; "": nothing to say
-  int channel() const { return _want.channel; } // (follows a move that held)
+  int channel() const { return _want.channel; } // (both follow a change that held)
+  int width() const { return _want.width; }
   // Often, on the thread that made it (the child ends with that thread). There is a picture now; most of it is undamaged
   void tick(bool picture, bool clean);
   // Often, in place of tick(), for a viewer that is to end: it is asked to, and true once all it used is free again (a card some seconds

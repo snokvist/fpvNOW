@@ -46,9 +46,9 @@ struct PerSecond {
   }
 };
 
-std::string name(int id, int channel) {
-  char b[48];
-  std::snprintf(b, sizeof b, "Camera %04X \xc2\xb7 channel %d", id, channel);
+std::string name(int id, int channel, int width) {
+  char b[64];
+  std::snprintf(b, sizeof b, "Camera %04X \xc2\xb7 channel %d%s", id, channel, width == 10 ? " \xc2\xb7 10 MHz" : "");
   return b;
 }
 
@@ -63,7 +63,7 @@ int bars_of(double dbm) { return dbm >= -60 ? 4 : dbm >= -70 ? 3 : dbm >= -78 ? 
 bool only_watch(const LinkProcess::Camera &c) { return c.other_ground || c.key == "other"; }
 
 LinkRow row(const LinkProcess::Camera &c, bool shown) {
-  return {c.id, short_name(c.id), c.other_ground ? ", has another viewer" : c.key == "other" ? ", has another key" : c.key == "ours" ? ", has your key" : "", shown, c.channel, bars_of(c.rssi)};
+  return {c.id, short_name(c.id), c.other_ground ? ", has another viewer" : c.key == "other" ? ", has another key" : c.key == "ours" ? ", has your key" : "", shown, c.channel, bars_of(c.rssi), c.width};
 }
 
 const char *heard(const LinkProcess::Live &l) {
@@ -112,6 +112,8 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         [&](const now::AccessUnit &au, double t) { recorder.frame(au, t); });
     bool seen = false;    // the camera chosen was heard on its channel: no page scans by itself any more
     int moving = 0;       // the channel the camera was last moved to (0: not moved)
+    double heard_at = 0;  // when it last was, or could not have been
+    int failed_seen = 0;  // the change of width whose failure is not said any more: another link mode was picked since
     std::string key_said; // (what became of the key typed last)
     // ExpressLRS beside it, by the second 8812BU, which then does not help the link, or by the computer's own card
     const bool radio = video_in.empty();
@@ -131,8 +133,8 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     // (no camera picked yet: now_link's own first id and channel, only to scan from: nothing is sent)
     const auto config = [&] {
       const int n = s.rx2 == Job::Picture ? adapters : 1;
-      return s.camera_id > 0 ? LinkProcess::Config{s.camera_id, s.camera_channel, s.retransmit, s.tx_qdb, n, s.tx_port, card_video()}
-                             : LinkProcess::Config{0x5742, 36, false, s.tx_qdb, n, s.tx_port, card_video()};
+      return s.camera_id > 0 ? LinkProcess::Config{s.camera_id, s.camera_channel, s.camera_width, s.retransmit, s.tx_qdb, n, s.tx_port, card_video()}
+                             : LinkProcess::Config{0x5742, 36, 20, false, s.tx_qdb, n, s.tx_port, card_video()};
     };
     if (radio)
       link.emplace(config(), in);
@@ -169,8 +171,8 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     actions.camera = [&](int id) {
       for (const LinkProcess::Camera &c : link->scanned().found)
         if (c.id == id) {
-          seen = seen && id == s.camera_id && c.channel == s.camera_channel;
-          s.camera_id = id, s.camera_channel = c.channel, moving = 0;
+          seen = seen && id == s.camera_id && c.channel == s.camera_channel && c.width == s.camera_width;
+          s.camera_id = id, s.camera_channel = c.channel, s.camera_width = c.width, moving = 0;
           if (only_watch(c))
             s.retransmit = false;
           s.save();
@@ -178,7 +180,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
           break;
         }
     };
-    actions.quality = [&](const std::string &q) { link->quality(q); };
+    actions.quality = [&](const std::string &q) { failed_seen = link->live().width_failed, link->quality(q); };
     actions.move = [&](int channel) { link->move(channel); };
     actions.setting = [&](const std::string &name, const std::string &value) { link->setting(name, value); };
     actions.key = [&](const std::string &typed) {
@@ -209,8 +211,9 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       else
         listener.close(); // (the link starts again, perhaps on the only adapter left: it goes first)
       const LinkProcess::Live live = link ? link->live() : LinkProcess::Live{};
-      if (link && s.camera_id > 0 && link->channel() != s.camera_channel) // (moved)
-        s.camera_channel = link->channel(), s.save();
+      if (link && s.camera_id > 0 && (link->channel() != s.camera_channel || link->width() != s.camera_width)) // (moved)
+        s.camera_channel = link->channel(), s.camera_width = link->width(), s.save();
+      const bool too_narrow = s.camera_id > 0 && s.camera_width == 10 && live.known && !live.has_10; // (nothing of the camera can be heard)
       const LinkProcess::Scan scan = link ? link->scanned() : LinkProcess::Scan{};
       rate.look(steady_s(), st);
       char b[96];
@@ -290,12 +293,20 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         o.status = s.digital ? "Starting the link" : "Ending the link";
       else if (link && !picked)
         o.status = "Pick a camera: click the picture";
+      else if (live.moving_to > 0 && !picture)
+        o.status = live.moving_to == s.camera_channel ? "Changing the channel's width" : "Moving to channel " + std::to_string(live.moving_to);
+      else if (too_narrow && !picture)
+        o.status = "The camera is at 10 MHz, which this adapter cannot do: use another one";
       else if (!picture)
-        o.status = live.received.value_or(0) > 0 ? "Video is coming in, no picture yet" : "No video from the camera on channel " + std::to_string(s.camera_channel);
+        o.status = live.received.value_or(0) > 0 ? "Video is coming in, no picture yet" : "No video from the camera on channel " + std::to_string(s.camera_channel) + (s.camera_width == 10 ? " at 10 MHz" : "");
       MenuState &m = o.menu;
       m.tone = picture ? MenuState::Tone::Locked : MenuState::Tone::Searching;
       m.headline = picture ? "" : scan.running ? "Scanning" : "No video";
-      m.detail = o.status.empty() ? "Watching " + name(s.camera_id, s.camera_channel) : link && live.known && !picked && !scan.running && link->problem().empty() ? "Pick a camera: click yours" : o.status;
+      m.detail = o.status.empty() ? "Watching " + name(s.camera_id, s.camera_channel, s.camera_width) : link && live.known && !picked && !scan.running && link->problem().empty() ? "Pick a camera: click yours" : o.status;
+      if (picture || !live.known || live.up || live.received.value_or(0) > 0 || live.moving_to > 0 || scan.running)
+        heard_at = steady_s();
+      if (seen && !too_narrow && steady_s() > heard_at + 10) // (another link mode may stop the picture for that long)
+        m.detail += ". Update (Channel) looks for it"; // (it may be on another channel or width)
       m.scanning = scan.running, m.scan_step = scan.step, m.scan_steps = scan.steps, m.busy = scan.busy;
       m.can_scan = link && live.known;
       seen = seen || picture || live.received.value_or(0) > 0;
@@ -306,9 +317,9 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         return std::pair(a.key == "ours", a.rssi) > std::pair(b.key == "ours", b.rssi);
       });
       for (const LinkProcess::Camera &c : found)
-        m.cameras.push_back(row(c, c.id == s.camera_id && c.channel == s.camera_channel));
+        m.cameras.push_back(row(c, c.id == s.camera_id && c.channel == s.camera_channel && c.width == s.camera_width));
       if (picked)
-        m.camera = name(s.camera_id, s.camera_channel), m.camera_note = heard(live), m.camera_name = short_name(s.camera_id), m.camera_bars = live.rssi && live.received.value_or(0) > 0 ? bars_of(*live.rssi) : 0;
+        m.camera = name(s.camera_id, s.camera_channel, s.camera_width), m.camera_note = heard(live), m.camera_name = short_name(s.camera_id), m.camera_bars = live.rssi && live.received.value_or(0) > 0 ? bars_of(*live.rssi) : 0;
       if (radio && (s.retransmit || can_carry) && link->adapters().size() + can_carry > 1) {
         m.tx_port = link->port();
         if (m.tx_port.empty()) { // (on its way: the one it will be)
@@ -334,7 +345,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
           m.tx_note += ". The other one is on ELRS";
       }
       if (two() || rx2_elrs())
-        m.adapters.push_back({AdapterRow::Kind::Second, "Second adapter", rx2_elrs() ? listener.words(elrs) : s.rx2 == Job::Off ? "Not used" : !live.known ? "Starting" : live.second ? "Helps to receive the video" : "Not helping now"});
+        m.adapters.push_back({AdapterRow::Kind::Second, "Second adapter", rx2_elrs() ? listener.words(elrs) : s.rx2 == Job::Off ? "Not used" : !live.known ? "Starting" : live.second ? "Helps to receive the video" : s.camera_width == 10 ? "Not helping: not every adapter can do 10 MHz" : "Not helping now"});
       if (card) {
         const std::string why = card->words();
         m.adapters.push_back({AdapterRow::Kind::Card, card->title(), card_video() && !card_tx() && !link->adapters().empty() ? "Takes over when no USB adapter is plugged in"
@@ -352,9 +363,12 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
         m.elrs_note = card_elrs() && !card->words().empty() ? card->words() : listener.deaf(s);
       m.has_key = has_link_key();
       m.commands = live.commands && live.moving_to == 0, m.quality = live.quality, m.camera_channel = picked ? s.camera_channel : 0;
+      m.camera_width = s.camera_width, m.has_10 = live.has_10;
+      m.range_note = live.width_failed && live.width_failed != failed_seen ? "The change of width did not come about: the camera did not hear it, or the link did not hold" : "";
       if (live.moving_to > 0)
         moving = live.moving_to;
       m.move_note = link && link->busy()                    ? link->said()
+                    : live.moving_to > 0 && live.moving_to == s.camera_channel ? "Changing the channel's width: it goes back by itself if the link does not hold"
                     : live.moving_to > 0                      ? "Moving to channel " + std::to_string(moving) + ": it goes back by itself if the link does not hold there"
                     : !picked                               ? "Press your camera once it is found"
                     : !live.commands                        ? std::string("Press a camera to watch it. Yours cannot move. ") + locked(live, picked, s.retransmit, m.has_key, false)
