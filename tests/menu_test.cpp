@@ -99,6 +99,8 @@ int main() {
     Bench b(true, 0);
     b.st.commands = true, b.st.camera_channel = 60, b.draw();
     CHECK(b.go("SSS").empty());
+    CHECK(b.go("DSUS").empty());           // (not scanned: it may not be free)
+    b.st.scan_age = 0, b.draw();
     CHECK(b.go("DS") == "move 64;");
     const auto first = [&](const char *note) { // where the first button begins: whatever is said over it
       b.st.move_note = note, b.did.clear(), b.draw();
@@ -113,7 +115,7 @@ int main() {
   }
   { // a channel with a camera on it: that one is watched; a free one: the camera goes there, where it takes commands
     Bench b(true, 0);
-    b.s.camera_id = 7, b.st.camera = "x", b.st.camera_name = "0007", b.st.camera_channel = 36, b.st.camera_bars = 4, b.st.commands = true;
+    b.s.camera_id = 7, b.st.camera = "x", b.st.camera_name = "0007", b.st.camera_channel = 36, b.st.camera_bars = 4, b.st.commands = true, b.st.scan_age = 0;
     b.st.cameras = {{7, "0007", "", false, 44, 3}, {8, "0008", "", false, 40, 2}, {9, "0009", "", false, 40, 3}}, b.draw();
     CHECK(b.go("SS").empty());             // (its own)
     CHECK(b.go("DS") == "camera 9;");      // (of two the stronger)
@@ -123,7 +125,7 @@ int main() {
     b.st.camera_bars = 4;
     b.st.commands = false, b.draw();
     CHECK(b.go("DS").empty() && b.go("US") == "camera 7;" && b.go("US") == "camera 9;"); // (nothing moves; watching needs no commands)
-    b.st.scanning = b.st.commands = true, b.draw(); // (what a scan has found is watched at once; nothing is moved meanwhile)
+    b.st.scanning = b.st.commands = true, b.st.scan_age = -1, b.draw(); // (what a scan has found is watched at once; nothing is moved meanwhile)
     CHECK(b.go("S") == "camera 9;" && b.go("US").empty() && b.go("DDDS").empty());
     Bench n(true, 0); // no camera picked: in at Update, and what was found is next
     CHECK(n.go("SS") == "scan;");

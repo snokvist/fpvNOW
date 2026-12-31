@@ -131,7 +131,7 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   was, filled as it goes (your camera's own video counts too; one look of 140 ms each, so scan again before you trust a quiet one; an MT7922 or MT7921 does not measure it, and scans in 10 s). A channel with a camera on it
   is filled, and shows its name and signal: a click watches that camera. The others are outlines. With the mouse over a channel (or the steps on it) the line beside Update says what it is, and what a click does. Two on one channel: the button has the stronger, the chart both names, to click too. One that is linked to
   another viewer, or has another key than yours, is opened with Retransmission off, and it stays off until you turn it on. A click on a
-  free channel moves your camera there, under the same conditions as Camera settings: a move takes both ends along and goes back by itself where the link does not
+  free channel moves your camera there (once a scan has run to its end: until then these are dim and do nothing), under the same conditions as Camera settings: a move takes both ends along and goes back by itself where the link does not
   hold. On the ground, not in flight.
 - **View:** the figures, the camera's **sound** (on by default; played about 40 ms after it comes, a lost or late piece made
   up for by the decoder), full screen.

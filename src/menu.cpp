@@ -954,7 +954,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
       named = r, marked = static_cast<int>(std::find(std::begin(kCameraChannels), std::end(kCameraChannels), r.channel) - std::begin(kCameraChannels));
   if (marked >= kChannels)
     marked = -1;
-  const bool can = st.commands && !st.scanning; // (move it)
+  const bool can = st.commands && st.scan_age >= 0; // (move it: once a scan has ended; a channel nobody has looked at looks like a free one)
   const float gap = dp(kTileGapDp), w = (c.w - (kAcross - 1) * gap) / kAcross, ch_h = dp(40);
   for (int i = 0; i < kChannels; i++) {
     const int ch = kCameraChannels[i];

@@ -359,6 +359,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
                     : !picked                               ? "Press your camera once it is found"
                     : !live.commands                        ? std::string("Press a camera to watch it. Yours cannot move. ") + locked(live, picked, s.retransmit, m.has_key, false)
                     : moving > 0 && moving != s.camera_channel ? "The link did not hold on channel " + std::to_string(moving) + ": back on " + std::to_string(s.camera_channel)
+                    : !scan.done                            ? "Press a camera to watch it. Yours can move once a scan has looked for free channels"
                                                             : "Press a camera to watch it, or a free channel to move yours there, on the ground";
       m.locked_note = live.moving_to > 0 || (link && link->busy()) ? m.move_note : locked(live, picked, s.retransmit, m.has_key, true);
       m.settings = live.settings;
