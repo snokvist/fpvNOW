@@ -41,7 +41,7 @@ runs the adapters without the kernel.
 
 | Analog: channels | Digital: channels |
 |---|---|
-| ![The menu on Analog, Channel, after a scan: three transmitters found, each with how strong it is](docs/images/menu-analog.webp) | ![The menu on Digital, Channel, after a scan: two cameras found, and how busy each channel is](docs/images/menu-digital.webp) |
+| ![The menu on Analog, Channel, after a scan: three transmitters found, each with how strong it is](docs/images/menu-analog.webp) | ![The menu on Digital, Channel, after a scan: two cameras found, one of them at 10 MHz, and how busy each channel is](docs/images/menu-digital.webp) |
 
 | Action | Mouse or touch | Key | Gamepad |
 |---|---|---|---|
@@ -77,7 +77,7 @@ radio, over the air also click your link, then switch on **Stick control**.
 ## Features
 
 - **[Analog](docs/using.md#analog):** all 48 channels, a scan, sound, weak signal recovery, and cleaner lines and colours.
-- **[Digital](docs/using.md#digital):** H.265 decoded by the graphics chip, lost video sent again, the camera's settings and channel from the menu.
+- **[Digital](docs/using.md#digital):** H.265 decoded by the graphics chip, lost video sent again, the camera's settings and channel from the menu. A [10 MHz mode](docs/using.md#digital) is meant for range, at 1.5 Mbit/s and 30 fps; how much further it reaches has not been measured.
 - **[Several receivers](docs/how-it-works.md):** two adapters, or one and the built-in card, make one picture.
 - **[ELRS](docs/using.md#analog):** an ExpressLRS link's figures and sticks over the video, heard over the air or from a receiver on USB.
 - **[Sim](docs/simulator.md):** a race game in the package, flown with your own ExpressLRS radio, heard over the air or by a receiver on USB. It sends its camera's picture as analog video, so it breaks up as a real one does. One of these is enough: an adapter, the Steam Deck LCD's own card, or a receiver on USB.
