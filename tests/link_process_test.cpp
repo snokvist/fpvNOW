@@ -211,7 +211,7 @@ double run(const char *name, std::vector<fpv::Plugged> v, const fpv::LinkProcess
 }
 void gone() { std::ofstream(g_dir / "gone"); }
 
-constexpr int kCases = 11;
+constexpr int kCases = 12;
 void file(const char *name) { std::ofstream(g_dir / name); }
 void one(int n) {
   int step = 0;
@@ -312,6 +312,34 @@ void one(int n) {
         there({at(2), at(8)});
       return t > 3 && l.live().second;
     });
+  } else if (n == 10) {
+    // Let go for another mode: not over before the card is back, and none of the window's turns waits for it
+    struct Slow : Card {
+      double back = 0; // (when it is with Wi-Fi again)
+      void want(bool on) override {
+        if (!on && linking() && back == 0)
+          back = fpv::steady_s() + 2;
+      }
+      bool linking() const override { return pid > 0 && (back == 0 || fpv::steady_s() < back); }
+      ~Slow() override { Card::want(false); }
+    } card;
+    fpv::LinkProcess::Config c = config(1);
+    c.card = &card, c.tx_port = fpv::kCardPlace;
+    double longest = 0, took = 0;
+    run("let go", {}, c, [&](double, fpv::LinkProcess &l) {
+      if (!l.live().known)
+        return false;
+      const double t0 = fpv::steady_s();
+      for (bool over = false; !over && took < 5;) { // (the window's turns meanwhile)
+        const double t1 = fpv::steady_s();
+        over = l.let_go();
+        longest = std::max(longest, fpv::steady_s() - t1), took = fpv::steady_s() - t0;
+        usleep(10000);
+      }
+      return true;
+    });
+    CHECK(took >= 2 && took < 2.2);
+    CHECK(longest < 0.1);
   } else {
     // Left at the very moment it is started: it ends at once, it does not go on (and transmit) until it is ended by force
     g_case = "left as it starts", there({at(2)});

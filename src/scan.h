@@ -22,6 +22,7 @@ public:
   struct Found {
     double mhz;
     float snr_db;
+    float level_db = 0; // of itself, not over the floor (which a strong one lifts)
   };
   static constexpr double kFs = 40e6, kSlowFs = 20e6;
   static constexpr int kSettleBanks = 40;  // ~8 ms after a retune (fpvDROID's Steps; at 20 MS/s 16)
@@ -42,6 +43,13 @@ private:
   void analyse(double centre_hz);
   void analyse_channels(double centre_hz, const std::vector<float> &db);
   void check(double centre_hz, double offset_hz, double width_hz, float snr_db); // is it video: then it is found
+  void drop_copies();
+  struct Look { // a step's spectrum
+    double mhz;
+    std::vector<float> db;
+    float floor; // of the part of it that is good
+    float level(double at_mhz, double fs) const; // the mean around there; NAN: not in the good part
+  };
 
   kp::ScanPlan _plan;
   std::deque<double> _todo;
@@ -51,6 +59,7 @@ private:
   uint64_t _next_seq = 0;
   std::vector<std::complex<float>> _cap;
   std::vector<Found> _found;
+  std::vector<Look> _looks;
 };
 
 } // namespace fpv

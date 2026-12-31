@@ -14,7 +14,7 @@ namespace fpv {
 // (one: no computer is known with both)
 std::unique_ptr<Card> find_card() {
   std::string mt_at;
-  if (const std::string mt = mt_card(&mt_at); !mt.empty())
+  if (const std::string mt = mt_card(&mt_at, true); !mt.empty()) // (also another program's, or one not back yet)
     return std::make_unique<MtCard>(mt, mt_at);
   if (const std::string at = PciCard::find(); !at.empty())
     return std::make_unique<PciCard>(at);

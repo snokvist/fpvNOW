@@ -22,13 +22,17 @@ run 1 'two words'; check "by itself" [ "$(cat "$d/said")" = back ]
 check "its arguments" [ "$(cat "$d/out/out.ndjson")" = "1 two words --fw-dir $d/fw" ]
 check "its last words" [ "$(cat "$d/out/err.txt")" = last ]
 check "the firmware" [ "$(cat "$d/fw/WIFI_RAM_CODE_MT7922_1.bin" "$d/fw/$other")" = rampatch ]
-(sleep 0.4; timeout 9 bash "$d/mt_link.sh" 0 "$owner" 9 "$d/out" "$d/link" 1 > "$d/second"; echo $? >> "$d/second"; cp "$d/awake" "$d/was_awake"; sleep 0.3; flock -u 9) &
+(sleep 0.4; MT_LINK_WAIT=0 timeout 9 bash "$d/mt_link.sh" 0 "$owner" 9 "$d/out" "$d/link" 1 > "$d/second"; echo $? >> "$d/second"; cp "$d/awake" "$d/was_awake"; sleep 0.3; flock -u 9) &
 SECONDS=0; run 70; check "let go" [ $SECONDS -lt 4 -a "$(cat "$d/said")" = back ]; wait $!
 check "a second one meanwhile" [ "$(cat "$d/second")" = "Another fpvNOW has the card
 75" ]
 check "no sleep meanwhile" grep -q sleep "$d/was_awake"; sleep 0.2; check "sleep again" [ ! -e "$d/awake" ]
 exec 9>&-
 bash -c 'exec 9> "$1"; flock 9; echo $$ > "$2"; exec sleep 60' x "$d/lock2" "$d/pid" & o=$!
-sleep 0.3; owner=$(cat "$d/pid"); (sleep 0.7; kill -9 "$owner") & SECONDS=0; run 70; check "its owner killed" [ $SECONDS -lt 4 -a "$(cat "$d/said")" = back ]
+sleep 0.3; owner=$(cat "$d/pid"); exec 9> "$d/lock"; flock 9
+(sleep 0.7; kill -9 "$owner"; timeout 9 bash "$d/mt_link.sh" 0 $$ 9 "$d/out" "$d/link" 1 > "$d/next"; echo $? >> "$d/next") & n=$!
+SECONDS=0; run 70; check "its owner killed" [ $SECONDS -lt 4 -a "$(cat "$d/said")" = back ]
+wait $n; check "started again at once" [ "$(cat "$d/next")" = "back
+0" ]
 wait $o 2> /dev/null
 exit $bad

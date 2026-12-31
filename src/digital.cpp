@@ -195,7 +195,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       const H265Video::Stats st = video.stats();
       const bool picture = std::abs(now_s() - st.t_picture) < 0.5; // (one of later than now: the clock was set back)
       const bool had_card = link && link->on_card();
-      if (link)
+      if (link && s.digital)
         link->tick(picture, rate.fps > 15 && rate.damaged < 20);
       const bool on_card = link && link->on_card();
       if (card && s.digital && !on_card && (had_card || card->settle() || card_elrs() != card_asked))
@@ -287,7 +287,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       else if (scan.running)
         o.status = "Scanning: looking for cameras on every channel";
       else if (link && !live.known)
-        o.status = "Starting the link";
+        o.status = s.digital ? "Starting the link" : "Ending the link";
       else if (link && !picked)
         o.status = "Pick a camera: click the picture";
       else if (!picture)
@@ -387,8 +387,10 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     win.run(
         actions, video.fd(), [&](Field &f) { return video.take(f); },
         [&] {
-          if (!stop && !s.digital) // (the menu's switch: the window goes on meanwhile)
-            return listener.let_go();
+          if (!stop && !s.digital) { // (the menu's switch: the window goes on meanwhile)
+            const bool link_over = !link || link->let_go();
+            return listener.let_go() && link_over;
+          }
           const double now = steady_s();
           if (link && now > next_status) {
             next_status = now + 5;

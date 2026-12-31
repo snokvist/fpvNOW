@@ -155,7 +155,14 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
     _flown = f;
   const int picked = wanted;
   _scanned = t_utc, _fed_at = now_s(), _channels = channels, _unread = unread;
-  for (const studio::elrs::Packet &p : pk) {
+  for (studio::elrs::Packet p : pk) {
+    // An adapter that begins anew can take one with "wide" switches for another, until its next sync packet (Scanner): the one that is known, then
+    if (const auto own = _links.find(p.seed); p.type == studio::elrs::kSticks && p.ota == 3 && (own == _links.end() || !own->second.named))
+      for (const auto &[id, l] : _links)
+        if (l.named && !((id ^ p.seed) & ~0x700)) {
+          p.seed = id;
+          break;
+        }
     auto [it, fresh] = _links.try_emplace(p.seed);
     State &l = it->second;
     if (fresh) {
