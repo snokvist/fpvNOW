@@ -135,7 +135,9 @@ void PciCard::run(const std::string &program) {
     if (s.size() > 9 && s[2] == ':' && s[5] == ':') // (its clock)
       s.erase(0, 9);
     over = over || giving_back(s);
-    if (!over && s.rfind("other default", 0) != 0)
+    if (s.rfind("kernel driver off", 0) == 0) // (the program starts: what was said before is not why, and this line is its whole command)
+      said.clear();
+    else if (!over && s.rfind("other default", 0) != 0)
       said = s;
     if (s.rfind("NOT RESTORED", 0) != 0)
       last = s;

@@ -122,10 +122,14 @@ bool MtCard::link(const std::vector<std::string> &args) {
   _stopping = false, _linking = true;
   _run = std::thread([this, cmd, err = out + "/err.txt"] {
     std::string script, why; // (the script's last words, the program's)
-    const int code = run_script(cmd, name.c_str(), [&](const std::string &l) { script = l; });
+    const int code = run_script(cmd, name.c_str(), [&](const std::string &l) {
+      script = l;
+      if (l.rfind("restored:", 0) != 0 && l.rfind("back:", 0) != 0) // (on its way back to Wi-Fi: not why)
+        why = l;
+    });
     std::ifstream in(err);
-    if (!in) // (it never ran)
-      why = script;
+    if (in) // (it ran: its own words only)
+      why.clear();
     for (std::string s; std::getline(in, s);)
       if (says_why(s))
         why = s;

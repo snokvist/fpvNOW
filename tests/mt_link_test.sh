@@ -35,4 +35,5 @@ SECONDS=0; run 70; check "its owner killed" [ $SECONDS -lt 4 -a "$(cat "$d/said"
 wait $n; check "started again at once" [ "$(cat "$d/next")" = "back
 0" ]
 wait $o 2> /dev/null
+flock -u 9 # (what waits for it ends)
 exit $bad
