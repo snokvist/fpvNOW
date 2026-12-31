@@ -6,7 +6,9 @@
 #include <cstdio>
 #include <future>
 #include <random>
+#include <semaphore>
 #include <string>
+#include <thread>
 
 #include <fpvdroid/analog.h>
 
@@ -148,12 +150,18 @@ int main() {
           groups.back().push_back(&c);
     }
   std::vector<std::future<std::string>> runs;
+  std::counting_semaphore<> cores(std::max(1u, std::thread::hardware_concurrency())); // (all at once take over 1 GB)
+  const auto run = [&](auto one) { runs.push_back(std::async(std::launch::async, [&cores, one] {
+    cores.acquire();
+    const std::string wrong = one();
+    return cores.release(), wrong;
+  })); };
   for (const auto &g : groups)
-    runs.push_back(std::async(std::launch::async, [&g] { return scan(g); }));
-  runs.push_back(std::async(std::launch::async, [&] { return scan({groups[0][5], groups[0][3]}, 20); })); // (R4, far weaker than R6)
-  runs.push_back(std::async(std::launch::async, [&] { return scan({groups[0][5]}, 0, 28); })); // (R6, folded into the steps beside it)
+    run([&g] { return scan(g); });
+  run([&] { return scan({groups[0][5], groups[0][3]}, 20); }); // (R4, far weaker than R6)
+  run([&] { return scan({groups[0][5]}, 0, 28); }); // (R6, folded into the steps beside it)
   const auto channel = [](const char *name) { return &*std::find_if(kp::fpv_channels().begin(), kp::fpv_channels().end(), [&](const kp::FpvChannel &c) { return std::string(name) == c.name; }); };
-  const auto wide = [&](std::vector<const kp::FpvChannel *> on, float weaker) { runs.push_back(std::async(std::launch::async, [on, weaker] { return scan40(on, weaker); })); };
+  const auto wide = [&](std::vector<const kp::FpvChannel *> on, float weaker) { run([on, weaker] { return scan40(on, weaker); }); };
   for (const kp::FpvChannel *c : groups[0]) // (each of Raceband's by itself: its copies)
     wide({c}, 0);
   wide({channel("F6"), channel("F4")}, 15); // (40 MHz apart, where a copy would be: but it is there)

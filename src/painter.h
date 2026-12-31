@@ -90,7 +90,7 @@ private:
     int index = 0;
     bool embolden = false; // (no bold one there: made so)
   };
-  static File sans_serif(bool bold);
+  static File sans_serif(bool bold), system_sans_serif(bool bold);
 
   File _regular, _bold;
   std::map<std::pair<int, Face>, std::unique_ptr<Font>> _fonts;

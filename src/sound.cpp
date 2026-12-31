@@ -23,7 +23,9 @@ constexpr const char *kAnalog = "min-latency=10000000 caps=audio/x-raw,format=S1
 // The rest of the delay is the output's reserve. Neither the sender's clock nor the sound card's is this PC's: the output
 // corrects the first in steps of 20 ms, the second of 10 (its own 40 ms are all of the reserve)
 constexpr const char *kIn = "appsrc name=src is-live=true format=time do-timestamp=true block=false max-bytes=0 max-buffers=16 leaky-type=downstream ";
-constexpr const char *kOut = " ! pulsesink name=out client-name=fpvNOW buffer-time=20000 latency-time=5000 alignment-threshold=20000000 discont-wait=200000000 drift-tolerance=10000";
+constexpr const char *kPulse = " ! pulsesink name=out client-name=fpvNOW"; // (PulseAudio, or PipeWire as it)
+constexpr const char *kAlsa = " ! audioconvert ! audioresample ! alsasink name=out"; // where there is neither (a small board): the first sound card itself
+constexpr const char *kReserve = " buffer-time=20000 latency-time=5000 alignment-threshold=20000000 discont-wait=200000000 drift-tolerance=10000";
 
 } // namespace
 
@@ -57,13 +59,15 @@ void Sound::push(Of what, const void *head, size_t h, const void *data, size_t n
 }
 
 bool Sound::open() {
+  const char *out = kPulse;
   try {
-    find_element("pulsesink"); // (GStreamer started)
+    if (!find_element("pulsesink") && find_element("alsasink")) // (GStreamer started)
+      out = kAlsa;
   } catch (const std::exception &e) {
     return say(e.what()), false;
   }
   GError *e = nullptr;
-  GstElement *pipe = gst_parse_launch((kIn + (_open == Of::Digital ? std::string(kDigital) : kAnalog + std::to_string(FmSound::kRate)) + kOut).c_str(), &e);
+  GstElement *pipe = gst_parse_launch((kIn + (_open == Of::Digital ? std::string(kDigital) : kAnalog + std::to_string(FmSound::kRate)) + out + kReserve).c_str(), &e);
   std::string why = e ? e->message : "";
   g_clear_error(&e);
   const bool failed = !pipe || !why.empty() || gst_element_set_state(pipe, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE;

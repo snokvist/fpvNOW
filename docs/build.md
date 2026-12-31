@@ -27,6 +27,8 @@ a fifth less of it to decode analog video (an eighth less in all), and ends with
 For another processor: `-DCMAKE_TOOLCHAIN_FILE=...`, which `now_link` and `pci_rx` get too (g++ 14 for arm64 with `-march=armv8.2-a+fp16` is what was tried,
 the tests in an emulator). `-DFPVNOW_WAYLAND=OFF` and `-DFPVNOW_X11=OFF` leave out the window on Wayland or X11, and what each needs; with both off fpvNOW has
 no window and does not start.
+A system without any font: a `font/` folder beside `fpvnow` with `regular.ttf` and `bold.ttf` is what the menu then takes (Noto Sans is what it has on a PC and
+the Deck). Without PulseAudio or PipeWire the sound goes to the first sound card, through ALSA.
 
 ## A MediaTek card
 

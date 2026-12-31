@@ -12,6 +12,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <sstream>
 #include <stdexcept>
 
@@ -35,10 +36,20 @@ uint32_t next_cp(const std::string &s, size_t &i) {
 
 } // namespace
 
+// The system's own; where it has none (a small board), the one in font/ beside the program, if there is one
 Painter::File Painter::sans_serif(bool bold) {
+  File file = FcInit() ? system_sans_serif(bold) : File{};
+  if (file.name.empty()) {
+    std::error_code ec;
+    const auto own = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / "font" / (bold ? "bold.ttf" : "regular.ttf");
+    if (!ec && std::filesystem::exists(own, ec))
+      file.name = own.string();
+  }
+  return file;
+}
+
+Painter::File Painter::system_sans_serif(bool bold) {
   File file;
-  if (!FcInit())
-    return file;
   FcPattern *p = FcNameParse(reinterpret_cast<const FcChar8 *>(bold ? "sans-serif:weight=bold" : "sans-serif:weight=medium"));
   FcConfigSubstitute(nullptr, p, FcMatchPattern);
   FcDefaultSubstitute(p);
