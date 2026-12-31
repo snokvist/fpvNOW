@@ -3,11 +3,12 @@
 // and at its foot the picture, small, with the status dot and headline over its top left: a click on it closes the
 // menu), the chosen tab's settings on the right in a card, and the status line along the top, EXIT at its end. It
 // changes the Settings itself (and saves them) and tells its Actions which kind of thing changed; it knows nothing
-// of the radio. The tabs that apply here: Channel (band, the eight channels, Scan and what it found), View, Picture,
+// of the radio. The tabs that apply here: Channel (band, the eight channels, Update and what a scan found), View, Picture,
 // Signal (the gain, and each adapter: its figures and its job); and with a second adapter or the MediaTek card, ELRS
 // (the binding phrase, the links heard, one chosen for the picture's figures).
 // Drawn anew each frame (immediate mode): what can be clicked is noted as it is drawn and looked up on a press.
 #pragma once
+#include <array>
 #include <functional>
 #include <map>
 #include <optional>
@@ -38,6 +39,8 @@ struct LinkRow { // one to pick from: an ExpressLRS link in the ELRS tab, a came
   int id;
   std::string title, detail;
   bool shown; // the one on the picture
+  std::string name = {};     // a camera's, short: for its channel's button
+  int channel = 0, bars = 0; // ... where the scan heard it, and how well (0 to 4)
   bool operator==(const LinkRow &) const = default;
 };
 
@@ -49,9 +52,12 @@ struct MenuState {
   std::string recording;               // how long it has recorded; "": it does not
   bool scanning = false;
   int scan_step = 0, scan_steps = 0;
+  double scan_mhz = 0;      // analog: where it is
   bool scanned = false;     // a scan has run since the start
+  int scan_age = 0;         // ... so many minutes ago
   std::vector<Found> found; // the last scan's
-  bool can_scan = true;             // (analog: the first 8812BU does it)
+  bool can_scan = true;      // (analog: with an adapter on the picture)
+  bool ready = false;        // ... and a page may do it by itself (Menu::tick): there was no picture yet from the channel or camera chosen
   std::vector<AdapterRow> adapters; // the Signal tab's
   int gain_max = 63;
   bool elrs_tab = false;      // an adapter can listen for ExpressLRS: the ELRS tab
@@ -66,7 +72,10 @@ struct MenuState {
   std::vector<LinkRow> elrs;  // ... the links heard
   // Digital video (Settings::digital: its own Channel, View, Signal and Camera in place of the analog tabs)
   std::string camera, camera_note; // the camera, how it is heard ("": none picked)
+  std::string camera_name;         // ... in short
+  int camera_bars = 0;             // ... its signal, 0 to 4
   std::vector<LinkRow> cameras;    // those the last scan found
+  std::vector<int> busy;           // ... and how busy each of kCameraChannels was, % (-1: no reading)
   std::vector<std::string> tx_ports, tx_names; // the adapters to choose the transmitting one from (as Settings::tx_port), and their names; one: it, no choice; empty: not shown
   std::string tx_port, tx_note;      // ... the one that does; the words under it
   bool sound = false;              // sound comes with the video
@@ -83,7 +92,7 @@ struct MenuState {
 
 struct MenuActions { // (one not set: nothing to do)
   std::function<void()> tune = [] {};      // Settings::channel_mhz changed
-  std::function<void()> scan = [] {};      // Scan pressed
+  std::function<void()> scan = [] {};      // Update pressed, or by itself (Menu::tick)
   std::function<void()> picture = [] {};   // comb, smooth lines, hold torn or vsync changed
   std::function<void()> gain = [] {};      // gain_auto or gain_db changed
   std::function<void()> fullscreen = [] {}; // the full screen switch
@@ -112,9 +121,9 @@ class Menu {
 public:
   explicit Menu(Settings &s) : _s(s) {}
   // (the mark on the switch stays there, although REC may come or go before it; on REC: to the tabs)
-  void tell(MenuActions a) { if (_focus >= 0 && _focus < _page) _to_switch = _focus == _page - 1, _focus = kOnTabs; release(), _a = std::move(a), _hits.clear(), _items.clear(), _page = _start = 0, _inside = false, _mode = _s.mode(); } // (what was drawn before: another's)
+  void tell(MenuActions a) { if (_focus >= 0 && _focus < _page) _to_switch = _focus == _page - 1, _focus = kOnTabs; release(), _a = std::move(a), _hits.clear(), _items.clear(), _page = _start = 0, _inside = false, _mode = _s.mode(), _chosen = {-1}; } // (what was drawn before: another's)
   bool open = false;
-  void show(int tab) { open = true, _tab = tab, _typing = nullptr, _dropped = false; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera, 4 its channel, 5 ELRS; Sim: 0 Sim, 1 View)
+  void show(int tab) { open = true, _tab = tab, _typing = nullptr, _dropped = false; } // open on a tab (0 Channel, 1 View, 2 Picture, 3 Signal, 4 ELRS; digital: 0 Channel, 1 View, 2 Signal, 3 Camera settings, 4 ELRS; Sim: 0 Sim, 1 View)
   bool fullscreen = false; // (the window's, for the switch)
   // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over()).
   // now: seconds on a clock that is never set, for what moves
@@ -134,10 +143,14 @@ public:
   // only is passed over, and a menu they opened closes by itself (idle) after some time without a step. True: taken
   bool nav(Nav n, double now, bool sticks = false);
   bool idle(double now); // true: it closed
+  // Often, open or not: a page that shows what is on the air scans by itself once it has waited 5 s for a picture (MenuState::ready): once
+  // while the menu is open
+  void tick(const MenuState &st, double now);
   // Keys (evdev codes): Esc closes; Tab and Shift+Tab change the tab; the arrows and Enter: nav; typed: what the key types in
   // the keyboard's layout (UTF-8), for a text field while it is being typed in (printable ASCII; Enter or Esc ends that).
   // True: taken.
-  bool key(unsigned code, bool shift, const char *typed, double now);
+  // pad: from a gamepad (for the key hints).
+  bool key(unsigned code, bool shift, const char *typed, double now, bool pad = false);
 
 private:
   struct Hit {
@@ -145,7 +158,6 @@ private:
     std::function<void(float x, float y)> act;
   };
   void page_channel(Painter &p, Rect c, const MenuState &st);
-  void page_cameras(Painter &p, Rect c, const MenuState &st);
   void page_link(Painter &p, Rect c, const MenuState &st);
   void page_camera(Painter &p, Rect c, const MenuState &st);
   void page_camera_channel(Painter &p, Rect c, const MenuState &st);
@@ -164,13 +176,32 @@ private:
   void go(int tab);
   struct Item;
   void focus(Painter &p, const std::vector<Item> &before); // where the steps are, over the page
+  void contours(Painter &p, float x0, float w, float h, Rect rail, Rect card); // the lines behind the two
+  // What the keys, the buttons or the sticks do now, under the card: only while the steps are by them, and for what was used last
+  void hints(Painter &p, float x, float y, bool under);
   void segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   // The one selected; a click opens the list of all under it (drawn last, over the page: drop_list)
   void dropdown(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   void drop_list(Painter &p, float w, float h);
   void toggle(Painter &p, Rect r, bool on, std::function<void(bool)> set);
-  // Scan and what it is doing (what: what it looks for, "video"), from y; returns where more can go beside it
-  float scan_row(Painter &p, Rect c, float y, const MenuState &st, const std::string &what);
+  // Update and what the scan is doing (what: what it looks for, "video"), from y
+  void scan_row(Painter &p, Rect c, float y, const MenuState &st, const std::string &what);
+  // The channel the steps are on, in words at the right end of Update's row (bars: -1: none)
+  void says(Painter &p, Rect c, float y, const std::string &name, const std::string &mhz, int bars, const std::string &words);
+  // What was found, over the columns of a tab's chart: a name each at its x, higher where it would lie on another, with a line down
+  // to `floor` (none over `top`). act: a click, or Select, on it (none: it only shows)
+  struct Tag {
+    float x = 0;
+    std::string name;
+    int bars = -1;   // (-1: none)
+    bool on = false; // the one on the picture
+    int id = -1;
+    std::function<void()> act;
+    std::string does;
+  };
+  void tags(Painter &p, Rect c, float top, float floor, float unit, const std::vector<Tag> &tags);
+  void see_first(Painter &p, Rect c, float y, const std::string &title, const std::string &words); // where a chart will be
+  static constexpr int kTileId = 0x10000; // (+ which one: a channel's button)
   // The rows to pick from, a tile each as far as they fit, the one shown lit
   void link_rows(Painter &p, Rect c, float y, const std::vector<LinkRow> &rows, std::function<void(int id)> pick);
   // A slider with its value in words on its left; t: where it is, 0..1; step: of one Up; returns its height
@@ -187,9 +218,9 @@ private:
   Settings &_s;
   MenuActions _a;
   bool starting() const { return _s.mode() != _mode; }
-  int elrs_tab() const { return _s.simulator ? 2 : _s.digital ? 5 : 4; } // (Sim has none)
+  int elrs_tab() const { return _s.simulator ? 2 : 4; } // (Sim has none)
   int _tab = 0, _tabs = 4; // (_tabs: as last drawn)
-  size_t _rows_from = 0;   // the first of the links or cameras shown, when there is no room for all
+  size_t _rows_from = 0;   // the first of the links shown, when there is no room for all
   std::string *_typing = nullptr; // the text field that takes the keys: the binding phrase's or the key's
   std::string _key;               // the camera's key as it is typed (told of at Enter)
   float _dp = 1;
@@ -216,6 +247,7 @@ private:
     bool list = false;             // a drop-down
     int id = -1;                   // a link's, a camera's, a signal's found, an adapter's row: they can move
     bool hand = false;             // not by sticks: a text field, what forgets one, whose link it is
+    std::string does = {};         // what Select does there, for the key hints; "": nothing to say
   };
   static constexpr int kOnTabs = -1, kOnPreview = -2;
   std::vector<Item> _items;       // REC and the switch over the tabs, then from _page on the page's
@@ -224,6 +256,12 @@ private:
   int _focus = kOnTabs, _at = 0;  // where: an item, on the tabs or on the preview under them; the choice among an item's while inside it
   bool _inside = false;
   bool _stepping = false; // the last input was a step: where they are is shown
+  enum class By { Keys, Pad, Sticks } _by = By::Keys; // ... and what it was made with
+  int _marked = -1;       // the id of the thing they are on, as last drawn (-1: none, or it has no id)
+  int _looks = -1;        // tick's: the mode the menu is open in (-1: closed), whether it is done there, and since when it waits, for what is chosen
+  bool _looked = false;
+  double _waits = 0;
+  std::array<int, 3> _chosen{};
   double _shut_at = 0;    // when a menu the sticks opened closes by itself (0: it does not)
   std::function<void(float x)> _dragging; // the slider under the pointer, while it is held
 };

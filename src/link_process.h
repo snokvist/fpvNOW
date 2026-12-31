@@ -66,6 +66,8 @@ public:
     bool running = false, done = false;
     int step = 0, steps = 0;
     std::vector<Camera> found;
+    double at = 0;         // when it was done (steady_s)
+    std::vector<int> busy; // % of the time something was on each of kCameraChannels, a camera's video too; -1: no reading
   };
 
   LinkProcess(Config c, std::string video_out);

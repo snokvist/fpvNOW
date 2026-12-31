@@ -155,9 +155,14 @@ void LinkProcess::read_scan() {
     if (done && j.at("seq") == _scan_seq) // (the one before: this one has not begun)
       return;
     _scan.step = j.value("i", 0) + 1, _scan.steps = j.at("n");
-    if (!done)
-      return;
-    _scan.running = false, _scan.done = true, _scan_seq = j.at("seq");
+    if (done)
+      _scan.running = false, _scan.done = true, _scan_seq = j.at("seq"), _scan.at = steady_s();
+    _scan.found.clear(); // (what it has so far)
+    _scan.busy.assign(std::size(kCameraChannels), -1);
+    if (const auto occ = j.find("occ"); occ != j.end())
+      for (const auto &o : *occ)
+        if (const auto k = std::find(std::begin(kCameraChannels), std::end(kCameraChannels), o.at("ch").get<int>()); k != std::end(kCameraChannels) && o.at("busy_pct").is_number())
+          _scan.busy[static_cast<size_t>(k - std::begin(kCameraChannels))] = o.at("busy_pct");
     for (const auto &h : j.at("hits"))
       _scan.found.push_back({std::stoi(h.at("id").get<std::string>(), nullptr, 16), h.at("ch"), h.at("rssi"), h.at("km"), h.at("view_only_why") == "other_ground"});
   } catch (const std::exception &) { // (no answer: asked again at the next tick)
@@ -234,8 +239,12 @@ void LinkProcess::follow_setting(bool picture, bool clean) {
 void LinkProcess::tick(bool picture, bool clean) {
   read_live();
   follow_setting(picture, clean);
-  if (_live_at > _started && _live.channel > 0 && _want.camera == _runs.camera && _want.channel == _runs.channel)
-    _want.channel = _runs.channel = _live.channel; // (a move that held)
+  if (_live_at > _started && _live.channel > 0 && _want.camera == _runs.camera && _want.channel == _runs.channel && _live.channel != _want.channel) { // (a move that held)
+    _want.channel = _runs.channel = _live.channel;
+    for (Camera &c : _scan.found) // (it is not where the scan saw it any more)
+      if (c.id == _want.camera)
+        c.channel = _live.channel;
+  }
   if (_scan.running)
     read_scan();
   const double now = steady_s();

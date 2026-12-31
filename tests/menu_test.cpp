@@ -19,6 +19,7 @@ float Painter::width(const std::string &s, int px, Face) { return 0.55f * static
 std::vector<std::string> Painter::wrap(const std::string &s, int, float, Face) { return {s}; }
 void Painter::rect(float, float, float, float, Rgba, float) {}
 void Painter::outline(float, float, float, float, Rgba, float, float) {}
+void Painter::line(float, float, float, float, float, Rgba) {}
 Painter::Mask Painter::drawing(const std::string &, const char *, int, float) { return {}; }
 void Painter::mask(const Mask &, float, float, Rgba, float, const Rounded *) {}
 void Painter::draw(int, int) {}
@@ -83,7 +84,9 @@ int main() {
     CHECK(b.go("DS") == "scan;");
     b.st.scanning = true, b.draw();
     CHECK(b.go("S").empty());
-    b.st.scanning = false, b.st.found = {{5806, 30}}, b.draw();
+    b.st.found = {{5806, 30}}, b.draw();
+    CHECK(b.go("DS") == "tune 5806;" && b.go("US").empty()); // (one it found is watched at once)
+    b.st.scanning = false, b.draw();
     CHECK(b.go("S") == "scan;");
     CHECK(b.go("DS") == "tune 5806;");
     CHECK(b.go("BSDS") == "tune 5843;"); // (in at R5)
@@ -93,12 +96,85 @@ int main() {
     CHECK(b.go("BB").empty() && !b.m.open);
   }
   { // the camera's channel: in at its own, where Select does nothing; after a move the mark is still on the one taken
-    Bench b(true, 4);
+    Bench b(true, 0);
     b.st.commands = true, b.st.camera_channel = 60, b.draw();
     CHECK(b.go("SSS").empty());
     CHECK(b.go("DS") == "move 64;");
+    const auto first = [&](const char *note) { // where the first button begins: whatever is said over it
+      b.st.move_note = note, b.did.clear(), b.draw();
+      for (float y = 60; y < 400; y++)
+        if (b.m.press(640, y), b.m.release(), !b.did.empty())
+          return y;
+      return 0.f;
+    };
+    CHECK(first("Short") > 0 && first("Short") == first("Press a camera to watch it, or a free channel to move yours there. If the link does not hold, it comes back after 10 s. Do it on the ground"));
     b.st.camera_channel = 64, b.draw();
     CHECK(b.go("S").empty());
+  }
+  { // a channel with a camera on it: that one is watched; a free one: the camera goes there, where it takes commands
+    Bench b(true, 0);
+    b.s.camera_id = 7, b.st.camera = "x", b.st.camera_name = "0007", b.st.camera_channel = 36, b.st.camera_bars = 4, b.st.commands = true;
+    b.st.cameras = {{7, "", "", false, "0007", 44, 3}, {8, "", "", false, "0008", 40, 2}, {9, "", "", false, "0009", 40, 3}}, b.draw();
+    CHECK(b.go("SS").empty());             // (its own)
+    CHECK(b.go("DS") == "camera 9;");      // (of two the stronger)
+    CHECK(b.go("DS") == "camera 7;");      // (its own, where the scan saw it)
+    b.st.camera_bars = 0, b.draw();        // (a fade changes no button)
+    CHECK(b.go("S") == "camera 7;");
+    b.st.camera_bars = 4;
+    b.st.commands = false, b.draw();
+    CHECK(b.go("DS").empty() && b.go("US") == "camera 7;" && b.go("US") == "camera 9;"); // (nothing moves; watching needs no commands)
+    b.st.scanning = b.st.commands = true, b.draw(); // (what a scan has found is watched at once; nothing is moved meanwhile)
+    CHECK(b.go("S") == "camera 9;" && b.go("US").empty() && b.go("DDDS").empty());
+    Bench n(true, 0); // no camera picked: in at Update, and what was found is next
+    CHECK(n.go("SS") == "scan;");
+    n.st.cameras = {{8, "", "", false, "0008", 40, 2}, {9, "", "", false, "0009", 40, 3}}, n.draw();
+    CHECK(n.go("DS") == "camera 8;" && n.go("DS") == "camera 9;"); // (each of two on a channel)
+    n.st.camera = "x", n.st.camera_name = "0009", n.st.camera_channel = 40, n.st.camera_bars = 3, n.st.cameras[1].shown = true, n.draw();
+    CHECK(n.go("S").empty() && n.go("BSS").empty()); // (the one watched)
+    n.go(std::string(24, 'D'));
+    CHECK(n.go("S") == "scan;" && n.go("DS") == "camera 8;"); // (the other, on the same channel)
+  }
+  { // a page with Update scans by itself 5 s after it was opened or something was chosen, once while the menu is open; not where there
+    // was a picture (ready), not on another page
+    const auto wait = [](Bench &b, double s) {
+      b.did.clear();
+      for (int k = 0; k < s * 10; k++)
+        b.m.tick(b.st, b.t += 0.1);
+      return b.did;
+    };
+    for (const auto &[digital, tab] : {std::pair(false, 0), std::pair(true, 0)}) {
+      Bench b(digital, tab);
+      CHECK(wait(b, 9).empty());
+      b.st.ready = true;
+      CHECK(wait(b, 4.5).empty());
+      (digital ? b.s.camera_channel : b.s.channel_mhz)++;
+      CHECK(wait(b, 4.5).empty() && wait(b, 1) == "scan;" && wait(b, 9).empty());
+      b.m.show(1), wait(b, 6), b.m.show(tab);
+      CHECK(wait(b, 9).empty());
+      b.m.open = false, wait(b, 1), b.m.open = true, b.m.show(1);
+      CHECK(wait(b, 9).empty());
+      b.m.show(tab);
+      CHECK(wait(b, 4.5).empty() && wait(b, 1) == "scan;"); // (not while it is only passed by)
+    }
+    Bench b(true, 0); // switched to analog, whose adapter takes a while to open: the 5 s begin there
+    b.st.ready = true, wait(b, 3), b.s.digital = false, b.t += 4;
+    MenuActions now;
+    now.scan = [&b] { b.did += "scan;"; };
+    b.m.tell(now);
+    CHECK(wait(b, 4.5).empty() && wait(b, 1) == "scan;");
+  }
+  { // one found is watched by a click on its name, on its column too; names over each other: each its own
+    Bench b(false, 0);
+    b.s.band = 'F', b.st.scanned = true, b.st.found = {{5740, 30}, {5760, 30}, {5780, 30}, {5800, 30}}, b.draw();
+    for (const int want : {5740, 5760, 5780, 5800}) {
+      const float x = 360 + static_cast<float>(want - 5350) / 620 * 868.6f;
+      b.did.clear(), b.m.press(x, 640), b.m.release(), b.draw();
+      CHECK(b.did == "tune " + std::to_string(want) + ";");
+      bool named = false;
+      for (float y = 480; y < 575 && !named; y += 4)
+        b.did.clear(), b.m.press(x, y), b.m.release(), b.draw(), named = b.did == "tune " + std::to_string(want) + ";";
+      CHECK(named);
+    }
   }
   { // the choices change while one is marked: none is taken
     Bench b(true, 3);
@@ -123,11 +199,11 @@ int main() {
   }
   { // rows that change places: the mark goes with its own, and to the tabs when that is gone
     Bench b(true, 0);
-    b.st.can_scan = true, b.st.cameras = {{1, "A", "", false}, {2, "B", "", false}}, b.draw();
+    b.st.cameras = {{1, "", "", false, "A", 40, 3}, {2, "", "", false, "B", 44, 3}}, b.draw();
     b.go("SDD");
-    b.st.cameras = {{3, "C", "", false}, {1, "A", "", false}, {2, "B", "", false}}, b.draw();
+    b.st.cameras = {{3, "", "", false, "C", 36, 3}, {1, "", "", false, "A", 40, 3}, {2, "", "", false, "B", 44, 3}}, b.draw();
     CHECK(b.go("S") == "camera 2;");
-    b.st.cameras = {{3, "C", "", false}, {1, "A", "", false}, {4, "D", "", false}}, b.draw();
+    b.st.cameras = {{3, "", "", false, "C", 36, 3}, {1, "", "", false, "A", 40, 3}, {4, "", "", false, "D", 44, 3}}, b.draw();
     CHECK(b.go("S").empty());
   }
   { // a scan finds one more between those there: the mark stays on its own
@@ -190,8 +266,8 @@ int main() {
     CHECK(c.s.card == Job::Off && !c.s.uart);
   }
   { // the card that carries the digital link is not offered
-    Bench b(true, 5);
-    b.st.elrs_tab = true, b.st.adapters = {{AdapterRow::Kind::Card, "Card", "", true}}, b.s.card = Job::Picture, b.m.show(5), b.draw();
+    Bench b(true, 4);
+    b.st.elrs_tab = true, b.st.adapters = {{AdapterRow::Kind::Card, "Card", "", true}}, b.s.card = Job::Picture, b.m.show(4), b.draw();
     b.go("SS");
     CHECK(b.s.card == Job::Picture);
     b.st.tx_ports = {"1", kCardPlace}, b.st.tx_names = {"a", "b"}, b.st.tx_port = kCardPlace, b.draw(); // (one on USB, but this still does)

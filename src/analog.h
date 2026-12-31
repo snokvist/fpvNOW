@@ -13,6 +13,8 @@
 
 namespace fpv {
 
+struct Air; // (elrs_view.h)
+
 class Card;
 class Recorder;
 class Sound;
@@ -31,6 +33,6 @@ struct AnalogOptions {
 
 // air: what the sticks heard over the air were last known to do, kept over a switch (as uart keeps its own).
 // Until the window is closed, stop, `seconds` (0: no limit), or the menu's switch to digital. "", or why it could not run
-std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorder, Card *card, UartSticks &uart, StickNav &air, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop);
+std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorder, Card *card, UartSticks &uart, Air &air, const AnalogOptions &o, double seconds, const std::string &log, std::atomic<bool> &stop);
 
 } // namespace fpv

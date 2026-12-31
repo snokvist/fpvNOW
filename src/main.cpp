@@ -19,6 +19,7 @@
 #include "card.h"
 #include "decode.h"
 #include "digital.h"
+#include "elrs_view.h"
 #include "link_process.h"
 #include "game_process.h"
 #include "recorder.h"
@@ -126,14 +127,14 @@ int main(int argc, char **argv) {
   try {
     fpv::Window win(s, fullscreen);
     if (menu_tab >= 0)
-      win.show_menu(s.simulator ? menu_tab == 1 : menu_tab == 4 && s.digital ? 5 : menu_tab);
+      win.show_menu(s.simulator ? menu_tab == 1 : menu_tab);
     std::fprintf(stderr, "window: %s\n", win.describe().c_str());
     // (for as long as fpvNOW runs: their ends can wait, on a sound server that hangs or a slow disk; and made before
     // this thread has its priority: theirs is an ordinary one)
     fpv::Sound sound;
     fpv::Recorder recorder;
     fpv::UartSticks uart; // (it goes on listening over a switch)
-    fpv::StickNav air;    // (what was known over the air stays known: armed during a switch, the menu closes once the radio is heard)
+    fpv::Air air;         // (what was known over the air stays known: armed during a switch, the menu closes once the radio is heard)
     const std::unique_ptr<fpv::Card> card = fpv::find_card(); // (kept over a switch between analog and digital; at the end back to Wi-Fi)
     std::string said;
     for (;;) { // analog, digital or the simulator, and another when the menu switches

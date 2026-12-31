@@ -303,17 +303,22 @@ float Painter::text(float x, float y, const std::string &t, int px, Rgba c, Face
   return x;
 }
 
-void Painter::shape(float x, float y, float w, float h, Rgba c, float r, float line) {
+void Painter::line(float x0, float y0, float x1, float y1, float wide, Rgba c) {
+  const float dx = x1 - x0, dy = y1 - y0, n = std::hypot(dx, dy);
+  if (n > 0)
+    shape((x0 + x1 - n) / 2, (y0 + y1 - wide) / 2, n, wide, c, 0, 0, dx / n, dy / n);
+}
+
+void Painter::shape(float x, float y, float w, float h, Rgba c, float r, float line, float ux, float uy) {
   if (w <= 0 || h <= 0)
     return;
   r = std::clamp(r, 0.f, std::min(w, h) / 2);
-  const float hw = w / 2, hh = h / 2, pad = 1; // (a pixel round it for the edge's soft half)
-  const float x0 = x - pad, y0 = y - pad, x1 = x + w + pad, y1 = y + h + pad;
-  const float q[6][4] = {{x0, y0, -hw - pad, -hh - pad}, {x1, y0, hw + pad, -hh - pad}, {x0, y1, -hw - pad, hh + pad},
-                         {x1, y0, hw + pad, -hh - pad},  {x1, y1, hw + pad, hh + pad},  {x0, y1, -hw - pad, hh + pad}};
+  const float hw = w / 2, hh = h / 2, mx = x + hw, my = y + hh, a = hw + 1, b = hh + 1; // (a pixel round it for the edge's soft half)
+  const float q[6][2] = {{-a, -b}, {a, -b}, {-a, b}, {a, -b}, {a, b}, {-a, b}};
   float v[6 * kFloats];
   for (int k = 0; k < 6; k++) {
-    const float vv[kFloats] = {q[k][0], q[k][1], 0, 0, c.r, c.g, c.b, c.a, q[k][2], q[k][3], hw, hh, r, line};
+    const float lx = q[k][0], ly = q[k][1];
+    const float vv[kFloats] = {mx + lx * ux - ly * uy, my + lx * uy + ly * ux, 0, 0, c.r, c.g, c.b, c.a, lx, ly, hw, hh, r, line};
     std::copy(vv, vv + kFloats, v + k * kFloats);
   }
   // (a shape samples nothing: it joins whatever run is open)

@@ -43,12 +43,12 @@ constexpr int kSeed = 0x1234;
 struct Steps {
   int closes = 0, others = 0;
 };
-Steps show(fpv::ElrsView &v, fpv::Settings &s, double seconds, std::optional<bool> armed) {
+Steps show(fpv::ElrsView &v, fpv::Settings &s, double seconds, std::optional<bool> armed, uint16_t seed = kSeed) {
   Steps n;
   for (const double end = g_now + seconds; g_now < end; g_now += 0.025) {
     if (armed) {
       studio::elrs::Packet p{};
-      p.t = p.t_utc = g_now, p.rate_hz = 250, p.seed = kSeed, p.type = studio::elrs::kSticks, p.ota = 3;
+      p.t = p.t_utc = g_now, p.rate_hz = 250, p.seed = seed, p.type = studio::elrs::kSticks, p.ota = 3;
       p.bytes[6] = *armed ? 0x80 : 0;
       v.links.add({p}, g_now, 80);
     }
@@ -71,7 +71,7 @@ int main() {
   fpv::Settings s;
   s.stick_link = kSeed;
   for (const bool kept : {true, false}) {
-    fpv::StickNav air;
+    fpv::Air air;
     {
       fpv::ElrsView before(uart, air);
       const Steps n = show(before, s, 2, false);
@@ -86,7 +86,7 @@ int main() {
     CHECK(n.closes == (kept ? 1 : 0) && n.others == 0); // (once; and not where nobody knows that it was disarmed: a menu opened over an armed quad stays)
   }
   { // still disarmed after the switch: nothing happens by itself, and arming then closes it as ever
-    fpv::StickNav air;
+    fpv::Air air;
     std::optional<fpv::ElrsView> v(std::in_place, uart, air);
     show(*v, s, 2, false);
     v.emplace(uart, air), g_now += 3;
@@ -96,8 +96,46 @@ int main() {
     CHECK(n.closes == 0 && n.others == 0);
     CHECK(show(*v, s, 1, true).closes == 1);
   }
+  { // how long it flies: from its arming, on while the link is lost, and once it is down how long it was; armed when first heard: not known
+    fpv::Air air;
+    fpv::ElrsView v(uart, air);
+    s.hud = s.ground_osd = true;
+    const auto panel = [&](double seconds, std::optional<bool> armed) {
+      show(v, s, seconds, armed);
+      fpv::Overlay o;
+      v.show(o, s, "Listening.");
+      return o.quad;
+    };
+    CHECK(panel(2, true).time.empty());
+    CHECK(panel(2, false).time.empty());
+    fpv::HudPanel q = panel(65, true);
+    CHECK(q.head.text == "ARMED" && (q.time == "1:04" || q.time == "1:05"));
+    s.elrs_link = kSeed, g_now += 8, v.links.add({}, g_now, 80);
+    fpv::Overlay o;
+    v.show(o, s, "Listening.");
+    CHECK(o.quad.head.text == "ELRS LOST" && (o.quad.time == "1:12" || o.quad.time == "1:13"));
+    q = panel(2, true);
+    CHECK(q.head.text == "ARMED" && (q.time == "1:14" || q.time == "1:15"));
+    q = panel(30, false);
+    CHECK(q.head.text == "DISARMED" && (q.time == "\xc2\xb7 FLEW 1:14" || q.time == "\xc2\xb7 FLEW 1:15"));
+    q = panel(5, true);
+    CHECK(q.time == "0:04" || q.time == "0:05");
+    // another pilot's link shown for a while, and a switch between Analog and Digital: its time goes on
+    s.elrs_link = 0x4321, show(v, s, 3, false, 0x4321), s.elrs_link = kSeed;
+    fpv::ElrsView next(uart, air);
+    show(next, s, 2, true);
+    fpv::Overlay n;
+    next.show(n, s, "Listening.");
+    CHECK(n.quad.time == "0:09" || n.quad.time == "0:10");
+    // its end not heard: it was so long as was heard; armed again meanwhile: not known since when
+    g_now += 1800, show(next, s, 2, false), n = {}, next.show(n, s, "Listening.");
+    CHECK(n.quad.time == "\xc2\xb7 FLEW 0:09" || n.quad.time == "\xc2\xb7 FLEW 0:10");
+    show(next, s, 5, true), g_now += 1800, show(next, s, 2, true), n = {}, next.show(n, s, "Listening.");
+    CHECK(n.quad.head.text == "ARMED" && n.quad.time.empty());
+    s.elrs_link = -1;
+  }
   { // the HUD: the same link's panel; the sticks it leans with only for a HUD that moves, also with the Ground OSD off
-    fpv::StickNav air;
+    fpv::Air air;
     fpv::ElrsView v(uart, air);
     s.stick_link = -1;
     show(v, s, 2, true);
@@ -148,7 +186,7 @@ int main() {
   }
   { // a binding phrase whose link is not heard: a simulator gets nobody else's sticks
     fpv::UartSticks none([] { return std::vector<std::string>{}; }, false);
-    fpv::StickNav air;
+    fpv::Air air;
     fpv::ElrsView v(none, air);
     fpv::Settings u;
     fpv::Overlay o;
@@ -159,7 +197,7 @@ int main() {
   }
   { // Sim, two radios on the air: the one shown is the one that flies, also when another is heard better
     fpv::UartSticks none([] { return std::vector<std::string>{}; }, false);
-    fpv::StickNav air;
+    fpv::Air air;
     fpv::ElrsView v(none, air);
     fpv::Settings u;
     u.set_mode(2), u.uart = false, u.rx2 = fpv::Job::Elrs;
@@ -232,7 +270,7 @@ int main() {
     termios2 t{};
     ioctl(kept, TCGETS2, &t), t.c_lflag &= ~static_cast<tcflag_t>(ECHO), ioctl(kept, TCSETS2, &t);
     fpv::UartSticks wired([&] { return std::vector<std::string>{port}; }, false);
-    fpv::StickNav air;
+    fpv::Air air;
     fpv::ElrsView v(wired, air);
     fpv::Settings u;
     u.uart = true, u.stick_link = 0;

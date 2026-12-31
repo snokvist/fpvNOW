@@ -17,6 +17,7 @@
 #include "hud.h"
 #include "menu.h"
 #include "osd.h"
+#include "own_battery.h"
 #include "painter.h"
 #include "window.h"
 
@@ -94,11 +95,12 @@ struct Window::Impl {
   const void *dragging = nullptr; // who (a seat) has the button down on the menu (its slider follows that pointer only)
   const void *clicked = nullptr;  // ... clicked on the picture last, when (ms), for a double click
   uint32_t click_ms = 0;
+  OwnBattery battery;
   double open_at = 0; // (steady_s) a click on the picture opens the menu then, unless a second click (full screen) came first
 
   // What input does (F / F11 / a double click full screen, Esc leaves it or the menu, Q quits; evdev key codes: the
   // keys' places, any layout; typed: what the key types, for a text field)
-  void key(uint32_t code, bool shift, const char *typed);
+  void key(uint32_t code, bool shift, const char *typed, bool by_pad = false);
   void focus(bool on);                                        // it has the keyboard now, or not
   void press(const void *who, float x, float y, uint32_t ms); // the left button
   void drag(const void *who, float x);                        // ... moved while down

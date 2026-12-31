@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "../src/analog.h"
+#include "../src/elrs_view.h"
 #include "../src/card.h"
 #include "../src/decode.h"
 #include "../src/elrs_listener.h"
@@ -298,14 +299,14 @@ std::string run(const char *name, const std::vector<Dev> &devs, const std::set<s
   fpv::Sound sound;
   fpv::Recorder rec;
   fpv::UartSticks uart([] { return std::vector<std::string>{}; }, false);
-  fpv::StickNav air;
+  fpv::Air air;
   fpv::AnalogOptions o;
   o.adapters = adapters, o.replay = replay;
   std::atomic<bool> stop{false};
   bool looked = false;
   fpv::g_look = [&](double t, const fpv::Overlay &v) { return looked = look(t, v); };
   const std::string why = fpv::run_analog(win, s, sound, rec, card, uart, air, o, 0, "", stop);
-  CHECK(looked || !why.empty());
+  CHECK(looked || s.mode() != 0 || !why.empty());
   const std::lock_guard g(g_m);
   CHECK(g_held.empty()); // (all given back)
   return why;
@@ -447,6 +448,19 @@ void cu_shut() { // one that may not be opened leaves ExpressLRS to RX2, until i
     return step == 2 || t > 8;
   }, nullptr, fpv::Job::Elrs);
   CHECK(why.empty() && step == 2);
+}
+
+void switch_slow() { // ... nor does the window, in a switch to digital
+  double at = 0, last = 0;
+  g_slow = true;
+  const std::string why = run("a switch with an 8812CU slow to close", kWithCu, {}, 2, [&](double t, const fpv::Overlay &) {
+    const auto held = [] { const std::lock_guard g(g_m); return g_held.count("1-5") > 0; };
+    last = fpv::steady_s();
+    if (at == 0 && held() && t > 1.5)
+      at = last, fpv::g_set->digital = true;
+    return t > 10;
+  }, nullptr, fpv::Job::Elrs);
+  CHECK(why.empty() && at > 0 && last - at > 0.8 && fpv::steady_s() - last < 0.8);
 }
 
 void cu_slow() { // slow to close: the picture does not wait for it
@@ -637,6 +651,29 @@ void card_hangs() {
     return told || t > 25;
   }, &card, fpv::Job::Picture, {}, fpv::Job::Picture);
   CHECK(why.empty() && told && g_opens["card"] >= 3 && longest < 1);
+}
+
+// The computer's own card alone: it scans, too; taken off the picture meanwhile, the scan is over, and with nothing on the picture there is none
+void card_scans() {
+  SdrCard card;
+  int step = 0;
+  const std::string why = run("the card alone scans", {}, {}, 2, [&](double t, const fpv::Overlay &o) {
+    CHECK(t < 10);
+    if (step == 0 && has(o, "MT7922 searching")) {
+      CHECK(o.menu.can_scan && !o.menu.scanning);
+      fpv::g_menu.scan(), step = 1;
+    } else if (step == 1 && o.menu.scanning) {
+      fpv::g_set->card = fpv::Job::Off, fpv::g_menu.jobs(), step = 2;
+    } else if (step == 2) {
+      CHECK(!o.menu.scanning && !o.menu.can_scan);
+      fpv::g_menu.scan(), step = 3;
+    } else if (step == 3) {
+      CHECK(!o.menu.scanning);
+      return true;
+    }
+    return t > 10;
+  }, &card, fpv::Job::Picture, {}, fpv::Job::Picture);
+  CHECK(why.empty() && step == 3);
 }
 
 // Off while a hung card is being opened again (shut: which would fail): closed once, not twice; and on again, now well, nothing of
@@ -854,7 +891,7 @@ void sim_radio() {
   fpv::Sound sound;
   fpv::Recorder rec;
   fpv::UartSticks uart([] { return std::vector<std::string>{}; }, false);
-  fpv::StickNav air;
+  fpv::Air air;
   SdrCard sim;
   OwnCard own;
   fpv::AnalogOptions o;
@@ -909,6 +946,7 @@ int main() {
   cases.push_back(mt_elrs);
   cases.push_back(mt_alone);
   cases.push_back(mt_scan);
+  cases.push_back(card_scans);
   cases.push_back([] { card_off(false); });
   cases.push_back([] { card_off(true); });
   cases.push_back([] { card_stops(fpv::Job::Picture); });
@@ -932,6 +970,7 @@ int main() {
   cases.push_back(listener_waits);
   cases.push_back(cu_shut);
   cases.push_back(cu_slow);
+  cases.push_back(switch_slow);
   // Each in a process of its own, all at once: they only wait
   std::vector<pid_t> all;
   for (const auto &c : cases)

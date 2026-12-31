@@ -60,7 +60,7 @@ struct Screen {
 
 static Overlay flying() {
   Overlay o;
-  o.quad.head = {"ARMED", 1}, o.quad.big = {"15.4"}, o.quad.unit = "V", o.quad.beside = {"78%"};
+  o.quad.head = {"ARMED", 1}, o.quad.time = "2:34", o.quad.big = {"15.4"}, o.quad.unit = "V", o.quad.beside = {"78%"};
   o.quad.bars = {{{0.78f, 0}, {1, 0}}};
   o.quad.rows = {{{"LQ 100%"}, {hud_number(-61, 4) + " dBm"}, {"ACRO"}}, {{"ELRS 250 Hz"}, {hud_number(812, 4) + " mAh"}, {"18.2 A"}}};
   o.video.big = {"-54"}, o.video.unit = "dBm", o.video.beside = {"Lost 0%"};
@@ -84,7 +84,7 @@ static Overlay analog() {
 }
 static Overlay lost() {
   Overlay o;
-  o.quad.head = {"ELRS LOST", 2}, o.quad.rows = {{{"ELRS 250 Hz"}}};
+  o.quad.head = {"ELRS LOST", 2}, o.quad.time = "2:36", o.quad.rows = {{{"ELRS 250 Hz"}}};
   o.video.big = {"R5"}, o.video.rows = {{{"5806 MHz"}}, {{"RX1 searching", 1}}};
   return o;
 }
