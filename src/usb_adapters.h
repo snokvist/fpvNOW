@@ -26,7 +26,9 @@ std::vector<Plugged> plugged_8812cus(bool check_open = false); // (for ExpressLR
 inline constexpr const char *kCardPlace = "card"; // the computer's own card, where a place() is chosen
 
 // Those the digital link can use, at USB 2 as well: the ones waybeam-now knows (its capabilities.h), and every 8812BU
+// but those for the camera only (an RTL8733BU cannot receive its LDPC-coded video)
 std::vector<Plugged> plugged_digital(bool check_open = false);
+std::string plugged_camera_only(); // the model of one of those that is plugged in; "": none
 std::string usb_devices(); // all that is plugged in, in a form only good to compare: another one after each change. Costs next to nothing; "": unknown
 const char *digital_model(uint16_t vid, uint16_t pid); // "RTL8812CU"; "": not one of them
 

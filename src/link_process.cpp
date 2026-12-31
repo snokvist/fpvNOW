@@ -392,7 +392,8 @@ void LinkProcess::start(const std::vector<Plugged> &there) {
   const Plugged *a = card ? nullptr : link_adapter(there, _want.tx_port);
   _on_port = card ? kCardPlace : a ? a->place() : "";
   if ((!a && !card) || access(program.c_str(), X_OK) != 0) {
-    _problem = a || card ? program + " is missing" : there.empty() ? "No adapter found: plug one in" : "The adapter cannot be opened";
+    const std::string other = there.empty() ? plugged_camera_only() : "";
+    _problem = a || card ? program + " is missing" : !other.empty() ? "An " + other + " is for the camera only: plug in another adapter" : there.empty() ? "No adapter found: plug one in" : "The adapter cannot be opened";
     _next = steady_s() + 1;
     return;
   }

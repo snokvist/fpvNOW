@@ -11,7 +11,7 @@ fpvNOW shows analog and digital (waybeam-now) FPV video with little delay. This 
   |---|---|---|
   | RTL8812BU (such as TP-Link Archer T3U, T3U Plus) | yes, at USB 3 | yes |
   | MT7921AU (USB ID `0e8d:7961`, such as EDUP AX3000) | yes, at USB 3, one of them at a time; not tried with fpvNOW yet | no |
-  | RTL8812AU, 8812CU, 8812EU, 8733BU, MT7612U | no | yes; of these only the 8812CU has been tried here |
+  | RTL8812AU, 8812CU, 8812EU, MT7612U | no | yes; of these only the 8812CU has been tried here |
 
 - **Or a built-in card:** the Steam Deck **LCD**'s RTL8822CE works without a USB adapter, after an extra step (below). The Deck **OLED**
   has another card, which fpvNOW cannot use. A PC's MT7922 or MT7921 shows digital video where the IOMMU is on; for analog it needs a driver built for that very computer (both: [Building from source](https://github.com/snokvist/fpvNOW/blob/main/docs/build.md#a-mediatek-card)).
@@ -118,4 +118,4 @@ The log is `fpvnow.log` in fpvNOW's folder. **Settings** are in `~/.config/fpvno
 ## What has not been tried
 
 Range, above all with the built-in card as the transmitter. Three adapters at once. SteamOS versions other than 3.9, and other systems for the Deck.
-The RTL8812AU, 8812EU, 8733BU and MT7612U.
+The RTL8812AU, 8812EU and MT7612U.

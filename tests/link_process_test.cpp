@@ -88,6 +88,7 @@ namespace {
 
 std::mutex g_m;
 std::vector<fpv::Plugged> g_there;
+std::string g_camera_only; // the model of an adapter for the camera only that is plugged in too
 int g_switches = 0; // how often one was switched to USB 3 ...
 bool g_usb3 = true; // ... which goes well: on bus + 1
 int g_looks = 0;
@@ -125,6 +126,10 @@ std::string usb_devices() {
 std::vector<Plugged> plugged_digital(bool) {
   const std::lock_guard g(g_m);
   return g_looks++, g_there;
+}
+std::string plugged_camera_only() {
+  const std::lock_guard g(g_m);
+  return g_camera_only;
 }
 std::vector<Plugged> usb3_8812bus(const std::vector<std::string> &in_use, const std::atomic<bool> &) {
   const std::lock_guard g(g_m);
@@ -322,6 +327,15 @@ void one(int n) {
     for (const double end = fpv::steady_s() + 5; link.problem().empty() && fpv::steady_s() < end; usleep(10000))
       link.tick(true, true);
     CHECK(link.problem() == "The link ended: the adapter does not answer");
+    // ... and why it does not begin
+    there({});
+    for (const char *camera : {"", "RTL8733BU"}) {
+      g_camera_only = camera;
+      fpv::LinkProcess none(config(1), "@video2");
+      for (const double end = fpv::steady_s() + 5; none.problem().empty() && fpv::steady_s() < end; usleep(10000))
+        none.tick(true, true);
+      CHECK(none.problem() == (*camera ? "An RTL8733BU is for the camera only: plug in another adapter" : "No adapter found: plug one in"));
+    }
     CHECK(fpv::says_why("devourer [E] gone") && !fpv::says_why("devourer [I] up") && !fpv::says_why(""));
   } else if (n == 10) {
     // Let go for another mode: not over before the card is back, and none of the window's turns waits for it
