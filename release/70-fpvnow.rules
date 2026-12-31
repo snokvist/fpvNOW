@@ -5,7 +5,7 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="28de", GOTO="fpvnow_end"
 SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*|ttyUSB[0-9]*", SUBSYSTEMS=="usb", TAG+="uaccess"
 SUBSYSTEM!="usb", GOTO="fpvnow_end"
 ENV{DEVTYPE}!="usb_device", GOTO="fpvnow_end"
-# RTL8812AU, 8812BU, 8812CU, 8812EU, 8733BU
+# RTL8812AU, 8812BU, 8812CU, 8812EU; 8733BU (for the camera only: here as waybeam-now lists it)
 ATTR{idVendor}=="0bda", ATTR{idProduct}=="8812|b812|c812|a81a|f72b", TAG+="uaccess"
 # RTL8812BU as TP-Link sells it: Archer T3U, T3U Plus, T4U v3, T5U Plus
 ATTR{idVendor}=="2357", ATTR{idProduct}=="012d|0138|0115|0116", TAG+="uaccess"

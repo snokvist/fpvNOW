@@ -123,6 +123,7 @@ private:
   Config _want, _runs;
   std::string _video, _live_name, _dir;
   int _live_fd = -1;
+  std::string _camera_only;                   // (from _finding, where that finds none: the model of one for the camera only)
   std::future<std::vector<Plugged>> _finding; // the adapters, on a thread of its own: a switch to USB 3 takes a moment
   bool _usb2 = false;                         // an 8812BU stayed at USB 2 after a switch: used as it is, until it is unplugged
   pid_t _pid = -1;

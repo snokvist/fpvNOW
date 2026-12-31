@@ -116,7 +116,8 @@ check() {
     case $id in
       0bda:b812 | 2357:012d | 2357:0138 | 2357:0115 | 2357:0116 | 0411:03d0 | 0b05:19aa) t="RTL8812BU: analog and digital" ;;
       0e8d:7961) t="MT7921AU: analog only, at USB 3" ;;
-      0bda:8812 | 0bda:c812 | 0bda:a81a | 0bda:f72b | 0e8d:7612) t="digital only" ;;
+      0bda:8812 | 0bda:c812 | 0bda:a81a | 0e8d:7612) t="digital only" ;;
+      0bda:f72b) note "adapter $id at $(basename "$d"): an RTL8733BU is for the camera only, fpvNOW cannot use it"; continue ;;
       *) continue ;;
     esac
     n=$((n + 1)); dev=$(printf '/dev/bus/usb/%03d/%03d' "$(cat "$d/busnum")" "$(cat "$d/devnum")")
@@ -124,7 +125,7 @@ check() {
   done
   [ ! -e "$RULES" ] || cmp -s "$SRC/system/70-fpvnow.rules" "$RULES" || note "the access rules are another version's: ./install.sh --system"
   for d in /dev/ttyACM* /dev/ttyUSB*; do [ ! -e "$d" ] || [ -r "$d" ] || note "$d may not be opened (only for an ELRS receiver there): ./install.sh --system, then plug it in again"; done
-  [ $n = 0 ] && note "no USB adapter that fpvNOW knows is plugged in"
+  [ $n = 0 ] && note "no USB adapter that fpvNOW can use is plugged in"
   [ -n "$STEAMOS" ] && { [ -e "$KEEP" ] && ok "fpvNOW's system files are kept over SteamOS updates" || note "a SteamOS update will take the system files away: ./install.sh --system adds them to the keep list"; }
   local c; if c=$(card); then
     [ -e /run/devourer-direct.json ] && bad "the built-in RTL8822CE is in use, or was not given back: end fpvNOW, else restart the computer"

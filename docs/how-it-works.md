@@ -6,8 +6,9 @@
   OSD painter comes with the decoder; its NO SIGNAL card (with a letter C added) and scan plan are in `third_party/fpvdroid-extra`, the HDZero
   goggles' Betaflight font (MIT) in `third_party/fpvdroid-osd`. The HUD (`src/hud.h`) is fpvNOW's own code after the look of
   [fpvOS](https://github.com/gehee/fpvOS)'s, with the font Chakra Petch (OFL) in `third_party/chakra-petch`.
-- **Adapters:** analog needs an RTL8812BU or an MT7921AU at USB 3, or the computer's own card. Digital also takes an RTL8812AU, 8812CU, 8812EU,
-  8733BU or MT7612U, and USB 2 is enough (`now_link`'s own list; tried here: 8812BU and 8812CU).
+- **Adapters:** analog needs an RTL8812BU or an MT7921AU at USB 3, or the computer's own card. Digital also takes an RTL8812AU, 8812CU, 8812EU
+  or MT7612U, and USB 2 is enough (`now_link`'s own list; tried here: 8812BU and 8812CU). An RTL8733BU is for the camera only: it cannot
+  receive LDPC, which the camera's video uses.
 - **USB 3:** an 8812BU comes up at USB 2 when plugged in, where it gives a fraction of the samples (too few for
   a picture). At start fpvNOW switches each one at USB 2 to USB 3 (waybeam-sdr's `request_usb3`, as
   wsdr-studio and the kernel driver do) and waits for it to come back, up to 8 s; it stays at USB 3 until unplugged.

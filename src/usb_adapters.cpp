@@ -70,7 +70,7 @@ std::string usb_devices() {
 
 const char *digital_model(uint16_t vid, uint16_t pid) {
   const now::KnownAdapter *a = now::known_adapter(vid, pid);
-  return a ? a->model : bu_model(vid, pid);
+  return !a ? bu_model(vid, pid) : a->camera_only ? "" : a->model;
 }
 
 std::vector<Plugged> plugged_8812bus(bool check_open) { return plugged(bu_model, check_open); }
@@ -81,6 +81,13 @@ std::vector<Plugged> plugged_analog(bool check_open) {
 }
 std::vector<Plugged> plugged_8812cus(bool check_open) { return plugged(cu_model, check_open); }
 std::vector<Plugged> plugged_digital(bool check_open) { return plugged(digital_model, check_open); }
+std::string plugged_camera_only() {
+  const std::vector<Plugged> v = plugged([](uint16_t vid, uint16_t pid) {
+    const now::KnownAdapter *a = now::known_adapter(vid, pid);
+    return a && a->camera_only ? a->model : "";
+  }, false);
+  return v.empty() ? "" : v[0].model;
+}
 
 const Plugged *link_adapter(const std::vector<Plugged> &there, const std::string &chosen) {
   const Plugged *best = nullptr;
