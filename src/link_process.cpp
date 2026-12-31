@@ -244,7 +244,7 @@ void LinkProcess::reap(double now) {
       std::ifstream err(_dir + "/now_link.err");
       std::string last;
       for (std::string line; std::getline(err, line);)
-        if (!line.empty())
+        if (says_why(line))
           last = line;
       if (WIFSIGNALED(status))
         last = "signal " + std::to_string(WTERMSIG(status)); // (its last words were about something else)
