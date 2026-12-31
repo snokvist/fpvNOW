@@ -121,18 +121,20 @@ bool MtCard::link(const std::vector<std::string> &args) {
     cmd += " '" + a + "'"; // (none has a ': _can_carry)
   _stopping = false, _linking = true;
   _run = std::thread([this, cmd, err = out + "/err.txt"] {
-    std::string last;
-    const int code = run_script(cmd, name.c_str(), [&](const std::string &l) { last = l; });
-    std::ifstream in(err); // (the program's own last line says more)
+    std::string script, why; // (the script's last words, the program's)
+    const int code = run_script(cmd, name.c_str(), [&](const std::string &l) { script = l; });
+    std::ifstream in(err);
+    if (!in) // (it never ran)
+      why = script;
     for (std::string s; std::getline(in, s);)
-      if (!s.empty() && !_stopping)
-        last = s;
+      if (says_why(s))
+        why = s;
     if (code == 75) // (EX_TEMPFAIL: not taken)
-      _said = last;
+      _said = script;
     else if (mt_card().empty())
-      _said = "It could not be given back to Wi-Fi: restart the computer. (" + last + ")";
+      _said = "It could not be given back to Wi-Fi: restart the computer. (" + script + ")";
     else if (!_stopping)
-      _said = "It stopped, and is back with Wi-Fi: " + (last.empty() ? "it ended with " + std::to_string(code) : last);
+      _said = "It stopped, and is back with Wi-Fi" + (!why.empty() ? ": " + why : code ? ": it ended with " + std::to_string(code) : "");
     flock(_fd, LOCK_UN);
     _linking = false;
   });

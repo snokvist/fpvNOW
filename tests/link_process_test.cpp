@@ -31,7 +31,7 @@ namespace fs = std::filesystem;
 
 // now_link: says twenty times a second whether its second adapter runs, and takes POST /ear. What it was started with and asked
 // goes to the file `asked`; files from the test: `gone` takes the second adapter away, `refuses` lets none be opened, `no` has the
-// request itself refused, `slow` makes the start take 2 s
+// request itself refused, `slow` makes the start take 2 s, `dies` ends it at once
 int now_link(int argc, char **argv, const fs::path &dir) {
   std::string live, port, ear, all = "start";
   for (int i = 1; i + 1 < argc; i++) {
@@ -47,6 +47,8 @@ int now_link(int argc, char **argv, const fs::path &dir) {
   log(all);
   if (fs::exists(dir / "slow"))
     usleep(2000000);
+  if (fs::exists(dir / "dies"))
+    return std::fputs("the adapter does not answer\ndevourer [W] not applied: tx.be_fast_retry\n", stderr), 2;
   const int out = socket(AF_UNIX, SOCK_DGRAM, 0), web = socket(AF_INET, SOCK_STREAM, 0), one = 1;
   sockaddr_un u{};
   u.sun_family = AF_UNIX, std::memcpy(u.sun_path + 1, live.data() + 1, live.size() - 1);
@@ -194,7 +196,7 @@ fpv::LinkProcess::Config config(int adapters) {
 // The link with these adapters; look(seconds) each 10 ms until it is true, or 14 s
 double run(const char *name, std::vector<fpv::Plugged> v, const fpv::LinkProcess::Config &c, const std::function<bool(double, fpv::LinkProcess &)> &look) {
   g_case = name;
-  for (const char *f : {"asked", "gone", "refuses", "no", "slow"})
+  for (const char *f : {"asked", "gone", "refuses", "no", "slow", "dies"})
     fs::remove(g_dir / f);
   there(std::move(v)), g_switches = 0, g_usb3 = true;
   double t = 0;
@@ -211,7 +213,7 @@ double run(const char *name, std::vector<fpv::Plugged> v, const fpv::LinkProcess
 }
 void gone() { std::ofstream(g_dir / "gone"); }
 
-constexpr int kCases = 12;
+constexpr int kCases = 13;
 void file(const char *name) { std::ofstream(g_dir / name); }
 void one(int n) {
   int step = 0;
@@ -312,6 +314,15 @@ void one(int n) {
         there({at(2), at(8)});
       return t > 3 && l.live().second;
     });
+  } else if (n == 11) {
+    // Why it ended: its last words, but for devourer's warnings, which are about something else
+    file("dies");
+    g_case = "says why", there({at(2)});
+    fpv::LinkProcess link(config(1), "@video");
+    for (const double end = fpv::steady_s() + 5; link.problem().empty() && fpv::steady_s() < end; usleep(10000))
+      link.tick(true, true);
+    CHECK(link.problem() == "The link ended: the adapter does not answer");
+    CHECK(fpv::says_why("devourer [E] gone") && !fpv::says_why("devourer [I] up") && !fpv::says_why(""));
   } else if (n == 10) {
     // Let go for another mode: not over before the card is back, and none of the window's turns waits for it
     struct Slow : Card {

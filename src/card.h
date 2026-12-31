@@ -40,6 +40,11 @@ public:
 
 std::unique_ptr<Card> find_card(); // null: none
 
+// A line of a program's output that can say why it ended: devourer's warnings and notes are about something else (it says them at each start)
+inline bool says_why(const std::string &line) {
+  return !line.empty() && (line.rfind("devourer [", 0) != 0 || line.rfind("devourer [E]", 0) == 0);
+}
+
 // A script as root (sudo -n where fpvNOW is not: never a prompt), in a session of its own (a Ctrl+C for fpvNOW does not stop
 // it half way): its output to stderr, each line to `line` too; its exit status when it is over
 int run_script(const std::string &cmd, const char *tag, const std::function<void(const std::string &)> &line);

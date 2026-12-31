@@ -64,8 +64,7 @@ int main(int argc, char **argv) {
   fpv::AnalogOptions analog;
   double seconds = 0;
   bool fullscreen = true, sim = false;
-  int menu_tab = -1;
-  std::string log, video_in;
+  std::string menu_tab, log, video_in;
   for (int i = 1; i < argc; i++) {
     const std::string a = argv[i];
     const auto next = [&]() -> const char * {
@@ -103,8 +102,7 @@ int main(int argc, char **argv) {
     else if (a == "--window") fullscreen = false;
     else if (a == "--scan") analog.scan = true, s.digital = false; // start with a scan
     else if (a == "--menu") { // start with the menu open on a tab
-      const std::string tab = next();
-      menu_tab = tab == "view" ? 1 : tab == "picture" ? 2 : tab == "signal" ? 3 : tab == "elrs" ? 4 : tab == "camera" ? 3 : 0; // (digital: signal is 2)
+      menu_tab = next();
     }
     else {
       std::fprintf(stderr, "usage: fpvnow [--mhz 5806] [--adapters 1|2] [--gain 20] [--vsync] [--window] [--menu channel|view|picture|signal|elrs|camera] [--scan] [--seconds S] [--log FILE.csv] [--replay PREFIX]... [--sim] [--camera ID@CHANNEL [--view-only] [--tx-qdb -127..0]] [--video-in @NAME]\n");
@@ -126,8 +124,8 @@ int main(int argc, char **argv) {
   }
   try {
     fpv::Window win(s, fullscreen);
-    if (menu_tab >= 0)
-      win.show_menu(s.simulator ? menu_tab == 1 : menu_tab);
+    if (const std::string &t = menu_tab; !t.empty()) // (each mode has its own tabs: Menu::show)
+      win.show_menu(t == "view" ? 1 : s.simulator ? 0 : t == "elrs" ? 4 : s.digital ? (t == "signal" ? 2 : t == "camera" ? 3 : 0) : t == "picture" ? 2 : t == "signal" ? 3 : 0);
     std::fprintf(stderr, "window: %s\n", win.describe().c_str());
     // (for as long as fpvNOW runs: their ends can wait, on a sound server that hangs or a slow disk; and made before
     // this thread has its priority: theirs is an ordinary one)

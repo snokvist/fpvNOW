@@ -143,7 +143,7 @@ void PciCard::run(const std::string &program) {
   std::ifstream err(out + "/err.txt"); // (the program's own last line says more)
   for (std::string s; std::getline(err, s);) {
     _fault = _fault || s.find("DMA FAULT") != std::string::npos;
-    if (!s.empty())
+    if (says_why(s))
       said = s;
   }
   _said = held() ? last : code == 0 || _feed->stop ? "" : said.empty() ? "the runner ended with " + std::to_string(code) : said;
