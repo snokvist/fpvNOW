@@ -139,6 +139,24 @@ static void named() {
   CHECK(ids() == "13368 4660 ");
   send(0x3538, kSync), send(0x3438, kSync);
   CHECK(ids() == "13368 4660 13624 ");
+  // The adapter begins anew and names it wrongly at first: still the one that is known, its channels handed on
+  fpv::ElrsLinks again;
+  int got = 0;
+  again.channels_to = [&](const fpv::RcChannels &) { got++; };
+  const auto packet = [&](uint16_t seed, int type) {
+    studio::elrs::Packet p;
+    p.t = p.t_utc = t += 0.02, p.rate_hz = 50, p.seed = seed, p.type = type, p.ota = 3, p.bytes[0] = static_cast<uint8_t>(type);
+    again.add({p}, t, 80);
+  };
+  packet(0x3438, kSync), again.followed = 0x3438;
+  for (int k = 0; k < 20; k++)
+    packet(0x3438, kSticks);
+  const int before = got;
+  for (int k = 0; k < 20; k++)
+    packet(0x3738, kSticks);
+  CHECK(again.list().size() == 1 && again.list()[0].id == 0x3438 && again.list()[0].seen >= 40 && got >= before);
+  packet(0x3738, kSync), packet(0x3738, kSticks); // (another radio after all: it says so itself)
+  CHECK(again.list().size() == 2);
 }
 
 // The channels handed on, packet by packet: of the link picked, or without one of the one its adapter goes along with; all known, or none
