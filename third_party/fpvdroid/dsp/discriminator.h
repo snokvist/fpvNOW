@@ -24,8 +24,8 @@ template <class N> struct Angle {
   KP_LANE_FN V angle(V ratio, V y, V x) const {
     const V s = ratio * ratio;
     V a = ratio + ratio * (((p3 * s + p2) * s + p1) * s);
-    a = size(y) > size(x) ? half_pi - a : a;
-    a = x < 0 ? pi - a : a;
+    a = N::where_over(size(y), size(x), half_pi - a, a);
+    a = N::where_over(V{}, x, pi - a, a);
     return signed_as(a, y);
   }
 

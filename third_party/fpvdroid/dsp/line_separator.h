@@ -60,7 +60,9 @@ public:
   // filter: what the front end's channel filter took of the colour at each brightness while it is in
   // (filter_colour.h), which is given back
   // half: in 16-bit floats (DecoderOpts::half_floats, on a core that has them)
-  static std::unique_ptr<LineSeparator> make(const FilterColour &filter, bool half);
+  // ahead: how many lines may be taken (take, refer, pass) before they are turned (turn) and drawn, where those are
+  // done later than the taking, on another thread (draw_stage.h). 0: each line is turned as soon as it is taken.
+  static std::unique_ptr<LineSeparator> make(const FilterColour &filter, bool half, int ahead = 0);
   virtual ~LineSeparator() = default;
   virtual void set_std(const VideoStd &s) = 0;
   // How clean the sync reads now (SyncNoise::snr): the noisier, the less of the brightness's fine detail is kept
@@ -81,6 +83,11 @@ public:
   virtual void refer(const LineColour &c) = 0;
   // ... or a line that is not picture: nothing of it is kept but its place.
   virtual void pass(Place at) = 0;
+  // Those three are the tracking's part of a line. What follows is the drawing's, which may come later and on another
+  // thread, line by line in the same order (draw_stage.h); sync_snr() and lost_row() are the drawing's too.
+  // The oldest line taken and not yet turned is the one that ended last, for draw(): its colour onto the reference
+  // refer() had for it, and against the same line a frame ago.
+  virtual void turn() = 0;
   // The line lag() lines before the one that ended last, into a row of kPictureWidth RGBX pixels: combed with the line
   // that far before it and with the one that ended last, each if it is in colour as that line is and that many rows
   // from it (Place). False, and nothing drawn: it is not lag() rows above the one that ended last. The brightness

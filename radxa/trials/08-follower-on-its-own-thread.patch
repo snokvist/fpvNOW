@@ -1,0 +1,254 @@
+diff --git a/dsp/demodulator.cpp b/dsp/demodulator.cpp
+index 5abad79..ec057e8 100644
+--- a/dsp/demodulator.cpp
++++ b/dsp/demodulator.cpp
+@@ -3,7 +3,9 @@
+ 
+ #include <algorithm>
+ #include <cassert>
++#include <atomic>
+ #include <cmath>
++#include <thread>
+ #include <type_traits>
+ #include <vector>
+ 
+@@ -57,7 +59,7 @@ template <class N> class Stages final : public Demodulator {
+   static constexpr int kN = N::kN;
+ 
+ public:
+-  Stages(double fs_in, double shift_hz, double clock_hz, double full_scale, ChannelFilter *chan)
++  Stages(double fs_in, double shift_hz, double clock_hz, double full_scale, ChannelFilter *chan, bool follow_thread)
+       : _fs_in(fs_in), _shift(shift_hz), _scale(kFullScale / full_scale), _decimate(fs_in > kDecoderFs),
+         _k(static_cast<float>(kDecoderFs / (2 * M_PI) / 1e6)), _chan(chan), _lines(fs_in, clock_hz, full_scale),
+         _track(kDecoderFs) {
+@@ -66,10 +68,19 @@ public:
+     if (_decimate)
+       for (auto &places : _x)
+         for (auto &v : places) v = WithHistory<T, kFront>(outputs + kPass);
+-    for (auto &v : _y) v = WithHistory<T, kBefore>(outputs + kPast);
+-    if (chan)
+-      for (auto &v : _f) v = WithHistory<T, CarrierTrack<N>::kKept>(outputs + kPast);
++    _sets = chan && follow_thread ? 2 : 1;
++    for (int s = 0; s < _sets; s++) {
++      for (auto &v : _y[s]) v = WithHistory<T, kBefore>(outputs + kPast);
++      if (chan)
++        for (auto &v : _f[s]) v = WithHistory<T, CarrierTrack<N>::kKept>(outputs + kPast);
++    }
+     tune();
++    if (_sets > 1) _follower = std::thread([this] { follow(); });
++  }
++  ~Stages() override {
++    if (!_follower.joinable()) return;
++    hand({.n = -1});
++    _follower.join();
+   }
+ 
+   void demod(const IqSamples &x, Demodulated &out, const StreamCut &cut, SignalLines lines) override {
+@@ -78,10 +89,12 @@ public:
+     size_t done = 0;  // outputs so far
+     for (size_t from = 0; from < x.n; from += kTab) {
+       const int m = static_cast<int>(std::min<size_t>(x.n - from, kTab));
++      _block = &out, _block_at = done;
+       const int n = chunk(x, from, m, out.d.data() + done);
+-      mark(done, n, out);
++      if (!_handed) mark(done, n, out);
+       done += static_cast<size_t>(n);
+     }
++    followed(_jobs);  // (all of the block: the caller has its output whole, and the next block's begin() the follower's state)
+   }
+ 
+   bool takes_halves() const override { return N::kHalf; }
+@@ -192,7 +205,12 @@ private:
+   template <class In> [[gnu::noinline]] int chunk(In in, int m, float *out) {
+     const int at = _at, n = _decimate ? (m + 1 - at % 2) / 2 : m;
+     _at = (at + m) % kTab;
+-    T *r = _y[0].next(n), *q = _y[1].next(n);
++    // (The chunk before this one may still be with the follower's thread; the one before that lies where this one goes.)
++    _handed = false;
++    if (_jobs > 0) followed(_jobs - 1);
++    const int last = _set;
++    _set = (_set + 1) % _sets;
++    T *r = _y[_set][0].next(n, _y[last][0]), *q = _y[_set][1].next(n, _y[last][1]);
+     if (_decimate) halve(in, m, at, n, r, q);
+     else mix(in, m, at, r, q);
+     if (n > 0) detect({r, q}, n, out);
+@@ -304,16 +322,64 @@ private:
+     }
+     if (!_filtered) {  // (it comes in: before the chunk is the stream without it)
+       constexpr int kKept = CarrierTrack<N>::kKept;
+-      std::copy_n(late.r - kKept, kKept, _f[0].anew() - kKept);
+-      std::copy_n(late.q - kKept, kKept, _f[1].anew() - kKept);
++      std::copy_n(late.r - kKept, kKept, _f[_set][0].anew() - kKept);
++      std::copy_n(late.q - kKept, kKept, _f[_set][1].anew() - kKept);
+       _filtered = true;
++      _f_last = _set;
+     }
+-    T *fr = _f[0].next(n), *fq = _f[1].next(n);
++    T *fr = _f[_set][0].next(n, _f[_f_last][0]), *fq = _f[_set][1].next(n, _f[_f_last][1]);
++    _f_last = _set;
+     _fir.run(y.r, n, fr);
+     _fir.run(y.q, n, fq);
+     const IqAt<T> f = {fr, fq};
+-    if (_follow.period > 0) _track.demod(f, late, n, _follow, zero_mhz, out);
+-    else plain(f.back(kTrackDelay));
++    if (_follow.period <= 0) return plain(f.back(kTrackDelay));
++    const Followed job = {f, late, n, _follow, zero_mhz, out, _block, _block_at};
++    if (!_follower.joinable()) return follow(job);
++    hand(job);
++    _handed = true;
++  }
++
++  // ---- a weak signal's carrier followed, on this thread or on one of its own (DecoderOpts::follow_thread) ----
++  // A chunk through the channel filter (f) and as it was before (late), both with what came before them in front, to
++  // its place in the block's output, and its marks. Nothing else of the demodulator is the follower's, and the follower
++  // (_track) is nobody else's while a chunk is with it: begin() and tune() come after followed().
++  struct Followed {
++    IqAt<T> f{}, late{};
++    int n = 0;  // (-1: the thread ends)
++    SignalLines lines{};
++    float zero_mhz = 0;
++    float *out = nullptr;
++    Demodulated *block = nullptr;
++    size_t at = 0;
++  };
++  void follow(const Followed &j) {
++    _track.demod(j.f, j.late, j.n, j.lines, j.zero_mhz, j.out);
++    mark(j.at, j.n, *j.block);
++  }
++  // The thread: two chunks are in flight at the most, the one it has and the one made meanwhile (chunk).
++  void follow() {
++    for (uint32_t at = 0;; at++) {
++      _handed_on.wait(at, std::memory_order_acquire);
++      const Followed &j = _jobs_ring[at % 2];
++      if (j.n < 0) return;
++      follow(j);
++      _followed.store(at + 1, std::memory_order_release);
++      _followed.notify_one();
++    }
++  }
++  void hand(const Followed &j) {
++    _jobs_ring[_jobs % 2] = j;
++    _handed_on.store(++_jobs, std::memory_order_release);
++    _handed_on.notify_one();
++  }
++  // The thread is done with the first `jobs` chunks handed to it.
++  void followed(uint32_t jobs) {
++    if (!_follower.joinable()) return;
++    for (;;) {
++      const uint32_t done = _followed.load(std::memory_order_acquire);
++      if (static_cast<int32_t>(done - jobs) >= 0) return;
++      _followed.wait(done, std::memory_order_acquire);
++    }
+   }
+ 
+   const double _fs_in, _shift;
+@@ -333,11 +399,24 @@ private:
+   SignalLines _follow;  // for one block, those by which the carrier is followed (without a period: it is not)
+   WithHistory<T, kFront> _x[2][2];  // at 40 MS/s: the mixed samples at the even and at the odd places, I and Q
+   T _h[16] = {};                    // kHbEven
+-  WithHistory<T, kBefore> _y[2];    // the mixed stream at 20 MS/s
+-  WithHistory<T, CarrierTrack<N>::kKept> _f[2];  // ... through the channel filter
++  // The mixed stream at 20 MS/s, and that through the channel filter: a chunk at a time, in one place, or with the
++  // follower on a thread of its own in two by turns (_set: the last chunk's)
++  WithHistory<T, kBefore> _y[2][2];
++  WithHistory<T, CarrierTrack<N>::kKept> _f[2][2];
++  int _sets = 1, _set = 0, _f_last = 0;  // (_f_last: where the last chunk through the filter lies)
+   bool _filtered = false;                        // that is in, and _f goes back to the chunk before
+   EvenFir<N> _fir;
+   CarrierTrack<N> _track;
++  // The follower's thread (none: follow() is called as a chunk comes): the block in hand and where its next chunk's
++  // output begins; chunks handed on (the caller's count, and the same for the thread to see) and done; whether the
++  // chunk in hand was handed on.
++  Demodulated *_block = nullptr;
++  size_t _block_at = 0;
++  Followed _jobs_ring[2];
++  uint32_t _jobs = 0;
++  std::atomic<uint32_t> _handed_on{0}, _followed{0};
++  bool _handed = false;
++  std::thread _follower;
+ };
+ 
+ // A USB 2 link's folded stream.
+@@ -368,7 +447,7 @@ private:
+ }  // namespace
+ 
+ std::unique_ptr<Demodulator> Demodulator::make(double fs_in, double shift_hz, double clock_hz, double full_scale,
+-                                               bool half, ChannelFilter *chan) {
++                                               bool half, ChannelFilter *chan, bool follow_thread) {
+   if (fs_in == Unfolder::kFs) {
+     KP_LOGI("video: the front end unfolds a USB 2 link's stream");
+     return std::make_unique<Unfolding>(shift_hz);
+@@ -376,9 +455,9 @@ std::unique_ptr<Demodulator> Demodulator::make(double fs_in, double shift_hz, do
+   half = half && half::cpu_has_fp16();
+   KP_LOGI("video: the front end in %s floats", half ? "16-bit" : "32-bit");
+ #if defined(__aarch64__)
+-  if (half) return std::make_unique<Stages<Lanes16>>(fs_in, shift_hz, clock_hz, full_scale, chan);
++  if (half) return std::make_unique<Stages<Lanes16>>(fs_in, shift_hz, clock_hz, full_scale, chan, follow_thread);
+ #endif
+-  return std::make_unique<Stages<Lanes32>>(fs_in, shift_hz, clock_hz, full_scale, chan);
++  return std::make_unique<Stages<Lanes32>>(fs_in, shift_hz, clock_hz, full_scale, chan, follow_thread);
+ }
+ 
+ }  // namespace kp
+diff --git a/dsp/demodulator.h b/dsp/demodulator.h
+index 9827aba..0a7ff9e 100644
+--- a/dsp/demodulator.h
++++ b/dsp/demodulator.h
+@@ -21,8 +21,9 @@ public:
+   // full_scale: DecoderOpts::full_scale (a folded stream's does not matter). half: in 16-bit floats, where the core has
+   // them. chan: the channel filter (null: none, and no carrier is followed; a folded stream has none).
+   // clock_hz: DecoderOpts's.
++  // follow_thread: DecoderOpts's.
+   static std::unique_ptr<Demodulator> make(double fs_in, double shift_hz, double clock_hz, double full_scale, bool half,
+-                                           ChannelFilter *chan);
++                                           ChannelFilter *chan, bool follow_thread = false);
+   virtual ~Demodulator() = default;
+ 
+   // FrontEnd::demod(). lines: those by which a weak signal's carrier is to be followed (without a period: it is not).
+diff --git a/dsp/front_end.cpp b/dsp/front_end.cpp
+index 8c7e651..a2bd03f 100644
+--- a/dsp/front_end.cpp
++++ b/dsp/front_end.cpp
+@@ -23,7 +23,7 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
+   // folded stream)
+   if (o.channel_filter && o.hold && fs_in != Unfolder::kFs)
+     _chan = std::make_unique<ChannelFilter>(kDecoderFs, fs_in, shift_hz, o.channel_filter_in);
+-  _demod = Demodulator::make(fs_in, shift_hz, o.clock_hz, o.full_scale, o.half_floats, _chan.get());
++  _demod = Demodulator::make(fs_in, shift_hz, o.clock_hz, o.full_scale, o.half_floats, _chan.get(), o.follow_thread);
+ }
+ 
+ FrontEnd::~FrontEnd() = default;
+diff --git a/dsp/history.h b/dsp/history.h
+index 11984dd..02de065 100644
+--- a/dsp/history.h
++++ b/dsp/history.h
+@@ -18,6 +18,13 @@ public:
+     _last = n;
+     return _v.data() + kFront;
+   }
++  // The same where the chunks lie in more than one of these by turns (the last one in `last`): one chunk may still be
++  // read while the next is made. (last may be this one itself.)
++  T *next(int n, const WithHistory &last) {
++    std::memmove(_v.data(), last._v.data() + last._last, kFront * sizeof(T));
++    _last = n;
++    return _v.data() + kFront;
++  }
+   // A stream that starts anew: where its first chunk will be, for whoever has what came before that to put it in front.
+   T *anew() {
+     _last = 0;
+diff --git a/dsp/video.h b/dsp/video.h
+index 4416ec2..ddd90f1 100644
+--- a/dsp/video.h
++++ b/dsp/video.h
+@@ -187,6 +187,11 @@ struct DecoderOpts {
+   // then reads what decode() is writing on its own thread: ask from decode()'s. With the comb filter off the caller draws
+   // itself, and the sink is called on either thread, never on both at once.)
+   bool draw_thread = false;
++  // demod()'s following of a weak signal's carrier (PictureOpts::follow_carrier, carrier_track.h) on a thread of its
++  // own, which the decoder makes: about three quarters of demod() while it is at work, behind the mixer and the channel
++  // filter on the caller's. demod() returns when both are done with the block, as ever, and its output is the same to
++  // the bit. For a core that demod() does not fit on a weak signal: a Cortex-A55.
++  bool follow_thread = false;
+ };
+ 
+ // The picture switches: one value, given to a FrontEnd when it is made and changed with set_picture(). A new set

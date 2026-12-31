@@ -35,6 +35,8 @@ inline v16b all16(uint8_t x) { return v16b{} + x; }
 inline v16b mean(v16b a, v16b b) {
 #if defined(__SSE2__)
   return reinterpret_cast<v16b>(_mm_avg_epu8(reinterpret_cast<__m128i>(a), reinterpret_cast<__m128i>(b)));
+#elif defined(__aarch64__)  // (g++ for arm64 makes seven of it written so, and two and three of less() and more())
+  return reinterpret_cast<v16b>(vrhaddq_u8(reinterpret_cast<uint8x16_t>(a), reinterpret_cast<uint8x16_t>(b)));
 #else
   return __builtin_convertvector((__builtin_convertvector(a, v16w) + __builtin_convertvector(b, v16w) + 1) >> 1, v16b);
 #endif
@@ -42,8 +44,17 @@ inline v16b mean(v16b a, v16b b) {
 // ... and these are one instruction each too, or two or three without one for it
 inline v16b least(v16b a, v16b b) { return a < b ? a : b; }
 inline v16b most(v16b a, v16b b) { return a < b ? b : a; }
+#if defined(__aarch64__)
+inline v16b less(v16b a, v16b b) {  // a - b, or 0
+  return reinterpret_cast<v16b>(vqsubq_u8(reinterpret_cast<uint8x16_t>(a), reinterpret_cast<uint8x16_t>(b)));
+}
+inline v16b more(v16b a, v16b b) {  // a + b, or 255
+  return reinterpret_cast<v16b>(vqaddq_u8(reinterpret_cast<uint8x16_t>(a), reinterpret_cast<uint8x16_t>(b)));
+}
+#else
 inline v16b less(v16b a, v16b b) { return most(a, b) - b; }                  // a - b, or 0
 inline v16b more(v16b a, v16b b) { return a + least(b, ~a); }                // a + b, or 255
+#endif
 inline v16b apart(v16b a, v16b b) { return most(a, b) - least(a, b); }
 inline bool none(v16b a) {
   const v2q h = reinterpret_cast<v2q>(a);
@@ -325,7 +336,7 @@ void FieldFrames::emit(int y0, int y1, const LineTimes &t) {
   const int H = _std->window.frame_lines();
   const bool done = y1 >= H;
   if (done) {
-    _frames++;
+    _frames.store(_frames.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     _frame.finished();
   }
   if (!_sink) return;

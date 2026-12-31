@@ -180,6 +180,13 @@ struct DecoderOpts {
   // so does every core without it and every other machine (the PC, the browser). Off (kp_replay --demod-float): 32-bit
   // throughout, to compare. docs/development.md, "The analog front end and the comb in 16-bit floats".
   bool half_floats = true;
+  // decode()'s drawing on a thread of its own, which the decoder makes (draw_stage.h): the comb, the noise filter, the
+  // pixels and the frames, about half of decode(), behind the sync and the line grid on the caller's. For a core that
+  // decode() does not fit: a Cortex-A55. The pictures are the same to the bit. The sink and the keeper are then called
+  // on that thread, and a picture may be up to a millisecond later than without. (A sink that asks FrontEnd::stats()
+  // then reads what decode() is writing on its own thread: ask from decode()'s. With the comb filter off the caller draws
+  // itself, and the sink is called on either thread, never on both at once.)
+  bool draw_thread = false;
 };
 
 // The picture switches: one value, given to a FrontEnd when it is made and changed with set_picture(). A new set

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <type_traits>
 #include <vector>
 
 #include "adapter_lines.h"
@@ -119,6 +120,9 @@ private:
   void tune() {
     const double hz = _shift + (_chan ? _chan->centre() : 0.f) * 1e6, turns = std::round(hz / _fs_in * kTab);
     _zero_mhz = static_cast<float>((turns / kTab * _fs_in - _shift) / 1e6);
+    // (the carrier in the middle of the stream already, and the samples the mixer's size: every entry of its table is 1,
+    // and samples that come in this arithmetic go on as they are)
+    _through = turns == 0 && _scale == 1;
     const int places = _decimate ? 2 : 1, n = kTab / places;
     for (int o = 0; o < places; o++) {
       for (auto &v : _table[o]) v.resize(static_cast<size_t>(2 * n));
@@ -203,11 +207,21 @@ private:
   }
 
   // The mixer at 20 MS/s
+  static constexpr int kAheadOfMixer = 256 / static_cast<int>(sizeof(T));  // entries of its table: four cache lines
   template <class In> void mix(In in, int m, int at, T *r, T *q) const {
+    if constexpr (std::is_same_v<In, IqAt<T>>)
+      if (_through) {
+        std::copy_n(in.r, m, r), std::copy_n(in.q, m, q);
+        return;
+      }
     const int whole = m - m % kN;
     const T *const c = _table[0][0].data() + at, *const s = _table[0][1].data() + at;
     N::run([=]() KP_LANE_FN {
       for (int i = 0; i < whole; i += kN) {
+        // (The table is 16 to 64 KiB that nothing else reads, and on a core with little cache it is gone from there by
+        // the next chunk: fetched from memory as the loop came to it, a Cortex-A55 waited 600 cycles for each 64 bytes of
+        // it, 19 cycles a sample. So it is asked for ahead.)
+        __builtin_prefetch(c + i + kAheadOfMixer), __builtin_prefetch(s + i + kAheadOfMixer);
         const Singles<N> x = singles<N>(in, i);
         const V ci = N::load(c + i), si = N::load(s + i);
         N::store(r + i, x.r * ci - x.q * si);
@@ -311,6 +325,7 @@ private:
   // the odd ones (at half their size). Twice over, for a chunk that starts anywhere in it.
   std::vector<T> _table[2][2];
   double _turns = 0;    // how often it turns
+  bool _through = false;  // ... and that it turns nothing, nor sizes it (tune)
   int _at = 0;          // the next sample's place in it
   float _zero_mhz = 0;  // the frequency that it brings to 0, MHz over the carrier
   AdapterLines _lines;  // in one antenna's samples as they came ...

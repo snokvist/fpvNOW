@@ -1,0 +1,50 @@
+diff --git a/dsp/carrier_strength.cpp b/dsp/carrier_strength.cpp
+index 92dcbe1..0fdf19a 100644
+--- a/dsp/carrier_strength.cpp
++++ b/dsp/carrier_strength.cpp
+@@ -36,17 +36,22 @@ KP_LANE_FN inline CarrierStrength::Power CarrierStrength::power(IqAt<typename N:
+     squares[0] = low4(both), squares[1] = high4(both);
+   }
+ #endif
++  // Of each four vectors the first two, counted twice: the powers are means over a block of noise, which half of its
++  // samples give as well. (v20.cs8 with noise to 5, 3 and 1 dB: the pictures as far from the clean ones as with all of
++  // them, 24.8, 23.7 and 22.6 dB; on a Cortex-A55 the measure is a tenth of demod() while the carrier is followed.)
++  constexpr int kTaken = kSide / 2;
++  const V twice = N::all(2.f);
+   for (; i + kSide * kN <= n; i += kSide * kN) {
+-    V a[kSide], b[kSide];
+-    for (int v = 0; v < kSide; v++) {
++    V a[kTaken], b[kTaken];
++    for (int v = 0; v < kTaken; v++) {
+       const int at = i + kN * v;
+       const V r = N::load(y.r + at), q = N::load(y.q + at), dr = N::load(x.r + at) - r, dq = N::load(x.q + at) - q;
+       a[v] = r * r + q * q, b[v] = dr * dr + dq * dq;
+     }
+-    for (int v = 0; v < kSide; v++)
+-      N::wide(a[v], [&](int at, v4f p) KP_LANE_FN { squares[(v + at / 4) % 2] += p * p; });
+-    N::wide(vmin((a[0] + a[1]) + (a[2] + a[3]), most), [&](int, v4f v) KP_LANE_FN { in += v; });
+-    N::wide(vmin((b[0] + b[1]) + (b[2] + b[3]), most), [&](int, v4f v) KP_LANE_FN { out += v; });
++    for (int v = 0; v < kTaken; v++)
++      N::wide(a[v], [&](int at, v4f p) KP_LANE_FN { squares[(v + at / 4) % 2] += p * p * all4(2.f); });
++    N::wide(vmin((a[0] + a[1]) * twice, most), [&](int, v4f v) KP_LANE_FN { in += v; });
++    N::wide(vmin((b[0] + b[1]) * twice, most), [&](int, v4f v) KP_LANE_FN { out += v; });
+   }
+   const auto sum = [](v4f v) KP_LANE_FN { return v[0] + v[1] + v[2] + v[3]; };
+   Power p = {static_cast<float>(n), sum(in), sum(out), sum(squares[0] + squares[1])};
+diff --git a/dsp/even_fir.h b/dsp/even_fir.h
+index 8fe7f54..0b47689 100644
+--- a/dsp/even_fir.h
++++ b/dsp/even_fir.h
+@@ -6,7 +6,11 @@
+ 
+ namespace kp {
+ 
+-constexpr int kFirTaps = 23, kFirHistory = kFirTaps - 1;  // (kFirHistory: the samples it reads before an output's own)
++// (15, where they were 23 before: on a Cortex-A55 the four passes of this filter were 270 ms of demod()'s 960 for a second
++// of a weak signal. v20.cs8 with noise to 5, 3 and 1 dB, the pictures against the clean ones: 24.9, 23.8 and 22.4 dB
++// for 24.8, 23.7 and 22.6. NOT tried: beside a strong transmitter on the next channel, which a shorter filter keeps out
++// less well.)
++constexpr int kFirTaps = 15, kFirHistory = kFirTaps - 1;  // (kFirHistory: the samples it reads before an output's own)
+ 
+ template <class N> class EvenFir {
+ public:

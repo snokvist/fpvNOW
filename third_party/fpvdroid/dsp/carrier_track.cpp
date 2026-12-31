@@ -195,7 +195,7 @@ void CarrierTrack<N>::strokes(IqAt<T> z, int n, float takes, const typename N::W
       const float alone = std::max(kStroke * takes * noise[i / CarrierStrength::kBlock], 1e-4f);
       const T *t = taken + i / 4;
       const V over = N::load(t - 1) + N::load(t) + N::load(t + 1) - N::all(kSignal[0] * alone);
-      if (!any_over(over, V{})) continue;
+      if (!N::any_over(over, V{})) continue;
       const V share = over * N::all(1 / ((kSignal[1] - kSignal[0]) * alone));
       V s[kSide];
       std::memcpy(s, steps + i + 2, sizeof s);
@@ -243,6 +243,13 @@ void CarrierTrack<N>::demod(IqAt<T> y, IqAt<T> x, int n, SignalLines lines, floa
   typedef std::make_signed_t<typename N::Whole> Four __attribute__((vector_size(4 * sizeof(typename N::Whole))));
   back += kFirst;
   discriminate<N>(_fr.data() + kFirst, _fq.data() + kFirst, n, k, [=](int i) KP_LANE_FN {
+#if defined(__aarch64__)
+    // (four 16-bit numbers to floats by NEON's own: g++ takes each through a general register)
+    if constexpr (N::kHalf) {
+      const int16x4_t by = vreinterpret_s16_u16(vld1_u16(reinterpret_cast<const uint16_t *>(back + i)));
+      return reinterpret_cast<v4f>(vcvtq_f32_s32(vmovl_s16(by))) * all4(mhz) + all4(centre);
+    }
+#endif
     Four by;
     std::memcpy(&by, back + i, sizeof by);
     return __builtin_convertvector(by, v4f) * all4(mhz) + all4(centre);

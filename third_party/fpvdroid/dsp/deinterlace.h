@@ -1,6 +1,7 @@
 // fpvDROID decoder: fields into frames. A field is every other line of the picture: W x A pixels (RGBX), into a
 // frame of W x 2A.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -83,7 +84,8 @@ public:
   // once there are a strip's worth of them. Final: with smooth lines the frame line below an upper field's row is made
   // with the row after it too.
   void drawn(int64_t k, double t, PictureOpts pic);
-  uint64_t frames() const { return _frames; }  // finished pictures, since construction
+  // finished pictures, since construction (any thread: the drawing may have one of its own, draw_stage.h)
+  uint64_t frames() const { return _frames.load(std::memory_order_relaxed); }
 
 private:
   void put_part(int y1, PictureOpts pic);
@@ -106,7 +108,7 @@ private:
   std::vector<double> _row_t;  // when the samples each of the field's rows was drawn from were taken (LineTimes)
   PictureInHand _frame;        // the picture being drawn, and the one before while the keeper has it (emit)
   Deinterlacer _deint;
-  uint64_t _frames = 0;
+  std::atomic<uint64_t> _frames{0};
 };
 
 }  // namespace kp

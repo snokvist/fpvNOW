@@ -1,0 +1,53 @@
+--- a/dsp/demodulator.cpp
++++ b/dsp/demodulator.cpp
+@@ -118,7 +118,11 @@
+   // a whole number of times in its table (at 40 MS/s they are 9.8 kHz apart), so that the table goes round for good and
+   // is all a sample is turned by. How far over the carrier that is goes back onto the discriminator's output (_zero_mhz).
+   void tune() {
+-    const double hz = _shift + (_chan ? _chan->centre() : 0.f) * 1e6, turns = std::round(hz / _fs_in * kTab);
++    // (TRIAL: at 20 MS/s a multiple of kRound turns, 78 kHz apart: the table is then the same every kTab / kRound
++    // entries, and mix() reads the first two of those stretches alone, 2 KiB that stay in the core's first cache)
++    const int round_to = _decimate ? 1 : kRound;
++    const double hz = _shift + (_chan ? _chan->centre() : 0.f) * 1e6,
++                 turns = round_to * std::round(hz / _fs_in * kTab / round_to);
+     _zero_mhz = static_cast<float>((turns / kTab * _fs_in - _shift) / 1e6);
+     // (the carrier in the middle of the stream already, and the samples the mixer's size: every entry of its table is 1,
+     // and samples that come in this arithmetic go on as they are)
+@@ -207,7 +211,7 @@
+   }
+ 
+   // The mixer at 20 MS/s
+-  static constexpr int kAheadOfMixer = 256 / static_cast<int>(sizeof(T));  // entries of its table: four cache lines
++  static constexpr int kRound = 16;
+   template <class In> void mix(In in, int m, int at, T *r, T *q) const {
+     if constexpr (std::is_same_v<In, IqAt<T>>)
+       if (_through) {
+@@ -215,17 +219,18 @@
+         return;
+       }
+     const int whole = m - m % kN;
+-    const T *const c = _table[0][0].data() + at, *const s = _table[0][1].data() + at;
++    constexpr int kSame = kTab / kRound;  // the table is the same again after so many entries
++    static_assert(kSame % kN == 0);
++    const T *const table_c = _table[0][0].data(), *const table_s = _table[0][1].data();
+     N::run([=]() KP_LANE_FN {
+-      for (int i = 0; i < whole; i += kN) {
+-        // (The table is 16 to 64 KiB that nothing else reads, and on a core with little cache it is gone from there by
+-        // the next chunk: fetched from memory as the loop came to it, a Cortex-A55 waited 600 cycles for each 64 bytes of
+-        // it, 19 cycles a sample. So it is asked for ahead.)
+-        __builtin_prefetch(c + i + kAheadOfMixer), __builtin_prefetch(s + i + kAheadOfMixer);
+-        const Singles<N> x = singles<N>(in, i);
+-        const V ci = N::load(c + i), si = N::load(s + i);
+-        N::store(r + i, x.r * ci - x.q * si);
+-        N::store(q + i, x.r * si + x.q * ci);
++      for (int from = 0; from < whole; from += kSame) {
++        const T *const c = table_c + ((at + from) & (kSame - 1)) - from, *const s = table_s + ((at + from) & (kSame - 1)) - from;
++        for (int i = from; i < std::min(from + kSame, whole); i += kN) {
++          const Singles<N> x = singles<N>(in, i);
++          const V ci = N::load(c + i), si = N::load(s + i);
++          N::store(r + i, x.r * ci - x.q * si);
++          N::store(q + i, x.r * si + x.q * ci);
++        }
+       }
+     });
+     for (int i = whole; i < m; i++) mix_one(in, i, 0, at + i, r[i], q[i]);
