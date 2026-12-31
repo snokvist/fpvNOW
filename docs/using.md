@@ -149,8 +149,8 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
 - **Camera settings** (linked both ways, with the camera's key; else it says what is missing, and what was there is dim: also for the moment that a change of channel or link mode takes). The **Camera key**: its
   passphrase or the key itself (32 hex digits), kept in `~/.config/fpvnow/camera_key`; neither video nor retransmission
   needs it. The camera's **link mode**: Auto, or a fixed Mbit/s; a new one can stop the picture for some 10 s,
-  so on the ground, not in flight. The one at **10 MHz**, 1.5, is for long range: 1.5 Mbit/s at 30 fps on half the channel's width, for some more
-  range. Camera and adapter change to it and from it together, and go back by themselves where the link does not hold. Should the two be at different widths after all, Update (Channel) finds the camera: click it. An adapter with an MT7612U, MT7921 or MT7922 cannot do it: that row is dim there. And where the camera has waybeam-now's `wbn_set`: its **power**, **error
+  so on the ground, not in flight. The one at **10 MHz**, 1.5, is for long range: 1.5 Mbit/s at 30 fps on half the channel's width, meant
+  to reach further, by how much has not been measured. Camera and adapter change to it and from it together, and go back by themselves where the link does not hold. Should the two be at different widths after all, Update (Channel) finds the camera: click it. An adapter with an MT7612U, MT7921 or MT7922 cannot do it: that row is dim there. And where the camera has waybeam-now's `wbn_set`: its **power**, **error
   correction**, **recording** on its memory card and recording from power-on. A new power is on trial: kept after 10 s of good link and picture (a higher one: any picture), else
   the camera goes back to the old one by itself. One set too low cannot be raised from here once the link is lost.
   **Auto**, where the camera has it, turns the power down while the signal is strong and up when it gets weak, with no trial.
