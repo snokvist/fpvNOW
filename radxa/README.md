@@ -8,7 +8,8 @@ adapter, the board's own Wi-Fi chip** (AIC8800D80) as the receiver. That part is
 |---|---|
 | 1. Reception | done, in waybeam-sdr #139 |
 | 2. fpvDROID's analog decoder in real time | a strong PAL signal: yes. A weak one: not yet |
-| 3. The picture on the screen, with the light drawing work on the graphics chip | next |
+| 3. The picture on the screen | works live, by a program of its own (`live/`); in fpvNOW itself: next |
+| 4. The light drawing work on the graphics chip, for weak signals in real time | after that |
 | 4. The `Card` for this adapter, menu, sound; then ExpressLRS and HDZero | open |
 
 ## The decoder on the board (2026-12-31)
@@ -54,6 +55,27 @@ Decided by the owner: the filters stay on; switching any off is the last resort.
 **Tried** (`trials/`, not applied): 08 weak signal recovery on a fourth thread (does not pay: the data goes from core to core), 09 shorter
 filters for it (demod() -90 ms, 0.2 dB worse at 1 dB, 0.1 better at 5 and 3), 10 a shorter mixer table (about -40 to -100).
 
+## The picture on the screen (2027-01-01)
+
+`live/`: `radxa_live 5843` receives with the board's own Wi-Fi chip, decodes and shows, with no desktop and no other program on the screen.
+
+- **The screen** (`live/screen.h`): Linux's KMS, atomic. The display chip takes the decoder's picture (R G B X, 720x576) as a layer and scales it
+  itself: no graphics chip, one copy, 6 % of a core. Four buffers; a strip is copied as it is drawn, so at a picture's end there is only the flip.
+- **The mode** goes by the screen: of its sizes the largest up to 1920x1080, in the shape of the one it prefers, and of that the highest rate
+  that the board can give, each tried from the top. `--hz 100` for one that fits PAL's 50 fields evenly.
+- **Measured, live, PAL, all filters on**, clock held at 1.8 GHz, 56 to 63 C: 50 pictures a second, none lost, demod 0.25, tracking 0.79,
+  drawing 0.88 of a core. A picture's last line at the refresh that shows it (without the screen's own delay and the camera's):
+
+  | | in the middle | 99 % under | over 20 ms |
+  |---|---|---|---|
+  | 144 Hz, the threads ahead of ordinary ones, 32 s | 7.7 ms | 11.6 ms | 0 of 1601 |
+  | 100 Hz, ordinary threads, 56 s | 8.2 ms | 56.8 ms | 294 of 2801 |
+
+- **When the signal goes away** (seen once, some 4 s): the weak signal recovery takes more than a core on noise, the pictures come up to 0.18 s late
+  and 0.6 s of samples were lost. It was right again 2 s after the signal was back. The same limit as a weak signal: next.
+- **Digital, for later**: the board has Rockchip's `librockchip_mpp` and no GStreamer element for it. waybeam-hub shows the way: the decoder writes
+  NV12 pictures straight into the display's buffers, no copy at all. `Screen` needs a second kind of buffer for that.
+
 ## The graphics chip
 
 Mali-G52 with Mesa's Panfrost, OpenGL ES 3.1 with compute shaders, no screen needed. `tools/gpu_probe.py`: a simple job, three filters of 36
@@ -63,7 +85,7 @@ and they are drawn by that chip anyway. Weak signal recovery needs the lines jus
 
 ## Next
 
-1. A live picture: the receiver, the decoder on three threads, and a window straight on the display (KMS/GBM).
+1. fpvNOW's own window on the display (KMS/GBM), over the picture's layer; the live picture itself is there (`live/`).
 2. Smooth lines, noise filter and colour conversion as shaders, against the processor's pictures.
 3. Weak signal: the sync path at a quarter of its samples (about -120 ms, a guess), trial 09, clang (demod() -10 to -17 %, decode() -7 to -10 %).
 4. fpvNOW's sink asks the front end for its `stats()`: with `draw_thread` that reads the tracking's state from another thread. To be solved
