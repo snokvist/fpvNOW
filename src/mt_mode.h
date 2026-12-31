@@ -9,6 +9,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "card.h"
 
@@ -16,7 +17,7 @@ namespace fpv {
 
 // A compatible card the stock or the SDR driver has: "MT7922" or "MT7921"; "" none (the ids as waybeam-sdr's mt_chip.h has
 // them; its mt_card_pid() sees cards in SDR mode only)
-std::string mt_card();
+std::string mt_card(std::string *at = nullptr); // (at: its PCI address)
 // waybeam-sdr's SDR module is loaded (its "sdr" parameter: the stock module has none), whole or half way
 bool mt_sdr_module();
 
@@ -38,22 +39,33 @@ private:
 };
 
 // The card in SDR mode while a viewer has a job for it, else back in Wi-Fi mode, at the latest at its end; but one that
-// something else put in SDR mode is left so
+// something else put in SDR mode is left so. The digital link takes it from Wi-Fi mode, by vfio-pci: mt_link.sh runs now_link on it
 class MtCard : public Card {
 public:
-  explicit MtCard(const std::string &name) : Card(name, "MT", "the whole band") {} // (mt_card())
+  MtCard(const std::string &name, std::string at); // (mt_card())
   ~MtCard() override;
   bool on() const override;
   std::unique_ptr<Adapter> open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) override;
   void want(bool sdr) override;
   bool settle() override;
   std::string words() const override;
+  std::string link_adapter() const override { return _can_carry ? "pci:" + _at : ""; }
+  bool link(const std::vector<std::string> &args) override;
+  bool can_link() const override { return _linking || _ours || !mt_sdr_module(); }
+  bool linking() const override { return _linking; }
   std::string idle_words() const override { return _ours ? "In SDR mode, not used here" : "In SDR mode, by another program; not used here"; }
 
 private:
   bool over(); // a switch under way has ended, just now
   MtMode _mode;
   bool _ours = false, _switching = false; // (ours: its SDR module is in, whole or half way, by a switch here)
+  // The link's
+  const std::string _at;
+  bool _can_carry; // there is an IOMMU, and what it needs is beside fpvnow
+  int _fd;         // locked while now_link is to run
+  std::atomic<bool> _linking{false}, _stopping{false}; // it runs, or the card is not back yet; it was asked to end
+  std::string _said; // why it ended by itself, or cannot start (its thread's while _linking, else the window's)
+  std::thread _run;
 };
 
 } // namespace fpv

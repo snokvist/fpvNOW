@@ -224,9 +224,9 @@ int main() {
   { // where ExpressLRS comes from: one at a time, and only what is there
     Bench b(false, 4);
     b.st.elrs_tab = true, b.st.adapters = {{AdapterRow::Kind::First, "a", ""}, {AdapterRow::Kind::Card, "Card", ""}}, b.m.show(4), b.draw();
-    b.go("SS"); // (of two the other one)
+    b.go("SSDS"); // (Off, the card, UART: that always)
     CHECK(b.s.card == Job::Elrs && !b.s.uart);
-    b.st.uart = true, b.st.adapters.insert(b.st.adapters.begin() + 1, {AdapterRow::Kind::Second, "b", ""}), b.draw();
+    b.st.adapters.insert(b.st.adapters.begin() + 1, {AdapterRow::Kind::Second, "b", ""}), b.draw();
     b.go("SSDS"); // (another source came: the mark went back to the tabs)
     CHECK(b.s.rx2 == Job::Elrs && b.s.card == Job::Off && !b.s.uart);
     b.go("SDS");
@@ -248,20 +248,20 @@ int main() {
   { // one for ExpressLRS only: it is a source, and the second one stays on the picture
     Bench b(false, 4);
     b.st.elrs_tab = true, b.st.adapters = {{AdapterRow::Kind::First, "a", ""}, {AdapterRow::Kind::Elrs, "RTL8812CU", ""}}, b.m.show(4), b.draw();
-    b.go("SS");
+    b.go("SSDS");
     CHECK(b.s.rx2 == Job::Elrs && b.s.card == Job::Off);
   }
   { // sources go while the mark is on them: the next step chooses nothing
     Bench b(false, 4);
-    b.st.elrs_tab = b.st.uart = true, b.st.adapters = {{AdapterRow::Kind::Second, "b", ""}, {AdapterRow::Kind::Card, "Card", ""}}, b.m.show(4), b.draw();
+    b.st.elrs_tab = true, b.st.adapters = {{AdapterRow::Kind::Second, "b", ""}, {AdapterRow::Kind::Card, "Card", ""}}, b.m.show(4), b.draw();
     b.go("SSD");
-    b.st.uart = false, b.st.adapters.erase(b.st.adapters.begin()), b.draw();
-    b.go("SS"); // (into the page, and only then the other of two)
+    b.st.adapters.erase(b.st.adapters.begin()), b.draw();
+    b.go("SSDS"); // (into the page, and only then the next)
     CHECK(b.s.card == Job::Elrs);
     Bench c(false, 4);
-    c.st.elrs_tab = c.st.uart = true, c.st.adapters = b.st.adapters, c.m.show(4), c.draw();
+    c.st.elrs_tab = true, c.st.adapters = b.st.adapters, c.m.show(4), c.draw();
     c.go("SSD");
-    c.st.uart = false, c.draw();
+    c.st.adapters.clear(), c.draw();
     c.go("S");
     CHECK(c.s.card == Job::Off && !c.s.uart);
   }
@@ -273,8 +273,8 @@ int main() {
     b.st.tx_ports = {"1", kCardPlace}, b.st.tx_names = {"a", "b"}, b.st.tx_port = kCardPlace, b.draw(); // (one on USB, but this still does)
     b.go("SS");
     CHECK(b.s.card == Job::Picture);
-    b.st.tx_port = "1", b.draw(); // (the one on USB does)
-    b.go("SS");
+    b.st.tx_port = "1", b.s.uart = false, b.draw(); // (the one on USB does)
+    b.go("SSDS");
     CHECK(b.s.card == Job::Elrs);
   }
   { // ... in a drop-down too
@@ -380,7 +380,7 @@ int main() {
   }
   { // the switch goes on to the simulator and back; it has two tabs of its own
     Bench b(false, 0);
-    b.st.elrs_tab = b.st.uart = true, b.s.channel_mhz = 5658, b.draw();
+    b.st.elrs_tab = true, b.s.channel_mhz = 5658, b.draw();
     b.go("U");
     b.go("SDDS"); // (of three: in, two on, take it)
     CHECK(b.s.mode() == 2 && b.s.channel_mhz == 5806);

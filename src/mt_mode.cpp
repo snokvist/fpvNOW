@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "mt_mode.h"
 
+#include <sys/file.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #include <cstdio>
@@ -10,14 +12,17 @@
 
 #include "decode.h"
 #include "mt_chip.h"
+#include "settings.h"
 
 namespace fpv {
 
-std::string mt_card() {
+std::string mt_card(std::string *at) {
   std::error_code ec;
   for (std::filesystem::directory_iterator it("/sys/bus/pci/drivers/mt7921e", ec), end; !ec && it != end; it.increment(ec)) {
     std::string id;
     std::getline(std::ifstream(it->path() / "device"), id);
+    if (at)
+      *at = it->path().filename();
     if (id == "0x0616" || id == "0x7922")
       return "MT7922";
     if (id == "0x7961" || id == "0x0608")
@@ -73,9 +78,58 @@ void MtMode::start(bool sdr) {
 namespace {
 // The card left with no driver (a switch to SDR mode stopped half way): how to get Wi-Fi and Bluetooth back, a USB adapter's too
 std::string how_back() { return "sudo '" + tool("sdr-down.sh") + "' brings Wi-Fi and Bluetooth back"; }
+std::string beside(const char *file) { // fpvnow
+  std::error_code ec;
+  return (std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / file).string();
+}
 } // namespace
 
-bool MtCard::on() const { return !_switching && wsdr::mt_card_pid() != 0; }
+MtCard::MtCard(const std::string &name, std::string at) : Card(name, "MT", "the whole band"), _at(std::move(at)), _fd(memfd_create("fpvnow-mt", MFD_CLOEXEC)) {
+  std::error_code ec;
+  _can_carry = _fd >= 0 && std::filesystem::exists("/sys/bus/pci/devices/" + _at + "/iommu_group", ec) && (beside("") + config_dir()).find('\'') == std::string::npos;
+  for (const char *f : {"mt_link.sh", "mt7921_run.sh", "pcie_vfio_bind.sh"})
+    _can_carry = _can_carry && access(beside(f).c_str(), R_OK) == 0;
+}
+
+bool MtCard::on() const { return _linking ? !_stopping : !_switching && wsdr::mt_card_pid() != 0; }
+
+bool MtCard::link(const std::vector<std::string> &args) {
+  if (_linking || _switching || _ours) { // (from another job: back with Wi-Fi first)
+    if (_mode.state() != MtMode::State::Failed)
+      want(false);
+    return false;
+  }
+  if (_run.joinable())
+    _run.join();
+  _said = mt_sdr_module() ? "Another program has it in SDR mode" : "";
+  if (!_said.empty())
+    return false;
+  flock(_fd, LOCK_EX); // (nobody else's: the last run is over)
+  const std::string out = config_dir() + "/card";
+  std::error_code ec;
+  std::filesystem::create_directories(out, ec);
+  for (const char *f : {"/out.ndjson", "/err.txt"}) // (root's, in our folder: this run's only)
+    std::filesystem::remove(out + f, ec);
+  std::string cmd = "/bin/bash '" + beside("mt_link.sh") + "' " + _at + " " + std::to_string(getpid()) + " " + std::to_string(_fd) + " '" + out + "'";
+  for (const std::string &a : args)
+    cmd += " '" + a + "'"; // (none has a ': _can_carry)
+  _stopping = false, _linking = true;
+  _run = std::thread([this, cmd, err = out + "/err.txt"] {
+    std::string last;
+    const int code = run_script(cmd, name.c_str(), [&](const std::string &l) { last = l; });
+    std::ifstream in(err); // (the program's own last line says more)
+    for (std::string s; std::getline(in, s);)
+      if (!s.empty() && !_stopping)
+        last = s;
+    if (mt_card().empty())
+      _said = "It could not be given back to Wi-Fi: restart the computer. (" + last + ")";
+    else if (!_stopping)
+      _said = "It stopped, and is back with Wi-Fi: " + (last.empty() ? "it ended with " + std::to_string(code) : last);
+    flock(_fd, LOCK_UN);
+    _linking = false;
+  });
+  return true;
+}
 
 std::unique_ptr<Adapter> MtCard::open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) { // (its chip's own gain control)
   const uint16_t pid = wsdr::mt_card_pid();
@@ -85,6 +139,12 @@ std::unique_ptr<Adapter> MtCard::open(int slot, double gain_db, const kp::Pictur
 }
 
 MtCard::~MtCard() {
+  if (_linking)
+    want(false);
+  if (_run.joinable())
+    _run.join(); // (back with Wi-Fi)
+  if (_fd >= 0)
+    close(_fd);
   _mode.wait(); // (a switch under way: its end)
   over();
   if (_ours) { // back to Wi-Fi
@@ -98,6 +158,10 @@ MtCard::~MtCard() {
 }
 
 void MtCard::want(bool sdr) {
+  if (_linking) { // (that ends first: settle() says when)
+    _stopping = true, flock(_fd, LOCK_UN);
+    return;
+  }
   if (!_switching && (sdr ? !on() : _ours))
     _mode.start(sdr), _switching = true;
 }
@@ -110,9 +174,17 @@ bool MtCard::over() {
   return true;
 }
 
-bool MtCard::settle() { return over() && _mode.state() == MtMode::State::Done; }
+bool MtCard::settle() {
+  if (!_linking && _stopping.exchange(false))
+    return true;
+  return over() && _mode.state() == MtMode::State::Done;
+}
 
 std::string MtCard::words() const {
+  if (_linking)
+    return _stopping ? "Giving it back to Wi-Fi ..." : "";
+  if (!_said.empty())
+    return _said;
   if (_mode.state() == MtMode::State::Running)
     return _mode.to_sdr() ? "Taking it from Wi-Fi ..." : "Giving it back to Wi-Fi ...";
   if (_mode.state() == MtMode::State::Failed)

@@ -954,7 +954,10 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
     const int b = busy(marked);
     says(p, c, y, std::to_string(kCameraChannels[marked]), std::to_string(5000 + 5 * kCameraChannels[marked]) + " MHz", -1,
          (named.name.empty() ? "" : "Camera " + named.name + (!named.shown ? named.detail : named.bars > 0 ? ", watching" : ", not heard") + " \xc2\xb7 ") +
-             (b < 0 ? "Not scanned" : std::array{"Quiet", "A little busy", "Busy", "Very busy"}[static_cast<size_t>(level(b))]));
+             (b < 0 ? st.scanned ? "No reading" : "Not scanned" : std::array{"Quiet", "A little busy", "Busy", "Very busy"}[static_cast<size_t>(level(b))]));
+  } else if (!st.scanning && st.scanned && std::none_of(st.busy.begin(), st.busy.end(), [](int b) { return b >= 0; })) { // (a MediaTek card)
+    const std::string words = "This adapter does not measure how busy";
+    p.text(c.x + c.w - p.width(words, sp(11.5f)), y + dp(kScanRowDp) / 2 + dp(4.5f), words, sp(11.5f), skin::kText2);
   } else if (!st.busy.empty()) { // (what the columns are)
     const std::string words = "How busy";
     const float x = c.x + c.w - p.width(words, sp(11.5f)), mid = y + dp(kScanRowDp) / 2;
@@ -975,7 +978,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
   const float half = cw / 2 - dp(3);
   for (int i = 0; i < kChannels; i++) {
     const int b = busy(i);
-    if (b < 0 && !(st.scanning && i < st.scan_step))
+    if (b < 0)
       p.rect(x_of(i) - dp(0.8f), base - dp(4), dp(1.7f), dp(1.7f), skin::kText3, dp(0.8f));
     else
       for (int k = 0; k < 3; k++) {
@@ -1173,7 +1176,7 @@ float Menu::elrs_source(Painter &p, Rect c, float y, const MenuState &st) {
   }
   offer(kCard, "Built-in", card);
   offer(kRx2, only ? "USB" : "RX2", rx2 || only);
-  offer(kUart, "UART", st.uart);
+  offer(kUart, "UART", true); // (also with none plugged in: once left it would be gone. Its words say so)
   const float cw = dp(74) * static_cast<float>(of.size()), h = setting_row(p, c, y, _s.simulator ? "Radio" : "Source", st.elrs_note + (_s.digital && rx2 ? "\nOn the ground: RX2 on or off can stop the picture for about 10 s" : ""), cw);
   const int at = static_cast<int>(std::find(of.begin(), of.end(), now) - of.begin());
   segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, words, at, [this, of](int i) {

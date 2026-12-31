@@ -20,7 +20,7 @@ RULES=/etc/udev/rules.d/70-fpvnow.rules
 BLACKLIST=/etc/modprobe.d/fpvnow-8822bu.conf
 KEEP=/etc/atomic-update.conf.d/fpvnow.conf
 SUDOERS=/etc/sudoers.d/zz-fpvnow
-PROGRAMS="fpvnow fpvnow-v3 now_link pci_rx pcie_direct_run.py fpvnow.sh install.sh VERSION"
+PROGRAMS="fpvnow fpvnow-v3 now_link pci_rx pcie_direct_run.py mt_link.sh mt7921_run.sh pcie_vfio_bind.sh fpvnow.sh install.sh VERSION"
 
 ok() { echo "OK    $*"; }
 note() { echo "NOTE  $*"; }

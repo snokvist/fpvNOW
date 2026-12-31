@@ -35,6 +35,10 @@ cd external/waybeam-sdr/mediatek
 NDS32_CROSS=/path/to/nds32le-elf- MT76_PATCH=$PWD/driver/mt76-sdr-ubuntu-7.0.patch tools/build.sh /path/to/mt76
 ```
 
+That driver is for analog video and ExpressLRS. Digital video needs none of it: `now_link` takes the card by the kernel's own vfio-pci, for which
+the computer's IOMMU has to be on. `mt_link.sh`, `mt7921_run.sh` and `pcie_vfio_bind.sh` from the build go beside `fpvnow`, and fpvNOW has to be
+allowed `sudo` without a password for `/bin/bash .../mt_link.sh`. The card's firmware is the system's (`/lib/firmware/mediatek`; `zstd` or `xz` unpacks it).
+
 The RTL8822CE needs nothing built for the kernel: `pci_rx`, `pcie_direct_run.py` and `now_link` from the build go beside `fpvnow`.
 
 ### After an update
