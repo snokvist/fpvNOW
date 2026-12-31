@@ -82,9 +82,9 @@ struct MenuState {
   bool has_key = false;
   bool commands = false;           // the camera takes commands: its Camera tab
   std::string locked_note;         // ... or why it takes none
-  std::string quality, move_note;  // ... its video quality (link_process.h); about its channel, or why it takes none
+  std::string quality, move_note;  // ... its link mode (link_process.h); about its channel, or why it takes none
   int camera_channel = 0, camera_width = 20; // (MHz)
-  std::string range_note;                      // ... why it cannot go to 10 MHz, or did not ("": nothing to say)
+  std::string range_note;                      // ... why its last change to or from 10 MHz failed ("": it did not)
   bool has_10 = false;                         // the adapter can do 10 MHz
   std::map<std::string, std::string> settings; // ... its other settings (link_process.h); empty: it does not say them
   std::string setting_note;                    // ... what becomes of one asked for
@@ -103,7 +103,7 @@ struct MenuActions { // (one not set: nothing to do)
   std::function<void()> transmitter = [] {}; // Settings::tx_port picked (perhaps the same again: it was not there before)
   std::function<void()> sound = [] {};      // Settings::sound changed
   std::function<void(int id)> camera = [](int) {}; // one of the cameras picked
-  std::function<void(const std::string &)> quality = [](const std::string &) {}; // the camera's video quality picked
+  std::function<void(const std::string &)> quality = [](const std::string &) {}; // the camera's link mode picked
   std::function<void(int channel)> move = [](int) {}; // the camera to another channel
   std::function<void(const std::string &, const std::string &)> setting = [](const std::string &, const std::string &) {}; // a setting of the camera's: its name, the value
   std::function<void(const std::string &)> key = [](const std::string &) {}; // the camera's key typed ("": forget it)
@@ -182,7 +182,7 @@ private:
   void contours(Painter &p, float x0, float w, float h, Rect rail, Rect card); // the lines behind the two
   // What the keys, the buttons or the sticks do now, under the card: only while the steps are by them, and for what was used last
   void hints(Painter &p, float x, float y);
-  void segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
+  void segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick, int off = -1); // (off: one that cannot be picked now)
   // The one selected; a click opens the list of all under it (drawn last, over the page: drop_list)
   void dropdown(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   void drop_list(Painter &p, float w, float h);
@@ -225,7 +225,7 @@ private:
                  std::function<void()> forget);
   float setting_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float control_w, float pad = 9);
   float switch_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, bool on, std::function<void(bool)> set, float pad = 9);
-  float choice_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float each, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick, float pad = 9);
+  float choice_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float each, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick, float pad = 9, int off = -1);
   void divider(Painter &p, Rect c, float y); // between two rows
   void bars(Painter &p, float right, float bottom, float unit, int n, Rgba lit, Rgba dim);
   float dp(float v) const { return v * _dp; }

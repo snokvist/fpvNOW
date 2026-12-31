@@ -358,7 +358,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       m.has_key = has_link_key();
       m.commands = live.commands && live.moving_to == 0, m.quality = live.quality, m.camera_channel = picked ? s.camera_channel : 0;
       m.camera_width = s.camera_width, m.has_10 = live.has_10;
-      m.range_note = !live.known ? "" : !live.has_10 ? "This adapter cannot do 10 MHz" : live.width_failed ? "It did not change: the camera did not hear it, or the link did not hold" : "";
+      m.range_note = live.width_failed ? "The change to or from 1.5 did not come about: the camera did not hear it, or the link did not hold" : "";
       if (live.moving_to > 0)
         moving = live.moving_to;
       m.move_note = link && link->busy()                    ? link->said()

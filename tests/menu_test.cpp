@@ -226,13 +226,16 @@ int main() {
     b.st.settings.erase("txpwr_auto"), b.draw();
     CHECK(b.go("S").empty());
   }
-  { // long range is a row of its own, and one choice with the row above; an adapter without 10 MHz has no button there
+  { // long range is one of the link modes, in one row; with an adapter without 10 MHz it is there too, and does nothing
     Bench b(true, 3);
     b.st.commands = b.st.has_10 = true, b.st.quality = "4000", b.st.settings = {{"fec", "auto"}};
     b.draw();
-    CHECK(b.go("SDS") == "quality 1500;");
-    b.st.has_10 = false, b.st.range_note = "This adapter cannot do 10 MHz", b.draw();
-    CHECK(b.go("SS").find("quality 1500") == std::string::npos);
+    CHECK(b.go("SSUS") == "quality 1500;");
+    Bench w(true, 3);
+    w.st.commands = true, w.st.quality = "4000", w.st.settings = {{"fec", "auto"}};
+    w.draw();
+    CHECK(w.go("SSUS").empty());
+    CHECK(w.go("SUUS") == "quality auto60;"); // (and it is not in the way of the others)
   }
   { // the link drops: what is left there is the key, and the next Select does not forget it
     Bench b(true, 3);

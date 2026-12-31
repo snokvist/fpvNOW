@@ -41,7 +41,9 @@ void Menu::bars(Painter &p, float right, float bottom, float unit, int n, Rgba l
   }
 }
 
-void Menu::segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick) {
+void Menu::segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick, int off) {
+  if (off >= 0)
+    pick = [pick = std::move(pick), off](int i) { i != off ? pick(i) : void(); };
   const float pad = dp(3), seg = (r.w - 2 * pad) / static_cast<float>(labels.size());
   p.rect(r.x, r.y, r.w, r.h, skin::kFill, r.h / 2);
   if (selected < static_cast<int>(labels.size())) // (else: none of them)
@@ -50,7 +52,7 @@ void Menu::segmented(Painter &p, Rect r, const std::vector<std::string> &labels,
   for (size_t i = 0; i < labels.size(); i++) {
     const float cx = r.x + pad + (static_cast<float>(i) + 0.5f) * seg;
     p.text(cx - p.width(labels[i], px) / 2, r.y + r.h / 2 + static_cast<float>(px) * 0.36f, labels[i], px,
-           static_cast<int>(i) == selected ? skin::kOnLight : skin::kText2);
+           static_cast<int>(i) == selected ? skin::kOnLight : static_cast<int>(i) == off ? skin::kText3 : skin::kText2);
   }
   _hits.push_back({r, [=, n = labels.size()](float x, float) {
                      const int i = std::clamp(static_cast<int>((x - r.x) / r.w * static_cast<float>(n)), 0, static_cast<int>(n) - 1);
@@ -263,9 +265,9 @@ float Menu::switch_row(Painter &p, Rect c, float y, const std::string &title, co
   toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, on, std::move(set));
   return h;
 }
-float Menu::choice_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float each, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick, float pad) {
+float Menu::choice_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float each, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick, float pad, int off) {
   const float w = each * static_cast<float>(labels.size()), h = setting_row(p, c, y, title, detail, w, pad);
-  segmented(p, {c.x + c.w - w, y + (h - dp(kRowDp)) / 2, w, dp(kRowDp)}, labels, selected, std::move(pick));
+  segmented(p, {c.x + c.w - w, y + (h - dp(kRowDp)) / 2, w, dp(kRowDp)}, labels, selected, std::move(pick), off);
   return h;
 }
 void Menu::divider(Painter &p, Rect c, float y) { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); }
@@ -864,7 +866,7 @@ void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
 }
 
 void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
-  constexpr float kClose = 7; // (seven rows, and words under them)
+  constexpr float kClose = 7; // (six rows, and words under them)
   float y = c.y;
   const auto key_row = [&] {
     y += text_row(p, c, y, "Camera key", st.key_note, _key, st.has_key ? "saved" : "none", st.has_key ? [this] { _a.key(""); } : std::function<void()>());
@@ -875,15 +877,11 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
     key_row();
     return;
   }
-  static const std::vector<std::string> names{"Auto 50", "Auto 60", "4", "8", "12"}, values{"auto", "auto60", "4000", "8000", "12000"};
-  y += choice_row(p, c, y, "Video quality", "Auto, or fixed Mbit/s. On the ground: a change can stop the picture for 10 s", dp(66), names,
-                  static_cast<int>(std::find(values.begin(), values.end(), st.quality) - values.begin()), [this](int i) { _a.quality(values[static_cast<size_t>(i)]); }, kClose);
-  divider(p, c, y);
-  // (one choice with the row above: one button of both is lit)
-  if (const std::string words = !st.range_note.empty() ? st.range_note : "Reaches further, at 1.5 Mbit/s and 30 fps, on half the channel's width"; st.has_10)
-    y += choice_row(p, c, y, "Long range (10 MHz)", words, dp(66), {"1.5"}, st.quality == "1500" ? 0 : 1, [this](int) { _a.quality("1500"); }, kClose);
-  else
-    y += setting_row(p, c, y, "Long range (10 MHz)", words, 0, kClose);
+  // (the same buttons with every adapter: with one that cannot do 10 MHz, 1.5 is dim and the words say why)
+  static const std::vector<std::string> names{"Auto 50", "Auto 60", "1.5", "4", "8", "12"}, values{"auto", "auto60", "1500", "4000", "8000", "12000"};
+  const std::string words = std::string("Auto, or fixed Mbit/s. 1.5 is long range, at 10 MHz") + (st.has_10 ? " and 30 fps" : ", which this adapter cannot do") + ". On the ground: a change can stop the picture for 10 s";
+  y += choice_row(p, c, y, "Link mode", st.range_note.empty() ? words : st.range_note, dp(60), names,
+                  static_cast<int>(std::find(values.begin(), values.end(), st.quality) - values.begin()), [this](int i) { _a.quality(values[static_cast<size_t>(i)]); }, kClose, st.has_10 ? -1 : 2);
   divider(p, c, y);
   const auto says = [&](const char *k) {
     const auto i = st.settings.find(k);
