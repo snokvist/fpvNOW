@@ -5,7 +5,7 @@
     <a href="https://github.com/snokvist/fpvNOW/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/snokvist/fpvNOW?logo=github&color=ff5a1f"></a>
 </p>
 
-<p align="center"><img alt="fpvNOW full screen, its figures on two orange panels that lean with the sticks, then its menu opened over the picture, two tabs tried, and closed again" src="docs/images/demo.webp" width="864"></p>
+<p align="center"><img alt="fpvNOW full screen, its figures on two orange panels that lean with the sticks, then its menu opened over the picture, a scan for cameras on every channel, another tab, and closed again" src="docs/images/demo.webp" width="864"></p>
 <p align="center"><sub>The app itself. The flight is drawn and the figures are made up, here and in the pictures below.</sub></p>
 
 FPV goggles show one kind of video. fpvNOW turns a cheap USB Wi-Fi adapter into a receiver for two: **analog** video from any 5.8 GHz PAL or NTSC
@@ -39,9 +39,9 @@ runs the adapters without the kernel.
 2. Click the picture, or press **M**: the menu.
 3. **Analog:** Channel, then yours: with no picture it looks for transmitters by itself, else press **Update**. **Digital:** Channel, then your camera once it is found. **Sim:** the game starts by itself. Take the battery out of your real quad first, then pick under **Radio** where fpvNOW hears yours.
 
-| Analog: channels | Digital: the link |
+| Analog: channels | Digital: channels |
 |---|---|
-| ![The menu on Analog, Channel](docs/images/menu-analog.webp) | ![The menu on Digital, Signal](docs/images/menu-digital.webp) |
+| ![The menu on Analog, Channel, after a scan: three transmitters found, each with how strong it is](docs/images/menu-analog.webp) | ![The menu on Digital, Channel, after a scan: two cameras found, and how busy each channel is](docs/images/menu-digital.webp) |
 
 | Action | Mouse or touch | Key | Gamepad |
 |---|---|---|---|
