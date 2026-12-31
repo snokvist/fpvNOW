@@ -76,9 +76,12 @@ cp "$SRC/release/Install fpvNOW.desktop" "$P/"
 [ -z "${GAME:-}" ] || cp -rL "$GAME" "$P/game"
 chmod 755 "$P/Install fpvNOW.desktop" "$P"/{fpvnow,fpvnow-v3,now_link,pci_rx,pcie_direct_run.py,install.sh,fpvnow.sh}
 
-# Each adapter the program knows is in the rule that opens it
-for id in $(grep -oE '\{0x[0-9a-f]{4}, 0x[0-9a-f]{4}, (")' "$SRC/external/waybeam-now/src/capabilities.h" | grep -oE '0x[0-9a-f]{4}' | paste -d: - - | tr -d ' '); do
-  grep -E "idVendor}==\"${id:2:4}\"" "$P/system/70-fpvnow.rules" | grep -q "${id: -4}" || { echo "not in 70-fpvnow.rules: $id"; exit 1; }
+# Each adapter the program knows (waybeam-now's list, for digital; waybeam-sdr's of other makers' names, for analog too) is in the rule that opens it
+for list in waybeam-now/src/capabilities.h waybeam-sdr/src/session.h; do
+  ids=$(grep -oE '\{0x[0-9a-f]{4}, 0x[0-9a-f]{4}, ("|kPid)' "$SRC/external/$list" | grep -oE '0x[0-9a-f]{4}' | paste -d: - -) || { echo "no adapters found in $list"; exit 1; }
+  for id in $ids; do
+    grep -E "idVendor}==\"${id:2:4}\"" "$P/system/70-fpvnow.rules" | grep -q "${id: -4}" || { echo "not in 70-fpvnow.rules: $id ($list)"; exit 1; }
+  done
 done
 for f in fpvnow fpvnow-v3 now_link pci_rx; do
   need=$(objdump -T "$P/$f" | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1); echo "$f needs $need"
