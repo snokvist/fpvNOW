@@ -16,9 +16,9 @@
 
 namespace fpv {
 
-std::string mt_card(std::string *at) {
+std::string mt_card(std::string *at, const char *driver) {
   std::error_code ec;
-  for (std::filesystem::directory_iterator it("/sys/bus/pci/drivers/mt7921e", ec), end; !ec && it != end; it.increment(ec)) {
+  for (std::filesystem::directory_iterator it(std::string("/sys/bus/pci/drivers/") + driver, ec), end; !ec && it != end; it.increment(ec)) {
     std::string id;
     std::getline(std::ifstream(it->path() / "device"), id);
     if (at)
@@ -89,9 +89,12 @@ MtCard::MtCard(const std::string &name, std::string at) : Card(name, "MT", "the 
   _can_carry = _fd >= 0 && std::filesystem::exists("/sys/bus/pci/devices/" + _at + "/iommu_group", ec) && (beside("") + config_dir()).find('\'') == std::string::npos;
   for (const char *f : {"mt_link.sh", "mt7921_run.sh", "pcie_vfio_bind.sh"})
     _can_carry = _can_carry && access(beside(f).c_str(), R_OK) == 0;
+  _away = mt_card().empty(), _from = steady_s();
 }
 
 bool MtCard::on() const { return _linking ? !_stopping : !_switching && wsdr::mt_card_pid() != 0; }
+
+bool MtCard::can_link() const { return _linking || _ours || (_away ? steady_s() < _from + 10 : !mt_sdr_module()); } // (10: back from a crash by then)
 
 bool MtCard::link(const std::vector<std::string> &args) {
   if (_linking || _switching || _ours) { // (from another job: back with Wi-Fi first)
@@ -99,6 +102,8 @@ bool MtCard::link(const std::vector<std::string> &args) {
       want(false);
     return false;
   }
+  if (_away) // (settle() says when it is back)
+    return false;
   if (_run.joinable())
     _run.join();
   _said = mt_sdr_module() ? "Another program has it in SDR mode" : "";
@@ -155,7 +160,7 @@ MtCard::~MtCard() {
     if (_mode.state() == MtMode::State::Failed)
       std::fprintf(stderr, "%s did not switch back to Wi-Fi: %s\n", name.c_str(), _mode.message().c_str());
   }
-  if (mt_card().empty())
+  if (!_away && mt_card().empty())
     std::fprintf(stderr, "%s has no driver now, so no Wi-Fi: %s\n", name.c_str(), how_back().c_str());
 }
 
@@ -166,7 +171,7 @@ void MtCard::want(bool sdr) {
   }
   if (sdr)
     _said.clear(); // (the link's: another job now)
-  if (!_switching && (sdr ? !on() : _ours))
+  if (!_away && !_switching && (sdr ? !on() : _ours))
     _mode.start(sdr), _switching = true;
 }
 
@@ -179,6 +184,8 @@ bool MtCard::over() {
 }
 
 bool MtCard::settle() {
+  if (_away && !mt_card().empty())
+    return _away = false, true;
   if (!_linking && _stopping.exchange(false))
     return true;
   return over() && _mode.state() == MtMode::State::Done;
@@ -187,6 +194,8 @@ bool MtCard::settle() {
 std::string MtCard::words() const {
   if (_linking)
     return _stopping ? "Giving it back to Wi-Fi ..." : "";
+  if (_away)
+    return "Another program has it, or it is on its way back to Wi-Fi";
   if (!_said.empty())
     return _said;
   if (_mode.state() == MtMode::State::Running)
