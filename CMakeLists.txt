@@ -24,30 +24,47 @@ add_subdirectory(${WSDR} waybeam-sdr EXCLUDE_FROM_ALL)
 
 find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
-pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client wayland-egl egl glesv2)
+pkg_check_modules(GL REQUIRED IMPORTED_TARGET egl glesv2)
 pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
 pkg_check_modules(FONTS REQUIRED IMPORTED_TARGET freetype2 fontconfig)
-pkg_get_variable(WL_PROTOCOLS wayland-protocols pkgdatadir)
-find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+
+# The window's display servers (src/window_impl.h: Host): each can be left out where there is none, window.cpp takes the first that is there
+option(FPVNOW_WAYLAND "a window on Wayland" ON)
+option(FPVNOW_X11 "a window on X11 (the Deck's Game Mode)" ON)
+set(WINDOW_SOURCES)
+set(WINDOW_LIBS)
+set(WINDOW_DEFINES)
+if(FPVNOW_WAYLAND)
+  pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client wayland-egl wayland-cursor xkbcommon)
+  pkg_get_variable(WL_PROTOCOLS wayland-protocols pkgdatadir)
+  find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+  # The Wayland protocols it uses
+  set(PROTO_OUT ${CMAKE_CURRENT_BINARY_DIR}/proto)
+  file(MAKE_DIRECTORY ${PROTO_OUT})
+  foreach(p stable/xdg-shell/xdg-shell stable/presentation-time/presentation-time staging/tearing-control/tearing-control-v1)
+    get_filename_component(name ${p} NAME)
+    add_custom_command(OUTPUT ${PROTO_OUT}/${name}-client-protocol.h ${PROTO_OUT}/${name}-protocol.c
+                       COMMAND ${WAYLAND_SCANNER} client-header ${WL_PROTOCOLS}/${p}.xml ${PROTO_OUT}/${name}-client-protocol.h
+                       COMMAND ${WAYLAND_SCANNER} private-code ${WL_PROTOCOLS}/${p}.xml ${PROTO_OUT}/${name}-protocol.c
+                       DEPENDS ${WL_PROTOCOLS}/${p}.xml)
+    list(APPEND WINDOW_SOURCES ${PROTO_OUT}/${name}-client-protocol.h ${PROTO_OUT}/${name}-protocol.c)
+  endforeach()
+  list(APPEND WINDOW_SOURCES src/window_wayland.cpp)
+  list(APPEND WINDOW_LIBS PkgConfig::WAYLAND)
+  list(APPEND WINDOW_DEFINES FPVNOW_WAYLAND)
+endif()
+if(FPVNOW_X11)
+  pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11)
+  list(APPEND WINDOW_SOURCES src/window_x11.cpp)
+  list(APPEND WINDOW_LIBS PkgConfig::X11)
+  list(APPEND WINDOW_DEFINES FPVNOW_X11)
+endif()
 
 # fpvDROID's decoder (and its HDZero one, for the OSD painter in it alone) and wsdr-studio's merge modules for it
 add_subdirectory(${FPVDROID}/dsp fpvdroid)
 add_library(kp STATIC ${STUDIO}/kp/line_quality.cpp ${STUDIO}/kp/field_merge.cpp)
 target_link_libraries(kp PUBLIC fpvdroid::dsp fpvdroid::hdz)
 target_compile_options(kp PRIVATE -ffast-math -O3)
-
-# The Wayland protocols the window uses
-set(PROTO_OUT ${CMAKE_CURRENT_BINARY_DIR}/proto)
-file(MAKE_DIRECTORY ${PROTO_OUT})
-set(PROTO_SOURCES)
-foreach(p stable/xdg-shell/xdg-shell stable/presentation-time/presentation-time staging/tearing-control/tearing-control-v1)
-  get_filename_component(name ${p} NAME)
-  add_custom_command(OUTPUT ${PROTO_OUT}/${name}-client-protocol.h ${PROTO_OUT}/${name}-protocol.c
-                     COMMAND ${WAYLAND_SCANNER} client-header ${WL_PROTOCOLS}/${p}.xml ${PROTO_OUT}/${name}-client-protocol.h
-                     COMMAND ${WAYLAND_SCANNER} private-code ${WL_PROTOCOLS}/${p}.xml ${PROTO_OUT}/${name}-protocol.c
-                     DEPENDS ${WL_PROTOCOLS}/${p}.xml)
-  list(APPEND PROTO_SOURCES ${PROTO_OUT}/${name}-client-protocol.h ${PROTO_OUT}/${name}-protocol.c)
-endforeach()
 
 # fpvDROID's NO SIGNAL card and scan plan (third_party/fpvdroid-extra), against its decoder's spectrum.h
 add_library(fpvdroid_extra STATIC third_party/fpvdroid-extra/no_signal.cpp third_party/fpvdroid-extra/scan.cpp)
@@ -68,27 +85,31 @@ pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0 g
 
 # ... and its link, now_link: a program of its own beside fpvnow (link_process.h), built in a tree of its own for the same reason
 include(ExternalProject)
+set(CROSS) # (for another processor: the two programs of their own trees with the same toolchain file)
+if(CMAKE_TOOLCHAIN_FILE)
+  get_filename_component(CROSS ${CMAKE_TOOLCHAIN_FILE} ABSOLUTE BASE_DIR ${CMAKE_BINARY_DIR})
+  set(CROSS "-DCMAKE_TOOLCHAIN_FILE=${CROSS}")
+endif()
 ExternalProject_Add(now_link BUILD_ALWAYS ON SOURCE_DIR ${WAYBEAM} BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/waybeam-now
-                    CMAKE_ARGS -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER} "-DCMAKE_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}" -DNOW_PCIE=ON
+                    CMAKE_ARGS ${CROSS} -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER} "-DCMAKE_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}" -DNOW_PCIE=ON
                     BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target now_link --parallel
                     INSTALL_COMMAND ${CMAKE_COMMAND} -E copy_if_different <BINARY_DIR>/now_link ${CMAKE_CURRENT_BINARY_DIR}/now_link)
 
 # The RTL8822CE's receiver (pci_card.h), a program of its own that runs as root: its devourer is waybeam-now's, built for PCIe. With it the
 # script it only runs under, devourer's. (After now_link: each builds with every core, both at once take over 9 GB)
 ExternalProject_Add(pci_rx BUILD_ALWAYS ON DEPENDS wsdr_fw now_link SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/pci_rx BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/pci_rx-build
-                    CMAKE_ARGS -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER} "-DCMAKE_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
+                    CMAKE_ARGS ${CROSS} -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER} "-DCMAKE_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
                                -DWAYBEAM=${WAYBEAM} -DWSDR=${WSDR} -DWSDR_FW=${CMAKE_CURRENT_BINARY_DIR}/waybeam-sdr/fw
                     BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target pci_rx --parallel
                     INSTALL_COMMAND ${CMAKE_COMMAND} -E copy_if_different <BINARY_DIR>/pci_rx ${WAYBEAM}/third_party/devourer/tests/pcie_direct_run.py ${CMAKE_CURRENT_BINARY_DIR})
 
 find_package(nlohmann_json 3 REQUIRED)
-pkg_check_modules(WLCURSOR REQUIRED IMPORTED_TARGET wayland-cursor xkbcommon)
-pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11) # (the window where there is no Wayland: the Deck's Game Mode)
-add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/fm_sound.cpp src/decode.cpp src/elrs_slots.cpp src/elrs_follow.cpp src/scan.cpp src/window.cpp src/own_battery.cpp src/fine_lines.cpp src/window_wayland.cpp src/window_x11.cpp src/painter.cpp src/menu.cpp src/propwash.cpp src/settings.cpp src/elrs_links.cpp src/elrs_channels.cpp src/elrs_view.cpp src/crsf_serial.cpp src/uart_sticks.cpp src/stick_nav.cpp src/gamepad.cpp src/card.cpp src/mt_mode.cpp src/pci_card.cpp src/sim_card.cpp src/game_process.cpp src/osd.cpp src/hud.cpp
-               ${PROTO_SOURCES})
+add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/fm_sound.cpp src/decode.cpp src/elrs_slots.cpp src/elrs_follow.cpp src/scan.cpp src/window.cpp src/own_battery.cpp src/fine_lines.cpp src/painter.cpp src/menu.cpp src/propwash.cpp src/settings.cpp src/elrs_links.cpp src/elrs_channels.cpp src/elrs_view.cpp src/crsf_serial.cpp src/uart_sticks.cpp src/stick_nav.cpp src/gamepad.cpp src/card.cpp src/mt_mode.cpp src/pci_card.cpp src/sim_card.cpp src/game_process.cpp src/osd.cpp src/hud.cpp
+               ${WINDOW_SOURCES})
+target_compile_definitions(fpvnow PRIVATE ${WINDOW_DEFINES})
 target_include_directories(fpvnow PRIVATE ${PROTO_OUT})
 set_source_files_properties(src/usb_adapters.cpp src/link_process.cpp PROPERTIES INCLUDE_DIRECTORIES "${WAYBEAM}/src;${WAYBEAM}/include") # (its adapters: capabilities.h)
-target_link_libraries(fpvnow PRIVATE wsdrcore kp fpvdroid_extra elrs now_h265 PkgConfig::GST nlohmann_json::nlohmann_json PkgConfig::WLCURSOR PkgConfig::WAYLAND PkgConfig::X11 PkgConfig::LIBUSB PkgConfig::FONTS Threads::Threads)
+target_link_libraries(fpvnow PRIVATE wsdrcore kp fpvdroid_extra elrs now_h265 PkgConfig::GST nlohmann_json::nlohmann_json ${WINDOW_LIBS} PkgConfig::GL PkgConfig::LIBUSB PkgConfig::FONTS Threads::Threads)
 target_compile_options(fpvnow PRIVATE -Wall -Wextra)
 # waybeam-sdr's mediatek/ (the MediaTek card's SDR driver and its up / down scripts; its driver built there: tools/build.sh)
 if(FPVNOW_MT_SDR MATCHES "/external/mt-wifi-sdr$") # (the one an older build folder has in its cache)
@@ -161,7 +182,7 @@ target_link_libraries(unpack_test PRIVATE wsdrcore)
 target_compile_options(unpack_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME unpack COMMAND unpack_test)
 add_executable(fine_lines_test tests/fine_lines_test.cpp src/fine_lines.cpp src/painter.cpp)
-target_link_libraries(fine_lines_test PRIVATE kp PkgConfig::WAYLAND PkgConfig::FONTS)
+target_link_libraries(fine_lines_test PRIVATE kp PkgConfig::GL PkgConfig::FONTS)
 target_compile_options(fine_lines_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME fine_lines COMMAND fine_lines_test)
 add_executable(merge_test tests/merge_test.cpp)
@@ -238,7 +259,7 @@ target_link_libraries(osd_boxes_test PRIVATE elrs kp fpvdroid_extra wsdrcore nlo
 target_compile_options(osd_boxes_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME osd_boxes COMMAND osd_boxes_test)
 add_executable(hud_test tests/hud_test.cpp src/hud.cpp src/painter.cpp)
-target_link_libraries(hud_test PRIVATE elrs kp PkgConfig::WAYLAND PkgConfig::FONTS)
+target_link_libraries(hud_test PRIVATE elrs kp PkgConfig::GL PkgConfig::FONTS)
 target_compile_options(hud_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME hud COMMAND hud_test)
 add_executable(timing_test tests/timing_test.cpp)
@@ -254,5 +275,5 @@ add_executable(enhance_fields EXCLUDE_FROM_ALL tools/enhance_fields.cpp)
 target_link_libraries(enhance_fields PRIVATE kp Threads::Threads)
 target_compile_options(enhance_fields PRIVATE -O3 -ffast-math -fno-finite-math-only -Wall -Wextra)
 add_executable(enhance_lines EXCLUDE_FROM_ALL tools/enhance_lines.cpp src/fine_lines.cpp src/painter.cpp)
-target_link_libraries(enhance_lines PRIVATE kp PkgConfig::WAYLAND PkgConfig::FONTS)
+target_link_libraries(enhance_lines PRIVATE kp PkgConfig::GL PkgConfig::FONTS)
 target_compile_options(enhance_lines PRIVATE -O2 -Wall -Wextra)
