@@ -41,9 +41,7 @@ void Menu::bars(Painter &p, float right, float bottom, float unit, int n, Rgba l
   }
 }
 
-void Menu::segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick, int off) {
-  if (off >= 0)
-    pick = [pick = std::move(pick), off](int i) { i != off ? pick(i) : void(); };
+void Menu::segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick) {
   const float pad = dp(3), seg = (r.w - 2 * pad) / static_cast<float>(labels.size());
   p.rect(r.x, r.y, r.w, r.h, skin::kFill, r.h / 2);
   if (selected < static_cast<int>(labels.size())) // (else: none of them)
@@ -52,7 +50,7 @@ void Menu::segmented(Painter &p, Rect r, const std::vector<std::string> &labels,
   for (size_t i = 0; i < labels.size(); i++) {
     const float cx = r.x + pad + (static_cast<float>(i) + 0.5f) * seg;
     p.text(cx - p.width(labels[i], px) / 2, r.y + r.h / 2 + static_cast<float>(px) * 0.36f, labels[i], px,
-           static_cast<int>(i) == selected ? skin::kOnLight : static_cast<int>(i) == off ? skin::kText3 : skin::kText2);
+           static_cast<int>(i) == selected ? skin::kOnLight : skin::kText2);
   }
   _hits.push_back({r, [=, n = labels.size()](float x, float) {
                      const int i = std::clamp(static_cast<int>((x - r.x) / r.w * static_cast<float>(n)), 0, static_cast<int>(n) - 1);
@@ -265,15 +263,24 @@ float Menu::switch_row(Painter &p, Rect c, float y, const std::string &title, co
   toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, on, std::move(set));
   return h;
 }
-float Menu::choice_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float each, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick, float pad, int off) {
+float Menu::choice_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float each, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick, float pad) {
   const float w = each * static_cast<float>(labels.size()), h = setting_row(p, c, y, title, detail, w, pad);
-  segmented(p, {c.x + c.w - w, y + (h - dp(kRowDp)) / 2, w, dp(kRowDp)}, labels, selected, std::move(pick), off);
+  segmented(p, {c.x + c.w - w, y + (h - dp(kRowDp)) / 2, w, dp(kRowDp)}, labels, selected, std::move(pick));
   return h;
 }
 void Menu::divider(Painter &p, Rect c, float y) { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); }
 
 Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   const std::vector<Item> before = std::exchange(_items, {});
+  if (st.commands) {
+    if (_was.camera != st.camera_name)
+      _was = {};
+    _was.camera = st.camera_name, _was.has_10 = st.has_10;
+    if (!st.quality.empty()) // (left out for a moment after a change)
+      _was.quality = st.quality;
+    if (!st.settings.empty())
+      _was.settings = st.settings;
+  }
   _marked = _stepping && _focus >= _page && _focus < static_cast<int>(before.size()) ? before[static_cast<size_t>(_focus)].id : -1;
   if (!_stepping)
     _marked = pointed(before);
@@ -871,21 +878,44 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
   const auto key_row = [&] {
     y += text_row(p, c, y, "Camera key", st.key_note, _key, st.has_key ? "saved" : "none", st.has_key ? [this] { _a.key(""); } : std::function<void()>());
   };
-  if (!st.commands) {
+  if (!st.commands && (_was.camera.empty() || _was.camera != st.camera_name)) { // (it has not said them yet)
     y += setting_row(p, c, y, "Camera settings", st.locked_note, 0);
     divider(p, c, y);
     key_row();
     return;
   }
-  // (the same buttons with every adapter: with one that cannot do 10 MHz, 1.5 is dim and the words say why)
-  static const std::vector<std::string> names{"Auto 50", "Auto 60", "1.5", "4", "8", "12"}, values{"auto", "auto60", "1500", "4000", "8000", "12000"};
-  const std::string words = std::string("Auto, or fixed Mbit/s. 1.5 is long range, at 10 MHz") + (st.has_10 ? " and 30 fps" : ", which this adapter cannot do") + ". On the ground: a change can stop the picture for 10 s";
-  y += choice_row(p, c, y, "Link mode", st.range_note.empty() ? words : st.range_note, dp(60), names,
-                  static_cast<int>(std::find(values.begin(), values.end(), st.quality) - values.begin()), [this](int i) { _a.quality(values[static_cast<size_t>(i)]); }, kClose, st.has_10 ? -1 : 2);
+  size_t hits = _hits.size(), items = _items.size();
+  const auto dim = [&](bool off, Rect r) { // what was drawn since the last time, in r: there, but not to be had
+    if (off) {
+      p.rect(r.x - dp(2), r.y, r.w + dp(4), r.h, faded(skin::kPanel, 0.6f));
+      _hits.erase(_hits.begin() + static_cast<std::ptrdiff_t>(hits), _hits.end());
+      for (; items < _items.size(); items++) // (they stay for the steps, so that the mark does)
+        _items[items].n = 1, _items[items].pick = [](int) {}, _items[items].does.clear();
+    }
+    hits = _hits.size(), items = _items.size();
+  };
+  { // one choice in two rows, by the channel's width: one button of both is lit
+    static const std::vector<std::string> wide{"auto", "auto60", "4000", "8000", "12000"}, narrow{"1500"};
+    const std::string words = std::string("Auto, or fixed Mbit/s. ") + (_was.has_10 ? "10 MHz reaches further, at 30 fps" : "This adapter cannot do 10 MHz") + ". On the ground: a change can stop the picture for 10 s";
+    const float each = dp(60), w = each * static_cast<float>(wide.size()), x = c.x + c.w - w, label = dp(56), row = dp(kRowDp), gap = dp(6);
+    const float h = std::max(setting_row(p, c, y, "Link mode", st.range_note.empty() ? words : st.range_note, w + label, kClose), 2 * row + gap + 2 * dp(kClose)), top = y + (h - 2 * row - gap) / 2;
+    const auto modes = [&](float at, const char *mhz, const std::vector<std::string> &labels, const std::vector<std::string> &values) {
+      p.text(x - label, at + row / 2 + dp(4.5f), mhz, sp(12.5f), skin::kText2);
+      segmented(p, {x, at, each * static_cast<float>(values.size()), row}, labels, static_cast<int>(std::find(values.begin(), values.end(), _was.quality) - values.begin()), [this, &values](int i) {
+        if (values[static_cast<size_t>(i)] != _was.quality)
+          _a.quality(values[static_cast<size_t>(i)]);
+      });
+    };
+    modes(top, "20 MHz", {"Auto 50", "Auto 60", "4", "8", "12"}, wide);
+    dim(!st.commands, {c.x, y, c.w, h});
+    modes(top + row + gap, "10 MHz", {"1.5"}, narrow);
+    dim(!st.commands || !_was.has_10, {x - label, top + row + gap, w + label, row});
+    y += h;
+  }
   divider(p, c, y);
   const auto says = [&](const char *k) {
-    const auto i = st.settings.find(k);
-    return i != st.settings.end() ? i->second : std::string();
+    const auto i = _was.settings.find(k);
+    return i != _was.settings.end() ? i->second : std::string();
   };
   const auto choose = [&](const char *name, const std::string &value, const std::string &title, const std::string &detail, const std::vector<std::string> &labels, const std::vector<std::string> &to, float seg) {
     y += choice_row(p, c, y, title, detail, dp(seg), labels, static_cast<int>(std::find(to.begin(), to.end(), value) - to.begin()),
@@ -900,7 +930,7 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
     }, kClose);
     divider(p, c, y);
   };
-  if (!st.settings.empty()) { // (a value it leaves out for a moment: its row stays, so none moves under a finger)
+  if (const float from = y; !_was.settings.empty()) { // (a value it leaves out for a moment: its row stays, so none moves under a finger)
     const std::string q = says("txpwr_qdb"); // in quarter dB under the camera's own full power
     // (down to where the signal still follows: measured on a camera with a 0bda:f72b, below about -13 dB it hardly falls)
     std::vector<std::string> labels{"-12", "-6", "-3", "Full"}, to{"-48", "-24", "-12", "0"};
@@ -920,9 +950,10 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
       on_off("rec", "Record on camera", "On its memory card");
     }
     on_off("rec_boot", "Record from power-on", "The camera starts recording by itself");
+    dim(!st.commands || st.settings.empty(), {c.x, from, c.w, y - from}); // (it says them again a moment after a change)
   }
   key_row();
-  if (const std::string words = !st.setting_note.empty() || !st.settings.empty() ? st.setting_note : "Camera power, error correction and recording need waybeam-now's wbn_set on the camera"; !words.empty())
+  if (const std::string words = !st.commands ? st.locked_note : !st.setting_note.empty() || !_was.settings.empty() ? st.setting_note : "Camera power, error correction and recording need waybeam-now's wbn_set on the camera"; !words.empty())
     for (const std::string &l : p.wrap(words, sp(12.5f), c.w))
       p.text(c.x, y += dp(19), l, sp(12.5f), skin::kText2);
 }

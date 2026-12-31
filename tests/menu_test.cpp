@@ -221,21 +221,46 @@ int main() {
     b.st.commands = true, b.st.quality = "8000";
     b.st.settings = {{"txpwr_auto", "0"}, {"txpwr_qdb", "-48"}, {"fec", "auto"}, {"card", "1"}, {"rec", "0"}, {"rec_boot", "0"}};
     b.draw();
-    CHECK(b.go("SDSDDS") == "txpwr_qdb=-12;");
+    CHECK(b.go("SDDSDDS") == "txpwr_qdb=-12;");
     CHECK(b.go("SDD").empty());
     b.st.settings.erase("txpwr_auto"), b.draw();
     CHECK(b.go("S").empty());
   }
-  { // long range is one of the link modes, in one row; with an adapter without 10 MHz it is there too, and does nothing
+  { // the link modes by the channel's width, in two rows; with an adapter without 10 MHz that row is there too, and does nothing
     Bench b(true, 3);
     b.st.commands = b.st.has_10 = true, b.st.quality = "4000", b.st.settings = {{"fec", "auto"}};
     b.draw();
-    CHECK(b.go("SSUS") == "quality 1500;");
+    CHECK(b.go("SDS") == "quality 1500;");
+    b.st.quality = "1500", b.draw();
+    CHECK(b.go("S").empty() && b.go("USDS") == "quality auto60;"); // (the one it has; back to 20 MHz)
     Bench w(true, 3);
     w.st.commands = true, w.st.quality = "4000", w.st.settings = {{"fec", "auto"}};
     w.draw();
-    CHECK(w.go("SSUS").empty());
-    CHECK(w.go("SUUS") == "quality auto60;"); // (and it is not in the way of the others)
+    CHECK(w.go("SDS").empty() && w.go("USUS") == "quality auto60;");
+  }
+  { // the camera takes no commands for a while: its settings stay where they are, and neither a click nor a step does anything
+    const auto clicks = [](Bench &b) { // what clicks all over the page do, but for the key's
+      b.did.clear();
+      for (float y = 80; y < 800; y += 8)
+        for (float x = 340; x < 1250; x += 20)
+          if (b.m.press(x, y), b.m.release(), b.did.rfind("key", 0) == 0)
+            b.did.clear();
+      return b.did;
+    };
+    Bench b(true, 3);
+    b.st.camera_name = "0007", b.st.has_10 = b.st.commands = true, b.st.quality = "auto", b.st.locked_note = "Changing";
+    b.st.settings = {{"txpwr_auto", "1"}, {"txpwr_qdb", "-48"}, {"fec", "auto"}, {"card", "1"}, {"rec", "0"}, {"rec_boot", "0"}};
+    b.draw();
+    CHECK(clicks(b).find("quality 1500") != std::string::npos && b.did.find("fec=on") != std::string::npos);
+    CHECK(b.go("SDS") == "quality 1500;");
+    b.st.commands = false, b.st.quality.clear(), b.st.settings.clear(), b.draw();
+    CHECK(b.go("SS").empty() && clicks(b).empty());
+    b.st.commands = true, b.st.quality = "1500", b.draw(); // (its settings come a moment later)
+    CHECK(clicks(b).find("quality auto") != std::string::npos && b.did.find("fec") == std::string::npos);
+    b.st.settings = {{"fec", "auto"}}, b.draw();
+    CHECK(clicks(b).find("fec=on") != std::string::npos);
+    b.st.commands = false, b.st.camera_name = "0008", b.draw(); // (another camera's are not shown for it)
+    CHECK(clicks(b).empty());
   }
   { // the link drops: what is left there is the key, and the next Select does not forget it
     Bench b(true, 3);

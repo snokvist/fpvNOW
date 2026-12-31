@@ -182,7 +182,7 @@ private:
   void contours(Painter &p, float x0, float w, float h, Rect rail, Rect card); // the lines behind the two
   // What the keys, the buttons or the sticks do now, under the card: only while the steps are by them, and for what was used last
   void hints(Painter &p, float x, float y);
-  void segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick, int off = -1); // (off: one that cannot be picked now)
+  void segmented(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   // The one selected; a click opens the list of all under it (drawn last, over the page: drop_list)
   void dropdown(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick);
   void drop_list(Painter &p, float w, float h);
@@ -225,7 +225,7 @@ private:
                  std::function<void()> forget);
   float setting_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float control_w, float pad = 9);
   float switch_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, bool on, std::function<void(bool)> set, float pad = 9);
-  float choice_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float each, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick, float pad = 9, int off = -1);
+  float choice_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float each, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick, float pad = 9);
   void divider(Painter &p, Rect c, float y); // between two rows
   void bars(Painter &p, float right, float bottom, float unit, int n, Rgba lit, Rgba dim);
   float dp(float v) const { return v * _dp; }
@@ -239,6 +239,11 @@ private:
   size_t _rows_from = 0;   // the first of the links shown, when there is no room for all
   std::string *_typing = nullptr; // the text field that takes the keys: the binding phrase's or the key's
   std::string _key;               // the camera's key as it is typed (told of at Enter)
+  struct { // the camera's settings as it last said them: they stay, dim, while it takes no commands
+    std::string camera, quality;
+    std::map<std::string, std::string> settings;
+    bool has_10 = false;
+  } _was;
   float _dp = 1;
   PropWash _wash;
   bool _moving = false;
