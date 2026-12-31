@@ -17,7 +17,7 @@ namespace fpv {
 
 // A compatible card the stock or the SDR driver has: "MT7922" or "MT7921"; "" none (the ids as waybeam-sdr's mt_chip.h has
 // them; its mt_card_pid() sees cards in SDR mode only)
-std::string mt_card(std::string *at = nullptr, const char *driver = "mt7921e"); // (at: its PCI address)
+std::string mt_card(std::string *at = nullptr, bool anywhere = false); // (at: its PCI address; anywhere: also with another driver, or with none just now)
 // waybeam-sdr's SDR module is loaded (its "sdr" parameter: the stock module has none), whole or half way
 bool mt_sdr_module();
 
@@ -59,7 +59,7 @@ private:
   bool over(); // a switch under way has ended, just now
   MtMode _mode;
   bool _ours = false, _switching = false; // (ours: its SDR module is in, whole or half way, by a switch here)
-  bool _away = false; // from the start: another program has it on vfio-pci, or an fpvNOW that crashed a moment ago and it comes back
+  bool _away = false; // from the start: another program has it, or an fpvNOW that crashed a moment ago and it comes back
   double _from = 0; // (when that was)
   // The link's
   const std::string _at;

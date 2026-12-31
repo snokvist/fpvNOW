@@ -16,17 +16,18 @@
 
 namespace fpv {
 
-std::string mt_card(std::string *at, const char *driver) {
+std::string mt_card(std::string *at, bool anywhere) {
   std::error_code ec;
-  for (std::filesystem::directory_iterator it(std::string("/sys/bus/pci/drivers/") + driver, ec), end; !ec && it != end; it.increment(ec)) {
-    std::string id;
-    std::getline(std::ifstream(it->path() / "device"), id);
+  for (std::filesystem::directory_iterator it("/sys/bus/pci/devices", ec), end; !ec && it != end; it.increment(ec)) {
+    std::string maker, id;
+    std::getline(std::ifstream(it->path() / "vendor"), maker), std::getline(std::ifstream(it->path() / "device"), id);
+    const char *name = maker != "0x14c3" ? "" : id == "0x0616" || id == "0x7922" ? "MT7922" : id == "0x7961" || id == "0x0608" ? "MT7921" : "";
+    std::error_code none;
+    if (!*name || (!anywhere && std::filesystem::read_symlink(it->path() / "driver", none).filename() != "mt7921e"))
+      continue;
     if (at)
       *at = it->path().filename();
-    if (id == "0x0616" || id == "0x7922")
-      return "MT7922";
-    if (id == "0x7961" || id == "0x0608")
-      return "MT7921";
+    return name;
   }
   return "";
 }
