@@ -18,6 +18,7 @@ bool in_step(double channel_mhz, double centre_hz) {
   const double off = std::abs(channel_mhz * 1e6 - centre_hz);
   return off >= kNearHz && off <= kFarHz;
 }
+double good_hz(double fs) { return fs == Scanner::kFs ? kp::ScanPlan::kEdge : 8.5e6; } // either side of a step's middle
 } // namespace
 
 std::vector<double> Scanner::channel_plan() {
@@ -42,7 +43,7 @@ void Scanner::start(double fs) {
   const std::vector<double> plan = fs == kFs ? _plan.start() : channel_plan();
   _todo.assign(plan.begin(), plan.end());
   _step = 0, _steps = static_cast<int>(plan.size());
-  _found.clear();
+  _found.clear(), _looks.clear();
 }
 
 double Scanner::next() {
@@ -77,8 +78,16 @@ void Scanner::analyse(double centre_hz) {
   kp::Psd psd(1024);
   psd.add(_cap.data(), _cap.size());
   const std::vector<float> db = psd.db();
-  if (_fs != kFs)
-    return analyse_channels(centre_hz, db);
+  std::vector<float> good;
+  for (size_t i = 0; i < db.size(); i++)
+    if (std::abs((static_cast<double>(i) / static_cast<double>(db.size()) - 0.5) * _fs) <= good_hz(_fs))
+      good.push_back(db[i]);
+  std::nth_element(good.begin(), good.begin() + static_cast<std::ptrdiff_t>(good.size() / 10), good.end());
+  _looks.push_back({centre_hz / 1e6, db, good[good.size() / 10]});
+  if (_fs != kFs) {
+    analyse_channels(centre_hz, db);
+    return drop_copies();
+  }
   const kp::StepSignals s = kp::find_step_signals(db, kFs, kp::ScanPlan::kEdge);
   // extra steps for what this one saw cut: next, before the rest of the plan (in their order)
   const std::vector<double> extra = kp::ScanPlan::hz_of(_plan.step(centre_hz, s.whole, s.cut));
@@ -86,6 +95,37 @@ void Scanner::analyse(double centre_hz) {
   _steps += static_cast<int>(extra.size());
   for (const kp::Hump &h : s.whole)
     check(centre_hz, h.offset_hz, h.width_hz, h.snr_db);
+  drop_copies();
+}
+
+float Scanner::Look::level(double at_mhz, double fs) const {
+  double sum = 0;
+  int n = 0;
+  for (size_t i = 0; i < db.size(); i++) {
+    const double off = (static_cast<double>(i) / static_cast<double>(db.size()) - 0.5) * fs;
+    if (std::abs(mhz + off / 1e6 - at_mhz) <= 2.5 && std::abs(off) > kp::kDcNotchHz && std::abs(off) <= good_hz(fs))
+      sum += std::pow(10., db[i] / 10.), n++;
+  }
+  return n * fs / static_cast<double>(db.size()) < 2e6 ? NAN : static_cast<float>(10 * std::log10(sum / n));
+}
+
+// A strong transmitter beside a step folds into it, a sample rate from where it is (MEASURED with one near by: 5843 at 5821 too on an RTL8822CE, 28 to 39 dB
+// weaker; at 5802 and 5883 on an MT7922, 10 to 22 dB weaker). Such a copy is far weaker, or it is gone in the step on its other side, which is further
+// from the strong one; one that is really there is in both. (Levels as they are: the strong one lifts the floor of its own step, by 30 dB and more there)
+void Scanner::drop_copies() {
+  constexpr float kFar = 22, kGone = 5;
+  std::erase_if(_found, [&, all = _found](const Found &f) {
+    const bool copy = std::any_of(all.begin(), all.end(), [&](const Found &g) {
+      if (std::abs(std::abs(f.mhz - g.mhz) - _fs / 1e6) >= 5 || g.level_db <= f.level_db)
+        return false;
+      const double way = g.mhz > f.mhz ? 1 : -1;
+      return g.level_db > f.level_db + kFar ||
+             std::any_of(_looks.begin(), _looks.end(), [&](const Look &l) { return way * (f.mhz - l.mhz) > 0 && l.level(f.mhz, _fs) < l.floor + kGone; });
+    });
+    if (copy)
+      std::fprintf(stderr, "scan: %.1f MHz taken as a stronger VTX folded in\n", f.mhz);
+    return copy;
+  });
 }
 
 // At 20 MS/s: a carrier at each of the step's channels, where there is one. How strong: 3 MHz either side of its middle, over the step's floor (less, and it would
@@ -95,12 +135,7 @@ void Scanner::analyse_channels(double centre_hz, const std::vector<float> &db) {
   constexpr double kSpanHz = 4e6, kPassHz = 8.5e6, kMiddleHz = 3e6, kApartHz = 7e6;
   const double bin = _fs / static_cast<double>(db.size());
   const auto at = [&](size_t i) { return (static_cast<double>(i) - static_cast<double>(db.size()) / 2) * bin; };
-  std::vector<float> band;
-  for (size_t i = 0; i < db.size(); i++)
-    if (std::abs(at(i)) <= kPassHz)
-      band.push_back(db[i]);
-  std::nth_element(band.begin(), band.begin() + static_cast<std::ptrdiff_t>(band.size() / 10), band.end());
-  const float floor = band[band.size() / 10];
+  const float floor = _looks.back().floor;
   std::vector<std::pair<float, double>> there; // how strong, where
   for (const kp::FpvChannel &c : kp::fpv_channels()) {
     if (!in_step(c.mhz, centre_hz))
@@ -134,20 +169,12 @@ void Scanner::check(double centre_hz, double offset_hz, double width_hz, float s
   if (!vc.video)
     return;
   // one signal seen from two steps: once, the stronger reading
+  const float level = _looks.back().level(mhz, _fs);
   auto same = std::find_if(_found.begin(), _found.end(), [&](const Found &f) { return std::abs(f.mhz - mhz) < 4; });
   if (same == _found.end())
-    _found.push_back({mhz, snr_db});
+    _found.push_back({mhz, snr_db, level});
   else if (snr_db > same->snr_db)
-    *same = {mhz, snr_db};
-  // At 20 MS/s a strong one beside a step folds into it, 20 MHz from where it is (MEASURED on an RTL8822CE: 5843 seen at 5820 to 5821 as well, 29 dB
-  // weaker). A transmitter that is there itself and so much weaker would be under that one's image anyway
-  if (_fs != kFs)
-    std::erase_if(_found, [&, all = _found](const Found &f) {
-      const bool copy = std::any_of(all.begin(), all.end(), [&](const Found &g) { return std::abs(std::abs(f.mhz - g.mhz) - _fs / 1e6) < 5 && g.snr_db > f.snr_db + 22; });
-      if (copy)
-        std::fprintf(stderr, "scan: %.1f MHz taken as a stronger VTX folded in\n", f.mhz);
-      return copy;
-    });
+    *same = {mhz, snr_db, level};
   std::sort(_found.begin(), _found.end(), [](const Found &a, const Found &b) { return a.mhz < b.mhz; });
 }
 
