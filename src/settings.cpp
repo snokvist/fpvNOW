@@ -98,6 +98,8 @@ Settings Settings::load() {
       s.stick_link = -1; // (another source's)
     get(j, "camera_id", s.camera_id);
     get(j, "camera_channel", s.camera_channel);
+    get(j, "camera_width", s.camera_width);
+    s.camera_width = s.camera_width == 10 ? 10 : 20;
     get(j, "retransmit", s.retransmit);
     get(j, "tx_qdb", s.tx_qdb);
     get(j, "tx_port", s.tx_port);
@@ -120,7 +122,7 @@ void Settings::save() const {
                             {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_frames", hold_frames}, {"hold_torn", hold_frames > 0 /* (for a version from before) */},
                             {"weak_recovery", weak_recovery}, {"noise_filter", noise_filter}, {"fine_lines", fine_lines}, {"sound_trap", sound_trap}, {"auto_levels", auto_levels}, {"vsync", vsync},
                             {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(real.rx2)}, {"mt", job_name(real.card)}, {"elrs_uart", real.uart},
-                            {"elrs_link", real.elrs_link}, {"stick_link", real.stick_link}, {"camera_id", camera_id}, {"camera_channel", camera_channel},
+                            {"elrs_link", real.elrs_link}, {"stick_link", real.stick_link}, {"camera_id", camera_id}, {"camera_channel", camera_channel}, {"camera_width", camera_width},
                             {"retransmit", retransmit}, {"tx_qdb", tx_qdb}, {"tx_port", tx_port}, {"sound", sound}};
   const std::string tmp = d + "/settings.json.tmp";
   {

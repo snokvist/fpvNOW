@@ -51,6 +51,7 @@ struct Bench {
     a.transmitter = [this] { did += "tx " + s.tx_port + ";"; };
     a.move = [this](int ch) { did += "move " + std::to_string(ch) + ";"; };
     a.camera = [this](int id) { did += "camera " + std::to_string(id) + ";"; };
+    a.quality = [this](const std::string &q) { did += "quality " + q + ";"; };
     a.key = [this](const std::string &k) { did += "key '" + k + "';"; };
     a.setting = [this](const std::string &k, const std::string &v) { did += k + "=" + v + ";"; };
     m.tell(a);
@@ -224,6 +225,14 @@ int main() {
     CHECK(b.go("SDD").empty());
     b.st.settings.erase("txpwr_auto"), b.draw();
     CHECK(b.go("S").empty());
+  }
+  { // long range is a row of its own, and one choice with the row above; an adapter without 10 MHz has no button there
+    Bench b(true, 3);
+    b.st.commands = b.st.has_10 = true, b.st.quality = "4000", b.st.settings = {{"fec", "auto"}};
+    b.draw();
+    CHECK(b.go("SDS") == "quality 1500;");
+    b.st.has_10 = false, b.st.range_note = "This adapter cannot do 10 MHz", b.draw();
+    CHECK(b.go("SS").find("quality 1500") == std::string::npos);
   }
   { // the link drops: what is left there is the key, and the next Select does not forget it
     Bench b(true, 3);

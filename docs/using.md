@@ -127,9 +127,9 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
 
 Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and ends: `src/link_process.h`):
 
-- **Channel:** your camera and how it is heard, the 25 channels, **Update** (a scan of every channel, 4 s), and a chart of how busy each one
-  was, filled as it goes (your camera's own video counts too; one look of 140 ms each, so scan again before you trust a quiet one; an MT7922 or MT7921 does not measure it, and scans in 10 s). A channel with a camera on it
-  is filled, and shows its name and signal: a click watches that camera. The others are outlines. With the mouse over a channel (or the steps on it) the line beside Update says what it is, and what a click does. Two on one channel: the button has the stronger, the chart both names, to click too. One that is linked to
+- **Channel:** your camera and how it is heard, the 25 channels, **Update** (a scan of every channel, first at 20 MHz, then at 10 for cameras on long range: 8 s), and a chart of how busy each one
+  was, filled as it goes (your camera's own video counts too; one look of 140 ms each, so scan again before you trust a quiet one; an MT7922 or MT7921 does not measure it, nor does it hear cameras at 10 MHz; it scans in 10 s). A channel with a camera on it
+  is filled, and shows its name and signal (and 10 MHz where it is on that): a click watches that camera. The others are outlines. With the mouse over a channel (or the steps on it) the line beside Update says what it is, and what a click does. Two on one channel: the button has the stronger, the chart both names, to click too. One that is linked to
   another viewer, or has another key than yours, is opened with Retransmission off, and it stays off until you turn it on. A click on a
   free channel moves your camera there (once a scan has run to its end: until then these are dim and do nothing), under the same conditions as Camera settings: a move takes both ends along and goes back by itself where the link does not
   hold. On the ground, not in flight.
@@ -149,7 +149,8 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
 - **Camera settings** (linked both ways, with the camera's key; else it says what is missing). The **Camera key**: its
   passphrase or the key itself (32 hex digits), kept in `~/.config/fpvnow/camera_key`; neither video nor retransmission
   needs it. The camera's **video quality**; a new one can stop the picture for some 10 s,
-  so on the ground, not in flight. And where the camera has waybeam-now's `wbn_set`: its **power**, **error
+  so on the ground, not in flight. **Long range (10 MHz)** is one more quality: 1.5 Mbit/s at 30 fps on half the channel's width, for some more
+  range. Camera and adapter change to it and from it together, and go back by themselves where the link does not hold. An adapter with an MT7612U, MT7921 or MT7922 cannot do it. And where the camera has waybeam-now's `wbn_set`: its **power**, **error
   correction**, **recording** on its memory card and recording from power-on. A new power is on trial: kept after 10 s of good link and picture (a higher one: any picture), else
   the camera goes back to the old one by itself. One set too low cannot be raised from here once the link is lost.
   **Auto**, where the camera has it, turns the power down while the signal is strong and up when it gets weak, with no trial.

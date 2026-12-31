@@ -184,7 +184,7 @@ void Menu::tick(const MenuState &st, double now) {
     _looks = mode, _waits = now;
   if (st.scanning && !starting()) // (not the mode before's, still at it)
     _waits = kLooked;
-  const std::array chosen{_s.channel_mhz, _s.camera_id, _s.camera_channel};
+  const std::array chosen{_s.channel_mhz, _s.camera_id, _s.camera_channel, _s.camera_width};
   if (!open || starting() || _s.simulator || _tab != 0 || !st.ready || chosen != _chosen)
     _waits = std::max(_waits, now), _chosen = chosen;
   else if (now - _waits > 5) // (a picture may take that long to come)
@@ -507,7 +507,7 @@ void Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, float unti
                             : st.scanning && (st.scan_step < 1 || st.scan_steps < 1) ? "Scanning"
                             : st.scanning                            ? "Scanning " + std::to_string(st.scan_step) + " of " + std::to_string(st.scan_steps)
                             : st.scan_age < 0                        ? "Looks for " + what + " on every channel"
-                            : st.found.empty() && st.cameras.empty() ? "No " + what + " found on any channel"
+                            : st.found.empty() && st.cameras.empty() ? "No " + what + " found on any channel" + (_s.digital && !st.has_10 ? " (at 20 MHz: this adapter cannot do 10)" : "")
                             : st.scan_age < 1                        ? "Updated just now"
                                                                      : "Updated " + std::to_string(st.scan_age) + " min ago";
   if (b.x + b.w + dp(14) + p.width(words, sp(12.5f)) + dp(14) < until)
@@ -864,6 +864,7 @@ void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
 }
 
 void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
+  constexpr float kClose = 7; // (seven rows, and words under them)
   float y = c.y;
   const auto key_row = [&] {
     y += text_row(p, c, y, "Camera key", st.key_note, _key, st.has_key ? "saved" : "none", st.has_key ? [this] { _a.key(""); } : std::function<void()>());
@@ -875,8 +876,14 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
     return;
   }
   static const std::vector<std::string> names{"Auto 50", "Auto 60", "4", "8", "12"}, values{"auto", "auto60", "4000", "8000", "12000"};
-  y += choice_row(p, c, y, "Video quality", "Auto follows the signal, at 50 or 60 fps. 4 to 12: fixed Mbit/s. On the ground: it can stop the picture for 10 s", dp(66), names,
-                  static_cast<int>(std::find(values.begin(), values.end(), st.quality) - values.begin()), [this](int i) { _a.quality(values[static_cast<size_t>(i)]); });
+  y += choice_row(p, c, y, "Video quality", "Auto, or fixed Mbit/s. On the ground: a change can stop the picture for 10 s", dp(66), names,
+                  static_cast<int>(std::find(values.begin(), values.end(), st.quality) - values.begin()), [this](int i) { _a.quality(values[static_cast<size_t>(i)]); }, kClose);
+  divider(p, c, y);
+  // (one choice with the row above: one button of both is lit)
+  if (const std::string words = !st.range_note.empty() ? st.range_note : "Reaches further, at 1.5 Mbit/s and 30 fps, on half the channel's width"; st.has_10)
+    y += choice_row(p, c, y, "Long range (10 MHz)", words, dp(66), {"1.5"}, st.quality == "1500" ? 0 : 1, [this](int) { _a.quality("1500"); }, kClose);
+  else
+    y += setting_row(p, c, y, "Long range (10 MHz)", words, 0, kClose);
   divider(p, c, y);
   const auto says = [&](const char *k) {
     const auto i = st.settings.find(k);
@@ -884,7 +891,7 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
   };
   const auto choose = [&](const char *name, const std::string &value, const std::string &title, const std::string &detail, const std::vector<std::string> &labels, const std::vector<std::string> &to, float seg) {
     y += choice_row(p, c, y, title, detail, dp(seg), labels, static_cast<int>(std::find(to.begin(), to.end(), value) - to.begin()),
-                    [this, name, to](int i) { _a.setting(name, to[static_cast<size_t>(i)]); });
+                    [this, name, to](int i) { _a.setting(name, to[static_cast<size_t>(i)]); }, kClose);
     divider(p, c, y);
   };
   const auto on_off = [&](const char *name, const std::string &title, const std::string &detail) {
@@ -892,7 +899,7 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
     y += switch_row(p, c, y, title, known ? detail : "The camera does not say just now", says(name) == "1", [this, name, known](bool on) {
       if (known)
         _a.setting(name, on ? "1" : "0");
-    });
+    }, kClose);
     divider(p, c, y);
   };
   if (!st.settings.empty()) { // (a value it leaves out for a moment: its row stays, so none moves under a finger)
@@ -907,9 +914,9 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
       labels.insert(labels.begin(), "Auto"), to.insert(to.begin(), "auto");
     choose("txpwr_qdb", automatic ? "auto" : q, "Camera power", std::string("In dB under full power") + now + ". Set too low, it cannot be raised once the link is lost", labels, to, 48);
     static const std::vector<std::string> fec{"auto", "on", "off"};
-    choose("fec", says("fec"), "Error correction", "Repairs lost video without asking for it again. On and Off last until the camera's video restarts", {"Auto", "On", "Off"}, fec, 60);
+    choose("fec", says("fec"), "Error correction", "Repairs lost video. On and Off last until the video restarts", {"Auto", "On", "Off"}, fec, 60);
     if (says("card") == "0") {
-      y += setting_row(p, c, y, "Record on camera", "The camera has no memory card", 0);
+      y += setting_row(p, c, y, "Record on camera", "The camera has no memory card", 0, kClose);
       divider(p, c, y);
     } else {
       on_off("rec", "Record on camera", "On its memory card");
@@ -934,7 +941,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
   // the cameras: the one chosen (id 0) on its channel, the others where the scan heard them
   std::vector<LinkRow> cameras;
   if (st.camera_channel > 0)
-    cameras.push_back({0, st.camera_name, "", true, st.camera_channel, st.camera_bars});
+    cameras.push_back({0, st.camera_name, "", true, st.camera_channel, st.camera_bars, st.camera_width});
   std::copy_if(st.cameras.begin(), st.cameras.end(), std::back_inserter(cameras), [](const LinkRow &r) { return !r.shown; });
   const auto mine = [&](int i) { return kCameraChannels[i] == st.camera_channel; };
   const auto there = [&](int i) { // on its button: the one chosen, else the strongest
@@ -968,6 +975,11 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
     } else {
       p.text(t.x + dp(8), t.y + dp(18), words, sp(14), on ? skin::kOnLight : skin::kText);
       p.text(t.x + dp(8), t.y + dp(32), it.title, sp(10), faded(on ? kOnChosen : skin::kText2, risen(it)));
+      if (it.width == 10) { // (short in a narrow window; in full beside Update)
+        const float left = t.w - dp(8) - p.width(it.title, sp(10)) - dp(4) - dp(7);
+        const std::string mark = p.width("10 MHz", sp(10)) <= left ? "10 MHz" : "10";
+        p.text(t.x + t.w - dp(7) - p.width(mark, sp(10)), t.y + dp(32), mark, sp(10), faded(on ? kOnChosen : skin::kText2, risen(it)));
+      }
       const float room = t.w - dp(8) - p.width(words, sp(14)) - dp(4) - dp(7); // (little, in a narrow window)
       bars(p, t.x + t.w - dp(7), t.y + dp(18), std::min(dp(2.5f), room / 6.1f), it.bars, faded(on ? kGoodOnLight : skin::kAccent, risen(it)), on ? kDimOnLight : skin::kFillStrong);
     }
@@ -989,7 +1001,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
   if (marked >= 0) {
     const int b = busy(marked);
     until = says(p, c, y, std::to_string(kCameraChannels[marked]), 5000 + 5 * kCameraChannels[marked], 0,
-         (named.title.empty() ? "" : "Camera " + named.title + (!named.shown ? named.detail : named.bars > 0 ? ", watching" : ", not heard") + " \xc2\xb7 ") +
+         (named.title.empty() ? "" : "Camera " + named.title + (named.width == 10 ? ", 10 MHz" : "") + (!named.shown ? named.detail : named.bars > 0 ? ", watching" : ", not heard") + " \xc2\xb7 ") +
              (b < 0 ? st.scan_age >= 0 ? "No reading" : "Not scanned" : std::array{"Quiet", "A little busy", "Busy", "Very busy", "Full"}[static_cast<size_t>(level(b))]) +
              (named.title.empty() && can ? " \xc2\xb7 moves your camera here" : ""));
   }
@@ -1001,9 +1013,10 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
   const auto x_of = [&](int i) { return c.x + (static_cast<float>(i) + 0.5f) * cw + group * static_cast<float>(kCameraChannels[i] < 100 ? 0 : kCameraChannels[i] < 149 ? 1 : 2); };
   if (marked >= 0 && busy(marked) >= 0)
     p.rect(x_of(marked) - cw / 2 + dp(0.7f), roof - dp(6), cw - dp(1.4f), base - roof + dp(26), {1, 1, 1, 33 / 255.f}, dp(6));
-  light(p, c, x_of(std::clamp(st.scan_step - 1, 0, kChannels - 1)), cw / 2 - dp(0.7f), roof - dp(6), base - roof + dp(6));
+  light(p, c, x_of(std::max(st.scan_step - 1, 0) % kChannels), cw / 2 - dp(0.7f), roof - dp(6), base - roof + dp(6));
+  const bool again = st.scan_step > kChannels; // (the second time, for cameras at 10 MHz: the columns stay)
   for (int i = 0; i < kChannels; i++) {
-    if (const int b = busy(i); b < 0 || (_light.on && x_of(i) > _light.at)) // (not looked at yet, the light not past it, or the adapter cannot tell)
+    if (const int b = busy(i); b < 0 || (_light.on && !again && x_of(i) > _light.at)) // (not looked at yet, the light not past it, or the adapter cannot tell)
       p.rect(x_of(i) - dp(0.8f), base - dp(4), dp(1.7f), dp(1.7f), skin::kText3, dp(0.8f));
     else
       column(p, x_of(i), std::min(dp(7.7f), cw / 2 - dp(3)), base, level(b), {1, 1, 1, 140 / 255.f}, grown(5000 + 5 * kCameraChannels[i]));

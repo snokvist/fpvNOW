@@ -89,7 +89,7 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "--camera wants ID@CHANNEL, as 5742@36\n");
         return 2;
       }
-      s.camera_id = static_cast<int>(id), s.digital = true;
+      s.camera_id = static_cast<int>(id), s.camera_width = 20, s.digital = true;
     }
     else if (a == "--view-only") s.retransmit = false; // ... nothing is sent
     else if (a == "--tx-qdb") { // ... the transmit power, in quarter dB under the adapter's own

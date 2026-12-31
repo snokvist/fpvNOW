@@ -53,6 +53,7 @@ struct Settings : OwnSettings {
   // digital video: the camera (its link id, its Wi-Fi channel), whether lost video is sent again (then this end transmits),
   // the transmit power in quarter dB under the adapter's own
   int camera_id = 0, camera_channel = 0; // (0: none picked yet)
+  int camera_width = 20; // ... and its channel's, MHz: 20 or 10
   bool retransmit = true;
   int tx_qdb = 0;
   std::string tx_port; // the adapter that carries the link, so the one that transmits: a USB one by its port (Plugged::place), kCardPlace: the computer's own card; "": none chosen

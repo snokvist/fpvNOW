@@ -41,6 +41,7 @@ struct LinkRow { // one to pick from: an ExpressLRS link in the ELRS tab, a came
   std::string title, detail; // (a camera's title: short, for its channel's button)
   bool shown; // the one on the picture
   int channel = 0, bars = 0; // a camera's: where the scan heard it, and how well (0 to 4)
+  int width = 20;            // ... its channel's, MHz
   bool operator==(const LinkRow &) const = default;
 };
 
@@ -82,7 +83,9 @@ struct MenuState {
   bool commands = false;           // the camera takes commands: its Camera tab
   std::string locked_note;         // ... or why it takes none
   std::string quality, move_note;  // ... its video quality (link_process.h); about its channel, or why it takes none
-  int camera_channel = 0;
+  int camera_channel = 0, camera_width = 20; // (MHz)
+  std::string range_note;                      // ... why it cannot go to 10 MHz, or did not ("": nothing to say)
+  bool has_10 = false;                         // the adapter can do 10 MHz
   std::map<std::string, std::string> settings; // ... its other settings (link_process.h); empty: it does not say them
   std::string setting_note;                    // ... what becomes of one asked for
   bool operator==(const MenuState &) const = default;
@@ -284,7 +287,7 @@ private:
   int _looks = -1;        // tick's: the mode the menu is open in (-1: closed), and since when it waits there (kLooked: no more), for what is chosen
   static constexpr double kLooked = 1e300;
   double _waits = 0;
-  std::array<int, 3> _chosen{};
+  std::array<int, 4> _chosen{};
   double _shut_at = 0;    // when a menu the sticks opened closes by itself (0: it does not)
   std::function<void(float x)> _dragging; // the slider under the pointer, while it is held
 };
