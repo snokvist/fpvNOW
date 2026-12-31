@@ -24,6 +24,12 @@ goes beside `fpvnow` too.
 For a processor with AVX2 and FMA (x86-64-v3, since about 2015; the Steam Deck has them), `-DCMAKE_CXX_FLAGS=-march=x86-64-v3` makes a program that needs about
 a fifth less of it to decode analog video (an eighth less in all), and ends with an illegal instruction on an older one. The package has both, `fpvnow` and `fpvnow-v3`, and `fpvnow.sh` takes the right one.
 
+For another processor: `-DCMAKE_TOOLCHAIN_FILE=...`, which `now_link` and `pci_rx` get too (g++ 14 for arm64 with `-march=armv8.2-a+fp16` is what was tried,
+the tests in an emulator). `-DFPVNOW_WAYLAND=OFF` and `-DFPVNOW_X11=OFF` leave out the window on Wayland or X11, and what each needs; with both off fpvNOW has
+no window and does not start.
+A system without any font: a `font/` folder beside `fpvnow` with `regular.ttf` and `bold.ttf` is what the menu then takes (Noto Sans is what it has on a PC and
+the Deck). Without PulseAudio or PipeWire the sound goes to the first sound card, through ALSA.
+
 ## A MediaTek card
 
 A MediaTek card (MT7922 or MT7921), on a workstation built for it: its SDR driver is waybeam-sdr's (its folder

@@ -29,7 +29,9 @@ constexpr double kQuiet = 1;            // s without a packet: its clock is not 
 constexpr double kForget = 120;         // s: nor its place in the hop order (20 ppm: 2.4 ms by then, but the clock was measured)
 
 typedef float v4 __attribute__((vector_size(16), aligned(4), may_alias)); // (wider ones are slow where the processor has none)
-inline float sum(v4 v) { return v[0] + v[1] + v[2] + v[3]; }
+inline float sum(const v4 &v) { // (by reference: by value, less aligned than its size, it stops g++ for arm64)
+  return v[0] + v[1] + v[2] + v[3];
+}
 
 // Raised cosine, flat to 0.4 of the chips' rate, half at 0.5: at one sample a chip what folds over the edge there adds up to the chirp again
 struct Kernel {

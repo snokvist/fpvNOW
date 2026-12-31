@@ -19,8 +19,12 @@ constexpr float kRms = 400;         // what comes in, signal and noise, in the r
 constexpr int kSpan = 256;          // samples worked on together, and of one place in the noise
 constexpr size_t kNoise = 1 << 17;  // (0.5 MB: more would take the cache from the decoder)
 
-// The two functions with nearly all of the work, twice: also for processors with AVX2 and FMA, chosen as the program starts
+// The two functions with nearly all of the work, twice on a PC: also for processors with AVX2 and FMA, chosen as the program starts
+#ifdef __x86_64__
 #define FAST __attribute__((target_clones("default", "arch=x86-64-v3")))
+#else
+#define FAST
+#endif
 
 // Half of 40 MS/s: a half-band filter (every second tap is 0, the middle one 0.5), flat to 7 MHz
 constexpr int kTaps = 31, kSide = 8, kPast = kTaps / 2;

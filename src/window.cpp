@@ -114,14 +114,25 @@ bool Window::Impl::import(std::shared_ptr<GpuFrame> f) {
   return true;
 }
 
+// Wayland where there is one (the desktop, the Deck's Desktop Mode), else X11 (the Deck's Game Mode: its gamescope
+// takes X11 windows only, and Steam starts games there without WAYLAND_DISPLAY). CMakeLists.txt: which are built in
+static std::unique_ptr<Host> display_server([[maybe_unused]] Window::Impl &p, [[maybe_unused]] bool fullscreen) {
+#ifdef FPVNOW_WAYLAND
+  if (const char *wl = std::getenv("WAYLAND_DISPLAY"); wl && *wl)
+    return wayland_host(p, fullscreen);
+#endif
+#ifdef FPVNOW_X11
+  return x11_host(p, fullscreen);
+#else
+  throw std::runtime_error("no display that this build can use");
+#endif
+}
+
 Window::Window(Settings &s, bool fullscreen) : _p(new Impl) {
   Impl &p = *_p;
   p.vsync = s.vsync, p.fullscreen = fullscreen, p.s = &s;
   p.menu = std::make_unique<Menu>(s);
-  // Wayland where there is one (the desktop, the Deck's Desktop Mode), else X11 (the Deck's Game Mode: its gamescope
-  // takes X11 windows only, and Steam starts games there without WAYLAND_DISPLAY)
-  const char *wl = std::getenv("WAYLAND_DISPLAY");
-  p.host = wl && *wl ? wayland_host(p, fullscreen) : x11_host(p, fullscreen);
+  p.host = display_server(p, fullscreen);
 
   p.ed = p.host->egl_display();
   if (!eglInitialize(p.ed, nullptr, nullptr) || !eglBindAPI(EGL_OPENGL_ES_API))
