@@ -262,6 +262,14 @@ int main() {
     b.st.commands = false, b.st.camera_name = "0008", b.draw(); // (another camera's are not shown for it)
     CHECK(clicks(b).empty());
   }
+  { // the one chosen is heard by the scan on its channel at the other width: its button watches it there; not while it is heard where it is
+    Bench b(true, 0);
+    b.s.camera_id = 7, b.st.camera = "x", b.st.camera_name = "0007", b.st.camera_channel = 60, b.st.camera_width = 20, b.st.scan_age = 0;
+    b.st.cameras = {{7, "0007", "", false, 60, 3, 10}}, b.draw();
+    CHECK(b.go("SS") == "camera 7;");
+    b.st.camera_bars = 3, b.draw();
+    CHECK(b.go("S").empty());
+  }
   { // the link drops: what is left there is the key, and the next Select does not forget it
     Bench b(true, 3);
     b.st.has_key = b.st.commands = true, b.st.quality = "8000";

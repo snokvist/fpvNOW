@@ -516,7 +516,7 @@ void Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, float unti
                             : st.scanning && (st.scan_step < 1 || st.scan_steps < 1) ? "Scanning"
                             : st.scanning                            ? "Scanning " + std::to_string(st.scan_step) + " of " + std::to_string(st.scan_steps)
                             : st.scan_age < 0                        ? "Looks for " + what + " on every channel"
-                            : st.found.empty() && st.cameras.empty() ? "No " + what + " found on any channel" + (_s.digital && !st.has_10 ? " (at 20 MHz: this adapter cannot do 10)" : "")
+                            : st.found.empty() && st.cameras.empty() ? "No " + what + " found on any channel" + (_s.digital && st.scan_steps == static_cast<int>(std::size(kCameraChannels)) ? " (at 20 MHz: this adapter cannot do 10)" : "")
                             : st.scan_age < 1                        ? "Updated just now"
                                                                      : "Updated " + std::to_string(st.scan_age) + " min ago";
   if (b.x + b.w + dp(14) + p.width(words, sp(12.5f)) + dp(14) < until)
@@ -953,7 +953,7 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
     dim(!st.commands || st.settings.empty(), {c.x, from, c.w, y - from}); // (it says them again a moment after a change)
   }
   key_row();
-  if (const std::string words = !st.commands ? st.locked_note : !st.setting_note.empty() || !_was.settings.empty() ? st.setting_note : "Camera power, error correction and recording need waybeam-now's wbn_set on the camera"; !words.empty())
+  if (const std::string words = !st.commands ? st.locked_note : st.settings.empty() && !_was.settings.empty() ? "The camera does not say its other settings just now" : !st.setting_note.empty() || !_was.settings.empty() ? st.setting_note : "Camera power, error correction and recording need waybeam-now's wbn_set on the camera"; !words.empty())
     for (const std::string &l : p.wrap(words, sp(12.5f), c.w))
       p.text(c.x, y += dp(19), l, sp(12.5f), skin::kText2);
 }
@@ -969,10 +969,15 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
   constexpr auto kChannels = static_cast<int>(std::size(kCameraChannels));
   // the cameras: the one chosen (id 0) on its channel, the others where the scan heard them
   std::vector<LinkRow> cameras;
-  if (st.camera_channel > 0)
-    cameras.push_back({0, st.camera_name, "", true, st.camera_channel, st.camera_bars, st.camera_width});
   std::copy_if(st.cameras.begin(), st.cameras.end(), std::back_inserter(cameras), [](const LinkRow &r) { return !r.shown; });
-  const auto mine = [&](int i) { return kCameraChannels[i] == st.camera_channel; };
+  // The one chosen was heard on its channel, but at the other width: only one of the two is right, the one heard now or else the scan's
+  const auto other = std::find_if(cameras.begin(), cameras.end(), [&](const LinkRow &r) { return r.id == _s.camera_id && r.channel == st.camera_channel; });
+  const bool elsewhere = other != cameras.end() && st.camera_bars == 0;
+  if (other != cameras.end() && !elsewhere)
+    cameras.erase(other);
+  if (st.camera_channel > 0 && !elsewhere)
+    cameras.insert(cameras.begin(), {0, st.camera_name, "", true, st.camera_channel, st.camera_bars, st.camera_width});
+  const auto mine = [&](int i) { return kCameraChannels[i] == st.camera_channel && !elsewhere; };
   const auto there = [&](int i) { // on its button: the one chosen, else the strongest
     LinkRow best{};
     for (const LinkRow &r : cameras)
@@ -1020,7 +1025,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
     });
     _items.back().id = kTileId + i;
     _items.back().does = on ? "" : it.id > 0 ? "Watch " + it.title : can ? "Move camera to " + words : "";
-    if (on)
+    if (ch == st.camera_channel)
       _start = static_cast<int>(_items.size()) - 1;
   }
   const float y = c.y + dp(kScanAtDp);

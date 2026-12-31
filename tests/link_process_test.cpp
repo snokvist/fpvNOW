@@ -32,9 +32,9 @@ namespace fs = std::filesystem;
 // now_link: says twenty times a second whether its second adapter runs, and takes POST /ear. What it was started with and asked
 // goes to the file `asked`; files from the test: `gone` takes the second adapter away, `refuses` lets none be opened, `no` has the
 // request itself refused, `slow` makes the start take 2 s, `dies` ends it at once, `10` lets the
-// adapter do 10 MHz, `trial` has a change to that under way, `kept` has it done
+// adapter do 10 MHz, `trial` has a change to that under way, `kept` has it done, `back` has it failed
 int now_link(int argc, char **argv, const fs::path &dir) {
-  std::string live, port, ear, all = "start";
+  std::string live, port, ear, state, all = "start";
   for (int i = 1; i + 1 < argc; i++) {
     const std::string a = argv[i];
     if (a == "--live-out")
@@ -43,6 +43,8 @@ int now_link(int argc, char **argv, const fs::path &dir) {
       port = argv[i + 1];
     if (a == "--ear")
       ear = argv[i + 1], all += " " + ear;
+    if (a == "--state") // (the width there would go before --width)
+      state = argv[i + 1], all += fs::exists(fs::path(state) / "width") ? " leftover" : "";
     if (a == "--width" && std::string(argv[i + 1]) == "10")
       all += " at 10 MHz";
   }
@@ -66,9 +68,13 @@ int now_link(int argc, char **argv, const fs::path &dir) {
       ear.clear();
     if (opening > 0 && --opening == 0 && fs::exists(dir / "refuses"))
       ear.clear();
+    if (fs::exists(dir / "kept"))
+      std::ofstream(fs::path(state) / "width") << 10;
     const std::string s = "{\"up\":true,\"ch\":60,\"ea\":" + std::string(ear.empty() || opening > 0 ? "0" : "1") +
                           (fs::exists(dir / "trial") ? ",\"jp\":\"trial\",\"jc\":60" : ",\"jp\":\"idle\",\"jc\":0") +
                           (fs::exists(dir / "trial") || fs::exists(dir / "kept") ? ",\"width\":10" : ",\"width\":20") +
+                          (fs::exists(dir / "back") ? ",\"width_change\":{\"n\":2,\"state\":\"reverted\",\"cap\":1500}" : "") +
+                          (fs::exists(dir / "heard") ? ",\"per_s\":{\"received\":800}" : "") +
                           (fs::exists(dir / "10") ? ",\"widths\":[20,10]}" : ",\"widths\":[20]}");
     sendto(out, s.data(), s.size(), 0, reinterpret_cast<sockaddr *>(&u), static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + live.size()));
     pollfd p{web, POLLIN, 0};
@@ -210,7 +216,7 @@ fpv::LinkProcess::Config config(int adapters) {
 // The link with these adapters; look(seconds) each 10 ms until it is true, or 14 s
 double run(const char *name, std::vector<fpv::Plugged> v, const fpv::LinkProcess::Config &c, const std::function<bool(double, fpv::LinkProcess &)> &look) {
   g_case = name;
-  for (const char *f : {"asked", "gone", "refuses", "no", "slow", "dies", "10", "trial", "kept"})
+  for (const char *f : {"asked", "gone", "refuses", "no", "slow", "dies", "10", "trial", "kept", "back", "heard"})
     fs::remove(g_dir / f);
   there(std::move(v)), g_switches = 0, g_usb3 = true;
   double t = 0;
@@ -333,11 +339,15 @@ void one(int n) {
     run("a change of width", {at(2)}, config(1), [&](double, fpv::LinkProcess &l) {
       if (step == 0 && l.live().known)
         file("10"), file("trial"), step = 1;
-      else if (step == 1 && l.live().width == 10)
-        CHECK(l.live().moving_to == 60 && l.width() == 20), file("kept"), fs::remove(g_dir / "trial"), step = 2;
-      else if (step == 2 && l.width() == 10)
-        l.scan(), step = 3;
-      return step == 3 && l.scanned().done && l.scanned().found.size() == 1 && l.scanned().found[0].width == 10;
+      else if (step == 1 && l.live().width == 10) // (it does not hold)
+        CHECK(l.live().moving_to == 60 && l.width() == 20 && l.live().width_failed == 0), file("back"), fs::remove(g_dir / "trial"), step = 2;
+      else if (step == 2 && l.live().width_failed == 2)
+        CHECK(l.live().moving_to == 0 && l.width() == 20), fs::remove(g_dir / "back"), file("kept"), step = 3;
+      else if (step == 3 && l.width() == 10)
+        l.scan(), step = 4;
+      else if (step == 4 && l.scanned().done)
+        CHECK(l.scanned().found.size() == 1 && l.scanned().found[0].width == 10), fs::remove(g_dir / "kept"), step = 5; // (and back to 20)
+      return step == 5 && l.width() == 20 && l.scanned().found[0].width == 20;
     });
     CHECK(asked() == "start\n");
     // ... an adapter without 10 MHz: started all the same, and the camera's width is not forgotten
@@ -345,6 +355,8 @@ void one(int n) {
     c.width = 10;
     run("no 10 MHz", {at(2)}, c, [&](double t, fpv::LinkProcess &l) { return CHECK(l.width() == 10), t > 1 && l.live().known && !l.live().has_10; });
     CHECK(asked() == "start at 10 MHz\n");
+    // ... which hears it all the same: it is at 20
+    run("no 10 MHz, but heard", {at(2)}, c, [&](double t, fpv::LinkProcess &l) { return t > 0.5 ? file("heard") : void(), l.width() == 20; });
   } else if (n == 11) {
     // Why it ended: its last words, but for devourer's warnings, which are about something else
     file("dies");

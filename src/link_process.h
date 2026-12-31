@@ -53,7 +53,7 @@ public:
     int channel = 0, moving_to = 0;                    // where the link is; a move or a change of width under way (0: none)
     int width = 20;                                    // MHz, in use now
     bool has_10 = false;                               // the adapter can do 10 too
-    bool width_failed = false;                         // the last change of it did not come about: back as it was
+    int width_failed = 0;                              // the last change of it, by now_link's count, did not come about: back as it was; 0: none, or it did
     bool commands = false;                             // the camera takes some: both ways, the same key
     std::string quality;                               // the camera's, as quality() takes it; "" unknown
     // The camera's settings, as setting() names them (waybeam-now's docs/ARCHITECTURE.md, wbn_set); empty: it does not say them

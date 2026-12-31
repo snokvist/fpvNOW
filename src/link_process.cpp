@@ -279,7 +279,8 @@ bool LinkProcess::let_go() {
 void LinkProcess::tick(bool picture, bool clean) {
   read_live();
   follow_setting(picture, clean);
-  const int width = _live.has_10 && _live.moving_to == 0 ? _live.width : _want.width; // (not one on trial; an adapter without 10 says nothing about the camera's)
+  // (not one on trial; an adapter without 10 says nothing about the camera's, unless it hears it)
+  const int width = _live.moving_to == 0 && (_live.has_10 || _live.received.value_or(0) > 0) ? _live.width : _want.width;
   if (_live_at > _started && _live.channel > 0 && _want.camera == _runs.camera && _want.channel == _runs.channel && _want.width == _runs.width &&
       (_live.channel != _want.channel || width != _want.width)) { // (a move or a change of width that held)
     _want.channel = _runs.channel = _live.channel, _want.width = _runs.width = width;
@@ -497,7 +498,7 @@ void LinkProcess::read_live() {
   if (const auto w = j.find("widths"); w != j.end() && w->is_array())
     l.has_10 = std::find(w->begin(), w->end(), 10) != w->end();
   if (const auto w = j.find("width_change"); w != j.end() && w->is_object())
-    l.width_failed = w->value("state", "") == "reverted" || w->value("state", "") == "refused";
+    l.width_failed = w->value("state", "") == "reverted" || w->value("state", "") == "refused" ? w->value("n", 1) : 0;
   l.quality = j.contains("auto60") ? "auto60" : j.contains("auto") ? "auto" : number("cap") > 0 ? std::to_string(number("cap")) : "";
   if (const auto s = j.find("set"); s != j.end() && s->is_object())
     for (const auto &[k, v] : s->items())
