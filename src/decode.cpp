@@ -745,7 +745,7 @@ void Adapter::run() {
       std::lock_guard<std::mutex> l(_scan_m);
       if (_scan_req) {
         _scan_req = false;
-        _scanner.start(_feed ? PciFeed::kFs : Scanner::kFs);
+        _scanner.start(_feed ? Scanner::kSlowFs : Scanner::kFs);
         _mode = Mode::Scan;
         next_step(b->meta);
       }

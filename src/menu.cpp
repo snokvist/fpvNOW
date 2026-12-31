@@ -29,11 +29,7 @@ constexpr float kRowDp = 38, kTileDp = 60, kTileGapDp = 8, kScanRowDp = 40;
 constexpr float kTilesAtDp = 50, kScanAtDp = 200, kBaseDp = 31, kCellDp = 22.4f;
 constexpr int kCells = 4;
 Rgba faded(Rgba c, float part) { return {c.r, c.g, c.b, c.a * part}; }
-
-} // namespace
-
-namespace {
-int bars_for(float snr) { return snr >= 35 ? 4 : snr >= 25 ? 3 : snr >= 15 ? 2 : snr > 0 ? 1 : 0; } // fpvDROID's: 0..4
+int bars_for(float snr) { return snr >= 35 ? 4 : snr >= 25 ? 3 : snr >= 15 ? 2 : 1; } // fpvDROID's, one at least: it was found
 } // namespace
 
 void Menu::bars(Painter &p, float right, float bottom, float unit, int n, Rgba lit, Rgba dim) {
@@ -184,18 +180,15 @@ bool Menu::idle(double now) {
 }
 
 void Menu::tick(const MenuState &st, double now) {
-  const int mode = open ? _s.mode() : -1;
-  if (mode != _looks)
-    _looks = mode, _looked = false;
-  const bool page = open && !starting() && !_s.simulator && _tab == 0;
-  _looked = _looked || (st.scanning && !starting()); // (not the mode before's, still at it)
+  if (const int mode = open ? _s.mode() : -1; mode != _looks)
+    _looks = mode, _waits = now;
+  if (st.scanning && !starting()) // (not the mode before's, still at it)
+    _waits = kLooked;
   const std::array chosen{_s.channel_mhz, _s.camera_id, _s.camera_channel};
-  if (!page || !st.ready || chosen != _chosen) {
-    _waits = now, _chosen = chosen;
-  } else if (!_looked && now - _waits > 5) { // (a picture may take that long to come)
-    _looked = true;
-    _a.scan();
-  }
+  if (!open || starting() || _s.simulator || _tab != 0 || !st.ready || chosen != _chosen)
+    _waits = std::max(_waits, now), _chosen = chosen;
+  else if (now - _waits > 5) // (a picture may take that long to come)
+    _waits = kLooked, _a.scan();
 }
 
 void Menu::dropdown(Painter &p, Rect r, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick) {
@@ -263,6 +256,19 @@ float Menu::setting_row(Painter &p, Rect c, float y, const std::string &title, c
   }
   return h;
 }
+
+// ... with its switch, or its choice of some, each `each` wide
+float Menu::switch_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, bool on, std::function<void(bool)> set, float pad) {
+  const float h = setting_row(p, c, y, title, detail, dp(50), pad);
+  toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, on, std::move(set));
+  return h;
+}
+float Menu::choice_row(Painter &p, Rect c, float y, const std::string &title, const std::string &detail, float each, const std::vector<std::string> &labels, int selected, std::function<void(int)> pick, float pad) {
+  const float w = each * static_cast<float>(labels.size()), h = setting_row(p, c, y, title, detail, w, pad);
+  segmented(p, {c.x + c.w - w, y + (h - dp(kRowDp)) / 2, w, dp(kRowDp)}, labels, selected, std::move(pick));
+  return h;
+}
+void Menu::divider(Painter &p, Rect c, float y) { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); }
 
 Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   const std::vector<Item> before = std::exchange(_items, {});
@@ -382,7 +388,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
     _items.resize(static_cast<size_t>(_page));
   focus(p, before);
   if (_stepping && !_typing && !starting())
-    hints(p, c.x, bottom + dp(3.5f), true), hints(p, c.x, bottom + dp(3.5f), false);
+    hints(p, c.x, bottom + dp(3.5f));
   drop_list(p, static_cast<float>(w), static_cast<float>(h));
   if (starting())
     _hits.resize(rail_hits);
@@ -414,75 +420,59 @@ void Menu::contours(Painter &p, float x0, float w, float h, Rect rail, Rect card
   }
 }
 
-void Menu::hints(Painter &p, float x, float y, bool under) {
-  const float h = dp(17), from = x;
+void Menu::hints(Painter &p, float x, float y) {
+  const float h = dp(17);
   const int px = sp(11), cap_px = sp(10);
+  const bool sticks = _by == By::Sticks, pad = _by == By::Pad;
+  const auto ground = [&](float from, float to) { p.rect(from, y - dp(2), to - from, h + dp(4), {0, 0, 0, 1}); }; // (over the lines behind the menu)
   const auto cap = [&](float w) {
-    if (!under) {
-      const float r = _by == By::Pad ? h / 2 : dp(4);
-      p.rect(x, y, w, h, {38 / 255.f, 40 / 255.f, 44 / 255.f, 1}, r), p.outline(x, y, w, h, {1, 1, 1, 87 / 255.f}, r, std::max(1.f, dp(0.7f)));
-    }
+    const float r = pad ? h / 2 : dp(4);
+    ground(x - dp(5), x + w);
+    p.rect(x, y, w, h, {38 / 255.f, 40 / 255.f, 44 / 255.f, 1}, r), p.outline(x, y, w, h, {1, 1, 1, 87 / 255.f}, r, std::max(1.f, dp(0.7f)));
   };
   const auto named = [&](const char *name) { // a key by its name
     const float w = std::max(h, p.width(name, cap_px) + dp(10));
     cap(w);
-    if (!under)
-      p.text(x + (w - p.width(name, cap_px)) / 2, y + h / 2 + static_cast<float>(cap_px) * 0.36f, name, cap_px, skin::kText);
+    p.text(x + (w - p.width(name, cap_px)) / 2, y + h / 2 + static_cast<float>(cap_px) * 0.36f, name, cap_px, skin::kText);
     x += w;
   };
   const auto arrow = [&](float mx, float my, int dx, int dy) { // (a small triangle that points there)
     const int n = std::max(3, static_cast<int>(std::lround(dp(3.4f))));
-    for (int k = 0; k < n && !under; k++) {
+    for (int k = 0; k < n; k++) {
       const float a = static_cast<float>(k) - static_cast<float>(n) / 2, half = static_cast<float>(dx + dy > 0 ? n - k : k + 1);
       dy ? p.rect(std::round(mx) - half, std::round(my + a), 2 * half, 1, skin::kText) : p.rect(std::round(mx + a), std::round(my) - half, 1, 2 * half, skin::kText);
     }
   };
-  const auto stick = [&](float u, float v, bool both) { // where the right stick goes
-    cap(h);
+  const auto stick = [&](float u, float v) { // where the right stick goes
     const float d = dp(4.5f), room = h - d - dp(4);
-    if (!under)
-      for (const float s : {1.f, -1.f})
-        if (s > 0 || both)
-          p.rect(x + dp(2) + (0.5f + s * u) * room, y + dp(2) + (0.5f + s * v) * room, d, d, skin::kOrange, d / 2);
-    x += h;
+    p.rect(x + dp(2) + (0.5f + u) * room, y + dp(2) + (0.5f + v) * room, d, d, skin::kOrange, d / 2);
   };
   const auto say = [&](const std::string &words) {
-    x += dp(5.5f);
-    if (!under)
-      p.text(x, y + h / 2 + static_cast<float>(px) * 0.36f, words, px, skin::kText);
-    x += p.width(words, px) + dp(18);
+    const float from = x + dp(5.5f);
+    ground(x, from + p.width(words, px) + dp(18));
+    x = p.text(from, y + h / 2 + static_cast<float>(px) * 0.36f, words, px, skin::kText) + dp(18);
+  };
+  const auto sideways = [&](int dx, const char *button) { // Select's, Back's
+    if (pad)
+      return named(button);
+    cap(h), sticks ? stick(0.5f * static_cast<float>(dx), 0) : arrow(x + h / 2, y + h / 2, dx, 0), x += h;
   };
   const bool tabs = _focus == kOnTabs;
   const Item *const it = _focus >= 0 && _focus < static_cast<int>(_items.size()) ? &_items[static_cast<size_t>(_focus)] : nullptr;
   const bool slides = _inside && it && it->n == 0, picks = _inside && !slides;
-  const std::string select = slides ? "Done" : picks ? "Take it" : tabs ? "Go in" : _focus == kOnPreview ? "Close the menu" : it && !(it->hand && _by == By::Sticks) ? it->does : "";
+  const std::string select = slides ? "Done" : picks ? "Take it" : tabs ? "Go in" : _focus == kOnPreview ? "Close the menu" : it && !(it->hand && sticks) ? it->does : "";
   const std::string back = picks ? "Cancel" : slides ? "Done" : tabs ? "Close" : "To the tabs";
-  if (_by == By::Sticks)
-    stick(0, 0.5f, true);
-  else {
-    cap(h), arrow(x + h / 2, y + h * 0.29f, 0, -1), arrow(x + h / 2, y + h * 0.71f, 0, 1), x += h;
-  }
-  say(slides ? "Change" : picks ? "Choose" : tabs ? "Change tab" : "Move");
-  if (!select.empty() && select != back) {
-    if (_by == By::Sticks)
-      stick(0.5f, 0, false);
-    else if (_by == By::Pad)
-      named("A");
-    else
-      cap(h), arrow(x + h / 2, y + h / 2, 1, 0), x += h;
-    say(select);
-  }
-  if (_by == By::Sticks)
-    stick(-0.5f, 0, false);
-  else if (_by == By::Pad)
-    named("B");
+  cap(h);
+  if (sticks)
+    stick(0, 0.5f), stick(0, -0.5f);
   else
-    cap(h), arrow(x + h / 2, y + h / 2, -1, 0), x += h;
-  say(back);
-  if (_by != By::Sticks && !_inside && !tabs)
-    named(_by == By::Pad ? "Start" : "Esc"), say("Close");
-  if (under)
-    p.rect(from - dp(5), y - dp(2), x - dp(18) - from + dp(10), h + dp(4), {0, 0, 0, 1}, dp(4));
+    arrow(x + h / 2, y + h * 0.29f, 0, -1), arrow(x + h / 2, y + h * 0.71f, 0, 1);
+  x += h, say(slides ? "Change" : picks ? "Choose" : tabs ? "Change tab" : "Move");
+  if (!select.empty() && select != back)
+    sideways(1, "A"), say(select);
+  sideways(-1, "B"), say(back);
+  if (!sticks && !_inside && !tabs)
+    named(pad ? "Start" : "Esc"), say("Close");
 }
 
 void Menu::over(Painter &p, const MenuState &st) {
@@ -498,7 +488,7 @@ void Menu::over(Painter &p, const MenuState &st) {
     p.text(x + dp(15), y + dp(8), words, sp(12.5f), skin::kText);
 }
 
-void Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, const std::string &what, float until) {
+void Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, float until) {
   const int bpx = sp(14);
   const std::string label = "Update";
   const Rect b{c.x, y, p.width(label, bpx) + 2 * dp(18), dp(kScanRowDp)};
@@ -512,10 +502,11 @@ void Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, const std:
     });
     _items.back().does = st.scanning ? "" : "Update";
   }
+  const std::string what = _s.digital ? "cameras" : "video"; // (it looks for)
   const std::string words = starting() ? "" : !st.can_scan                             ? _s.digital ? "Waits for the link" : "Needs an adapter on Video (Signal)"
                             : st.scanning && (st.scan_step < 1 || st.scan_steps < 1) ? "Scanning"
                             : st.scanning                            ? "Scanning " + std::to_string(st.scan_step) + " of " + std::to_string(st.scan_steps)
-                            : !st.scanned                            ? "Looks for " + what + " on every channel"
+                            : st.scan_age < 0                        ? "Looks for " + what + " on every channel"
                             : st.found.empty() && st.cameras.empty() ? "No " + what + " found on any channel"
                             : st.scan_age < 1                        ? "Updated just now"
                                                                      : "Updated " + std::to_string(st.scan_age) + " min ago";
@@ -523,18 +514,19 @@ void Menu::scan_row(Painter &p, Rect c, float y, const MenuState &st, const std:
     p.text(b.x + b.w + dp(14), b.y + b.h / 2 + dp(4.5f), words, sp(12.5f), skin::kText2);
 }
 
-float Menu::says(Painter &p, Rect c, float y, const std::string &name, const std::string &mhz, int n, const std::string &words) {
-  const float base = y + dp(kScanRowDp) / 2 + dp(4.5f), gap = dp(8.4f), unit = dp(2.9f), bars_w = n >= 0 ? unit * 6.1f + gap : 0;
+float Menu::says(Painter &p, Rect c, float y, const std::string &name, int at, int n, const std::string &words) {
+  const float base = y + dp(kScanRowDp) / 2 + dp(4.5f), gap = dp(8.4f), unit = dp(2.9f), bars_w = n > 0 ? unit * 6.1f + gap : 0;
+  const std::string mhz = std::to_string(at) + " MHz";
   const float from = c.x + c.w - p.width(name, sp(14.5f)) - gap - p.width(mhz, sp(12.5f)) - gap - bars_w - p.width(words, sp(12.5f));
   float x = p.text(from, base, name, sp(14.5f), skin::kText) + gap;
   x = p.text(x, base, mhz, sp(12.5f), skin::kText2) + gap;
-  if (n >= 0)
-    bars(p, x + bars_w - gap, base, unit, std::max(1, n), skin::kAccent, skin::kFillStrong), x += bars_w;
-  p.text(x, base, words, sp(12.5f), skin::kText2);
+  bars(p, x + bars_w - gap, base, unit, n, skin::kAccent, skin::kFillStrong);
+  p.text(x + bars_w, base, words, sp(12.5f), skin::kText2);
   return from;
 }
 
-void Menu::see_first(Painter &p, Rect c, float y, const std::string &title, const std::string &words) {
+void Menu::see_first(Painter &p, Rect c, float y, const std::string &title) {
+  const char *const words = "A scan takes a few seconds. The picture is away meanwhile";
   p.text(c.x + (c.w - p.width(title, sp(14.5f))) / 2, y, title, sp(14.5f), skin::kText);
   p.text(c.x + (c.w - p.width(words, sp(12.5f))) / 2, y + dp(19), words, sp(12.5f), skin::kText2);
 }
@@ -593,12 +585,12 @@ void Menu::link_rows(Painter &p, Rect c, float y, const std::vector<LinkRow> &ro
   for (size_t i = from; i < end; i++) {
     const LinkRow &r = rows[i];
     const Rect t{c.x, y, c.w, dp(kTileDp)};
-    p.rect(t.x, t.y, t.w, t.h, r.shown ? Rgba{1, 1, 1, 235 / 255.f} : skin::kFill, dp(14));
+    p.rect(t.x, t.y, t.w, t.h, r.shown ? kChosen : skin::kFill, dp(14));
     if (!r.shown)
       p.outline(t.x, t.y, t.w, t.h, skin::kStroke, dp(14), std::max(1.f, dp(1)));
     const float mid = t.y + t.h / 2;
     p.text(t.x + dp(14), mid - dp(2), r.title, sp(15), r.shown ? skin::kOnLight : skin::kText);
-    p.text(t.x + dp(14), mid + dp(16), r.detail, sp(11.5f), r.shown ? Rgba{16 / 255.f, 18 / 255.f, 22 / 255.f, 170 / 255.f} : skin::kText2);
+    p.text(t.x + dp(14), mid + dp(16), r.detail, sp(11.5f), r.shown ? kOnChosen : skin::kText2);
     hit(t, dp(14), [pick, id = r.id] { pick(id); });
     _items.back().id = r.id;
     y += each;
@@ -751,8 +743,9 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
   };
   constexpr double kLow = 5635, kHalf = 16; // (a scan goes up from here, then through what is under it; so much it sees on either side)
   const auto looked = [&](double mhz) { // has the scan been there, and gone on?
-    return st.scanning ? st.scan_mhz > 0 && (st.scan_mhz > kLow ? mhz > kLow && mhz < st.scan_mhz - kHalf : mhz > kLow || mhz < st.scan_mhz - kHalf) : st.scanned;
+    return st.scanning ? st.scan_mhz > 0 && (st.scan_mhz > kLow ? mhz > kLow && mhz < st.scan_mhz - kHalf : mhz > kLow || mhz < st.scan_mhz - kHalf) : st.scan_age >= 0;
   };
+  const auto watch = [this](double mhz) { return [this, mhz] { _s.watch(mhz), _a.tune(); }; };
   const auto name_of = [&](double mhz) {
     const Channel *ch = channel_at(static_cast<int>(std::lround(mhz)), _s.band);
     return ch ? ch->name() : std::to_string(static_cast<int>(std::lround(mhz)));
@@ -772,11 +765,8 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
     p.text(t.x + dp(14), mid + dp(1), chs[i].name(), sp(19), chosen ? skin::kOnLight : skin::kText);
     p.text(t.x + dp(14), mid + dp(17), std::to_string(chs[i].mhz), sp(11.5f), chosen ? kOnChosen : skin::kText2);
     if (f)
-      bars(p, t.x + t.w - dp(13), mid + dp(8), dp(3.2f), std::max(1, bars_for(f->snr_db)), faded(chosen ? kGoodOnLight : skin::kAccent, grown(id_of(*f))), chosen ? kDimOnLight : skin::kFillStrong);
-    hit(t, dp(14), [this, mhz = chs[i].mhz] {
-      _s.watch(mhz);
-      _a.tune();
-    });
+      bars(p, t.x + t.w - dp(13), mid + dp(8), dp(3.2f), bars_for(f->snr_db), faded(chosen ? kGoodOnLight : skin::kAccent, grown(id_of(*f))), chosen ? kDimOnLight : skin::kFillStrong);
+    hit(t, dp(14), watch(chs[i].mhz));
     _items.back().id = kTileId + static_cast<int>(i);
     _items.back().does = chosen ? "" : "Watch " + chs[i].name();
     if (chosen)
@@ -787,10 +777,10 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
   float until = c.x + c.w;
   if (marked > 0) {
     const Found *f = at(marked);
-    until = says(p, c, sy, name_of(marked), std::to_string(std::lround(marked)) + " MHz", f ? bars_for(f->snr_db) : -1,
+    until = says(p, c, sy, name_of(marked), static_cast<int>(std::lround(marked)), f ? bars_for(f->snr_db) : 0,
          on_it(marked, _s.channel_mhz) ? "Watching" : f ? "Video" : looked(marked) ? "No video" : "Not scanned");
   }
-  scan_row(p, c, sy, st, "video", until);
+  scan_row(p, c, sy, st, until);
   // The chart: the band from its lowest channel to its highest, a column of four blocks on each channel of the band chosen and on
   // each transmitter found, filled as its bars are
   constexpr double kFrom = 5350, kTo = 5970;
@@ -808,7 +798,7 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
       if (looked(ch.mhz) && std::none_of(found.begin(), found.end(), [&](const Found &f) { return std::abs(x_of(f.mhz) - x_of(ch.mhz)) < 2 * half; }))
         column(p, x_of(ch.mhz), half, base, 0, {}, 1);
     for (const Found &f : found)
-      column(p, x_of(f.mhz), half, base, std::max(1, bars_for(f.snr_db)), skin::kAccent, grown(id_of(f)));
+      column(p, x_of(f.mhz), half, base, bars_for(f.snr_db), skin::kAccent, grown(id_of(f)));
     // under it the band's channels, the one watched pointed at, and the frequencies
     for (const Channel &ch : chs)
       under(p, x_of(ch.mhz), base, ch.name(), sp(11), ch.mhz == _s.channel_mhz || on_it(marked, ch.mhz), ch.mhz == _s.channel_mhz);
@@ -818,8 +808,8 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
       const std::string words = std::to_string(m) + (m == 5400 ? " MHz" : "");
       p.text(x_of(m) - p.width(words, sp(10)) / 2, base + dp(29), words, sp(10), skin::kText3);
     }
-    if (!st.scanning && !st.scanned && found.empty())
-      see_first(p, c, roof + dp(1.5f * kCellDp), "See who is on the air", "A scan takes a few seconds. The picture is away meanwhile");
+    if (!st.scanning && st.scan_age < 0 && found.empty())
+      see_first(p, c, roof + dp(1.5f * kCellDp), "See who is on the air");
   }
   // the names: what was found (a click watches it), and the channel watched
   std::vector<Tag> names;
@@ -827,30 +817,20 @@ void Menu::page_channel(Painter &p, Rect c, const MenuState &st) {
   for (const Found &f : found) {
     const bool on = _s.channel_mhz > 0 && on_it(f.mhz, _s.channel_mhz);
     watched |= on;
-    names.push_back({x_of(f.mhz), name_of(f.mhz), std::max(1, bars_for(f.snr_db)), on, id_of(f), [this, mhz = f.mhz] {
-                       _s.watch(mhz);
-                       _a.tune();
-                     },
-                     on ? "" : "Watch " + name_of(f.mhz), on ? 1 : grown(id_of(f))});
+    names.push_back({x_of(f.mhz), name_of(f.mhz), bars_for(f.snr_db), on, id_of(f), watch(f.mhz), on ? "" : "Watch " + name_of(f.mhz), on ? 1 : grown(id_of(f))});
   }
   if (!watched && _s.channel_mhz > 0 && chart)
-    names.push_back({x_of(_s.channel_mhz), name_of(_s.channel_mhz), -1, true, -1, {}, ""});
+    names.push_back({x_of(_s.channel_mhz), name_of(_s.channel_mhz), 0, true, -1, {}, ""});
   std::stable_sort(names.begin(), names.end(), [](const Tag &a, const Tag &b) { return a.x < b.x; });
   tags(p, c, top, roof - dp(1), dp(2.6f), names);
 }
 
 void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
-  float y = c.y;
-  const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
-  {
-    const float h = setting_row(p, c, y, "Retransmission", "On: transmits, and lost video is sent again. One such viewer per camera\nOn the ground: changes here, except power, can stop the picture for about 10 s", dp(50));
-    toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.retransmit, [this](bool on) {
-      _s.retransmit = on;
-      _s.save();
-      _a.link();
-    });
-    y += h;
-  }
+  float y = c.y + switch_row(p, c, c.y, "Retransmission", "On: transmits, and lost video is sent again. One such viewer per camera\nOn the ground: changes here, except power, can stop the picture for about 10 s", _s.retransmit, [this](bool on) {
+    _s.retransmit = on;
+    _s.save();
+    _a.link();
+  });
   if (_s.retransmit) { // what it transmits with: from 31 dB under the adapter's own power up to that
     y += setting_row(p, c, y, "Adapter power", "In dB under full power", 0);
     constexpr float kLow = 31;
@@ -864,7 +844,7 @@ void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
     });
   }
   if (!st.tx_ports.empty()) { // which one transmits
-    divider();
+    divider(p, c, y);
     const bool one = st.tx_ports.size() == 1;
     const float w = one ? p.width(st.tx_names[0], sp(13.5f)) : dp(200), h = setting_row(p, c, y, "TX adapter", st.tx_note, w);
     if (one)
@@ -885,42 +865,35 @@ void Menu::page_link(Painter &p, Rect c, const MenuState &st) {
 
 void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
-  const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
   const auto key_row = [&] {
     y += text_row(p, c, y, "Camera key", st.key_note, _key, st.has_key ? "saved" : "none", st.has_key ? [this] { _a.key(""); } : std::function<void()>());
   };
   if (!st.commands) {
     y += setting_row(p, c, y, "Camera settings", st.locked_note, 0);
-    divider();
+    divider(p, c, y);
     key_row();
     return;
   }
   static const std::vector<std::string> names{"Auto 50", "Auto 60", "4", "8", "12"}, values{"auto", "auto60", "4000", "8000", "12000"};
-  const float qw = dp(66) * static_cast<float>(names.size());
-  const float h = setting_row(p, c, y, "Video quality", "Auto follows the signal, at 50 or 60 fps. 4 to 12: fixed Mbit/s. On the ground: it can stop the picture for 10 s", qw);
-  segmented(p, {c.x + c.w - qw, y + (h - dp(kRowDp)) / 2, qw, dp(kRowDp)}, names,
-            static_cast<int>(std::find(values.begin(), values.end(), st.quality) - values.begin()), [this](int i) { _a.quality(values[static_cast<size_t>(i)]); });
-  y += h;
-  divider();
+  y += choice_row(p, c, y, "Video quality", "Auto follows the signal, at 50 or 60 fps. 4 to 12: fixed Mbit/s. On the ground: it can stop the picture for 10 s", dp(66), names,
+                  static_cast<int>(std::find(values.begin(), values.end(), st.quality) - values.begin()), [this](int i) { _a.quality(values[static_cast<size_t>(i)]); });
+  divider(p, c, y);
   const auto says = [&](const char *k) {
     const auto i = st.settings.find(k);
     return i != st.settings.end() ? i->second : std::string();
   };
   const auto choose = [&](const char *name, const std::string &value, const std::string &title, const std::string &detail, const std::vector<std::string> &labels, const std::vector<std::string> &to, float seg) {
-    const float w = dp(seg) * static_cast<float>(labels.size()), rh = setting_row(p, c, y, title, detail, w);
-    segmented(p, {c.x + c.w - w, y + (rh - dp(kRowDp)) / 2, w, dp(kRowDp)}, labels, static_cast<int>(std::find(to.begin(), to.end(), value) - to.begin()),
-              [this, name, to](int i) { _a.setting(name, to[static_cast<size_t>(i)]); });
-    y += rh;
-    divider();
+    y += choice_row(p, c, y, title, detail, dp(seg), labels, static_cast<int>(std::find(to.begin(), to.end(), value) - to.begin()),
+                    [this, name, to](int i) { _a.setting(name, to[static_cast<size_t>(i)]); });
+    divider(p, c, y);
   };
   const auto on_off = [&](const char *name, const std::string &title, const std::string &detail) {
-    const float rh = setting_row(p, c, y, title, says(name).empty() ? "The camera does not say just now" : detail, dp(50));
-    toggle(p, {c.x + c.w - dp(50), y + (rh - dp(30)) / 2, dp(50), dp(30)}, says(name) == "1", [this, name, known = !says(name).empty()](bool on) {
+    const bool known = !says(name).empty();
+    y += switch_row(p, c, y, title, known ? detail : "The camera does not say just now", says(name) == "1", [this, name, known](bool on) {
       if (known)
         _a.setting(name, on ? "1" : "0");
     });
-    y += rh;
-    divider();
+    divider(p, c, y);
   };
   if (!st.settings.empty()) { // (a value it leaves out for a moment: its row stays, so none moves under a finger)
     const std::string q = says("txpwr_qdb"); // in quarter dB under the camera's own full power
@@ -937,7 +910,7 @@ void Menu::page_camera(Painter &p, Rect c, const MenuState &st) {
     choose("fec", says("fec"), "Error correction", "Repairs lost video without asking for it again. On and Off last until the camera's video restarts", {"Auto", "On", "Off"}, fec, 60);
     if (says("card") == "0") {
       y += setting_row(p, c, y, "Record on camera", "The camera has no memory card", 0);
-      divider();
+      divider(p, c, y);
     } else {
       on_off("rec", "Record on camera", "On its memory card");
     }
@@ -961,7 +934,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
   // the cameras: the one chosen (id 0) on its channel, the others where the scan heard them
   std::vector<LinkRow> cameras;
   if (st.camera_channel > 0)
-    cameras.push_back({0, "", "", true, st.camera_name, st.camera_channel, st.camera_bars});
+    cameras.push_back({0, st.camera_name, "", true, st.camera_channel, st.camera_bars});
   std::copy_if(st.cameras.begin(), st.cameras.end(), std::back_inserter(cameras), [](const LinkRow &r) { return !r.shown; });
   const auto mine = [&](int i) { return kCameraChannels[i] == st.camera_channel; };
   const auto there = [&](int i) { // on its button: the one chosen, else the strongest
@@ -989,12 +962,12 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
     const bool on = mine(i);
     const LinkRow it = there(i);
     const std::string words = std::to_string(ch);
-    tile(p, t, on, i == marked && (_marked < kTileId || !_stepping), !it.name.empty());
-    if (it.name.empty()) {
+    tile(p, t, on, i == marked && (_marked < kTileId || !_stepping), !it.title.empty());
+    if (it.title.empty()) {
       p.text(t.x + (t.w - p.width(words, sp(14))) / 2, t.y + t.h / 2 + dp(5), words, sp(14), on ? skin::kOnLight : can ? skin::kText : skin::kText3);
     } else {
       p.text(t.x + dp(8), t.y + dp(18), words, sp(14), on ? skin::kOnLight : skin::kText);
-      p.text(t.x + dp(8), t.y + dp(32), it.name, sp(10), faded(on ? kOnChosen : skin::kText2, risen(it)));
+      p.text(t.x + dp(8), t.y + dp(32), it.title, sp(10), faded(on ? kOnChosen : skin::kText2, risen(it)));
       const float room = t.w - dp(8) - p.width(words, sp(14)) - dp(4) - dp(7); // (little, in a narrow window)
       bars(p, t.x + t.w - dp(7), t.y + dp(18), std::min(dp(2.5f), room / 6.1f), it.bars, faded(on ? kGoodOnLight : skin::kAccent, risen(it)), on ? kDimOnLight : skin::kFillStrong);
     }
@@ -1005,7 +978,7 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
         _a.move(ch);
     });
     _items.back().id = kTileId + i;
-    _items.back().does = on ? "" : it.id > 0 ? "Watch " + it.name : can ? "Move camera to " + words : "";
+    _items.back().does = on ? "" : it.id > 0 ? "Watch " + it.title : can ? "Move camera to " + words : "";
     if (on)
       _start = static_cast<int>(_items.size()) - 1;
   }
@@ -1015,12 +988,12 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
   float until = c.x + c.w;
   if (marked >= 0) {
     const int b = busy(marked);
-    until = says(p, c, y, std::to_string(kCameraChannels[marked]), std::to_string(5000 + 5 * kCameraChannels[marked]) + " MHz", -1,
-         (named.name.empty() ? "" : "Camera " + named.name + (!named.shown ? named.detail : named.bars > 0 ? ", watching" : ", not heard") + " \xc2\xb7 ") +
-             (b < 0 ? st.scanned ? "No reading" : "Not scanned" : std::array{"Quiet", "A little busy", "Busy", "Very busy", "Full"}[static_cast<size_t>(level(b))]) +
-             (named.name.empty() && can ? " \xc2\xb7 moves your camera here" : ""));
+    until = says(p, c, y, std::to_string(kCameraChannels[marked]), 5000 + 5 * kCameraChannels[marked], 0,
+         (named.title.empty() ? "" : "Camera " + named.title + (!named.shown ? named.detail : named.bars > 0 ? ", watching" : ", not heard") + " \xc2\xb7 ") +
+             (b < 0 ? st.scan_age >= 0 ? "No reading" : "Not scanned" : std::array{"Quiet", "A little busy", "Busy", "Very busy", "Full"}[static_cast<size_t>(level(b))]) +
+             (named.title.empty() && can ? " \xc2\xb7 moves your camera here" : ""));
   }
-  scan_row(p, c, y, st, "cameras", until);
+  scan_row(p, c, y, st, until);
   // The chart: a column on each channel, how busy it was
   const float top = y + dp(kScanRowDp) + dp(4), base = c.y + c.h - dp(kBaseDp), roof = base - dp(kCells * kCellDp), group = dp(11), cw = (c.w - 2 * group) / kChannels;
   if (base - top < dp(kChartRoomDp))
@@ -1036,74 +1009,37 @@ void Menu::page_camera_channel(Painter &p, Rect c, const MenuState &st) {
       column(p, x_of(i), std::min(dp(7.7f), cw / 2 - dp(3)), base, level(b), {1, 1, 1, 140 / 255.f}, grown(5000 + 5 * kCameraChannels[i]));
     under(p, x_of(i), base, std::to_string(kCameraChannels[i]), sp(10), mine(i) || i == marked, mine(i));
   }
-  const bool tells = !st.scanned || std::any_of(st.busy.begin(), st.busy.end(), [](int b) { return b >= 0; }); // (a MediaTek card does not)
+  const bool tells = st.scan_age < 0 || std::any_of(st.busy.begin(), st.busy.end(), [](int b) { return b >= 0; }); // (a MediaTek card does not)
   p.text(c.x, base + dp(29), tells ? "Blocks: how busy the channel is. Green: how strong the camera is" : "Green: how strong the camera is. This adapter does not measure how busy a channel is", sp(10), skin::kText3);
   std::vector<Tag> names; // (each camera its own, also of two on one channel: a click watches it)
   for (int i = 0; i < kChannels; i++)
     for (const LinkRow &r : cameras)
       if (r.channel == kCameraChannels[i])
-        names.push_back({x_of(i), r.name, r.bars, r.shown, r.id, r.shown ? std::function<void()>() : [this, id = r.id] { _a.camera(id); }, "Watch " + r.name, risen(r)});
+        names.push_back({x_of(i), r.title, r.bars, r.shown, r.id, r.shown ? std::function<void()>() : [this, id = r.id] { _a.camera(id); }, "Watch " + r.title, risen(r)});
   tags(p, c, top, roof - dp(3), dp(2.6f), names);
   if (st.busy.empty() && !st.scanning)
-    see_first(p, c, roof + dp(1.5f * kCellDp), "Find cameras and free channels", "A scan takes a few seconds. The picture is away meanwhile");
+    see_first(p, c, roof + dp(1.5f * kCellDp), "Find cameras and free channels");
 }
 
 void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
-  const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
   if (_s.mode() == 0) { // (digital video says its own shape, so does a game)
-    const float cw = dp(56) * 2;
-    const float h = setting_row(p, c, y, "Aspect ratio", "The camera's shape", cw);
-    segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, {"4:3", "16:9"}, _s.wide ? 1 : 0, [this](int i) {
-      _s.wide = i == 1;
-      _s.save();
-    });
-    y += h;
-    divider();
+    y += choice_row(p, c, y, "Aspect ratio", "The camera's shape", dp(56), {"4:3", "16:9"}, _s.wide ? 1 : 0, [this](int i) { _s.wide = i == 1, _s.save(); });
+    divider(p, c, y);
   }
-  {
-    const float cw = dp(80) * 3;
-    const float h = setting_row(p, c, y, "Figures", "The signal's and video's, on the full-screen picture", cw);
-    segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, {"None", "Minimal", "Full"}, static_cast<int>(_s.info), [this](int i) {
-      _s.info = static_cast<Info>(i);
-      _s.save();
-    });
-    y += h;
-  }
-  divider();
-  {
-    const float cw = dp(100) * 2;
-    const float h = setting_row(p, c, y, "Figure style", "White characters, or two panels in the bottom corners", cw);
-    segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, {"Characters", "HUD"}, _s.hud ? 1 : 0, [this](int i) {
-      _s.hud = i == 1;
-      _s.save();
-    });
-    y += h;
-    divider();
-  }
+  y += choice_row(p, c, y, "Figures", "The signal's and video's, on the full-screen picture", dp(80), {"None", "Minimal", "Full"}, static_cast<int>(_s.info), [this](int i) { _s.info = static_cast<Info>(i), _s.save(); });
+  divider(p, c, y);
+  y += choice_row(p, c, y, "Figure style", "White characters, or two panels in the bottom corners", dp(100), {"Characters", "HUD"}, _s.hud ? 1 : 0, [this](int i) { _s.hud = i == 1, _s.save(); });
+  divider(p, c, y);
   if (_s.hud) {
-    const float h = setting_row(p, c, y, "HUD moves", "Its panels lean with your sticks. Needs an ELRS link", dp(50));
-    toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.hud_moves, [this](bool on) {
-      _s.hud_moves = on;
-      _s.save();
-    });
-    y += h;
-    divider();
+    y += switch_row(p, c, y, "HUD moves", "Its panels lean with your sticks. Needs an ELRS link", _s.hud_moves, [this](bool on) { _s.hud_moves = on, _s.save(); });
+    divider(p, c, y);
   }
   if (!_s.simulator) { // (a game's is not there yet)
-    const float h = setting_row(p, c, y, "Sound", !st.sound ? "No sound coming in" : _s.digital ? "From the camera's microphone" : "From the video transmitter", dp(50));
-    toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.sound, [this](bool on) {
-      _s.sound = on;
-      _s.save();
-      _a.sound();
-    });
-    y += h;
-    divider();
+    y += switch_row(p, c, y, "Sound", !st.sound ? "No sound coming in" : _s.digital ? "From the camera's microphone" : "From the video transmitter", _s.sound, [this](bool on) { _s.sound = on, _s.save(), _a.sound(); });
+    divider(p, c, y);
   }
-  {
-    const float h = setting_row(p, c, y, "Full screen", "Also F, F11 or a double click", dp(50));
-    toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, fullscreen, [this](bool) { _a.fullscreen(); });
-  }
+  switch_row(p, c, y, "Full screen", "Also F, F11 or a double click", fullscreen, [this](bool) { _a.fullscreen(); });
 }
 
 void Menu::page_picture(Painter &p, Rect c) {
@@ -1123,47 +1059,24 @@ void Menu::page_picture(Painter &p, Rect c) {
       {"Vsync", "On: only complete frames. Off: each is drawn as it is decoded, for the least latency", &_s.vsync},
   };
   // The rows as far apart as the page has room for (setting_row's heights: a title, and the detail's lines)
-  const float choice_w = dp(80) * 3;
-  const auto control_w = [&](const Row &r) { return r.value ? dp(50) : choice_w; };
   float words = 0;
   for (const Row &r : rows)
-    words += dp(24) + dp(17) * static_cast<float>(p.wrap(r.detail, sp(12.5f), c.w - control_w(r) - dp(20)).size());
+    words += dp(24) + dp(17) * static_cast<float>(p.wrap(r.detail, sp(12.5f), c.w - (r.value ? dp(50) : dp(80) * 3) - dp(20)).size());
   const float pad = std::clamp((c.h - words) / dp(2) / static_cast<float>(std::size(rows)), 0.f, 9.f);
   float y = c.y;
   for (size_t i = 0; i < std::size(rows); i++) {
     if (i > 0)
-      p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
-    const float h = setting_row(p, c, y, rows[i].title, rows[i].detail, control_w(rows[i]), pad);
-    if (!rows[i].value) {
-      segmented(p, {c.x + c.w - choice_w, y + (h - dp(kRowDp)) / 2, choice_w, dp(kRowDp)}, {"Off", "1 frame", "2 frames"}, _s.hold_frames, [this](int n) {
-        _s.hold_frames = n;
-        _s.save();
-        _a.picture();
-      });
-      y += h;
-      continue;
-    }
-    toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, *rows[i].value, [this, v = rows[i].value](bool on) {
-      *v = on;
-      _s.save();
-      _a.picture();
-    });
-    y += h;
+      divider(p, c, y);
+    const Row &r = rows[i];
+    y += r.value ? switch_row(p, c, y, r.title, r.detail, *r.value, [this, v = r.value](bool on) { *v = on, _s.save(), _a.picture(); }, pad)
+                 : choice_row(p, c, y, r.title, r.detail, dp(80), {"Off", "1 frame", "2 frames"}, _s.hold_frames, [this](int n) { _s.hold_frames = n, _s.save(), _a.picture(); }, pad);
   }
 }
 
 void Menu::page_signal(Painter &p, Rect c, const MenuState &st) {
-  float y = c.y;
-  const float cw = dp(80) * 2;
-  const float h = setting_row(p, c, y, "Gain", "Auto follows the signal's level", cw);
-  segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, {"Auto", "Manual"}, _s.gain_auto ? 0 : 1, [this](int i) {
-    _s.gain_auto = i == 0;
-    _s.save();
-    _a.gain();
-  });
-  y += h;
+  float y = c.y + choice_row(p, c, c.y, "Gain", "Auto follows the signal's level", dp(80), {"Auto", "Manual"}, _s.gain_auto ? 0 : 1, [this](int i) { _s.gain_auto = i == 0, _s.save(), _a.gain(); });
   if (!_s.gain_auto) { // the gain itself: a slider, its value on the left
-    p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
+    divider(p, c, y);
     const float t = std::clamp(static_cast<float>(_s.gain_db) / static_cast<float>(std::max(1, st.gain_max)), 0.f, 1.f);
     y += slider(p, c, y, std::to_string(_s.gain_db) + " dB", t, 1 / static_cast<float>(std::max(1, st.gain_max)), [this, gmax = st.gain_max](float x) {
       const int g = static_cast<int>(std::lround(x * static_cast<float>(gmax)));
@@ -1179,7 +1092,7 @@ void Menu::page_signal(Painter &p, Rect c, const MenuState &st) {
 float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
   // (which one is on ELRS: the ELRS tab's Source; the second one's Off is digital's only; digital video has none for a card that cannot carry its link)
   for (const AdapterRow &r : st.adapters) {
-    p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
+    divider(p, c, y);
     const bool card = r.kind == AdapterRow::Kind::Card, tx = card && r.video && _s.tx_port == kCardPlace;
     const Job job = r.kind == AdapterRow::Kind::First ? Job::Picture : r.kind == AdapterRow::Kind::Elrs ? (_s.rx2 == Job::Elrs ? Job::Elrs : Job::Off) : !card ? (_s.digital || _s.rx2 == Job::Elrs ? _s.rx2 : Job::Picture) : tx ? Job::Picture : _s.card;
     const std::string video = card && !st.tx_ports.empty() ? "Spare" : "Video"; // (Spare: beside one on USB)
@@ -1224,9 +1137,8 @@ float Menu::elrs_source(Painter &p, Rect c, float y, const MenuState &st) {
   offer(kCard, "Built-in", card);
   offer(kRx2, only ? "USB" : "RX2", rx2 || only);
   offer(kUart, "UART", true); // (also with none plugged in: once left it would be gone. Its words say so)
-  const float cw = dp(74) * static_cast<float>(of.size()), h = setting_row(p, c, y, _s.simulator ? "Radio" : "Source", st.elrs_note + (_s.digital && rx2 ? "\nOn the ground: RX2 on or off can stop the picture for about 10 s" : ""), cw);
   const int at = static_cast<int>(std::find(of.begin(), of.end(), now) - of.begin());
-  segmented(p, {c.x + c.w - cw, y + (h - dp(kRowDp)) / 2, cw, dp(kRowDp)}, words, at, [this, of](int i) {
+  const float h = choice_row(p, c, y, _s.simulator ? "Radio" : "Source", st.elrs_note + (_s.digital && rx2 ? "\nOn the ground: RX2 on or off can stop the picture for about 10 s" : ""), dp(74), words, at, [this, of](int i) {
     const Of to = of[static_cast<size_t>(i)];
     if (_s.uart != (to == kUart))
       _s.stick_link = -1; // (it was for the other's sticks)
@@ -1276,27 +1188,15 @@ float Menu::stick_help(Painter &p, Rect c, float y, int hold) {
 }
 
 float Menu::stick_rows(Painter &p, Rect c, float y, const MenuState &st) {
-  const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
-  divider();
-  {
-    const float h = setting_row(p, c, y, "Ground OSD", "The ELRS link's figures and sticks on the picture", dp(50));
-    toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.ground_osd, [this](bool on) {
-      _s.ground_osd = on;
-      _s.save();
-    });
-    y += h;
-  }
-  divider();
-  {
-    const float h = setting_row(p, c, y, "Stick control", st.stick_note, dp(50));
-    toggle(p, {c.x + c.w - dp(50), y + (h - dp(30)) / 2, dp(50), dp(30)}, _s.stick_link >= 0, [this, waits = st.link_waits](bool on) {
-      _s.stick_link = !on ? -1 : _s.uart ? 0 : waits ? -1 : _s.elrs_link; // (another link shown later does not take over; a receiver on a serial port has no id)
-      _s.save();
-    });
-    y += h;
-    if (_s.stick_link >= 0 && !(_s.simulator && !_s.uart && st.elrs.size() > 1)) // (several links in Sim: the room is theirs, to click one)
-      y += stick_help(p, c, y, st.stick_hold);
-  }
+  divider(p, c, y);
+  y += switch_row(p, c, y, "Ground OSD", "The ELRS link's figures and sticks on the picture", _s.ground_osd, [this](bool on) { _s.ground_osd = on, _s.save(); });
+  divider(p, c, y);
+  y += switch_row(p, c, y, "Stick control", st.stick_note, _s.stick_link >= 0, [this, waits = st.link_waits](bool on) {
+    _s.stick_link = !on ? -1 : _s.uart ? 0 : waits ? -1 : _s.elrs_link; // (another link shown later does not take over; a receiver on a serial port has no id)
+    _s.save();
+  });
+  if (_s.stick_link >= 0 && !(_s.simulator && !_s.uart && st.elrs.size() > 1)) // (several links in Sim: the room is theirs, to click one)
+    y += stick_help(p, c, y, st.stick_hold);
   return y;
 }
 
@@ -1304,18 +1204,17 @@ float Menu::stick_rows(Painter &p, Rect c, float y, const MenuState &st) {
 void Menu::page_sim(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
   y += setting_row(p, c, y, "Game", st.sim_note, 0);
-  p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke);
+  divider(p, c, y);
   page_elrs(p, {c.x, y, c.w, c.y + c.h - y}, st);
 }
 
 void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
   float y = c.y;
-  const auto divider = [&] { p.rect(c.x, y, c.w, std::max(1.f, dp(1)), skin::kStroke); };
   y += elrs_source(p, c, y, st);
   y = stick_rows(p, c, y, st);
   if (_s.uart) // (one receiver, one link)
     return;
-  divider();
+  divider(p, c, y);
   y += text_row(p, c, y, "Your binding phrase", st.phrase_note, _s.phrase, "optional", _s.phrase.empty() ? std::function<void()>() : [this] { _s.phrase.clear(), _s.phrase_edits++; });
   // (a click puts it on the picture)
   const size_t rows = _items.size();

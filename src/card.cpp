@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "card.h"
 
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <cstdio>
@@ -34,7 +35,8 @@ int run_script(const std::string &cmd, const char *tag, const std::function<void
     if (!s.empty())
       line(s);
   }
-  return pclose(p);
+  const int status = pclose(p);
+  return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
 } // namespace fpv

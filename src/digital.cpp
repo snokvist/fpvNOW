@@ -4,7 +4,6 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <chrono>
 #include <cstdio>
@@ -53,11 +52,6 @@ std::string name(int id, int channel) {
   return b;
 }
 
-std::string lower(std::string s) { // (its first letter: said after a colon)
-  if (!s.empty())
-    s[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(s[0])));
-  return s;
-}
 std::string short_name(int id) {
   char b[8];
   std::snprintf(b, sizeof b, "%04X", static_cast<unsigned>(id) & 0xFFFF);
@@ -69,7 +63,7 @@ int bars_of(double dbm) { return dbm >= -60 ? 4 : dbm >= -70 ? 3 : dbm >= -78 ? 
 bool only_watch(const LinkProcess::Camera &c) { return c.other_ground || c.key == "other"; }
 
 LinkRow row(const LinkProcess::Camera &c, bool shown) {
-  return {c.id, "", c.other_ground ? ", has another viewer" : c.key == "other" ? ", has another key" : c.key == "ours" ? ", has your key" : "", shown, short_name(c.id), c.channel, bars_of(c.rssi)};
+  return {c.id, short_name(c.id), c.other_ground ? ", has another viewer" : c.key == "other" ? ", has another key" : c.key == "ours" ? ", has your key" : "", shown, c.channel, bars_of(c.rssi)};
 }
 
 const char *heard(const LinkProcess::Live &l) {
@@ -302,12 +296,12 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       m.tone = picture ? MenuState::Tone::Locked : MenuState::Tone::Searching;
       m.headline = picture ? "" : scan.running ? "Scanning" : "No video";
       m.detail = o.status.empty() ? "Watching " + name(s.camera_id, s.camera_channel) : link && live.known && !picked && !scan.running && link->problem().empty() ? "Pick a camera: click yours" : o.status;
-      m.scanning = scan.running, m.scanned = scan.done, m.scan_step = scan.step, m.scan_steps = scan.steps, m.busy = scan.busy;
+      m.scanning = scan.running, m.scan_step = scan.step, m.scan_steps = scan.steps, m.busy = scan.busy;
       m.can_scan = link && live.known;
       seen = seen || picture || live.received.value_or(0) > 0;
       m.ready = m.can_scan && !seen;
-      m.scan_age = scan.done ? static_cast<int>((steady_s() - scan.at) / 60) : 0;
-      std::vector<LinkProcess::Camera> found = scan.found; // yours first, then the strongest: not all may fit
+      m.scan_age = scan.done ? static_cast<int>((steady_s() - scan.at) / 60) : -1;
+      std::vector<LinkProcess::Camera> found = scan.found; // yours first, then the strongest: of two as strong on one channel the first is on its button
       std::stable_sort(found.begin(), found.end(), [](const LinkProcess::Camera &a, const LinkProcess::Camera &b) {
         return std::pair(a.key == "ours", a.rssi) > std::pair(b.key == "ours", b.rssi);
       });
@@ -363,7 +357,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
       m.move_note = link && link->busy()                    ? link->said()
                     : live.moving_to > 0                      ? "Moving to channel " + std::to_string(moving) + ": it goes back by itself if the link does not hold there"
                     : !picked                               ? "Press your camera once it is found"
-                    : !live.commands                        ? "Press a camera to watch it. Moving yours: " + lower(locked(live, picked, s.retransmit, m.has_key, false))
+                    : !live.commands                        ? std::string("Press a camera to watch it. Yours cannot move. ") + locked(live, picked, s.retransmit, m.has_key, false)
                     : moving > 0 && moving != s.camera_channel ? "The link did not hold on channel " + std::to_string(moving) + ": back on " + std::to_string(s.camera_channel)
                                                             : "Press a camera to watch it, or a free channel to move yours there, on the ground";
       m.locked_note = live.moving_to > 0 || (link && link->busy()) ? m.move_note : locked(live, picked, s.retransmit, m.has_key, true);
