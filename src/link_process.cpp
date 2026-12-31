@@ -98,7 +98,7 @@ LinkProcess::~LinkProcess() {
   if (_on)
     _on->want(false);
   // (its second adapter is free for analog only then; a card that hangs on its way back is not waited for)
-  for (const double end = steady_s() + 5; _on && _on->linking() && steady_s() < end;)
+  for (const double end = (_asked ? _asked_at : steady_s()) + 5; _on && _on->linking() && steady_s() < end;)
     usleep(10000);
   if (_pid > 0) {
     kill(_pid, SIGTERM);
@@ -236,18 +236,7 @@ void LinkProcess::follow_setting(bool picture, bool clean) {
                        : "The camera did not answer: try again");
 }
 
-void LinkProcess::tick(bool picture, bool clean) {
-  read_live();
-  follow_setting(picture, clean);
-  if (_live_at > _started && _live.channel > 0 && _want.camera == _runs.camera && _want.channel == _runs.channel && _live.channel != _want.channel) { // (a move that held)
-    _want.channel = _runs.channel = _live.channel;
-    for (Camera &c : _scan.found) // (it is not where the scan saw it any more)
-      if (c.id == _want.camera)
-        c.channel = _live.channel;
-  }
-  if (_scan.running)
-    read_scan();
-  const double now = steady_s();
+void LinkProcess::reap(double now) {
   if (_pid > 0) {
     int status = 0;
     if (waitpid(_pid, &status, WNOHANG) == _pid) {
@@ -262,23 +251,46 @@ void LinkProcess::tick(bool picture, bool clean) {
       ended("The link ended" + (last.empty() ? "" : ": " + last));
       if (!_asked)
         _card_from = now + 5; // (an adapter with a loose plug is back before that)
-    } else if (_asked) {
-      if (now > _asked_at + kEndS)
-        kill(_pid, SIGKILL);
-    } else if (_want != _runs) {
-      kill(_pid, SIGTERM);
-      _asked = true, _asked_at = now;
+    } else if (_asked && now > _asked_at + kEndS) {
+      kill(_pid, SIGKILL);
     }
-  } else if (_on) {
-    if (!_on->linking()) {
-      if (!_asked) // (soon: it would take the card from Wi-Fi again and again, so not before something is changed; else an adapter on USB first)
-        _card_from = now < _started + 30 ? 1e18 : now + 5;
-      ended(_on->name + ": " + _on->words()), _on = nullptr;
-    } else if (!_asked && _want != _runs) {
-      _on->want(false);
-      _asked = true;
-    }
+  } else if (_on && !_on->linking()) {
+    if (!_asked) // (soon: it would take the card from Wi-Fi again and again, so not before something is changed; else an adapter on USB first)
+      _card_from = now < _started + 30 ? 1e18 : now + 5;
+    ended(_on->name + ": " + _on->words()), _on = nullptr;
   }
+}
+
+void LinkProcess::ask_to_end(double now) {
+  if (_asked || (_pid <= 0 && !_on))
+    return;
+  _on ? _on->want(false) : static_cast<void>(kill(_pid, SIGTERM));
+  _asked = true, _asked_at = now;
+}
+
+bool LinkProcess::let_go() {
+  const double now = steady_s();
+  _help_stop = true;
+  ask_to_end(now), reap(now);
+  const auto over = [](const auto &f) { return !f.valid() || f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; };
+  return ((_pid <= 0 && !_on) || now > _asked_at + 15) && over(_helper) && over(_finding); // (15: a card that hangs)
+}
+
+void LinkProcess::tick(bool picture, bool clean) {
+  read_live();
+  follow_setting(picture, clean);
+  if (_live_at > _started && _live.channel > 0 && _want.camera == _runs.camera && _want.channel == _runs.channel && _live.channel != _want.channel) { // (a move that held)
+    _want.channel = _runs.channel = _live.channel;
+    for (Camera &c : _scan.found) // (it is not where the scan saw it any more)
+      if (c.id == _want.camera)
+        c.channel = _live.channel;
+  }
+  if (_scan.running)
+    read_scan();
+  const double now = steady_s();
+  reap(now);
+  if (_want != _runs)
+    ask_to_end(now);
   if (_pid > 0 || _on)
     return help(now);
   if (_helper.valid()) { // (one look at a time: both would switch an adapter to USB 3)

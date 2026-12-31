@@ -91,6 +91,9 @@ public:
   int channel() const { return _want.channel; } // (follows a move that held)
   // Often, on the thread that made it (the child ends with that thread). There is a picture now; most of it is undamaged
   void tick(bool picture, bool clean);
+  // Often, in place of tick(), for a viewer that is to end: it is asked to, and true once all it used is free again (a card some seconds
+  // later: back with Wi-Fi). With tick() again it starts again
+  bool let_go();
   Live live() const;
   // It runs, on all it was to use (Config::adapters 1: another USB adapter is free)
   bool alone() const { return _runs.adapters == 1 && !port().empty(); }
@@ -111,6 +114,8 @@ private:
   std::string ask(const std::string &request) const; // now_link's web page on this PC: "GET /scan"; "" no answer
   void found(const std::vector<Plugged> &there);
   void start(const std::vector<Plugged> &there);
+  void ask_to_end(double now); // (once)
+  void reap(double now);       // it has ended?
   void ended(const std::string &why); // (why: where it was not asked to)
 
   std::atomic<bool> _stop{false}; // (the end: a switch to USB 3 is not waited for)
