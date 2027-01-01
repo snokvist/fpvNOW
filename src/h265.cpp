@@ -21,14 +21,22 @@
 #include <vector>
 
 #include "decode.h"
+#ifdef FPVNOW_MPP
+#include "mpp.h"
+#endif
 
 namespace fpv {
 namespace {
 
 constexpr double kStallS = 3; // frames go in and no picture has come for this long: the decoder anew
+constexpr uint64_t kNoNumber = ~0ull; // (a picture that does not say which frame it is of)
 
-// The decoder's part of the pipeline: VA-API to BGRX dmabufs, in the layouts vapostproc offers for them
+// The decoder's part of the pipeline: VA-API to BGRX dmabufs, in the layouts vapostproc offers for them. "": MPP decodes
 std::string find_decoder() {
+#ifdef FPVNOW_MPP
+  if (MppDecoder::there())
+    return "";
+#endif
   const bool both = find_element("vah265dec") && find_element("vapostproc");
   GstElementFactory *post = gst_element_factory_find("vapostproc");
   std::string layouts;
@@ -163,6 +171,13 @@ H265Video::Stats H265Video::stats() const {
 }
 
 bool H265Video::open(std::string &why) {
+  _waiting_since = 0;
+#ifdef FPVNOW_MPP
+  if (_decode.empty()) {
+    _mpp = MppDecoder::open([this](std::shared_ptr<GpuFrame> f, uint64_t n) { picture(std::move(f), n); }, why);
+    return _mpp != nullptr;
+  }
+#endif
   GError *e = nullptr;
   // (every picture at once, as the decoder gives it; frames waiting for a decoder that is behind: the oldest dropped)
   _pipe = gst_parse_launch(("appsrc name=src is-live=true format=time do-timestamp=false block=false max-bytes=0 max-buffers=16 "
@@ -199,7 +214,6 @@ bool H265Video::open(std::string &why) {
   gst_object_unref(pad);
   gst_object_unref(sink);
   _src = gst_bin_get_by_name(GST_BIN(_pipe), "src");
-  _waiting_since = 0;
   if (gst_element_set_state(_pipe, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
     why = bus_error(_pipe);
     if (why.empty())
@@ -211,6 +225,7 @@ bool H265Video::open(std::string &why) {
 }
 
 void H265Video::close() {
+  _mpp.reset(); // (waits for its thread, too)
   if (!_pipe)
     return;
   gst_element_set_state(_pipe, GST_STATE_NULL); // (waits for its threads: no picture() after)
@@ -248,7 +263,7 @@ void H265Video::receive() {
 // A frame to the decoder; one that has failed is opened anew (at most once a second), from the newest parameters
 void H265Video::push(const now::AccessUnit &au, Times t) {
   std::string why;
-  if (_pipe && push_one(au, t, why))
+  if ((_pipe || _mpp) && push_one(au, t, why))
     return;
   close();
   if (!why.empty())
@@ -266,7 +281,7 @@ void H265Video::push(const now::AccessUnit &au, Times t) {
 }
 
 bool H265Video::push_one(const now::AccessUnit &au, Times t, std::string &why) {
-  if (why = bus_error(_pipe); !why.empty())
+  if (_pipe && !(why = bus_error(_pipe)).empty())
     return false;
   uint64_t n;
   const double now = steady_s();
@@ -281,6 +296,10 @@ bool H265Video::push_one(const now::AccessUnit &au, Times t, std::string &why) {
   }
   if (_waiting_since == 0 && !au.sps.empty()) // (before its parameters nothing can come)
     _waiting_since = now;
+#ifdef FPVNOW_MPP
+  if (_mpp)
+    return _mpp->put(au.data.data(), au.data.size(), n, why);
+#endif
   GstBuffer *b = gst_buffer_new_memdup(au.data.data(), au.data.size());
   GST_BUFFER_PTS(b) = GST_BUFFER_DTS(b) = n * GST_MSECOND;
   if (gst_app_src_push_buffer(GST_APP_SRC(_src), b) != GST_FLOW_OK)
@@ -310,10 +329,14 @@ void H265Video::picture(GstAppSink *sink) {
   f->hold.reset(gst_buffer_ref(buf), [](void *b) { gst_buffer_unref(static_cast<GstBuffer *>(b)); });
   const GstClockTime pts = GST_BUFFER_PTS(buf);
   gst_sample_unref(s);
+  picture(std::move(f), pts == GST_CLOCK_TIME_NONE ? kNoNumber : pts / GST_MSECOND);
+}
+
+void H265Video::picture(std::shared_ptr<GpuFrame> f, uint64_t n) {
   {
     std::lock_guard l(_m);
-    _newest_t = pts == GST_CLOCK_TIME_NONE ? Times{} : _times[(pts / GST_MSECOND) % std::size(_times)];
-    _newest = std::move(f);
+    _newest_t = n == kNoNumber ? Times{} : _times[n % std::size(_times)];
+    _newest.swap(f); // (the one before, never shown: freed below, without the lock)
     _new = true;
     _st.pictures++;
     _st.t_picture = now_s(), _out_at = steady_s();

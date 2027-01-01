@@ -223,8 +223,8 @@ bool Recorder::open(const Item &first, std::string &why) {
     sound = _had_sound || first.t - _sound_at < 1, wide = _wide;
   }
   try {
-    if (raw && !find_element("vah265enc"))
-      return why = "this graphics chip has no H.265 encoder", false;
+    if (!find_element(raw ? "vah265enc" : "h265parse")) // (GStreamer started: what decodes need not have done it)
+      return why = raw ? "this graphics chip has no H.265 encoder" : "GStreamer's h265parse is missing", false;
   } catch (const std::exception &e) {
     return why = e.what(), false;
   }
