@@ -242,6 +242,9 @@ void Window::show_menu(int tab) {
 
 bool Window::closed() const { return _p->closed; }
 
+bool Window::strips() const { return _p->host->strips(); }
+PictureLayer *Window::layer() const { return _p->host->layer(); }
+
 bool Window::presentation_times() const { return _p->host->presents(); }
 
 std::string Window::describe() const {
@@ -323,6 +326,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     p.pad.read(steady_s(), false); // (what was pressed during the switch: for a menu that has changed)
   p.shown = &shown;
   p.gpu.reset(), p.gpu_before.reset(), p.fine.reset(); // (the last run's picture)
+  p.under = false, p.host->layer_at(0, 0, 0, 0);
   Field f;
   Overlay ov;
   bool have_field = false, card = false, full_upload = true, dirty = true;
@@ -415,6 +419,28 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       }
     }
     const auto picture = [&](float x, float y, float w, float h, float radius) { // (rounded: the corners show the menu)
+      if (p.under) { // (a hole in its place: the layer is behind it)
+        p.host->layer_at(static_cast<int>(x), static_cast<int>(y), static_cast<int>(w), static_cast<int>(h));
+        if (radius <= 0) {
+          glEnable(GL_SCISSOR_TEST);
+          glScissor(static_cast<int>(x), p.h - static_cast<int>(y + h), static_cast<int>(w), static_cast<int>(h));
+          glClearColor(0, 0, 0, 0);
+          glClear(GL_COLOR_BUFFER_BIT);
+          glDisable(GL_SCISSOR_TEST);
+          return;
+        }
+        glViewport(static_cast<int>(x), p.h - static_cast<int>(y + h), static_cast<int>(w), static_cast<int>(h));
+        glUseProgram(p.prog);
+        glUniform3f(p.box, w, h, radius);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, p.tex);
+        glBindVertexArray(p.vao);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glDisable(GL_BLEND);
+        return;
+      }
       glUseProgram(p.prog);
       glUniform3f(p.box, w, h, radius);
       quad(p.prog, p.gpu ? p.gpu_tex : p.tex, x, y, w, h, radius > 0);
@@ -427,7 +453,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
       glClearColor(0, 0, 0, 1);
       glClear(GL_COLOR_BUFFER_BIT);
-      glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE); // (the window stays opaque: blending keeps its alpha at 1)
+      glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, p.under); // (the window stays opaque: blending keeps its alpha at 1)
       p.menu->fullscreen = p.is_fs;
       if (p.menu->open) { // the menu, the picture small in its preview
         const Rect pv = p.menu->draw(*p.paint, p.w, p.h, ov.menu, at);
@@ -562,6 +588,19 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     if (p.pend_w > 0 && (p.pend_w != p.w || p.pend_h != p.h))
       dirty = true;
     if (can_draw && field_in && take(f)) {
+      if (f.layered) { // (on its way already: the window is drawn with it only when that has changed)
+        p.host->layer_show();
+        const double swapped = now_s();
+        shown(Shown{f.seq, f.t_first, f.t_last, f.t_decoded, swapped, -1, false, false});
+        if (!p.under)
+          p.under = dirty = true;
+        have_field = true, card = false, full_upload = true, last_field = now;
+        if (dirty || p.menu->moving() || (p.s->hud && !p.menu->open && p.hud && p.hud->moving()))
+          draw(false);
+        continue;
+      }
+      if (p.under)
+        p.under = false, p.host->layer_at(0, 0, 0, 0), dirty = full_upload = true;
       glBindTexture(GL_TEXTURE_2D, p.tex);
       if (f.gpu) {
         if (!p.import(std::move(f.gpu)))
@@ -604,6 +643,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       p.tex_w = 720, p.tex_h = 576;
       glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 720, 576, 0, GL_RGBA, GL_UNSIGNED_BYTE, card_px.data());
       p.gpu.reset(), p.gpu_before.reset();
+      p.under = false, p.host->layer_at(0, 0, 0, 0);
       card = true, have_field = false, full_upload = true, dirty = true;
     }
     // (the figures and a new size go up with the next field; without fields, by themselves)

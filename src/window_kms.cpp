@@ -14,6 +14,7 @@
 #include <poll.h>
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <xf86drm.h>
@@ -24,6 +25,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <stdexcept>
 #include <utility>
 
@@ -114,7 +117,7 @@ private:
 
 // ---- the display
 
-struct Kms : Host {
+struct Kms : Host, PictureLayer {
   Impl *p;
   int fd = -1;
   uint32_t connector = 0, crtc = 0, plane = 0, fb_id = 0; // fb_id: the plane's property
@@ -140,6 +143,26 @@ struct Kms : Host {
     int w = 0, h = 0;
     double hz = 0;
   } asked;               // set_mode()'s last
+  bool busy = false;     // a change is on its way to the next refresh
+  // The picture's layer: the decoder draws into one buffer, one is done, one is on its way, one on the screen
+  struct Buffer {
+    uint32_t handle = 0, fb = 0;
+    uint8_t *map = nullptr;
+    size_t size = 0;
+    int w = 0, h = 0;
+    Shown s{};
+  };
+  static constexpr int kW = 720, kH = 576;
+  Buffer buf[4];
+  std::mutex lm; // l_draw and l_ready, and the buffers' s: the decoder's thread and the window's
+  uint32_t under = 0; // the layer's plane, 0: none
+  uint32_t z_under = 0, z_window = 0; // the two planes' places in the stack: the properties
+  std::map<std::string, uint32_t> under_props;
+  int l_on = -1, l_next = -1, l_ready = -1, l_draw = 0;
+  struct {
+    int x = 0, y = 0, w = 0, h = 0;
+  } at;                // in the window; w 0: hidden
+  bool at_new = false; // ... and the display does not know yet
   double tried = 0;      // the display refused a picture then (steady_s)
 
   Kms(Impl &impl) : p(&impl) {
@@ -152,6 +175,7 @@ struct Kms : Host {
       sort_modes();
       if (!try_modes(0, 0, 0))
         throw std::runtime_error(std::string("none of the screen's modes works: ") + std::strerror(errno));
+      make_layer();
       surf = surface();
     } catch (...) {
       done();
@@ -164,6 +188,7 @@ struct Kms : Host {
   ~Kms() override { done(); }
   // (after EGL is gone, and with it the surface's buffers: their framebuffers went with them, which leaves the screen dark)
   void done() {
+    free_layer();
     if (surf)
       gbm_surface_destroy(surf);
     if (black)
@@ -217,8 +242,7 @@ struct Kms : Host {
   }
 
   // The first screen that is connected, on whatever card (a board's display and its graphics chip are two)
-  void find_screen() {
-    std::string why = "no screen is connected";
+  bool any_screen(std::string &why) {
     for (int c = 0; c < 8 && !crtc; c++) {
       fd = open(("/dev/dri/card" + std::to_string(c)).c_str(), O_RDWR | O_CLOEXEC);
       drmModeRes *res = fd >= 0 ? drmModeGetResources(fd) : nullptr;
@@ -241,8 +265,19 @@ struct Kms : Host {
       if (!crtc && fd >= 0)
         close(fd), fd = -1;
     }
-    if (!crtc)
-      throw std::runtime_error(why);
+    return crtc != 0;
+  }
+  void find_screen() {
+    std::string why;
+    for (bool told = false; !any_screen(why); told = true) {
+      if (!why.empty())
+        throw std::runtime_error(why);
+      // (one that is off, or just losing another program's picture: some take 20 s to come back)
+      if (!told)
+        std::fprintf(stderr, "no screen is connected: waiting for one\n");
+      if (poll(nullptr, 0, 500) < 0) // (Ctrl-C, or the system's stop)
+        throw std::runtime_error("stopped while it waited for a screen");
+    }
     if (drmSetMaster(fd) != 0 && !drmIsMaster(fd))
       throw std::runtime_error("another program has the screen");
     drmModePlaneRes *all = drmModeGetPlaneResources(fd);
@@ -282,7 +317,7 @@ struct Kms : Host {
       return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(u));
     const uint32_t handles[4] = {gbm_bo_get_handle(bo).u32}, pitches[4] = {gbm_bo_get_stride(bo)}, offsets[4] = {gbm_bo_get_offset(bo, 0)};
     uint32_t fb = 0;
-    if (drmModeAddFB2(fd, gbm_bo_get_width(bo), gbm_bo_get_height(bo), GBM_FORMAT_XRGB8888, handles, pitches, offsets, &fb, 0) != 0)
+    if (drmModeAddFB2(fd, gbm_bo_get_width(bo), gbm_bo_get_height(bo), gbm_bo_get_format(bo), handles, pitches, offsets, &fb, 0) != 0)
       throw std::runtime_error(std::string("the display does not take the graphics driver's buffers: ") + std::strerror(errno));
     gbm_bo_set_user_data(bo, reinterpret_cast<void *>(static_cast<uintptr_t>(fb)), [](gbm_bo *b, void *u) {
       drmModeRmFB(gbm_device_get_fd(gbm_bo_get_device(b)), static_cast<uint32_t>(reinterpret_cast<uintptr_t>(u)));
@@ -291,7 +326,7 @@ struct Kms : Host {
   }
 
   gbm_surface *surface() const {
-    gbm_surface *s = gbm_surface_create(gbm, mode.hdisplay, mode.vdisplay, GBM_FORMAT_XRGB8888, GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
+    gbm_surface *s = gbm_surface_create(gbm, mode.hdisplay, mode.vdisplay, static_cast<uint32_t>(visual()), GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
     if (!s)
       throw std::runtime_error("no buffers for the screen");
     return s;
@@ -368,7 +403,7 @@ struct Kms : Host {
     return change(w, h, rate);
   }
   void settle() { // a picture on its way to the screen: with it the display refuses another mode
-    for (int i = 0; i < 20 && next.bo; i++) {
+    for (int i = 0; i < 20 && busy; i++) {
       pollfd f{fd, POLLIN, 0};
       if (poll(&f, 1, 20) > 0)
         events();
@@ -378,6 +413,7 @@ struct Kms : Host {
     if (!try_modes(w, h, rate))
       return false;
     drop(on, 1), drop(next, 0);
+    busy = false, l_on = l_next = -1, at_new = true; // (the layer is off in the new mode: on again with the next picture)
     if (cfg) { // the pictures in the new size
       eglMakeCurrent(p->ed, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
       eglDestroySurface(p->ed, p->es);
@@ -403,6 +439,8 @@ struct Kms : Host {
     for (const auto &[name, v] : {std::pair<const char *, uint64_t>{"FB_ID", fb}, {"CRTC_ID", crtc}, {"SRC_X", 0}, {"SRC_Y", 0}, {"SRC_W", w << 16}, {"SRC_H", h << 16},
                                   {"CRTC_X", 0}, {"CRTC_Y", 0}, {"CRTC_W", w}, {"CRTC_H", h}})
       add(plane, DRM_MODE_OBJECT_PLANE, name, v);
+    if (under)
+      add(under, DRM_MODE_OBJECT_PLANE, "FB_ID", 0), add(under, DRM_MODE_OBJECT_PLANE, "CRTC_ID", 0);
     const int rc = drmModeAtomicCommit(fd, r, DRM_MODE_ATOMIC_ALLOW_MODESET | (test ? DRM_MODE_ATOMIC_TEST_ONLY : 0), nullptr), err = errno;
     drmModeAtomicFree(r);
     drmModeDestroyPropertyBlob(fd, blob); // (the kernel keeps the mode that is on)
@@ -411,7 +449,7 @@ struct Kms : Host {
   }
 
   EGLDisplay egl_display() override { return eglGetPlatformDisplay(EGL_PLATFORM_GBM_KHR, gbm, nullptr); }
-  EGLint visual() const override { return GBM_FORMAT_XRGB8888; }
+  EGLint visual() const override { return under ? GBM_FORMAT_ARGB8888 : GBM_FORMAT_XRGB8888; } // (ARGB: with holes)
   EGLSurface egl_surface(EGLDisplay ed, EGLConfig c) override {
     cfg = c;
     return eglCreatePlatformWindowSurface(ed, cfg, surf, nullptr);
@@ -439,39 +477,173 @@ struct Kms : Host {
     if (field)
       ready.has = true, ready.s = *field, ready.s.t_swapped = t;
     p->waiting = p->vsync;
-    if (!next.bo)
+    if (!busy)
       flip();
     return t;
   }
-  void flip() { // the ready one: at the next refresh, once the graphics chip is done with it
+  void flip() { // what is ready, the window's and the picture's: at the next refresh, once the graphics chip is done with it
+    int l = -1;
+    {
+      const std::lock_guard g(lm);
+      l = std::exchange(l_ready, -1);
+      if (l >= 0 && !at.w) // (not to be seen)
+        l = -1;
+    }
+    const bool layer = under && (l >= 0 || at_new), hide = layer && !at.w;
+    if (!ready.bo && !layer)
+      return;
     drmModeAtomicReq *r = drmModeAtomicAlloc();
-    drmModeAtomicAddProperty(r, plane, fb_id, framebuffer(ready.bo));
+    if (ready.bo)
+      drmModeAtomicAddProperty(r, plane, fb_id, framebuffer(ready.bo));
+    if (const int b = l >= 0 ? l : l_on; layer && !hide && b >= 0)
+      place(r, buf[b], at.x, at.y, at.w, at.h);
+    else if (layer)
+      drmModeAtomicAddProperty(r, under, under_props["FB_ID"], 0), drmModeAtomicAddProperty(r, under, under_props["CRTC_ID"], 0);
     if (drmModeAtomicCommit(fd, r, DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT, this) == 0) {
-      next = std::exchange(ready, {});
+      next = std::exchange(ready, {}), busy = true, at_new = false;
+      const std::lock_guard g(lm);
+      l_next = l;
+      if (hide)
+        l_on = -1;
     } else { // (the next picture tries again)
-      if (const double at = steady_s(); at - tried > 10)
-        tried = at, std::fprintf(stderr, "the display refuses a picture: %s\n", std::strerror(errno));
+      if (const double now = steady_s(); now - tried > 10)
+        tried = now, std::fprintf(stderr, "the display refuses a picture: %s\n", std::strerror(errno));
       drop(ready, 0);
       p->waiting = false;
     }
     drmModeAtomicFree(r);
   }
-  void flipped(double at) { // at: on the display's clock (CLOCK_MONOTONIC)
-    if (!next.bo)
+  void flipped(double when) { // when: on the display's clock (CLOCK_MONOTONIC)
+    if (!busy)
       return;
-    drop(on, 1);
-    on = std::exchange(next, {});
-    if (on.has && p->shown) {
-      timespec m;
-      clock_gettime(CLOCK_MONOTONIC, &m);
-      on.s.t_presented = at + (now_s() - (static_cast<double>(m.tv_sec) + 1e-9 * static_cast<double>(m.tv_nsec)));
-      on.s.vsync = on.s.zero_copy = true;
-      (*p->shown)(on.s);
-      on.has = false;
+    busy = false;
+    timespec m;
+    clock_gettime(CLOCK_MONOTONIC, &m);
+    const auto report = [&](Shown &s) {
+      s.t_presented = when + (now_s() - (static_cast<double>(m.tv_sec) + 1e-9 * static_cast<double>(m.tv_nsec)));
+      s.vsync = s.zero_copy = true;
+      if (p->shown)
+        (*p->shown)(s);
+    };
+    if (next.bo) {
+      drop(on, 1);
+      on = std::exchange(next, {});
+      if (on.has)
+        report(on.s), on.has = false;
+      p->waiting = false;
     }
-    p->waiting = false;
-    if (ready.bo)
+    Shown s{};
+    bool pic = false;
+    {
+      const std::lock_guard g(lm);
+      if (l_next >= 0)
+        l_on = std::exchange(l_next, -1), s = buf[l_on].s, pic = true;
+    }
+    if (pic)
+      report(s);
+    flip();
+  }
+
+  // ---- the picture's layer
+
+  // A plane that takes the decoder's pictures, scaled, with the window's above it. None: the window draws them
+  void make_layer() {
+    try {
+      for (Buffer &b : buf) {
+        uint64_t off = 0, size = 0;
+        uint32_t pitch = 0;
+        if (drmModeCreateDumbBuffer(fd, kW, kH, 32, 0, &b.handle, &pitch, &size) != 0 || pitch != kW * 4)
+          throw std::runtime_error("no buffers");
+        const uint32_t handles[4] = {b.handle}, pitches[4] = {pitch}, offsets[4] = {};
+        if (drmModeAddFB2(fd, kW, kH, GBM_FORMAT_XBGR8888, handles, pitches, offsets, &b.fb, 0) != 0 || drmModeMapDumbBuffer(fd, b.handle, &off) != 0)
+          throw std::runtime_error("not of this format");
+        void *m = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, static_cast<off_t>(off));
+        if (m == MAP_FAILED)
+          throw std::runtime_error("no memory");
+        b.map = static_cast<uint8_t *>(m), b.size = size, b.w = kW, b.h = kH;
+        std::memset(b.map, 0, size);
+      }
+      drmModePlaneRes *all = drmModeGetPlaneResources(fd);
+      for (uint32_t i = 0; all && i < all->count_planes && !under; i++) {
+        drmModePlane *l = drmModeGetPlane(fd, all->planes[i]);
+        uint64_t type = ~0ull;
+        if (l)
+          prop(l->plane_id, DRM_MODE_OBJECT_PLANE, "type", &type);
+        if (l && (l->possible_crtcs >> pipe & 1) && type != DRM_PLANE_TYPE_PRIMARY && !l->fb_id && takes(l->plane_id)) // (an overlay, or what the driver calls the cursor's: an RK3566's is a whole one)
+          under = l->plane_id;
+        drmModeFreePlane(l);
+      }
+      drmModeFreePlaneResources(all);
+      if (!under)
+        throw std::runtime_error("no plane that scales it");
+    } catch (const std::exception &e) {
+      std::fprintf(stderr, "no layer for the picture (%s): the graphics chip draws it\n", e.what());
+      free_layer();
+    }
+  }
+  bool takes(uint32_t l) { // (with the window above it: both planes' places in the stack)
+    under_props.clear();
+    for (const char *n : {"FB_ID", "CRTC_ID", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H"})
+      under_props[n] = prop(l, DRM_MODE_OBJECT_PLANE, n);
+    z_under = prop(l, DRM_MODE_OBJECT_PLANE, "zpos"), z_window = prop(plane, DRM_MODE_OBJECT_PLANE, "zpos");
+    if (!z_under || !z_window)
+      return false;
+    drmModeAtomicReq *r = drmModeAtomicAlloc();
+    under = l;
+    place(r, buf[0], 0, 0, mode.hdisplay, mode.vdisplay);
+    under = 0;
+    const bool ok = drmModeAtomicCommit(fd, r, DRM_MODE_ATOMIC_TEST_ONLY, nullptr) == 0;
+    drmModeAtomicFree(r);
+    return ok;
+  }
+  void free_layer() {
+    for (Buffer &b : buf) {
+      if (b.map)
+        munmap(b.map, b.size);
+      if (b.fb)
+        drmModeRmFB(fd, b.fb);
+      if (b.handle)
+        drmModeDestroyDumbBuffer(fd, b.handle);
+      b = {};
+    }
+    under = 0;
+  }
+  void place(drmModeAtomicReq *r, const Buffer &b, int x, int y, int w, int h) {
+    const auto add = [&](const char *n, uint64_t v) { drmModeAtomicAddProperty(r, under, under_props[n], v); };
+    add("FB_ID", b.fb), add("CRTC_ID", crtc);
+    // (each time: a driver can turn them about when a screen or a size changes)
+    drmModeAtomicAddProperty(r, under, z_under, 0), drmModeAtomicAddProperty(r, plane, z_window, 1);
+    add("SRC_X", 0), add("SRC_Y", 0), add("SRC_W", static_cast<uint64_t>(b.w) << 16), add("SRC_H", static_cast<uint64_t>(b.h) << 16);
+    add("CRTC_X", static_cast<uint64_t>(x)), add("CRTC_Y", static_cast<uint64_t>(y)), add("CRTC_W", static_cast<uint64_t>(w)), add("CRTC_H", static_cast<uint64_t>(h));
+  }
+  PictureLayer *layer() override { return under ? this : nullptr; }
+  void layer_show() override {
+    if (!busy)
       flip();
+  }
+  void layer_at(int x, int y, int w, int h) override {
+    if (x == at.x && y == at.y && w == at.w && h == at.h)
+      return;
+    at = {x & ~1, y & ~1, w & ~1, h & ~1}, at_new = true;
+    if (!w && !busy)
+      flip();
+  }
+  uint8_t *back(int w, int h) override { // (the decoder's thread)
+    const std::lock_guard g(lm);
+    if (w != kW || h > kH)
+      return nullptr;
+    buf[l_draw].w = w, buf[l_draw].h = h;
+    return buf[l_draw].map;
+  }
+  void done(uint64_t seq, double t_first, double t_last, double t_decoded) override { // (the same)
+    const std::lock_guard g(lm);
+    buf[l_draw].s = {seq, t_first, t_last, t_decoded, now_s(), 0, false, false};
+    l_ready = l_draw; // (one that was: a newer one is here before its refresh, it is never seen)
+    for (int i = 0; i < 4; i++) // (three are in use at the most)
+      if (i != l_on && i != l_next && i != l_ready) {
+        l_draw = i;
+        break;
+      }
   }
 
   void events() {
@@ -513,6 +685,9 @@ struct Kms : Host {
     return s;
   }
   bool presents() const override { return true; }
+  // Where the window draws the picture, whole ones: one drawing of the screen for each of a picture's strips is more than a small board's graphics
+  // chip and memory have time for, and only the last one before a refresh is seen
+  bool strips() const override { return false; }
 
 private:
   std::vector<drmModeModeInfo> _modes;

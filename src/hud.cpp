@@ -413,7 +413,7 @@ void Hud::draw(const Overlay &ov, int w, int h, double t) {
     return;
   glViewport(0, 0, w, h);
   glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA); // (over nothing it is premultiplied: a hole with the picture's layer behind it)
   glUseProgram(_prog);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, _tex);

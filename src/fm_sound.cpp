@@ -104,10 +104,13 @@ void FmSound::add(float v, bool good) {
 void FmSound::feed(const float *d, size_t n, const std::function<void(const std::array<int16_t, kBlock> &, bool)> &out) {
   const size_t drop = std::min(n, _drop);
   _drop -= drop;
-  _in.insert(_in.end(), d + drop, d + n);
+  d += drop, n -= drop;
+  // (_in: what was left, and as much of the new as the steps that begin in there reach; the others straight from d)
+  const size_t left = _in.size();
+  _in.insert(_in.end(), d, d + std::min<size_t>(n, kMixTaps));
   size_t at = 0;
-  for (; at + kMixTaps <= _in.size(); at += kMix) {
-    const float *x = _in.data() + at;
+  for (; at + kMixTaps <= left + n; at += kMix) {
+    const float *x = at < left ? _in.data() + at : d + (at - left);
     // (four sums at a time of each: one would wait for itself at every step)
     static_assert(kMixTaps % 16 == 0);
     typedef float V __attribute__((vector_size(16)));
@@ -147,7 +150,12 @@ void FmSound::feed(const float *d, size_t n, const std::function<void(const std:
     if (good)
       _whole.add(p);
   }
-  _in.erase(_in.begin(), _in.begin() + static_cast<std::ptrdiff_t>(at));
+  if (at >= left)
+    _in.assign(d + (at - left), d + n);
+  else { // (a short block: not enough for all of them)
+    _in.resize(left), _in.insert(_in.end(), d, d + n);
+    _in.erase(_in.begin(), _in.begin() + static_cast<std::ptrdiff_t>(at));
+  }
   const float a = 1 - std::exp(-1 / (kRate * kDeemphasis));
   const size_t ready = _broken ? _from : _fm.size() - std::min(_fm.size(), kBefore); // (the rest may still change)
   for (at = 0; at + kLowTaps <= ready; at += kLow) {

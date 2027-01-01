@@ -38,8 +38,33 @@ public:
   void run(float *d, size_t n) {
     // Side by side: the second notch takes each four samples as soon as the first has them. (Each four hangs on the four
     // before by the feedback: one's wait is the other's time)
+    // A long block in two halves at once, as each waits for its own feedback most of the time. The second half begins kWarm samples before its first
+    // one, from nothing: of what it began with a hundred-millionth is left there
+    constexpr size_t kWarm = 320;
+    const size_t half = n / 8 * 4;
+    V cx{}, cy{}, dx{}, dy{};
+    const bool two = half >= 4 * kWarm;
+    if (two)
+      for (size_t i = half - kWarm; i < half; i += 4) {
+        V x;
+        std::memcpy(&x, d + i, sizeof x);
+        cy = _s[0].four(x, cx, cy), cx = x;
+        dy = _s[1].four(cy, dx, dy), dx = cy;
+      }
     V ax = {0, 0, _s[0].x2, _s[0].x1}, ay = {0, 0, _s[0].y2, _s[0].y1}, bx = {0, 0, _s[1].x2, _s[1].x1}, by = {0, 0, _s[1].y2, _s[1].y1};
     size_t i = 0;
+    if (two) {
+      for (; i < half; i += 4) {
+        V x, z;
+        std::memcpy(&x, d + i, sizeof x), std::memcpy(&z, d + half + i, sizeof z);
+        ay = _s[0].four(x, ax, ay), ax = x;
+        cy = _s[0].four(z, cx, cy), cx = z;
+        by = _s[1].four(ay, bx, by), bx = ay;
+        dy = _s[1].four(cy, dx, dy), dx = cy;
+        std::memcpy(d + i, &by, sizeof by), std::memcpy(d + half + i, &dy, sizeof dy);
+      }
+      ax = cx, ay = cy, bx = dx, by = dy, i = 2 * half;
+    }
     for (; i + 4 <= n; i += 4) {
       V x;
       std::memcpy(&x, d + i, sizeof x);

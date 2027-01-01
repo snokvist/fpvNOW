@@ -8,7 +8,7 @@ adapter, the board's own Wi-Fi chip** (AIC8800D80) as the receiver. That part is
 |---|---|
 | 1. Reception | done, in waybeam-sdr #139 |
 | 2. fpvDROID's analog decoder in real time | a strong PAL signal: yes. A weak one: not yet |
-| 3. The picture on the screen | works live, by a program of its own (`live/`); fpvNOW's window and menu are on it too, the receiver in it is next |
+| 3. The picture on the screen | works live, in fpvNOW too |
 | 4. The light drawing work on the graphics chip, for weak signals in real time | after that |
 | 4. The `Card` for this adapter, menu, sound; then ExpressLRS and HDZero | open |
 
@@ -76,6 +76,21 @@ filters for it (demod() -90 ms, 0.2 dB worse at 1 dB, 0.1 better at 5 and 3), 10
 - **fpvNOW itself** (`src/window_kms.cpp`, `-DFPVNOW_KMS=ON`): the whole menu on this screen at 144 Hz, with the drawing of the desktop windows unchanged; at
   rest it takes next to nothing of the processor. `tools/shot.cpp` saves what the screen shows. Another mode takes 0.16 to 0.19 s; all 24 that the
   screen has and the board can give were on offer. The front panel's stick (`src/panel.cpp`) works as a gamepad: found on the board, not yet pressed.
+- **fpvNOW with the built-in receiver, live** (2027-01-01, R6, PAL with sound, all filters on, 1080p at 100 Hz, the clock left to `ondemand`). It began with 350 ms:
+  the queues before the decoder could hold 600 ms of this chip's samples, and a decoder that was too slow kept them full. What was done, and the
+  delay that fpvNOW shows (from the capture of a picture to the screen):
+
+  | | delay | samples skipped |
+  |---|---|---|
+  | as it began | 350 ms | 10 % and more |
+  | never more than 40 ms waiting, then all of it goes | 70 to 87 ms | about a third |
+  | larger blocks, the sound card not running dry (half a core) | 70 ms | 18 % |
+  | the picture in a layer of the display's own, straight from the decoder (`src/picture_layer.h`): the window 61 % of a core, now 5 | 40 ms | 4 % |
+  | the fields put together on a third thread, the sound filter in two halves at once | 12 ms, now and then 40 | under 1 % |
+  | a 16th of the samples for the S/N figure | not noted | none in 35 s (33 blocks at the start) |
+
+  Measured by `tools/prof.cpp` and `tools/prof.py` (where each thread spends its time). Not solved: noise and weak signals, where the decoder still
+  wants more than there is, so it skips; the start, some 0.05 s.
 - **Digital, for later**: the board has Rockchip's `librockchip_mpp` and no GStreamer element for it. waybeam-hub shows the way: the decoder writes
   NV12 pictures straight into the display's buffers, no copy at all. `Screen` needs a second kind of buffer for that.
 

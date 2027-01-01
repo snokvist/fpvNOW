@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "sound.h"
 
+#include "decode.h"
 #include "fm_sound.h"
 #include "h265.h"
 
@@ -9,6 +10,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <fstream>
 #include <string>
 
 namespace fpv {
@@ -25,7 +27,10 @@ constexpr const char *kAnalog = "min-latency=10000000 caps=audio/x-raw,format=S1
 constexpr const char *kIn = "appsrc name=src is-live=true format=time do-timestamp=true block=false max-bytes=0 max-buffers=16 leaky-type=downstream ";
 constexpr const char *kPulse = " ! pulsesink name=out client-name=fpvNOW"; // (PulseAudio, or PipeWire as it)
 constexpr const char *kAlsa = " ! audioconvert ! audioresample ! alsasink name=out"; // where there is neither (a small board): the first sound card itself
-constexpr const char *kReserve = " buffer-time=20000 latency-time=5000 alignment-threshold=20000000 discont-wait=200000000 drift-tolerance=10000";
+constexpr const char *kReserve = " alignment-threshold=20000000 discont-wait=200000000 drift-tolerance=10000";
+constexpr const char *kQuick = " buffer-time=20000 latency-time=5000";
+// (a small board: with 20 ms the sound card ran dry all the time beside the decoder, and began again each time: half a core. MEASURED on a Radxa Zero 3W)
+constexpr const char *kAmple = " buffer-time=60000 latency-time=15000";
 
 } // namespace
 
@@ -56,6 +61,7 @@ void Sound::push(Of what, const void *head, size_t h, const void *data, size_t n
   gst_buffer_fill(b, 0, head, h);
   gst_buffer_fill(b, h, data, n);
   gst_app_src_push_buffer(GST_APP_SRC(_src), b);
+  _fed = steady_s();
 }
 
 bool Sound::open() {
@@ -63,11 +69,12 @@ bool Sound::open() {
   try {
     if (!find_element("pulsesink") && find_element("alsasink")) // (GStreamer started)
       out = kAlsa;
+    _alsa = out == kAlsa;
   } catch (const std::exception &e) {
     return say(e.what()), false;
   }
   GError *e = nullptr;
-  GstElement *pipe = gst_parse_launch((kIn + (_open == Of::Digital ? std::string(kDigital) : kAnalog + std::to_string(FmSound::kRate)) + out + kReserve).c_str(), &e);
+  GstElement *pipe = gst_parse_launch((kIn + (_open == Of::Digital ? std::string(kDigital) : kAnalog + std::to_string(FmSound::kRate)) + out + kReserve + (_alsa ? kAmple : kQuick)).c_str(), &e);
   std::string why = e ? e->message : "";
   g_clear_error(&e);
   const bool failed = !pipe || !why.empty() || gst_element_set_state(pipe, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE;
@@ -103,6 +110,20 @@ void Sound::close() {
 
 void Sound::run() {
   using Clock = std::chrono::steady_clock;
+  // A screen's sound goes with its picture: another mode, or the cable out, stops the sound card, and alsasink goes on asking it without a
+  // pause (MEASURED on a Radxa Zero 3W: a whole core). Nothing tells of it but the kernel's word on the card: it is opened again then
+  double looked = 0;
+  int stood = 0;
+  const auto stands = [&] {
+    const double now = steady_s();
+    if (!_alsa || now < looked + 0.3)
+      return false;
+    looked = now;
+    std::string state;
+    std::getline(std::ifstream("/proc/asound/card0/pcm0p/sub0/status"), state);
+    stood = state == "state: SETUP" ? stood + 1 : 0;
+    return stood >= 4;
+  };
   Clock::time_point next; // (after a failure: again in 5 s)
   while (!_stop) {
     if (_want != _open) { // (then opened at the first that comes)
@@ -134,6 +155,8 @@ void Sound::run() {
     }
     if (m)
       gst_message_unref(m);
+    if (!failed && stands())
+      std::fprintf(stderr, "sound: the sound card has stopped: opened again\n"), failed = true, stood = 0;
     if (failed)
       close();
   }

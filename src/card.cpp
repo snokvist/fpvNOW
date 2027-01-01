@@ -26,7 +26,7 @@ std::unique_ptr<Card> find_card() {
 
 int run_script(const std::string &cmd, const char *tag, const std::function<void(const std::string &)> &line) {
   // (exec: no shell left in fpvNOW's process group for a Ctrl+C to end)
-  FILE *p = popen(("exec setsid -w " + std::string(geteuid() == 0 ? "" : "sudo -n ") + cmd + " 2>&1").c_str(), "r");
+  FILE *p = popen(("exec setsid " + std::string(geteuid() == 0 ? "" : "sudo -n ") + cmd + " 2>&1").c_str(), "r");
   if (!p)
     return -1;
   char b[512];

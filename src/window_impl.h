@@ -19,6 +19,7 @@
 #include "osd.h"
 #include "own_battery.h"
 #include "painter.h"
+#include "picture_layer.h"
 #include "screen_mode.h"
 #include "window.h"
 
@@ -46,6 +47,11 @@ struct Host {
   virtual bool wait(int field_fd, bool want_field, int ms) = 0;
   virtual std::string about() const = 0; // "Wayland, presentation times, tearing control"
   virtual bool presents() const = 0;     // swap()'s records come back
+  virtual bool strips() const { return true; } // a picture in parts is of use without vsync: a drawing of each costs little
+  // The picture in a layer under the window, which is transparent there; null: none, the window draws it
+  virtual PictureLayer *layer() { return nullptr; }
+  virtual void layer_show() {}                   // what done() gave last: at the next refresh, where layer_at() says
+  virtual void layer_at(int, int, int, int) {}   // x, y, w, h in the window; w 0: nothing of it is to be seen
 };
 
 std::unique_ptr<Host> wayland_host(Window::Impl &p, bool fullscreen); // throws with no compositor
@@ -77,6 +83,7 @@ struct Window::Impl {
   bool import(std::shared_ptr<GpuFrame> f); // false: the driver does not take it
   // The figures as OSD characters (osd.h): their grid, its layer, and the layer's texture (as far as it was taken)
   GLuint osd_prog = 0, osd_tex = 0;
+  bool under = false; // the picture is in the display's layer (Host::layer): the window has a hole there
   hdz::Osd osd_grid;
   std::vector<osd::Box> osd_boxes; // (where it has characters)
   kp::OsdLayer osd_layer;
