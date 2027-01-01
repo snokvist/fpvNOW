@@ -546,7 +546,10 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         words = !card_error.empty() ? "It did not open: " + card_error
                 : !card_rx               ? card->idle_words()
                 : card_job == Job::Elrs ? card_rx->lost() ? stopped() : elrs.adapter_words(card_rx->lost_banks())
+                : card->plain() > 0    ? std::string("Its picture as it is")
                                       : video(*card_rx, card->tag, static_cast<size_t>(card_slot));
+      if (card_rx && card->plain() > 0)
+        lock = 1, pal = card->plain() < 55;
       if (!o_sim)
         m.adapters.push_back({Kind::Card, card->title(), words, false, card->elrs()});
     }

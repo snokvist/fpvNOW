@@ -31,7 +31,8 @@ public:
   // air: signal()'s two, asked for from the link's own thread each 0.4 ms of the stream (kBank); none: as signal() has them
   using Air = std::function<std::array<float, 2>()>;
   static constexpr double kBank = fpv::PciFeed::kBytes / 8 / fpv::PciFeed::kFs; // s
-  Link(std::string name, Transmitter::Standard s, double hz, std::string socket = kSocket, Air air = {}); // hz: the transmitter's channel, 5806e6
+  // hz: the transmitter's channel, 5806e6. plain: no signal is made, the pictures go as they are (Video::Picture), each at once; 720 wide, 480 or 576 lines
+  Link(std::string name, Transmitter::Standard s, double hz, std::string socket = kSocket, Air air = {}, bool plain = false);
   ~Link();
   void picture(const uint8_t *rgba, int width, int height); // copied; goes out from the next field on
   void picture(int width, int height, const std::function<void(uint8_t *)> &put); // the same, put there by the caller: a copy less
@@ -48,12 +49,15 @@ public:
   std::string problem() const;                // why fpvNOW did not take it; "": nothing, or it is not there
 
 private:
-  bool connect(int &sock, fpv::PciFeed *&feed);
+  bool connect(int &sock, void *&feed, size_t size);
   void run();
   bool listen(int sock); // takes in what came; false: the other end is gone
   void send(int sock, fpv::PciFeed &feed); // until the other end is gone
+  void beat(int sock); // the same, with plain pictures: only the fields' time, and what comes back
   const std::string _name, _socket;
   const Transmitter::Standard _standard;
+  const bool _plain;
+  PictureFeed *_to = nullptr; // (under _filling) plain: where they go, while fpvNOW is there
   std::atomic<double> _hz;
   std::array<std::atomic<float>, 2> _cn{40.f, 40.f};
   std::atomic<bool> _stop{false}, _connected{false}, _wide{false};

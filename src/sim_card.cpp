@@ -2,9 +2,11 @@
 #include "sim_card.h"
 
 #include <fcntl.h>
+#include <linux/futex.h>
 #include <poll.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -43,12 +45,16 @@ std::vector<uint64_t> noise_words() {
 struct Client {
   int sock = -1;
   PciFeed *feed = nullptr;
+  sim::PictureFeed *pictures = nullptr; // (in its place)
   uint64_t at = 0;
   Client() = default;
   Client(const Client &) = delete;
   Client &operator=(const Client &) = delete;
   ~Client() { close(); }
+  bool there() const { return feed || pictures; }
   void close() {
+    if (pictures)
+      munmap(pictures, sizeof *pictures), pictures = nullptr;
     if (feed)
       munmap(feed, sizeof *feed), feed = nullptr;
     if (sock >= 0)
@@ -75,7 +81,7 @@ bool answer(int sock, sim::Welcome::Answer a, int fd) {
 
 } // namespace
 
-SimCard::SimCard(const std::string &socket) : Card("Simulator", "SIM", ""), _feed(new PciFeed), _sink(std::make_shared<BankSink>()) { // (not cleared: its room for banks is never touched)
+SimCard::SimCard(const std::string &socket, bool quiet) : Card("Simulator", "SIM", ""), _quiet(quiet), _feed(new PciFeed), _sink(std::make_shared<BankSink>()) { // (not cleared: its room for banks is never touched)
   sockaddr_un a{};
   if (socket.size() < 2 || socket[0] != '@' || socket.size() >= sizeof a.sun_path)
     throw std::runtime_error("socket " + socket + ": want @name");
@@ -99,7 +105,24 @@ SimCard::~SimCard() {
 }
 
 std::unique_ptr<Adapter> SimCard::open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) {
-  return std::make_unique<Adapter>(slot, *_feed, _sink, gain_db, opts, pic);
+  auto a = std::make_unique<Adapter>(slot, *_feed, _sink, gain_db, opts, pic);
+  const std::lock_guard l(_sink->m);
+  _pic = &pic, _slot = slot;
+  return a;
+}
+
+double SimCard::plain() const { return steady_s() - _plain_at < 0.5 ? 1 / _plain_s : 0; }
+
+// A picture of the game's as it is: the way of a decoder's, past the decoder
+void SimCard::plain(const uint8_t *px, int width, int height, double t) {
+  const double now = steady_s(), since = now - _plain_at.exchange(now);
+  _plain_s = since < 0.5 ? _plain_s + 0.05 * (since - _plain_s) : 0.02;
+  const std::lock_guard l(_sink->m);
+  if (!_sink->to) // (Sim is closing)
+    return;
+  const kp::Frame f{.data = px, .width = width, .height = height, .y0 = 0, .y1 = height, .times = {t, t}};
+  const std::vector<float> clean(static_cast<size_t>(height), 30.f);
+  _pic->strips() ? _pic->strip(_slot, f, clean, false) : _pic->field(_slot, f, clean, false);
 }
 
 std::string SimCard::words() const {
@@ -168,22 +191,27 @@ void SimCard::run() {
     const auto no = [&](sim::Welcome::Answer a, const char *why) {
       answer(s, a, -1);
       ::close(s);
-      if (!client.feed)
+      if (!client.there())
         set("", name + ": " + why);
       if (const std::string line = name + " not taken: " + why; line != turned_away) // (it asks twice a second)
         std::fprintf(stderr, "simulator: %s\n", line.c_str()), turned_away = line;
     };
     if (h.version != sim::kVersion)
       return no(sim::Welcome::Version, "it is made for another version of fpvNOW");
-    if (h.video != sim::Video::Analog)
+    const bool plain = h.video == sim::Video::Picture;
+    if (h.video != sim::Video::Analog && !plain)
       return no(sim::Welcome::NotThisVideo, "it sends digital video, which is not taken yet");
-    if (client.feed)
+    if (client.there())
       return no(sim::Welcome::Busy, "there is one already");
+    const size_t size = plain ? sizeof(sim::PictureFeed) : sizeof(PciFeed);
     const int fd = memfd_create("fpvnow-sim", MFD_CLOEXEC | MFD_ALLOW_SEALING); // (sealed: it cannot be cut short under us)
-    void *m = fd >= 0 && ftruncate(fd, sizeof(PciFeed)) == 0 && fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) == 0 ? mmap(nullptr, sizeof(PciFeed), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+    void *m = fd >= 0 && ftruncate(fd, static_cast<off_t>(size)) == 0 && fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) == 0 ? mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
     if (m != MAP_FAILED) {
-      client.feed = static_cast<PciFeed *>(m), client.sock = s, client.at = 0;
-      client.feed->want_hz = _feed->want_hz.load();
+      client.sock = s, client.at = 0;
+      if (plain)
+        client.pictures = static_cast<sim::PictureFeed *>(m);
+      else
+        client.feed = static_cast<PciFeed *>(m), client.feed->want_hz = _feed->want_hz.load();
       if (answer(s, sim::Welcome::Yes, fd)) {
         _wide = false, set(name, "", s);
         std::fprintf(stderr, "simulator: %s is there\n", name.c_str()), turned_away.clear();
@@ -203,7 +231,7 @@ void SimCard::run() {
       looked = now;
       pollfd p{client.sock, POLLIN, 0};
       sim::Shape b{};
-      const bool says = client.feed && poll(&p, 1, 0) > 0;
+      const bool says = client.there() && poll(&p, 1, 0) > 0;
       const ssize_t n = says && !(p.revents & (POLLHUP | POLLERR)) ? recv(client.sock, &b, sizeof b, MSG_DONTWAIT | MSG_TRUNC) : 0;
       if (n == sizeof b && b.kind == sim::Shape::kKind)
         _wide = b.wide;
@@ -213,6 +241,23 @@ void SimCard::run() {
         std::fprintf(stderr, "simulator: gone\n");
       }
       take_in(); // (only now: it may be the same one, back at once)
+    }
+    if (client.pictures) {
+      sim::PictureFeed &f = *client.pictures;
+      uint32_t put = f.put.load(std::memory_order_acquire);
+      if (put == static_cast<uint32_t>(client.at)) {
+        const timespec t{0, 5000000};
+        syscall(SYS_futex, reinterpret_cast<uint32_t *>(&f.put), FUTEX_WAIT, put, &t, nullptr, 0);
+        put = f.put.load(std::memory_order_acquire);
+      }
+      if (put != static_cast<uint32_t>(client.at)) { // (the newest only)
+        client.at = put;
+        const uint32_t n = (put - 1) % sim::PictureFeed::kSlots;
+        if (const sim::PictureFeed::Meta m = f.meta[n]; m.width == sim::PictureFeed::kWidth && m.height > 0 && m.height <= sim::PictureFeed::kHeight && std::abs(m.t_utc - now_s()) < 1)
+          plain(f.px[n], m.width, m.height, m.t_utc);
+      }
+      due = steady_s();
+      continue;
     }
     if (client.feed) {
       PciFeed &f = *client.feed;
@@ -245,6 +290,10 @@ void SimCard::run() {
     const double t = steady_s();
     if (client.feed && t - heard < kStillS) {
       due = t;
+      continue;
+    }
+    if (_quiet) {
+      usleep(5000), due = t;
       continue;
     }
     if (from_client || t - due > 0.1) // (a new run)

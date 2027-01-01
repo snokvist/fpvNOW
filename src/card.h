@@ -34,6 +34,7 @@ public:
   // The Signal tab's
   std::string title() const { return "Built-in Wi-Fi \xc2\xb7 " + name; }
   virtual std::string game() const { return ""; } // a simulator's
+  virtual double plain() const { return 0; }               // ... which gives its picture as it is, with no signal (Video::Picture): so many a second; 0: not now
   virtual bool wide() const { return false; }              // ... whose camera is a 16:9 one
   virtual std::string words() const = 0; // why it has no job done now; "": it is on
   virtual std::string idle_words() const { return "Taken from Wi-Fi, not used here"; }

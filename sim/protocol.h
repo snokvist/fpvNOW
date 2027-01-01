@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // How a simulator and fpvNOW (--sim) meet: fpvNOW listens on a Unix socket (SOCK_SEQPACKET, abstract), the simulator says
 // what it is with a Hello, and fpvNOW answers with a Welcome and, with it (SCM_RIGHTS), the shared memory for the samples:
-// a PciFeed (src/pci_feed.h), which the simulator writes as pci_rx does. Its want_hz is where fpvNOW listens. Either
+// a PciFeed (src/pci_feed.h), which the simulator writes as pci_rx does (Video::Picture: a PictureFeed, below). Its want_hz is where fpvNOW listens. Either
 // end is gone when the socket closes.
 #pragma once
+#include <atomic>
 #include <cstdint>
 
 #include "../src/pci_feed.h"
@@ -14,7 +15,7 @@ inline constexpr char kSocket[] = "@fpvnow-sim"; // (@: abstract, a leading NUL)
 inline constexpr char kMagic[4] = {'F', 'P', 'V', 'S'};
 inline constexpr uint16_t kVersion = 1;
 
-enum class Video : uint16_t { Analog = 0, Digital = 1 }; // what it sends; fpvNOW never guesses. (Digital: not taken yet)
+enum class Video : uint16_t { Analog = 0, Digital = 1, Picture = 2 }; // what it sends; fpvNOW never guesses. (Digital: not taken yet)
 
 struct Hello {
   char magic[4];
@@ -29,6 +30,20 @@ struct Welcome {
   uint16_t answer;
 };
 static_assert(sizeof(Hello) == 40 && sizeof(Welcome) == 8);
+
+// Video::Picture: the camera's picture as it is, with no transmitter and no receiver: for a small board, whose processor has no time for those beside
+// the game. The simulator writes picture n at n % kSlots, then counts it in put and wakes its reader
+struct PictureFeed {
+  static constexpr uint32_t kSlots = 4;
+  static constexpr int kWidth = 720, kHeight = 576; // (480 lines too)
+  struct Meta {
+    int32_t width, height;
+    double t_utc; // when it was ready
+  };
+  alignas(64) std::atomic<uint32_t> put;
+  alignas(64) Meta meta[kSlots];
+  alignas(4096) uint8_t px[kSlots][kWidth * kHeight * 4]; // R G B X, the first row first
+};
 
 // After the Welcome, from fpvNOW: the radio's channels, a message for each packet as it comes (up to 1000 a second), and
 // with a receiver on UART, while the radio is not heard, ten a second that say so. None for half a second: as not heard. Messages of another

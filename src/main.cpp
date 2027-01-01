@@ -150,7 +150,7 @@ int main(int argc, char **argv) {
         };
         std::optional<fpv::SimCard> game;
         try {
-          game.emplace(sim::kSocket);
+          game.emplace(sim::kSocket, win.layer() != nullptr);
         } catch (const std::exception &e) {
           card_listens(false);
           return e.what();
@@ -165,7 +165,7 @@ int main(int argc, char **argv) {
         with.sticks = [&](const fpv::RcChannels &c) { game->sticks(c); }, with.own = card.get();
         std::optional<fpv::GameProcess> ours; // (ends first)
         if (const std::string p = fpv::GameProcess::installed(); !p.empty())
-          ours.emplace(p, [&] { return !game->game().empty(); }, [&](std::string w) { game->waits(std::move(w)); });
+          ours.emplace(p, [&] { return !game->game().empty(); }, [&](std::string w) { game->waits(std::move(w)); }, 5, win.layer() != nullptr); // (a screen with no desktop: the board has no time for a signal beside the game)
         return fpv::run_analog(win, s, sound, recorder, &*game, uart, air, with, seconds, log, g_stop);
       };
       const std::string why = mode == 2 ? simulator() : digital ? fpv::run_digital(win, s, sound, recorder, card.get(), uart, air, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, card.get(), uart, air, analog, seconds, log, g_stop);
