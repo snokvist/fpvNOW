@@ -24,7 +24,10 @@ int main(int argc, char **argv) {
       continue;
     drm_mode_map_dumb m{};
     m.handle = f->handles[0];
-    void *a = ioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &m) ? MAP_FAILED : mmap(nullptr, static_cast<size_t>(f->pitches[0]) * f->height, PROT_READ, MAP_SHARED, fd, static_cast<off_t>(m.offset));
+    const size_t size = static_cast<size_t>(f->offsets[0]) + static_cast<size_t>(f->pitches[0]) * f->height;
+    void *a = ioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &m) ? MAP_FAILED : mmap(nullptr, size, PROT_READ, MAP_SHARED, fd, static_cast<off_t>(m.offset));
+    if (int prime = -1; a == MAP_FAILED && drmPrimeHandleToFD(fd, f->handles[0], DRM_CLOEXEC | DRM_RDWR, &prime) == 0) // (one that another device made)
+      a = mmap(nullptr, size, PROT_READ, MAP_SHARED, prime, 0);
     std::printf("layer %d, plane %u at %d,%d: %ux%u, format %.4s, modifier %llx\n", n, p->plane_id, p->crtc_x, p->crtc_y, f->width, f->height, reinterpret_cast<const char *>(&f->pixel_format), static_cast<unsigned long long>(f->modifier));
     if (a == MAP_FAILED)
       return std::perror("map"), 1;
@@ -32,7 +35,7 @@ int main(int argc, char **argv) {
     std::vector<uint8_t> o;
     for (uint32_t y = 0; y < f->height; y++)
       for (uint32_t x = 0; x < f->width; x++) {
-        const uint8_t *q = static_cast<const uint8_t *>(a) + y * f->pitches[0] + 4 * x;
+        const uint8_t *q = static_cast<const uint8_t *>(a) + f->offsets[0] + y * f->pitches[0] + 4 * x;
         o.push_back(q[bgr ? 2 : 0]), o.push_back(q[1]), o.push_back(q[bgr ? 0 : 2]), o.push_back(clear ? q[3] : 255);
       }
     FILE *w = std::fopen((std::string(argv[1]) + "." + std::to_string(n++) + ".pam").c_str(), "wb");

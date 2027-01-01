@@ -1,0 +1,57 @@
+diff --git a/src/aic_card.cpp b/src/aic_card.cpp
+index 02fbf46..a9a0316 100644
+--- a/src/aic_card.cpp
++++ b/src/aic_card.cpp
+@@ -1,6 +1,10 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ #include "aic_card.h"
+ 
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
+ #include <unistd.h>
+ 
+ #include <algorithm>
+@@ -118,6 +122,33 @@ std::unique_ptr<Adapter> AicCard::open(int slot, double gain_db, const kp::Pictu
+   return a;
+ }
+ 
++// TRIAL: samples from the file that FPVNOW_TRIAL names in place of the chip's (packed as its; a loop, and its first packet once more at the end);
++// looked at anew every 650 packets, so that another can be put there meanwhile
++static const uint8_t *trial(const uint8_t *chips) {
++  static const char *const path = std::getenv("FPVNOW_TRIAL");
++  static const uint8_t *map = nullptr;
++  static size_t size = 0, at = 0, n = 0;
++  static ino_t ino = 0;
++  if (!path)
++    return chips;
++  if (n++ % 650 == 0) {
++    struct stat st{};
++    if (stat(path, &st) == 0 && st.st_ino != ino && static_cast<size_t>(st.st_size) > 2 * Rx::kPacket) {
++      if (const int fd = open(path, O_RDONLY); fd >= 0) {
++        void *m = mmap(nullptr, static_cast<size_t>(st.st_size), PROT_READ, MAP_SHARED | MAP_POPULATE, fd, 0);
++        close(fd);
++        if (m != MAP_FAILED)
++          map = static_cast<const uint8_t *>(m), size = static_cast<size_t>(st.st_size) - Rx::kPacket, at = 0, ino = st.st_ino, std::fprintf(stderr, "trial: another file, %zu samples\n", size);
++      }
++    }
++  }
++  if (!map)
++    return chips;
++  const uint8_t *p = map + at;
++  at = (at + Rx::kPacket) % size;
++  return p;
++}
++
+ void AicCard::run() {
+   raise_priority();
+   pthread_setname_np(pthread_self(), "chip");
+@@ -168,6 +199,7 @@ void AicCard::run() {
+       next = b.sample + Rx::kPacket;
+       wsdr::BankMeta m;
+       m.fs = kFs, m.centre_hz = b.mhz * 1e6, m.paths = 1, m.gen = gen;
++      p = trial(p);
+       const std::lock_guard l(_sink->m);
+       if (!_sink->to) // (it is closed)
+         break;

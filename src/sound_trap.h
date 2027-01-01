@@ -35,7 +35,9 @@ public:
     }
   }
   // The discriminator's output, 20 MS/s, in place; it runs on from one block to the next
-  void run(float *d, size_t n) {
+  void run(float *d, size_t n) { run(d, d, n); }
+  // ... from d to o
+  void run(const float *d, float *o, size_t n) {
     // Side by side: the second notch takes each four samples as soon as the first has them. (Each four hangs on the four
     // before by the feedback: one's wait is the other's time)
     // A long block in two halves at once, as each waits for its own feedback most of the time. The second half begins kWarm samples before its first
@@ -61,7 +63,7 @@ public:
         cy = _s[0].four(z, cx, cy), cx = z;
         by = _s[1].four(ay, bx, by), bx = ay;
         dy = _s[1].four(cy, dx, dy), dx = cy;
-        std::memcpy(d + i, &by, sizeof by), std::memcpy(d + half + i, &dy, sizeof dy);
+        std::memcpy(o + i, &by, sizeof by), std::memcpy(o + half + i, &dy, sizeof dy);
       }
       ax = cx, ay = cy, bx = dx, by = dy, i = 2 * half;
     }
@@ -70,12 +72,12 @@ public:
       std::memcpy(&x, d + i, sizeof x);
       ay = _s[0].four(x, ax, ay), ax = x;
       by = _s[1].four(ay, bx, by), bx = ay;
-      std::memcpy(d + i, &by, sizeof by);
+      std::memcpy(o + i, &by, sizeof by);
     }
     _s[0].x1 = ax[3], _s[0].x2 = ax[2], _s[0].y1 = ay[3], _s[0].y2 = ay[2];
     _s[1].x1 = bx[3], _s[1].x2 = bx[2], _s[1].y1 = by[3], _s[1].y2 = by[2];
     for (Notch &s : _s) {
-      for (size_t j = i; j < n; j++) d[j] = s.one(d[j]);
+      for (size_t j = i; j < n; j++) o[j] = s.one(&s == _s ? d[j] : o[j]);
       if (!std::isfinite(s.x1 + s.x2 + s.y1 + s.y2)) s.x1 = s.x2 = s.y1 = s.y2 = 0;
     }
   }

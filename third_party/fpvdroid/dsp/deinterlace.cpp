@@ -320,6 +320,7 @@ uint32_t *FieldFrames::row(int64_t k, bool held) {
 }
 
 void FieldFrames::drawn(int64_t k, double t, PictureOpts pic) {
+  if (k >= _std->window.lit_to) return;  // (black in the frame, which may be on its way already)
   _row_t[k] = t;
   _drawn[k] = !_beside;
   if (_fields && k == _std->window.lit_to - 1) put_part(_std->window.frame_lines(), pic);

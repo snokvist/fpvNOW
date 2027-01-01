@@ -95,7 +95,8 @@ kp::FieldMerge Picture::merge() {
 
 void Picture::set_layer(PictureLayer *l) {
   std::lock_guard<std::mutex> l2(_m);
-  _layer = l, _rows = nullptr, _in_layer = -1;
+  if (l != _layer) // (the rest of the field in hand goes nowhere: a part of a picture is none)
+    _layer = l, _rows = nullptr, _way = Way::None;
 }
 
 // Each adapter's share: a moving mean, about the last half second's fields (a 0.25 s time constant)
@@ -118,9 +119,12 @@ bool Picture::into_layer(const kp::Frame &f, int only) {
   if (f.y0 == 0) {
     _rows = _layer && only >= 0 && !_rec.on() ? _layer->back(f.width, f.height) : nullptr;
     _in_layer = 0, _began = f.times.t_first;
+    _way = _rows ? Way::Layer : Way::Window;
   }
-  if (!_rows)
+  if (_way == Way::Window)
     return false;
+  if (!_rows)
+    return _in_layer = -1, true;
   if (f.y0 != _in_layer) // (rows missing: not this one)
     return _in_layer = -1, true;
   f.copy_rows(_rows, f.y0, f.y1);
@@ -144,15 +148,16 @@ void Picture::out(const kp::Frame &f, std::span<const float> rows, int only) { /
     [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
     return;
   }
-  _newest.layered = false;
-  const bool resized = _newest.px.size() != size || _newest.width != f.width;
+  // (after one in the layer there is no picture here yet, or an old one: all its rows then, as the frame has them)
+  const bool anew = std::exchange(_newest.layered, false);
+  const bool resized = anew || _newest.px.size() != size || _newest.width != f.width;
   if (resized) { // (a new size, or taken by a swap: the whole picture is new)
     _newest.px.assign(size, 0);
     _newest.width = f.width, _newest.height = f.height;
     _newest.y0 = 0, _newest.y1 = f.height;
     _newest.q.assign(f.height, kp::LineQuality::kNone);
   }
-  f.copy_rows(_newest.px.data(), f.y0, f.y1);
+  anew ? f.copy_rows(_newest.px.data(), 0, f.height) : f.copy_rows(_newest.px.data(), f.y0, f.y1);
   std::copy(rows.begin() + f.y0, rows.begin() + f.y1, _newest.q.begin() + f.y0);
   if (!_new || (f.y0 == 0 && f.finished())) // (the first since the last take; a whole field, all of it)
     _newest.t_first = f.times.t_first;
@@ -170,8 +175,10 @@ void Picture::out(const kp::Frame &f, std::span<const float> rows, int only) { /
   _new = true;
   if (f.finished())
     share(only);
+  // (where there is a layer, and it cannot take this one, whole pictures: see Host::strips in window_kms.cpp)
   const uint64_t one = 1;
-  [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
+  if (!_layer || f.finished())
+    [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
   // Recorded: a copy, strip by strip. (Whoever takes the new lines waits for it: all of it after the last ones held those up)
   if (!_rec.on()) {
     _rec_px.clear();
@@ -214,6 +221,7 @@ void Picture::none(int i, double t) {
 
 void Picture::leave(int i) {
   std::lock_guard<std::mutex> l(_m);
+  _gave &= ~(1u << i);
   _merge.leave(i);
 }
 
@@ -512,6 +520,14 @@ Adapter::~Adapter() {
   }
   _jcv.notify_one();
   _decoder_thread.join();
+  if (_sound_thread.joinable()) {
+    {
+      const std::lock_guard l(_hm);
+      _hstop = true;
+    }
+    _hcv.notify_all();
+    _sound_thread.join();
+  }
   _fe.reset(); // (its drawing's thread too, while what it draws into is there)
   _rx.close();
 }
@@ -987,19 +1003,71 @@ void Adapter::decode(const Bank &b) {
   // card's strips came late (6 to 8 % over 5 ms, under 1 % so); on a weak signal, where this thread has the most to do,
   // an 8812BU's runs differed as much among themselves as between the two
   const bool sounds = !_from || _aic; // (a simulator has none)
+  const bool traps = sounds && _pic.sound_trap() && j->d.noisy.empty();
+  bool trapped = false;
   if (sounds && _pic.sound_from(_i)) { // (the discriminator's output: 20 MS/s, of 40 or 20; before the Sound filter takes it out)
-    _fm.skip(j->d.cut.lost);
-    _fm.feed(j->d.d.data(), j->d.d.size(), [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, j->d.t_end, _fm.carrier()); });
+    if (!_aic) {
+      hear(j->d.d.data(), j->d.d.size(), j->d.cut.lost, j->d.t_end);
+    } else {
+      if (!_sound_thread.joinable())
+        _sound_thread = std::thread([this] { sound_thread(); });
+      _unheard += j->d.cut.lost;
+      Heard h;
+      bool late;
+      {
+        const std::lock_guard l(_hm);
+        late = _heard.size() >= 32;
+        if (!late && !_hspare.empty())
+          h = std::move(_hspare.back()), _hspare.pop_back();
+      }
+      if (late) { // (50 ms behind: it bridges what goes)
+        _unheard += j->d.d.size();
+      } else {
+        // (what it hears is what is there before the Sound filter, which writes to the other buffer then: no copy)
+        if (traps) {
+          h.d.resize(j->d.d.size());
+          _trap.tune(_pic.sound_carrier()), _trap.run(j->d.d.data(), h.d.data(), h.d.size());
+          h.d.swap(j->d.d), trapped = true;
+        } else {
+          h.d.assign(j->d.d.begin(), j->d.d.end());
+        }
+        h.lost = std::exchange(_unheard, 0), h.t_end = j->d.t_end;
+        const std::lock_guard l(_hm);
+        _heard.push_back(std::move(h));
+        _hcv.notify_one();
+      }
+    }
   }
   // (not while the demodulator follows a weak signal's carrier, which gives d.noisy: this thread has the most to do then,
   // and the stripes are gone from the picture long before)
-  if (sounds && _pic.sound_trap() && j->d.noisy.empty())
+  if (traps && !trapped)
     _trap.tune(_pic.sound_carrier()), _trap.run(j->d.d.data(), j->d.d.size());
   {
     std::lock_guard<std::mutex> l(_jm);
     _jobs.push_back(std::move(j));
   }
   _jcv.notify_one();
+}
+
+void Adapter::hear(const float *d, size_t n, size_t lost, double t_end) {
+  _fm.skip(lost);
+  _fm.feed(d, n, [&](const auto &block, bool silent) { _pic.sound(block.data(), block.size(), silent, t_end, _fm.carrier()); });
+}
+
+void Adapter::sound_thread() {
+  raise_priority();
+  pthread_setname_np(pthread_self(), "sound");
+  for (std::unique_lock l(_hm);;) {
+    _hcv.wait(l, [&] { return _hstop || !_heard.empty(); });
+    if (_hstop)
+      return;
+    Heard h = std::move(_heard.front());
+    _heard.pop_front();
+    l.unlock();
+    hear(h.d.data(), h.d.size(), h.lost, h.t_end);
+    l.lock();
+    _hspare.push_back(std::move(h));
+  }
 }
 
 void Adapter::drain() {

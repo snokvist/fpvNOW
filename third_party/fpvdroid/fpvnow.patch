@@ -211,7 +211,7 @@ index 573837b..45dfd6d 100644
        const v4f kr = krs[i / 4 % 2], ki = kis[i / 4 % 2];
        const v4f x0 = load4(x + 2 * i), x1 = load4(x + 2 * i + 4), y0 = load4(y + 2 * i), y1 = load4(y + 2 * i + 4);
 diff --git a/third_party/fpvdroid/dsp/deinterlace.cpp b/third_party/fpvdroid/dsp/deinterlace.cpp
-index 768ff24..26a0130 100644
+index 768ff24..0f83bed 100644
 --- a/third_party/fpvdroid/dsp/deinterlace.cpp
 +++ b/third_party/fpvdroid/dsp/deinterlace.cpp
 @@ -35,6 +35,8 @@ inline v16b all16(uint8_t x) { return v16b{} + x; }
@@ -299,7 +299,15 @@ index 768ff24..26a0130 100644
    if (!_fields && _have_a && _have_b) {
      weave(_a.data(), _b.data(), _w, _std->window.lines, _frame.now->data());
      emit(0, H, {});
-@@ -289,26 +331,33 @@ void FieldFrames::drawn(int64_t k, double t, PictureOpts pic) {
+@@ -278,6 +320,7 @@ uint32_t *FieldFrames::row(int64_t k, bool held) {
+ }
+ 
+ void FieldFrames::drawn(int64_t k, double t, PictureOpts pic) {
++  if (k >= _std->window.lit_to) return;  // (black in the frame, which may be on its way already)
+   _row_t[k] = t;
+   _drawn[k] = !_beside;
+   if (_fields && k == _std->window.lit_to - 1) put_part(_std->window.frame_lines(), pic);
+@@ -289,26 +332,33 @@ void FieldFrames::drawn(int64_t k, double t, PictureOpts pic) {
  // Frame lines [_part_y, y1) of the field in hand into the frame, interpolated (smooth lines) or each of the field's
  // lines twice, over the picture before, and the frame to the sink with those lines new.
  void FieldFrames::put_part(int y1, PictureOpts pic) {
@@ -344,7 +352,7 @@ index 768ff24..26a0130 100644
  }
  
  // When the field rows in frame lines [y0, y1) were taken (LineTimes: of the first and the last of them drawn)
-@@ -325,11 +374,11 @@ void FieldFrames::emit(int y0, int y1, const LineTimes &t) {
+@@ -325,11 +375,11 @@ void FieldFrames::emit(int y0, int y1, const LineTimes &t) {
    const int H = _std->window.frame_lines();
    const bool done = y1 >= H;
    if (done) {

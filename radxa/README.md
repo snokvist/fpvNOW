@@ -7,7 +7,7 @@ adapter, the board's own Wi-Fi chip** (AIC8800D80) as the receiver. That part is
 | Step | |
 |---|---|
 | 1. Reception | done, in waybeam-sdr #139 |
-| 2. fpvDROID's analog decoder in real time | a strong PAL signal: yes. A weak one: not yet |
+| 2. fpvDROID's analog decoder in real time | a strong PAL signal: yes. A weak one: in a dry run, yes, with little to spare |
 | 3. The picture on the screen | works live, in fpvNOW too |
 | 4. The light drawing work on the graphics chip, for weak signals in real time | after that |
 | 4. The `Card` for this adapter, menu, sound; then ExpressLRS and HDZero | open |
@@ -89,8 +89,27 @@ filters for it (demod() -90 ms, 0.2 dB worse at 1 dB, 0.1 better at 5 and 3), 10
   | the fields put together on a third thread, the sound filter in two halves at once | 12 ms, now and then 40 | under 1 % |
   | a 16th of the samples for the S/N figure | not noted | none in 35 s (33 blocks at the start) |
 
-  Measured by `tools/prof.cpp` and `tools/prof.py` (where each thread spends its time). Not solved: noise and weak signals, where the decoder still
-  wants more than there is, so it skips; the start, some 0.05 s.
+  Measured by `tools/prof.cpp` and `tools/prof.py` (where each thread spends its time). Not solved: noise alone, where it
+  skips; the start, some 0.05 s.
+- **fpvNOW on a weak signal, a dry run** (2027-01-01; `trials/11`, `tools/weak_files.py`): all of it live on the board, receiver, screen and sound, but the
+  samples a recording's (1.44 s in a loop) with white noise added. About 7 s each; the delay is from the capture of a picture's last line to the screen.
+  The load is the kernel's count, in % of a core:
+
+  | C/N | pictures a second | delay, middle / 99 % / most | demod | decode | draw | weave |
+  |---|---|---|---|---|---|---|
+  | as recorded | 50.0 | 9.7 / 29.7 / 29.7 ms | 76 | 92 | 70 | 43 |
+  | 8 dB | 50.1 | 15.8 / 25.8 / 26.0 ms | 78 | 90 | 79 | 47 |
+  | 5 dB | 49.2 | 17.2 / 32.8 / 87.0 ms | 97 | 92 | 81 | 48 |
+  | 3 dB | 49.9 | 10.2 / 30.2 / 30.3 ms | 94 | 92 | 81 | 50 |
+  | noise alone | (24.8) | 40.8 / 60.8 / 65.3 ms | 82 | 78 | 35 | 21 |
+
+  The middle depends on how the fields fall on the refreshes (10 ms apart). So a weak signal is in real time, with little to spare: demod and decode are
+  one thread each and nearly full, and at a lower clock (heat) they would not do. At 5 dB 50 blocks were skipped once, as the stopped sound card was opened
+  again. (The kernel stops the stream on purpose when a screen is plugged in or its mode is set, hdmi-codec.c: it is opened again after 0.2 s now.) Not in it: fading, a moving transmitter, interference.
+  Since then the sound's decoder has a thread of its own (`Adapter::sound_thread`), and hears the buffer that the Sound filter leaves: at 5 dB demod 73,
+  decode 89, draw 81, weave 45, sound 32; 50 pictures a second, 99 % within 31 ms. All of it together is no less work, and decode is the limit now.
+  The clocks, tried at 5 dB (`devfreq`, `cpufreq`): the memory is at its highest by itself; held there, or the graphics chip or the processor at theirs,
+  nothing changes that can be seen. Tried and dropped: the sound's mixer in two steps (as many multiplications, 206 ms in place of 212).
 - **Digital, for later**: the board has Rockchip's `librockchip_mpp` and no GStreamer element for it. waybeam-hub shows the way: the decoder writes
   NV12 pictures straight into the display's buffers, no copy at all. `Screen` needs a second kind of buffer for that.
 
@@ -104,7 +123,8 @@ and they are drawn by that chip anyway. Weak signal recovery needs the lines jus
 ## Next
 
 1. The built-in receiver as one of fpvNOW's adapters: then the live picture in its window, with the menu.
-2. Smooth lines, noise filter and colour conversion as shaders, against the processor's pictures.
+2. The two full threads: the sound's decoder and filter (near half of demod on a weak signal) onto a thread of their own. Smooth lines, noise filter and
+   colour conversion as shaders relieve the other two threads only: less urgent than it seemed.
 3. Weak signal: the sync path at a quarter of its samples (about -120 ms, a guess), trial 09, clang (demod() -10 to -17 %, decode() -7 to -10 %).
 4. fpvNOW's sink asks the front end for its `stats()`: with `draw_thread` that reads the tracking's state from another thread. To be solved
    before it is switched on (`dsp/video.h`).
