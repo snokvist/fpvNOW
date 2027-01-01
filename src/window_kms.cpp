@@ -212,6 +212,7 @@ struct Kms : Host {
     settle();
     if ((asked.w || asked.hz > 0) ? !change(asked.w, asked.h, asked.hz) && !change(0, 0, 0) : !change(0, 0, 0))
       std::fprintf(stderr, "screen: none of its modes works: %s\n", std::strerror(errno));
+    modes_new = true;
     std::fprintf(stderr, "screen: %s\n", about().c_str());
   }
 

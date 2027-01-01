@@ -51,6 +51,10 @@ int main() {
     fpv::ScreenModes other({1280, 720, 60}, modes, set, [](const ScreenMode &) {});
     other.begin();
     CHECK(other.at() == 0 && on.same({1920, 1080, 144}));
+    refuse = false, other.again(); // the one it was chosen for comes later
+    CHECK(on.same({1280, 720, 60}) && other.at() == 5 && !other.trial());
+    other.pick(6, 500), other.again(); // (one on trial stays on trial)
+    CHECK(other.trial() && other.tick(515) && on.same({1280, 720, 60}));
   }
   { // many: no longer than fits, and the one that is on is there
     std::vector<ScreenMode> many;

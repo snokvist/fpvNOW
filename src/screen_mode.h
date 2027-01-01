@@ -26,12 +26,21 @@ public:
   static constexpr size_t kMost = 11;  // in the list, Auto too
   // chosen: Settings' (kept is told when another one is); ask: what there is (none: not ours to set); set: false: refused, and the screen is as it was
   ScreenModes(ScreenMode chosen, std::function<std::vector<ScreenMode>()> ask, std::function<bool(const ScreenMode &)> set, std::function<void(const ScreenMode &)> kept)
-      : _chosen(chosen), _ask(std::move(ask)), _set(std::move(set)), _kept(std::move(kept)) {}
+      : _saved(chosen), _ask(std::move(ask)), _set(std::move(set)), _kept(std::move(kept)) {}
   // The start: the one chosen, else (another screen) by itself
   void begin() {
+    _chosen = _saved;
     if (_chosen.w > 0 && !_set(_chosen))
       _chosen = {}, _set(_chosen);
     look();
+  }
+  // Another screen, or only now it has said what it can: its list, and the one chosen where it has it
+  void again() {
+    _refused.clear();
+    if (trial())
+      look();
+    else
+      begin();
   }
   bool any() const { return !_all.empty(); }
   const std::vector<ScreenMode> &list() const { return _list; } // Auto first
@@ -52,7 +61,7 @@ public:
   }
   void keep() {
     if (trial())
-      _until = 0, _chosen = _new, _kept(_chosen);
+      _until = 0, _saved = _chosen = _new, _kept(_saved);
   }
   bool tick(double t) { // often: true: the one before is back
     if (!trial() || t < _until)
@@ -95,7 +104,7 @@ private:
     const auto it = std::find_if(_all.begin(), _all.end(), [](const ScreenMode &m) { return m.now; });
     return it == _all.end() ? ScreenMode{} : *it;
   }
-  ScreenMode _chosen, _new;
+  ScreenMode _saved, _chosen, _new; // (_chosen: by itself where this screen does not have the saved one)
   std::function<std::vector<ScreenMode>()> _ask;
   std::function<bool(const ScreenMode &)> _set;
   std::function<void(const ScreenMode &)> _kept;

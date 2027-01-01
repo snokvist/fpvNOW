@@ -549,6 +549,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       if (!(o == ov))
         ov = std::move(o), dirty = true;
       p.menu->tick(ov.menu, now);
+      if (p.host->modes_new) // (a screen plugged in or switched on later)
+        p.host->modes_new = false, p.screen->again(), dirty = true;
       if (p.screen->tick(now) || p.screen->trial()) // (its seconds are counted down in the menu)
         dirty = true;
       const hdz::Osd g = osd::grid(ov, now);

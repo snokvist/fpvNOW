@@ -36,6 +36,7 @@ struct Host {
   virtual void set_vsync(bool on) = 0;
   // What the screen and the board can show, for the menu; empty: the system's business
   virtual std::vector<ScreenMode> modes() { return {}; }
+  bool modes_new = false; // (set by the host: they are other ones since; the window asks again)
   // 0 0 0: by itself; hz 0: the highest of that size. Impl's w and h are the new ones after it. False: refused, the one before stays
   virtual bool set_mode(int, int, double) { return false; }
   // Swaps, with field's record (nullptr: no field in it) for the server to report on; returns the time it was swapped
