@@ -24,6 +24,7 @@ class Recorder {
 public:
   Recorder();
   ~Recorder(); // (ends the file)
+  void say(const std::string &what); // where its state is shown, for some seconds
   void toggle(bool wide); // begins a recording, or ends it (wide: analog's shape, 16:9 not 4:3)
   void end();             // ... ends it, if there is one
   bool on() const;
@@ -53,7 +54,6 @@ private:
   bool open(const Item &first, std::string &why);
   void close();
   void give_up(const std::string &why); // (the recording ended, by itself)
-  void say(const std::string &what);
   bool jumped(double t) const { return t < _last - 1 || t > _last + 60; }
   void silence(double until);
   void push_sound(std::vector<uint8_t> piece);

@@ -40,9 +40,12 @@ int main() {
   want(is("fde60000.gpu", "simple_ondemand") && is("policy0", "interactive"), "put back at its end");
   const pid_t p = fork();
   if (p == 0) {
+    setpgid(0, 0);
+    for (const int s : {SIGHUP, SIGINT, SIGTERM})
+      signal(s, [](int) {}); // (not SIG_IGN: the keeper would have that from here)
     const fpv::BoardClocks c({fpv::BoardClocks::Graphics, fpv::BoardClocks::Processor}, dir, dir);
-    pause();
-    _exit(0);
+    for (;;)
+      pause();
   }
   const auto soon = [&](const char *what) {
     for (int i = 0; i < 200 && !is("fde60000.gpu", what); i++)
@@ -50,8 +53,12 @@ int main() {
     return is("fde60000.gpu", what);
   };
   want(soon("performance"), "held by another program");
+  usleep(300000); // (the keeper's shell is up)
+  for (const int s : {SIGHUP, SIGINT, SIGTERM})
+    kill(-p, s);
+  usleep(100000);
   kill(p, SIGKILL), waitpid(p, nullptr, 0);
-  want(soon("simple_ondemand") && (usleep(50000), is("policy0", "interactive")), "put back when that is killed");
+  want(soon("simple_ondemand") && (usleep(50000), is("policy0", "interactive")), "put back when that is killed, after signals to all of its group");
   const fpv::BoardClocks none({fpv::BoardClocks::Graphics}, dir / "nothing", dir / "nothing");
   fs::remove_all(dir);
   return bad != 0;

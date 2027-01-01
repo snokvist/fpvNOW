@@ -242,6 +242,7 @@ void Window::run(MenuActions actions, int, const std::function<bool(Field &)> &,
 Recorder::Recorder() = default;
 Recorder::~Recorder() = default;
 void Recorder::toggle(bool) {}
+void Recorder::say(const std::string &) {}
 void Recorder::end() {}
 bool Recorder::on() const { return false; }
 Recorder::State Recorder::state() const { return {}; }

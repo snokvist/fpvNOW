@@ -159,7 +159,12 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   };
   MenuActions actions;
   actions.quit = [&] { stop = true; };
-  actions.record = [&] { recorder.toggle(s.wide); };
+  actions.record = [&] {
+    if (!recorder.on() && card && card->plain() > 0) // (a small board: the picture never comes by here)
+      recorder.say("Sim's picture is not recorded here");
+    else
+      recorder.toggle(s.wide);
+  };
   actions.sound = sound_on;
   actions.tune = tune;
   // The one that scans: the first on the picture, the computer's own card where there is none on USB
@@ -607,7 +612,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         m.tone = MenuState::Tone::Idle;
       } else if (o_sim && !card->words().empty()) {
         o.status = card->words();
-        m.headline = "No game";
+        m.headline = card->game().empty() ? "No game" : "No picture";
         m.tone = MenuState::Tone::Idle;
       } else if (o_sim) {
         o.status = "No picture from the game";

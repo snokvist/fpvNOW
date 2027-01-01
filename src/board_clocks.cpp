@@ -39,8 +39,8 @@ BoardClocks::BoardClocks(const std::vector<Part> &parts, const std::string &devi
     p == Processor ? look(processor, "policy") : look(devices, p == Graphics ? "gpu" : p == Memory ? "dmc" : "rkvdec");
   int ends[2];
   if (!clocks.empty() && pipe2(ends, O_CLOEXEC) == 0) {
-    // the keeper: a shell, which has nothing of this program's memory. It begins deaf: what ends fpvNOW is often sent to all of its group
-    std::vector<std::string> words{"sh", "-c", "cat > /dev/null; while [ $# -gt 1 ]; do printf %s \"$1\" > \"$2\"; shift 2; done", "fpvnow-clocks"};
+    // the keeper: a shell, which has nothing of this program's memory. It is deaf, from its beginning on: what ends fpvNOW is often sent to all of its group
+    std::vector<std::string> words{"sh", "-c", "trap '' HUP INT QUIT TERM; read x; while [ $# -gt 1 ]; do printf %s \"$1\" > \"$2\"; shift 2; done", "fpvnow-clocks"};
     for (const Clock &c : clocks)
       words.insert(words.end(), {c.was, c.file});
     std::vector<char *> argv;
