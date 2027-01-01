@@ -520,7 +520,7 @@ struct Kms : Host, PictureLayer {
       const std::lock_guard g(lm);
       l_next = l = std::exchange(l_ready, -1); // (at once: in none of the three it would be free, and the decoder could begin to draw into it meanwhile)
     }
-    const bool layer = under && (l >= 0 || at_new), hide = layer && !at.w;
+    const bool layer = under && (l >= 0 || (at_new && (at.w || ready.bo))), hide = layer && !at.w; // (hidden only with the window's picture that takes its place)
     if (!ready.bo && !layer)
       return;
     const int b = l >= 0 ? l : l_on;
@@ -568,6 +568,8 @@ struct Kms : Host, PictureLayer {
     }
     drop(ready, 0); // (the next picture tries again)
     p->waiting = false;
+    if (err == EBUSY) // (it passes: the window again)
+      p->dirty = true;
   }
   void flipped(double when) { // when: on the display's clock (CLOCK_MONOTONIC)
     if (!busy)
@@ -764,9 +766,7 @@ struct Kms : Host, PictureLayer {
     }
     if (x == at.x && y == at.y && w == at.w && h == at.h)
       return;
-    at = {x, y, w, h}, at_new = true;
-    if (!w && !busy)
-      flip();
+    at = {x, y, w, h}, at_new = true; // (shown, or hidden, with the window's next drawing: no hole before that)
   }
   uint8_t *back(int w, int h) override { // (the decoder's thread)
     const std::lock_guard g(lm);

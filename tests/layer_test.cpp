@@ -361,7 +361,7 @@ int main() {
     put(k, m2, 242), refresh(k);
     k.layer_at(0, 0, 0, 0);
     check(m2.held() == 1, "hiding: held until it is off the screen");
-    refresh(k);
+    k.swap(nullptr), refresh(k); // (the window's drawing in its place)
     check(on_layer() == 0 && m2.held() == 0 && std::none_of(g.fbs.begin(), g.fbs.end(), [](const auto &f) { return f.second.format == kNv12; }), "hidden: nothing is held, no framebuffer kept");
     put(k, m2, 243), refresh(k);
     check(on_layer() == 0, "one that comes meanwhile is not seen");
@@ -411,6 +411,12 @@ int main() {
       check(on_layer() != 0 && at(kWindow, "FB_ID") != window && shown.back() == 700, "... then both at the same refresh");
       refresh(k);
     }
+    // hidden: not before the window's picture is there
+    k.layer_at(0, 0, 0, 0), refresh(k);
+    check(!g.pending && on_layer() != 0, "hidden: the picture stays until the window has one in its place");
+    k.swap(nullptr), refresh(k);
+    check(on_layer() == 0, "... then it goes with it");
+    k.layer_at(240, 0, 1440, 1080), analog(576, 750), k.layer_show(), refresh(k);
     // a display that refuses the analog pictures' layer
     g.refuse = true;
     const uint64_t last = at(kWindow, "FB_ID");
