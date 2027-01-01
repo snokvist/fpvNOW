@@ -566,8 +566,9 @@ index caeea26..b8ae3f0 100644
    constexpr int kN = N::kN, kSide = 4, kPass = kSide * kN;
    static_assert(kPass <= kDiscriminatorOver);
 diff --git a/third_party/fpvdroid/dsp/draw_stage.h b/third_party/fpvdroid/dsp/draw_stage.h
-index e69de29..7b42f72 100644
---- a/third_party/fpvdroid/dsp/draw_stage.h
+new file mode 100644
+index 0000000..7b42f72
+--- /dev/null
 +++ b/third_party/fpvdroid/dsp/draw_stage.h
 @@ -0,0 +1,214 @@
 +// fpvDROID decoder: the drawing half of decode(), which may have a thread of its own (DecoderOpts::draw_thread).
@@ -1159,8 +1160,9 @@ index e551668..1563390 100644
  inline v4u rgb_px(v4f r, v4f g, v4f b) { return 0xff000000u | byte_of(b) << 16 | byte_of(g) << 8 | byte_of(r); }
  inline v4u grey_px(v4f y) {
 diff --git a/third_party/fpvdroid/dsp/vec8.h b/third_party/fpvdroid/dsp/vec8.h
-index e69de29..6183108 100644
---- a/third_party/fpvdroid/dsp/vec8.h
+new file mode 100644
+index 0000000..6183108
+--- /dev/null
 +++ b/third_party/fpvdroid/dsp/vec8.h
 @@ -0,0 +1,28 @@
 +// fpvNOW: eight floats at a time, for the few passes that take the most time, where the processor has AVX2 and FMA (the build

@@ -100,11 +100,13 @@ drmModeResPtr drmModeGetResources(int) {
   return &r;
 }
 void drmModeFreeResources(drmModeResPtr) {}
+uint32_t screen_mm = 500; // (0: a screen that does not say how large it is)
+int asked_screen = 0;
 drmModeConnectorPtr drmModeGetConnector(int, uint32_t) {
   static drmModeModeInfo modes[2] = {mode(1920, 1080), mode(1280, 720)};
   static uint32_t encoder = 7;
   static drmModeConnector k{};
-  k.connector_id = kConnector, k.connection = DRM_MODE_CONNECTED, k.count_modes = 2, k.modes = modes, k.count_encoders = 1, k.encoders = &encoder, k.mmWidth = 500;
+  k.connector_id = kConnector, k.connection = DRM_MODE_CONNECTED, k.count_modes = 2, k.modes = modes, k.count_encoders = 1, k.encoders = &encoder, k.mmWidth = screen_mm, asked_screen++;
   return &k;
 }
 void drmModeFreeConnector(drmModeConnectorPtr) {}
@@ -438,6 +440,21 @@ int main() {
     check(k.layer() && !put(k, m, 1) && m.held() == 0, "no plane for NV12: said, not held");
     check(put(k, game, 2), "but a game's picture is taken");
     refresh(k);
+  }
+  g = {};
+  {
+    screen_mm = 0;
+    Kms k(*p);
+    asked_screen = 0;
+    double t = k.look_at;
+    for (int i = 0; i < 100 && k.look_at > 0; i++)
+      k.look(t = k.look_at, false);
+    check(asked_screen == Kms::kAsks && k.look_at == 0, "a screen that never says what it is: asked ten times, then left alone: " + std::to_string(asked_screen));
+    k.look(t, true);
+    check(k.look_at > t, "until something is plugged in");
+    screen_mm = 500;
+    k.look(k.look_at, false);
+    check(k.known && k.look_at == 0, "and then it has said it");
   }
   return g_fail != 0;
 }

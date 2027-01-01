@@ -55,7 +55,7 @@ in_root --ro-bind "$SRC" /src --bind "$C/build" /build -- bash -ec "
 in_root --ro-bind "$SRC" /src --bind "$C/build-v3" /build -- bash -ec "
   cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_C_FLAGS=-march=x86-64-v3 -DCMAKE_CXX_FLAGS=-march=x86-64-v3 \
     -DCMAKE_EXE_LINKER_FLAGS='-static-libstdc++ -static-libgcc' -DFPVNOW_MT_SDR:STRING=waybeam-sdr/mediatek
-  nice cmake --build /build -j $(nproc) --target fpvnow \$(cd /src/tests && for t in *_test.cpp; do echo \${t%.cpp}; done)" > "$C/build-v3.log" 2>&1 || { tail -30 "$C/build-v3.log"; exit 1; }
+  nice cmake --build /build -j $(nproc) --target fpvnow tests" > "$C/build-v3.log" 2>&1 || { tail -30 "$C/build-v3.log"; exit 1; }
 for b in build build-v3; do # (77: skipped)
   for t in "$C/$b"/*_test; do "$t" > "$C/test.log" 2>&1 || [ $? = 77 ] || { tail -5 "$C/test.log"; echo "test ${t##*/} failed ($b)"; exit 1; }; done
 done

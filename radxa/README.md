@@ -1,6 +1,7 @@
 # fpvNOW on a Radxa Zero 3W
 
-Work in progress: nothing of this is in the program yet. The goal is fpvNOW on a small board (RK3566, 4 x Cortex-A55, 1 GB) with **one
+It is in the program: `src/window_kms.cpp`, `aic_card.*`, `mpp.*`, built with `-DFPVNOW_KMS=ON`; docs/build.md has the package. This page is how it came
+about, with the figures. The goal: fpvNOW on a small board (RK3566, 4 x Cortex-A55, 1 GB) with **one
 adapter, the board's own Wi-Fi chip** (AIC8800D80) as the receiver. That part is waybeam-sdr's
 ([#139](https://github.com/snokvist/waybeam-sdr/pull/139)): 20 or 40 MS/s, `Receiver` with pid 0x0082.
 
@@ -9,8 +10,8 @@ adapter, the board's own Wi-Fi chip** (AIC8800D80) as the receiver. That part is
 | 1. Reception | done, in waybeam-sdr #139 |
 | 2. fpvDROID's analog decoder in real time | a strong PAL signal: yes. A weak one: in a dry run, yes, with little to spare |
 | 3. The picture on the screen | works live, in fpvNOW too |
-| 4. The light drawing work on the graphics chip, for weak signals in real time | after that |
-| 4. The `Card` for this adapter, menu, sound; then ExpressLRS and HDZero | open |
+| 4. The `Card` for this adapter, menu, sound, ExpressLRS in Digital and Sim | done |
+| 5. The light drawing work on the graphics chip; HDZero | open |
 
 ## The decoder on the board (2026-12-31)
 
@@ -146,12 +147,9 @@ and they are drawn by that chip anyway. Weak signal recovery needs the lines jus
 
 ## Next
 
-1. The built-in receiver as one of fpvNOW's adapters: then the live picture in its window, with the menu.
-2. The two full threads: the sound's decoder and filter (near half of demod on a weak signal) onto a thread of their own. Smooth lines, noise filter and
+1. The two full threads: smooth lines, noise filter and
    colour conversion as shaders relieve the other two threads only: less urgent than it seemed.
-3. Weak signal: the sync path at a quarter of its samples (about -120 ms, a guess), trial 09, clang (demod() -10 to -17 %, decode() -7 to -10 %).
-4. fpvNOW's sink asks the front end for its `stats()`: with `draw_thread` that reads the tracking's state from another thread. To be solved
-   before it is switched on (`dsp/video.h`).
+2. Weak signal: the sync path at a quarter of its samples (about -120 ms, a guess), trial 09, clang (demod() -10 to -17 %, decode() -7 to -10 %).
 
 ## Tools
 

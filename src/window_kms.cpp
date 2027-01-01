@@ -141,6 +141,8 @@ struct Kms : Host, PictureLayer {
   int plugs = -1;        // the kernel's word of a screen plugged in or out
   bool known = false;    // the screen has said what it is
   double look_at = 0;    // (steady_s) ask it again then
+  int asks = 0;          // ... so often since something was plugged in: each holds the pictures up
+  static constexpr int kAsks = 10; // (30 s: a few never say it)
   struct {
     int w = 0, h = 0;
     double hz = 0;
@@ -245,7 +247,7 @@ struct Kms : Host, PictureLayer {
   // Something was plugged, or the screen has not said yet what it is (a few kinds say nothing while they wake up; the kernel then offers
   // the modes that every screen has)
   void look(double at, bool plugged) {
-    look_at = at + 3;
+    look_at = at + 3, asks = plugged ? 0 : asks + 1;
     const bool was = known;
     const std::vector<drmModeModeInfo> before = _modes;
     if (!read_modes()) {
@@ -254,7 +256,7 @@ struct Kms : Host, PictureLayer {
       return;
     }
     sort_modes();
-    if (known)
+    if (known || asks >= kAsks)
       look_at = 0;
     if (!plugged && known == was)
       return;
