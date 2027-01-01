@@ -16,7 +16,7 @@ constexpr int kLowest = 2407, kHighest = 2472, kStep = 5;
 void ElrsHopper::feed(const int8_t *iq, size_t n, uint64_t sample, double utc_end, std::vector<Packet> &pk, int link) {
   const uint64_t first = (sample + 3) / 4, end = (sample + n + 3) / 4; // (every fourth, by their own numbers: a hole does not shift them)
   if (_next != ~0ull && first > _next)
-    _scan.gap(first - _next), _slots.gap(first - _next);
+    _scan.gap(first - _next), _slots.gap(first - _next, true);
   _next = end, _t = static_cast<double>(end) / kFoldFs;
   // ElrsSlots::kShift: ten of them are once round
   static const auto turn = [] {
@@ -32,11 +32,13 @@ void ElrsHopper::feed(const int8_t *iq, size_t n, uint64_t sample, double utc_en
     _few[i] = {re * c - im * s, re * s + im * c};
   }
   pk.clear();
-  if (scans || _slots.follows() < 0)
+  if (scans || _slots.follows() < 0 || _t > _last + kMissed)
     _scan.feed(_few.data(), _few.size(), _t, utc_end, pk);
   else
     _scan.gap(_few.size());
   _slots.feed(_few.data(), nullptr, _few.size(), _t, utc_end, pk, link);
+  if (const uint64_t n_read = _slots.counts().read; n_read != _read)
+    _read = n_read, _last = _t;
 }
 
 bool ElrsHopper::tune(Tune &t) {

@@ -28,7 +28,8 @@ public:
   bool tune(Tune &t);
   static constexpr double kAhead = 0.03; // s
   const ElrsSlots &slots() const { return _slots; }
-  bool scans = true; // also while a link is followed (for the others, and a change of its rate)
+  bool scans = true; // also while a link is followed (for the others); else only when nothing of it was read for kMissed
+  static constexpr double kMissed = 0.1; // s
 
 private:
   studio::elrs::Scanner _scan;
@@ -37,6 +38,8 @@ private:
   uint64_t _next = ~0ull; // the sample due next, of every fourth
   double _t = 0;          // the last one's time: their number / 5 million
   int _mhz = kHome;       // the last tune's
+  uint64_t _read = 0;     // packets of the link,
+  double _last = 0;       // ... and the time of the last one (s)
   double _sure = 0;       // up to here (s) all hops lie within it
 };
 

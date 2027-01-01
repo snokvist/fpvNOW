@@ -44,8 +44,8 @@ public:
   void feed(const uint64_t *words, bool both, size_t n, double t_end, double utc_end, std::vector<studio::elrs::Packet> &pk, int link);
   // The Scanner's samples a second then: of one antenna 20 million (every fourth), of two 10 (every second)
   static constexpr double scan_fs(double fs) { return fs == 80e6 ? 20e6 : 10e6; }
-  // Samples were lost before the next feed: how many
-  void gap(uint64_t lost);
+  // Samples were lost before the next feed: how many. about: only to some 10 us (an AIC8800D80, at each tune)
+  void gap(uint64_t lost, bool about = false);
   int follows() const; // the link; -1: none yet
   // Where a link that is followed is next, for a receiver that does not hear the whole band (elrs_hopper.h): the hop after the one of the last packet read, or
   // `later` ones after that. t: when its first packet begins, on the clock of feed's t_end; quiet: s without a packet before it

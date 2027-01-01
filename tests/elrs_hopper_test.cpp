@@ -21,7 +21,8 @@ std::mutex &fftw_plan_mutex() { // (in fpvnow: src/elrs_links.cpp)
 }
 } // namespace studio
 
-static bool follow(int rate, double ppm, const char *phrase, double wobble) {
+// scans: ElrsHopper::scans, once it follows
+static bool follow(int rate, double ppm, const char *phrase, double wobble, bool scans) {
   constexpr double fs = ElrsHopper::kFs;
   const double secs = rate <= 100 ? 14 : 8;
   const Mode &m = *mode_for(rate);
@@ -37,6 +38,8 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble) {
   std::vector<int8_t> x(2 * 30976);
   for (auto &v : hiss) v = {g(rng), g(rng)};
   ElrsHopper h;
+  double slip = 0; // the chip's sample numbers fall behind at each tune: it counts the hole in 256s, cut off twice, and not its recorder's start (MEASURED: 4 to 6 us each)
+  uint64_t said = 0;
   std::vector<Packet> pk;
   long slot = -1, wrong = 0, read = 0, at0 = -1, last = -1, longest = 0, tunes = 0;
   double work = 0;
@@ -48,7 +51,7 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble) {
     // A tune: the packet begun is lost, and then some. The stream goes on with a block of its own
     size_t n = x.size() / 2;
     if (!told.empty() && told[0].first < t + n + static_cast<uint64_t>(0.4e-3 * fs)) // (0.4 ms: so long it hears nothing at least)
-      mhz = told[0].second, t = std::max(t, told[0].first), told.erase(told.begin());
+      mhz = told[0].second, t = std::max(t, told[0].first), told.erase(told.begin()), slip += ((u(rng) + u(rng)) * 12.8e-6 - 6.5e-6) * fs;
     for (size_t i = 0; i < n; i++) {
       const uint64_t now = t + i;
       while (static_cast<double>(now) >= 1000 + static_cast<double>(slot + 1) * period) { // the transmitter's next slot
@@ -90,7 +93,9 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble) {
     t += n;
     timespec a, b;
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &a);
-    h.feed(x.data(), n, t - n, static_cast<double>(t) / fs, pk, -1);
+    said = static_cast<uint64_t>(static_cast<double>(t) - slip);
+    h.scans = scans;
+    h.feed(x.data(), n, said - n, static_cast<double>(t) / fs, pk, -1);
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &b);
     work += static_cast<double>(b.tv_sec - a.tv_sec) + 1e-9 * static_cast<double>(b.tv_nsec - a.tv_nsec);
     for (const Packet &p : pk) {
@@ -104,7 +109,7 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble) {
       if (p.type == kSticks) wrong += sticks[static_cast<size_t>(k)] != c[0];
     }
     for (ElrsHopper::Tune to; h.tune(to);) {
-      const double by = to.by ? static_cast<double>(to.by) + (u(rng) - 0.5) * 2 * wobble * fs : static_cast<double>(t) + 3e-3 * fs;
+      const double by = to.by ? static_cast<double>(to.by) + slip + (u(rng) - 0.5) * 2 * wobble * fs : static_cast<double>(t) + 3e-3 * fs;
       told.push_back({static_cast<uint64_t>(by), to.mhz}), tunes++;
     }
   }
@@ -112,7 +117,7 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble) {
   const long due = at0 < 0 ? 0 : (slot - at0 + 1) - (slot / 8 - at0 / 8);
   const double share = due ? 100.0 * static_cast<double>(read) / static_cast<double>(due) : 0, least = rate <= 100 ? 97 : rate <= 250 ? 80 : 72;
   const bool ok = h.slots().follows() == (seed16 & 0x3FFF) && !wrong && share > least && static_cast<double>(at0) * period < 6 * fs;
-  std::printf("%s %3d Hz %+.0f ppm, tunes out by %.1f ms: reads from %.2f s on, %ld of %ld (%.1f %%; its own count %llu of %llu), at most %ld in a row missed, %ld tunes, %ld wrong; %.1f %% of a core\n", ok ? "ok  " : "FAIL", rate, ppm, 1e3 * wobble,
+  std::printf("%s %3d Hz %+.0f ppm, tunes out by %.1f ms%s: reads from %.2f s on, %ld of %ld (%.1f %%; its own count %llu of %llu), at most %ld in a row missed, %ld tunes, %ld wrong; %.1f %% of a core\n", ok ? "ok  " : "FAIL", rate, ppm, 1e3 * wobble, scans ? "" : ", no search",
               static_cast<double>(at0) * period / fs, read, due, share, static_cast<unsigned long long>(c.read), static_cast<unsigned long long>(c.slots), longest, tunes, wrong, 100 * work / secs);
   return ok;
 }
@@ -120,8 +125,8 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble) {
 int main() {
   std::vector<std::future<bool>> all;
   for (const int rate : {50, 100, 150, 250, 333, 500})
-    for (const double wobble : {0.0, 0.5e-3})
-      all.push_back(std::async(std::launch::async, follow, rate, rate % 100 ? 12.0 : -12.0, rate % 100 ? "test phrase" : "another phrase", wobble));
+    for (const bool scans : {true, false})
+      all.push_back(std::async(std::launch::async, follow, rate, rate % 100 ? 12.0 : -12.0, rate % 100 ? "test phrase" : "another phrase", scans ? 0.0 : 0.3e-3, scans));
   bool ok = true;
   for (auto &a : all) ok &= a.get();
   return !ok;

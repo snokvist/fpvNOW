@@ -499,6 +499,11 @@ struct ElrsSlots::Impl {
       late_ -= lag, unsure = waited = theirs.known = false;
       return true;
     }
+    for (const double off : {-1.5 * kWobble * kChip, 1.5 * kWobble * kChip})
+      if (loose && slot(s, p, off)) {
+        late_ += off;
+        return true;
+      }
     return false;
   }
   bool slot(long s, Packet &p, double later) {
@@ -564,13 +569,20 @@ struct ElrsSlots::Impl {
     if (!r.emitter && counts.read % 16 == 0)
       e = 0.3 * std::clamp(apart(from, 0.2, 0.2), -0.3, 0.3), carrier(e);
     late *= kChip;
-    period = std::clamp(period + 0.002 * late, m->slot_us * 5.0 * (1 - 1e-4), m->slot_us * 5.0 * (1 + 1e-4));
-    heard = begin, late_ = 0.2 * late + e * kChip;
-    if (later > 0)
+    if (!loose)
+      period = std::clamp(period + 0.002 * late, m->slot_us * 5.0 * (1 - 1e-4), m->slot_us * 5.0 * (1 + 1e-4));
+    else if (timed)
+      slip += 0.1 * late;
+    heard = begin, late_ = (loose && timed ? 1 : 0.2) * late + e * kChip;
+    loose = loose && !timed;
+    if (later > 0 && later == lag)
       lag += 0.1 * late;
     return true;
   }
   double late_ = 0; // of its packet, the part the clock goes along with
+  // After a gap of about so many samples: the next packet sets the clock. slip: how far off such gaps are on average
+  bool loose = false;
+  double slip = 0;
 
   // Slot s is its receiver's: an answer in it? That one keeps a time and a carrier of its own. Until they are known its sync word is looked for, but
   // only on this channel, and from half a gap before to half a gap after the slot's own time; then it is read as the link's packets are
@@ -853,7 +865,9 @@ struct ElrsSlots::Impl {
     std::stable_sort(pk.begin(), pk.end(), [](const Packet &x, const Packet &y) { return x.t < y.t; });
   }
 
-  void gap(uint64_t lost) { // (nothing old may lie there)
+  void gap(uint64_t lost, bool about) { // (nothing old may lie there)
+    if (about && state == State::Follows)
+      at += slip, loose = true;
     for (uint64_t i = 0; i < std::min<uint64_t>(lost, kRing * wide); i++)
       if (wide > 1)
         words_a[(fed * wide + i) % words_a.size()] = words_b[(fed * wide + i) % words_a.size()] = 0;
@@ -888,7 +902,7 @@ struct ElrsSlots::Impl {
 ElrsSlots::ElrsSlots() : _d(new Impl) {}
 ElrsSlots::~ElrsSlots() = default;
 void ElrsSlots::reset(double fs, double centre_hz) { _d->reset(fs, centre_hz); }
-void ElrsSlots::gap(uint64_t lost) { _d->gap(lost); }
+void ElrsSlots::gap(uint64_t lost, bool about) { _d->gap(lost, about); }
 int ElrsSlots::follows() const { return _d->state == Impl::State::Follows ? _d->link : -1; }
 ElrsSlots::Counts ElrsSlots::counts() const { return _d->counts; }
 ElrsSlots::Hop ElrsSlots::hop(int later) const {
