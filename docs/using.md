@@ -108,7 +108,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
   is followed the same way, a few hops later (its sync packets say less about the order of its hops), and differs in this: its sticks and switches come
   from every other packet (its receiver's answers look like packets with sticks, and only a packet with an odd number is surely the radio's: so 250 Hz gives
   new sticks 125 times a second); channel 5 is its "armed", and channel 14 too; no battery and no flight mode; at 100 and 333 Hz no LQ and dBm either, and
-  channels only of a link with 8 of them (with 12 or 16 nothing, not its sticks in the list either: they would stand still at times. That it has 12 shows only once a packet with the other four comes that is surely the radio's, which can take some seconds; channels 9 to 12 are at rest until then). The packets' layout and the rule for the
+  channels only of a link with 8 of them (with 12 or 16 nothing, not its sticks in the list either: they would stand still at times. That it has 12 shows only once three packets with the other four have come that are surely the radio's, which can take some seconds; channels 9 to 12 are at rest until then. Set back to 8, it is there again after 11 s). The packets' layout and the rule for the
   answers are elrs-pocket's, measured there with a radio on ExpressLRS 4.1.0; fpvNOW's own following of such a link is tried on made packets only so far.
 - **Stick control** (ELRS tab, off by default): your radio's sticks move the menu, in Digital too. Pick your link (with UART there is only one), then switch it
   on: it is for that link, also when you look at another one later.

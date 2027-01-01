@@ -104,8 +104,9 @@ private:
     int ratio = 0;        // as its last sync packet had them: 1 packet in so many is telemetry's (0: none),
     bool sixteen = false; // "hybrid" switches (at an 8-channel rate: 16 channels; in ExpressLRS 4 there 12 too, where the sync packet says them)
     bool four = false;    // it has named itself as one of ExpressLRS 4
-    int halves = 0;       // ExpressLRS 4 at an 8-channel rate: second sets of channels since the last sync packet that are surely the radio's,
-    bool more = false;    // ... and there were three: it has 12 channels
+    int halves = 0;       // ExpressLRS 4 at an 8-channel rate: second sets of channels that are surely the radio's, each within a second of the one before,
+    double half = -1e9;   // ... when the last one came,
+    double more = -1e9;   // ... and up to when it counts as one of 12 channels, as there were three
     std::vector<uint8_t> frame;
     size_t last_n = 0; // its last chunk's bytes
     int want = 1;

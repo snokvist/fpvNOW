@@ -20,6 +20,7 @@ namespace fpv {
 namespace {
 
 constexpr double kLost = 2, kLostFew = 7, kGone = 60; // s without a packet: lost (under 10 channels heard: later), gone
+constexpr double kMore = 11;                         // s: ExpressLRS sends a sync packet every 5
 
 // A CRSF frame put together from its chunks: address, length (of what follows), type, payload, checksum; whole
 // numbers big-endian. One that would not need all the chunks that came (spare: the bytes it may leave over), or whose checksum is wrong, was put together from two frames (a chunk was missed): left out. Read: the battery (0x08) and the flight mode (0x21).
@@ -131,19 +132,20 @@ bool ElrsLinks::channels_of(State &l, const studio::elrs::Packet &p, Channels &c
       return false;
     if (four && l.sixteen != (mode != 0)) // (what is known of the switches was read the other way)
       l.unpacker.forget();
-    if (!std::exchange(l.halves, 0)) // (none since the sync packet before: it has 8 channels now)
-      l.more = false;
     l.told = true, l.ratio = code ? 256 >> code : 0, l.sixteen = mode != 0;
     l.unpacker.sync(l.sixteen);
     return false;
   }
   if (mode_for(p.rate_hz)->bytes == kFullBytes) { // (its second set of channels is kData in p.type)
     // ExpressLRS 4.0 and 4.1 have no word for 12 channels in the sync packet (its top bit is one only later): a second set shows them. With an odd counter
-    // it is the radio's; three since the last sync packet, as elrs-pocket counts them (src/radio/main.cpp, `halves`: one or two can be damaged ones).
-    // Then, and with 16, nothing of the link goes on, its sticks and arm in the list neither: they are in every other packet only, and would stand still
-    if (four && packet_type(p.full) == kSticks && p.full[0] & 0x40 && (seed_of(p.bytes) ^ p.seed) & 1 && ++l.halves > 2)
-      l.more = true;
-    if (four && (l.sixteen || l.more)) {
+    // it is the radio's; three in a row, as elrs-pocket counts them (src/radio/main.cpp, `halves`: one or two can be damaged ones), and then for two sync
+    // packets' time (the sets can change places at one: the odd counters may have only the first set up to the next). Then, and with 16, nothing of the link goes on, its sticks and arm in the list neither: they are in every other packet only, and would stand still
+    if (four && packet_type(p.full) == kSticks && p.full[0] & 0x40 && (seed_of(p.bytes) ^ p.seed) & 1) {
+      l.halves = p.t_utc < l.half + 1 ? l.halves + 1 : 1, l.half = p.t_utc;
+      if (l.halves > 2)
+        l.more = p.t_utc + kMore;
+    }
+    if (four && (l.sixteen || p.t_utc < l.more)) {
       std::fill_n(l.out.sticks, 4, -1), std::fill_n(l.out.steady, 4, -1), l.out.arm = l.out.steady_arm = -1, l.steady.three.clear();
       return false;
     }
@@ -188,7 +190,7 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
     else if (!fresh && ++l.other < 3) // (a wrong decode)
       continue;
     else // (set anew at the transmitter: nothing said before counts)
-      l.other = 0, l.out.rate = p.rate_hz, l.out.mode.clear(), l.out.battery = l.out.gauged = l.out.metered = l.out.heard = false, l.out.most_volts = 0, l.frame.clear(), l.want = 1, l.gaps.clear(), l.unpacker.forget(), l.told = l.more = false, l.halves = 0;
+      l.other = 0, l.out.rate = p.rate_hz, l.out.mode.clear(), l.out.battery = l.out.gauged = l.out.metered = l.out.heard = false, l.out.most_volts = 0, l.frame.clear(), l.want = 1, l.gaps.clear(), l.unpacker.forget(), l.told = false, l.halves = 0, l.more = -1e9;
     if (p.t_utc > l.last + kLost)
       l.unpacker.forget();
     const bool late = p.t_utc < l.last; // (the Scanner had it after the slot reader had the next one)

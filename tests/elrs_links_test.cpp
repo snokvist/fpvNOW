@@ -310,7 +310,7 @@ static void channels() {
     CHECK(got.size() == 1 && links.list().at(0).sticks[0] == -1 && links.list().at(0).arm == -1); // (nor sticks in the list that would stand still)
   }
   // ... 12 as 4.0 and 4.1 have them: the sync packet says 8, and a second set comes. It counts with an odd counter (an even one could be an answer), the third
-  // time since the last sync packet; from then on nothing, until a sync packet comes after none of them
+  // within a second of the one before; from then on nothing, until there was none for 11 s (sync packets end it not: they come three at a time after a change)
   const auto second4 = [&](int counter) {
     studio::elrs::Packet p = as4(packet(kMine, 333, kData));
     p.full[0] = 0x40;
@@ -326,16 +326,30 @@ static void channels() {
   CHECK(got.size() == 4);
   second4(5), full4(), full4();
   CHECK(got.size() == 4 && links.list().at(0).sticks[0] == -1);
-  sync4(333, 0), full4();
+  sync4(333, 0), sync4(333, 0), sync4(333, 0), full4();
   CHECK(got.size() == 4);
-  sync4(333, 0), full4();
+  t += 11, sync4(333, 0);
+  for (int k = 0; k < 8; k++)
+    full4();
   CHECK(got.size() == 5 && links.list().at(0).sticks[0] == 1023);
+  for (int k = 0; k < 4; k++) // (damaged ones, now and then)
+    t += 1.2, second4(1);
+  full4();
+  CHECK(got.size() == 6 && links.list().at(0).sticks[0] == 1023);
   // ... and one of its packets that the Scanner hands on without a version (its counter 0, the link's count lost): not taken, it could be an answer
   {
     studio::elrs::Packet p = hybrid(kMine, 0, 5, false);
     p.rate_hz = 333, send(p);
-    CHECK(got.size() == 5 && links.list().at(0).arm == 1);
+    CHECK(got.size() == 6 && links.list().at(0).arm == 1);
   }
+  // One that turns the arm switch is held, and the link is lost: nothing of it counts when the link is back
+  got.clear(), links.clear(), links.followed = kMine;
+  send(hybrid(kMine, 3, 5)), t += 3;
+  for (const int k : {0, 1, 2, 4, 5, 6})
+    send(hybrid(kMine, k, 0));
+  CHECK(got.empty());
+  send(hybrid(kMine, 3, 0));
+  CHECK(got.size() == 1 && got[0].ch[4] == 1792);
   // A binding phrase whose link was not heard yet: nobody else flies meanwhile
   got.clear(), links.clear(), links.wanted = fpv::ElrsLinks::kNobody, links.followed = kOther;
   for (int k = 0; k < 7; k++)

@@ -250,6 +250,7 @@ static void run(Case &c) {
       // (after a retune the counter is the computer's clock's until a sync packet says it: no packet has one before)
       if (c.wrong == 0 && (p.nonce >= 0 ? p.nonce != (k & 255) : along && sl.follows() >= 0 && t > c.seconds - 1 && (away == 0 || (synced > away + 0.05 && e > synced + 0.02))))
         c.miscounted++;
+      c.miscounted += c.ota == 3 && away > 0 && synced < away && p.nonce >= 0;
       (t < c.seconds / 2 ? c.db_first : c.db_last) = p.type == kTelemetry ? (t < c.seconds / 2 ? c.db_first : c.db_last) : p.db;
       c.alone += sl.follows() < 0, c.db += static_cast<double>(p.db), sum++;
     }
