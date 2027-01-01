@@ -7,6 +7,7 @@
 #include <sys/mman.h>
 
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -43,6 +44,8 @@ struct Screen {
   uint32_t last = 1000;
   int made = 0;   // framebuffers, ever
   bool bad = false; // a framebuffer went while it was on the screen
+  bool refuse = false; // every new picture in the layer
+  std::function<void()> meanwhile; // at each refresh
 } g;
 
 constexpr uint32_t kConnector = 5, kCrtc = 6, kWindow = 31, kRgb = 41, kVideo = 42;
@@ -67,10 +70,8 @@ std::vector<uint32_t> formats(uint32_t plane) {
 }
 // One refresh: what was given to the display is on the screen
 template <class K> void refresh(K &k) {
-  if (!g.pending)
-    return;
-  g.pending = false, g.now = g.next;
-  k.events();
+  if (g.pending)
+    k.events();
 }
 
 } // namespace
@@ -181,6 +182,8 @@ int drmModeAtomicCommit(int, drmModeAtomicReqPtr r, uint32_t flags, void *data) 
     return errno = EBUSY, -1;
   for (const uint32_t p : {kWindow, kRgb, kVideo})
     if (const auto fb = static_cast<uint32_t>(s[id(p, "FB_ID")])) {
+      if (p == kVideo && g.refuse && std::any_of(r->set.begin(), r->set.end(), [](const auto &x) { return x.first == id(kVideo, "FB_ID"); }))
+        return errno = EINVAL, -1;
       const auto f = formats(p);
       const auto v = [&](const char *n) { return s[id(p, n)]; };
       if (!g.fbs.contains(fb) || std::find(f.begin(), f.end(), g.fbs[fb].format) == f.end() || v("SRC_W") >> 16 != g.fbs[fb].w || (v("SRC_W") >> 16) > 8 * v("CRTC_W") || v("CRTC_X") + v("CRTC_W") > 1920)
@@ -194,7 +197,11 @@ int drmModeAtomicCommit(int, drmModeAtomicReqPtr r, uint32_t flags, void *data) 
     g.now = s;
   return 0;
 }
-int drmHandleEvent(int, drmEventContextPtr e) { return e->page_flip_handler(0, 0, 1, 0, g.data), 0; }
+int drmHandleEvent(int, drmEventContextPtr e) {
+  if (g.meanwhile)
+    g.meanwhile();
+  return g.pending = false, g.now = g.next, e->page_flip_handler(0, 0, 1, 0, g.data), 0;
+}
 
 gbm_device *gbm_create_device(int fd) { return reinterpret_cast<gbm_device *>(static_cast<intptr_t>(fd)); }
 int gbm_device_get_fd(gbm_device *d) { return static_cast<int>(reinterpret_cast<intptr_t>(d)); }
@@ -378,6 +385,42 @@ int main() {
     k.layer_at(0, 0, 1280, 720), put(k, game, 501), refresh(k);
     check(on_layer() != 0 && at(kVideo, "CRTC_W") == 1280, "and on again in it");
     put(k, game, 502);
+    refresh(k), refresh(k);
+    // another mode while pictures come in at every refresh
+    const auto analog = [&](int h, uint64_t n) {
+      const bool room = k.back(720, h) != nullptr;
+      if (room)
+        k.done(n, 1, 2, 3);
+      return room;
+    };
+    uint64_t n = 600;
+    g.meanwhile = [&] { analog(576, n++); };
+    analog(576, n++), k.layer_show();
+    check(g.pending && k.set_mode(1920, 1080, 0) && !g.pending, "another mode, although pictures come all the time");
+    g.meanwhile = nullptr;
+    // the first picture waits for the window's drawing, which says where
+    for (const bool own : {false, true}) {
+      k.layer_at(0, 0, 0, 0), refresh(k);
+      const uint64_t window = at(kWindow, "FB_ID");
+      if (own)
+        put(k, game, 700);
+      else
+        analog(576, 700), k.layer_show();
+      check(!g.pending, "a first picture: not before the window has room for it");
+      k.layer_at(240, 0, 1440, 1080), k.swap(nullptr), refresh(k);
+      check(on_layer() != 0 && at(kWindow, "FB_ID") != window && shown.back() == 700, "... then both at the same refresh");
+      refresh(k);
+    }
+    // a display that refuses the analog pictures' layer
+    g.refuse = true;
+    const uint64_t last = at(kWindow, "FB_ID");
+    analog(576, 800), k.swap(nullptr), refresh(k);
+    check(at(kWindow, "FB_ID") != last, "the layer refused: the window goes up alone");
+    check(!analog(576, 801) && analog(480, 801), "the decoder gets no room there any more, for that size");
+    g.refuse = false;
+    k.layer_at(0, 0, 0, 0), refresh(k);
+    check(!analog(576, 802), "... nor once it is hidden: it would begin anew each time");
+    check(k.set_mode(1280, 720, 0) && analog(576, 803), "in another mode again");
     check(!g.bad, "no framebuffer went while it was on the screen");
   }
   g = {};
