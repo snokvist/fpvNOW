@@ -70,7 +70,7 @@ int GameProcess::start(std::string program, bool plain) {
 
 void GameProcess::run(std::string program, const std::function<bool()> &there, const std::function<void(std::string)> &says, double least, bool plain) {
   constexpr double kLook = 0.2, kSlow = 15; // s
-  while (wait(kOthersS) && !there()) {
+  for (double before = plain ? 0 : kOthersS; wait(before) && !there(); before = kOthersS) { // (on such a board nobody else starts one)
     const pid_t pid = start(program, plain);
     if (pid < 0)
       return says("The game could not be started");

@@ -6,6 +6,8 @@
 #
 # Built on a PC in an Ubuntu 24.04 folder, with Ubuntu's compiler and libraries for arm64. No root and no Docker: bwrap.
 # The folder is made once in ~/.cache/fpvnow-release-radxa (about 2 GB). The checkout's committed state is what is built.
+# SHADERS=/folder: a .cache/ from the board, with Mesa's shaders of the simulator: without it Sim's first start takes twice as long (12 s, not 6).
+#   They are for that Mesa and that chip; any other makes its own.
 set -euo pipefail
 V=${1:?usage: release/build-radxa.sh VERSION [OUTDIR]}; TOP=$(git -C "$(dirname "$0")" rev-parse --show-toplevel); OUT=$(realpath -m "${2:-$TOP/build/release-radxa}")
 C=${XDG_CACHE_HOME:-$HOME/.cache}/fpvnow-release-radxa; R=$C/root; NAME=fpvnow-$V ASSET=fpvnow-radxa-zero3w
@@ -73,6 +75,7 @@ cp "$D/external/devourer/src/mt7921/LICENSE-mt76" "$P/licenses/mt76.txt"; cp "$D
 awk 'BEGIN { RS = ""; ORS = "\n\n" } !/libgstva/' "$SRC/release/licenses-README.md" > "$P/licenses/README.md"
 echo '`lib/` and `font/`: Ubuntu 24.04'"'"'s, unchanged, each with its licence here (`lib*.txt`, `zlib1g.txt`, `NotoSans-OFL.txt`); their sources: https://packages.ubuntu.com.' >> "$P/licenses/README.md"
 [ -z "${GAME:-}" ] || cp -rL "$GAME" "$P/game"
+[ -z "${SHADERS:-}" ] || cp -r "$SHADERS" "$P/.cache" # (fpvnow.sh: HOME is the package's folder)
 [ -z "${AIC:-}" ] || { mkdir "$P/aic8800"; cp "$AIC"/aic8800_{bsp,fdrv}.ko "$D"/aic8800/tools/{sdr-up.sh,sdr-down.sh,chip.sh,fetch-firmware.sh,firmware.sha256} "$P/aic8800/"; }
 chmod 755 "$P"/{fpvnow,now_link,fpvnow.sh}
 
