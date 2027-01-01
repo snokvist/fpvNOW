@@ -96,7 +96,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
   installer sees to it ([install.md](install.md)). An adapter that cannot do 420000 baud is named (an older CP2102).
   An adapter shows the ExpressLRS 2.4 GHz links it hears (wsdr-studio's ELRS decoder):
   all of them hear the whole band, a MediaTek card as it is, the others folded into a sixteenth of the samples. **Of one link they read every packet at the moment it is due**: the one
-  you picked, or the one heard most. They need no binding phrase, but have to hear one of the link's sync packets and some of its hops first (some seconds). Its quad's answers are read the same way. The other links
+  you picked, or the one heard most (when that one goes silent it is waited for, and another one is taken only after some 5 to 10 seconds: pick yours, and it stays yours). They need no binding phrase, but have to hear one of the link's sync packets and some of its hops first (some seconds). Its quad's answers are read the same way. The other links
   are read when they are strong enough to be seen by themselves. Folded, everything on the band lies under the link, so a strong 2.4 GHz Wi-Fi nearby costs packets. A
   click puts a link on the picture, with the **Ground OSD** on (its default; an analog quad's own OSD is in the video) (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About

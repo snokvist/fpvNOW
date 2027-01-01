@@ -88,8 +88,12 @@ void ElrsHopper::feed(const int8_t *iq, size_t n, uint64_t sample, double utc_en
   for (size_t i = 0; i < kTaps && n >= kTaps; i++) // (the last ones, for the next block's middle())
     _re[i] = iq[2 * (n - kTaps + i)], _im[i] = iq[2 * (n - kTaps + i) + 1];
   _slots.feed(_few.data(), nullptr, _few.size(), _t, utc_end, pk, link);
-  if (_slots.follows() >= 0)
+  if (const int now = _slots.follows(); now >= 0) {
+    // (another one than last: the Scanner would look for the one that is gone at each of its slots, for a minute. MEASURED beside the simulator: 95 % of a core with such a one, 72 without)
+    if (now != std::exchange(_which, now))
+      _scan.gap(0);
     _followed = _t;
+  }
   if (const uint64_t n_read = _slots.counts().read; n_read != _read)
     _read = n_read, _last = _t;
 }

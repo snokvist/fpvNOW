@@ -45,6 +45,7 @@ private:
   std::vector<std::complex<float>> _mid;
   std::vector<int16_t> _re = std::vector<int16_t>(64), _im = _re; // the samples with the last block's end before them
   double _heard = -1, _followed = -1e9; // (s) the last packet of the link from the Scanner; when it was followed last
+  int _which = -1;                      // the link that was followed last
   bool _calm = false;                   // the Scanner has the middle now
   uint64_t _next = ~0ull; // the sample due next, of every fourth
   double _t = 0;          // the last one's time: their number / 5 million
