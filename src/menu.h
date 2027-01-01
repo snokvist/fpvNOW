@@ -132,7 +132,7 @@ public:
   // The menu over a w x h window; returns where the preview goes (the window draws the picture there, then over()).
   // now: seconds on a clock that is never set, for what moves
   Rect draw(Painter &p, int w, int h, const MenuState &st, double now);
-  void not_drawn() { _drawn_tab = -1, _moving = false, _typing = nullptr, _focus = kOnTabs, _to_switch = false, _key.clear(), _inside = _dropped = _stepping = false, _shut_at = 0; } // (closed: it opens anew the next time)
+  void not_drawn() { _s.elrs_page = false, _drawn_tab = -1, _moving = false, _typing = nullptr, _focus = kOnTabs, _to_switch = false, _key.clear(), _inside = _dropped = _stepping = false, _shut_at = 0; } // (closed: it opens anew the next time)
   bool moving() const { return _moving; }                          // the logo in it was still on its way when last drawn: to be drawn again soon
   void over(Painter &p, const MenuState &st); // the dot and headline over the preview
   float preview_radius() const { return dp(13); }

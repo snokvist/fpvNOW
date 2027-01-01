@@ -103,6 +103,15 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   if (listening)
     m.elrs_note += ls.empty() ? links.unread() ? " There seems to be a link at a rate that fpvNOW cannot read: F1000, F500, D500 or D250." : " Looking for links ..."
                                : s.simulator ? " Click yours to fly with it" : " Click the one to show";
+  links.looked_at = s.elrs_page;
+  // Its radio went from ExpressLRS 3 to 4, or back: the same phrase gives its link another number then (uid ^ 3, uid ^ 4 << 8)
+  const auto heard = [&](int id) { return std::any_of(ls.begin(), ls.end(), [&](const ElrsLink &l) { return l.id == id && !l.lost; }); };
+  if (const int was = s.elrs_link, now_is = was ^ (3 ^ 4 << 8); was >= 0 && !heard(was) && heard(now_is)) {
+    s.elrs_link = now_is;
+    if (s.stick_link == was)
+      s.stick_link = now_is;
+    s.save();
+  }
   // the binding phrase: its link is "yours", and the one picked (saved once it is found), until another is clicked
   const bool by_phrase = !s.phrase.empty() && s.phrase_over != s.phrase_edits;
   uint64_t uid = 0;
@@ -111,19 +120,11 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   links.yours = s.phrase.empty() ? 0 : uid;
   const ElrsLink *mine = nullptr;
   if (!s.phrase.empty())
-    for (const ElrsLink &l : ls)
-      if (studio::elrs::seed_matches(l.id, s.phrase))
+    for (const ElrsLink &l : ls) // (two numbers match, one for each version: one that is heard, and of two alike the one picked)
+      if (studio::elrs::seed_matches(l.id, s.phrase) && (!mine || (mine->lost == l.lost ? l.id == s.elrs_link : mine->lost)))
         mine = &l;
   if (mine && by_phrase && s.elrs_link != mine->id) {
     s.elrs_link = mine->id;
-    s.save();
-  }
-  // Its radio went from ExpressLRS 3 to 4, or back: the same phrase gives its link another number then (uid ^ 3, uid ^ 4 << 8)
-  const auto heard = [&](int id) { return std::any_of(ls.begin(), ls.end(), [&](const ElrsLink &l) { return l.id == id && !l.lost; }); };
-  if (const int was = s.elrs_link, now_is = was ^ (3 ^ 4 << 8); was >= 0 && !heard(was) && heard(now_is)) {
-    s.elrs_link = now_is;
-    if (s.stick_link == was)
-      s.stick_link = now_is;
     s.save();
   }
   // (Sim, and it was not heard yet: a link picked before does not fly meanwhile. It stays picked, for when the phrase is gone)

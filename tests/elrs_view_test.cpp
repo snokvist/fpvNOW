@@ -288,6 +288,19 @@ int main() {
     CHECK(u.elrs_link == as3);
     u.stick_link = kSeed, hear(as4); // (the menu is another one's)
     CHECK(u.elrs_link == as4 && u.stick_link == kSeed);
+    // with the phrase typed the same, the menu too, and not by turns while the old number is still in the list
+    u.stick_link = as4, u.phrase = "mine", u.phrase_edits++;
+    for (const int id : {as3, as4, as3}) {
+      hear(id);
+      for (int i = 0; i < 40; i++) {
+        show(v, u, 0.025, false, static_cast<uint16_t>(id));
+        CHECK(u.elrs_link == id && u.stick_link == id);
+      }
+    }
+    g_now += 3, v.links.add({}, g_now, 80); // (both silent)
+    fpv::Overlay o;
+    v.show(o, u, "Listening."), hear(as4);
+    CHECK(u.elrs_link == as4 && u.stick_link == as4);
   }
   { // the receiver on a serial port moves the menu, whatever the system clock says
     const int radio = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);

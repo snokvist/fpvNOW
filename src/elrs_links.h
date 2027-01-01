@@ -76,6 +76,7 @@ public:
   // go along with (-1: none, it stays where it is)
   std::atomic<int> wanted{-1}, followed{-1};
   std::atomic<uint64_t> yours{0}; // the binding phrase's UID, for the adapter (ElrsSlots::yours); 0: none typed. Like the phrase it is in no file and no log
+  std::atomic<bool> looked_at{false}; // the list is on the screen: the adapter is to hear the others as well as it can
   static constexpr int kNobody = -2; // wanted: as -1, but nobody's channels go to channels_to (a binding phrase is there, and its link was not heard yet)
   int flown() const; // the one whose channels go to channels_to now; -1: nobody's
   // Each stick packet's channels as it is read, on the adapter's thread: of `wanted`, or without one of the one `followed` last; never of another link that is

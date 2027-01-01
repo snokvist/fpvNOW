@@ -52,6 +52,7 @@ struct Settings : OwnSettings {
   // fpvNOW ends, never saved
   std::string phrase;
   int phrase_edits = 0; // how often it was changed (Menu)
+  bool elrs_page = false; // the list of links is on the screen (Menu). Not saved
   // digital video: the camera (its link id, its Wi-Fi channel), whether lost video is sent again (then this end transmits),
   // the transmit power in quarter dB under the adapter's own
   int camera_id = 0, camera_channel = 0; // (0: none picked yet)

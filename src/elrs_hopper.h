@@ -31,6 +31,7 @@ public:
   void yours(uint64_t uid) { _slots.yours(uid); } // (ElrsSlots::yours)
   bool unread() const { return _scan.unread(); }
   bool scans = true; // while a link is followed, two fifths of the time (for the others); else a moment every 10 s. Both: all of it when nothing of the link was read for kMissed
+  bool all = false;  // ... and with `scans` all of the time: another radio that is switched on is in the list three times as soon
   static constexpr double kMissed = 0.1; // s
   bool late = false; // newer samples wait already: no search now while a link is followed (it is most of the work, and a tune told late costs more packets)
 

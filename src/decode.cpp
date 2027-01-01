@@ -820,6 +820,7 @@ void Adapter::hop_bank(const Bank &b) {
   const double t_end = m.t_utc + static_cast<double>(b.bytes) / m.fs;
   const int wanted = std::max(links->wanted.load(), -1);
   _hopper->scans = wanted < 0; // (one is chosen: no search for others beside it, which takes half a core of its small processor)
+  _hopper->all = links->looked_at;
   _hopper->late = now_s() - t_end > 8e-3; // (usual: about one block, 1.5 ms)
   _hopper->yours(links->yours);
   _hopper->feed(_iq.data(), b.bytes, m.seq, t_end, _pk, wanted);

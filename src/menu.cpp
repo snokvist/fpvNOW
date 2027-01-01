@@ -333,6 +333,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
     if (st.stick_wait > 0) // beside the prop
       p.text(x0 + dp(66), dp(17), std::to_string(st.stick_wait), sp(12.5f), skin::kOrange);
   }
+  _s.elrs_page = false; // (page_elrs)
   _tabs = elrs_tab() + (st.elrs_tab && !_s.simulator ? 1 : 0);
   _tab = std::min(_tab, _tabs - 1);
   if (const int tab = _tab + 10 * _s.mode(); tab != _drawn_tab) {
@@ -1274,6 +1275,7 @@ void Menu::page_sim(Painter &p, Rect c, const MenuState &st) {
 }
 
 void Menu::page_elrs(Painter &p, Rect c, const MenuState &st) {
+  _s.elrs_page = true;
   float y = c.y;
   y += elrs_source(p, c, y, st);
   y = stick_rows(p, c, y, st);
