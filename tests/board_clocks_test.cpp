@@ -38,6 +38,12 @@ int main() {
     want(is("dmc", "dmc_ondemand"), "what was not asked for is left alone");
   }
   want(is("fde60000.gpu", "simple_ondemand") && is("policy0", "interactive"), "put back at its end");
+  fs::create_directories(dir / "fdf80200.rkvdec"), put("fdf80200.rkvdec", "vdec2_ondemand\n");
+  {
+    const fpv::BoardClocks c({fpv::BoardClocks::Processor, fpv::BoardClocks::Memory, fpv::BoardClocks::VideoDecoder}, dir, dir);
+    want(is("policy0", "performance") && is("dmc", "performance") && is("fdf80200.rkvdec", "performance") && is("fde60000.gpu", "simple_ondemand"), "Digital's three, and not the graphics chip");
+  }
+  want(is("policy0", "interactive") && is("dmc", "dmc_ondemand") && is("fdf80200.rkvdec", "vdec2_ondemand"), "these put back too");
   const pid_t p = fork();
   if (p == 0) {
     setpgid(0, 0);
