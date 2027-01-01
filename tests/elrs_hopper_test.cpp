@@ -50,7 +50,7 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble, bool
   for (uint64_t t = 0; static_cast<double>(t) < secs * fs;) {
     // A tune: the packet begun is lost, and then some. The stream goes on with a block of its own
     size_t n = x.size() / 2;
-    if (!told.empty() && told[0].first < t + n + static_cast<uint64_t>(0.4e-3 * fs)) // (0.4 ms: so long it hears nothing at least)
+    if (!told.empty() && told[0].first < t + n + static_cast<uint64_t>(1.3e-3 * fs)) // (so long it hears nothing: MEASURED, the middle one. Packets are cut off by it: none may come out wrong)
       mhz = told[0].second, t = std::max(t, told[0].first), told.erase(told.begin()), slip += ((u(rng) + u(rng)) * 12.8e-6 - 6.5e-6) * fs;
     for (size_t i = 0; i < n; i++) {
       const uint64_t now = t + i;
@@ -115,7 +115,7 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble, bool
   }
   const auto c = h.slots().counts();
   const long due = at0 < 0 ? 0 : (slot - at0 + 1) - (slot / 8 - at0 / 8);
-  const double share = due ? 100.0 * static_cast<double>(read) / static_cast<double>(due) : 0, least = rate <= 100 ? 97 : rate <= 250 ? 80 : 72;
+  const double share = due ? 100.0 * static_cast<double>(read) / static_cast<double>(due) : 0, least = rate <= 100 ? 97 : rate <= 150 ? 91 : 75;
   const bool ok = h.slots().follows() == (seed16 & 0x3FFF) && !wrong && share > least && static_cast<double>(at0) * period < 6 * fs;
   std::printf("%s %3d Hz %+.0f ppm, tunes out by %.1f ms%s: reads from %.2f s on, %ld of %ld (%.1f %%; its own count %llu of %llu), at most %ld in a row missed, %ld tunes, %ld wrong; %.1f %% of a core\n", ok ? "ok  " : "FAIL", rate, ppm, 1e3 * wobble, scans ? "" : ", no search",
               static_cast<double>(at0) * period / fs, read, due, share, static_cast<unsigned long long>(c.read), static_cast<unsigned long long>(c.slots), longest, tunes, wrong, 100 * work / secs);

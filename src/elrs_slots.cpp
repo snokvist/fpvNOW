@@ -431,16 +431,20 @@ struct ElrsSlots::Impl {
         bit[k++] = one[j] - zero[j];
     }
     std::memset(r.raw, 0, sizeof r.raw);
+    float sure = 1e30F; // by how much the least clear half byte is ahead of any other
     for (int c = 0; c < words; c++) {
-      float most = -1e30F;
+      float most = -1e30F, second = -1e30F;
       int which = 0;
       for (int x = 0; x < 16; x++) {
         float s = 0;
         for (int b = 0; b < m->code; b++)
           s += codewords()[x] >> (7 - b) & 1 ? bit[words * b + c] : -bit[words * b + c];
         if (s > most)
-          most = s, which = x;
+          second = most, most = s, which = x;
+        else
+          second = std::max(second, s);
       }
+      sure = std::min(sure, most - second);
       r.raw[c / 2] |= static_cast<uint8_t>(which << (c % 2 ? 4 : 0));
     }
     for (int i = 0; i < m->bytes; i++)
@@ -451,7 +455,8 @@ struct ElrsSlots::Impl {
       const auto e = all.begin() + i * n;
       own += e[syms[static_cast<size_t>(i)]], top += *std::max_element(e, e + n);
     }
-    r.good = own / top;
+    // (samples were lost there, gap(), so many that a half byte could as well be another: the rest agrees with itself, and the CRC alone would have to tell)
+    r.good = sure < 1e-4F * top / static_cast<float>(m->payload_syms) ? 0 : own / top;
   }
   std::vector<float> kept;
 
