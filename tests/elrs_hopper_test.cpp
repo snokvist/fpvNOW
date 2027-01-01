@@ -5,6 +5,7 @@
 #include <future>
 #include <mutex>
 #include <random>
+#include <time.h>
 
 #include "../src/elrs_hopper.h"
 #include "elrs_burst.h"
@@ -32,18 +33,20 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble) {
   std::mt19937 rng(static_cast<unsigned>(rate));
   std::normal_distribution<float> g(0, 0.25f);
   std::uniform_real_distribution<double> u(0, 1);
-  std::vector<cf> hiss(1 << 20), burst, x(30976);
+  std::vector<cf> hiss(1 << 20), burst;
+  std::vector<int8_t> x(2 * 30976);
   for (auto &v : hiss) v = {g(rng), g(rng)};
   ElrsHopper h;
-  std::vector<ElrsHopper::Slot> slots;
-  long slot = -1, wrong = 0, sent = 0, read = 0, at0 = -1, dark = 0, longest = 0;
+  std::vector<Packet> pk;
+  long slot = -1, wrong = 0, read = 0, at0 = -1, last = -1, longest = 0, tunes = 0;
+  double work = 0;
   std::vector<int> sticks;
   int mhz = ElrsHopper::kHome, chan = 0;
   double start = 0;
   std::vector<std::pair<uint64_t, int>> told; // (when it hears there, where)
   for (uint64_t t = 0; static_cast<double>(t) < secs * fs;) {
     // A tune: the packet begun is lost, and then some. The stream goes on with a block of its own
-    size_t n = x.size();
+    size_t n = x.size() / 2;
     if (!told.empty() && told[0].first < t + n + static_cast<uint64_t>(0.4e-3 * fs)) // (0.4 ms: so long it hears nothing at least)
       mhz = told[0].second, t = std::max(t, told[0].first), told.erase(told.begin());
     for (size_t i = 0; i < n; i++) {
@@ -81,32 +84,36 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble) {
       cf v = hiss[(now + now / hiss.size() * 7919) % hiss.size()];
       const double k = static_cast<double>(now) - start;
       if (k >= 0 && k < static_cast<double>(burst.size())) v += burst[static_cast<size_t>(k)];
-      const auto four = [](float a) { return (std::clamp(std::floor(a * 4), -8.f, 7.f) + 0.5f) / 4; };
-      x[i] = {four(v.real()), four(v.imag())};
+      const auto four = [](float a) { return static_cast<int8_t>(std::clamp(std::floor(a * 4), -8.f, 7.f) * 16 + 8); };
+      x[2 * i] = four(v.real()), x[2 * i + 1] = four(v.imag());
     }
-    slots.clear();
-    h.feed(x.data(), n, t, mhz, slots);
     t += n;
-    for (const auto &s : slots) {
-      // (which one it was, its counter says: the nearest to the newest)
-      const long k = slot - static_cast<uint8_t>(slot - s.nonce);
-      if (s.telemetry || k < 0) continue;
-      if (at0 < 0) at0 = k;
-      sent++, read += s.ok, dark = s.ok ? 0 : dark + 1, longest = std::max(longest, dark);
-      if (s.ok && s.type == kSticks) wrong += sticks[static_cast<size_t>(k)] != (m.bytes == kFullBytes ? [&] { int c[4]; sticks_of(s.full, c); return c[0]; }() : s.sticks[0]);
+    timespec a, b;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &a);
+    h.feed(x.data(), n, t - n, static_cast<double>(t) / fs, pk, -1);
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &b);
+    work += static_cast<double>(b.tv_sec - a.tv_sec) + 1e-9 * static_cast<double>(b.tv_nsec - a.tv_nsec);
+    for (const Packet &p : pk) {
+      if (p.nonce < 0 || h.slots().follows() < 0) continue;
+      const long k = slot - static_cast<uint8_t>(slot - p.nonce); // (which one it was: the nearest to the newest)
+      if (k < 0 || k <= last) continue;
+      if (at0 < 0) at0 = k, last = k;
+      read++, longest = std::max(longest, k - last - 1), last = k;
+      int c[4];
+      sticks_of(m.bytes == kFullBytes ? p.full : p.bytes, c);
+      if (p.type == kSticks) wrong += sticks[static_cast<size_t>(k)] != c[0];
     }
     for (ElrsHopper::Tune to; h.tune(to);) {
       const double by = to.by ? static_cast<double>(to.by) + (u(rng) - 0.5) * 2 * wobble * fs : static_cast<double>(t) + 3e-3 * fs;
-      told.push_back({static_cast<uint64_t>(by), to.mhz});
+      told.push_back({static_cast<uint64_t>(by), to.mhz}), tunes++;
     }
   }
-  const auto c = h.counts();
-  const auto st = h.status();
-  const double share = sent ? 100.0 * static_cast<double>(read) / static_cast<double>(sent) : 0;
-  const double least = rate <= 100 ? 97 : rate <= 250 ? 80 : 72;
-  const bool ok = h.state() == ElrsHopper::State::Follows && st.rate_hz == rate && !wrong && share > least && st.locks == 1;
-  std::printf("%s %3d Hz %+.0f ppm, tunes out by %.1f ms: learned %.2f s after the sync packet, %ld of %ld read (%.1f %%), at most %ld in a row missed, %llu hops with %llu tunes, %ld wrong\n", ok ? "ok  " : "FAIL", rate, ppm, 1e3 * wobble,
-              c.learned_s, read, sent, share, longest, static_cast<unsigned long long>(c.hops), static_cast<unsigned long long>(c.tunes), wrong);
+  const auto c = h.slots().counts();
+  const long due = at0 < 0 ? 0 : (slot - at0 + 1) - (slot / 8 - at0 / 8);
+  const double share = due ? 100.0 * static_cast<double>(read) / static_cast<double>(due) : 0, least = rate <= 100 ? 97 : rate <= 250 ? 80 : 72;
+  const bool ok = h.slots().follows() == (seed16 & 0x3FFF) && !wrong && share > least && static_cast<double>(at0) * period < 6 * fs;
+  std::printf("%s %3d Hz %+.0f ppm, tunes out by %.1f ms: reads from %.2f s on, %ld of %ld (%.1f %%; its own count %llu of %llu), at most %ld in a row missed, %ld tunes, %ld wrong; %.1f %% of a core\n", ok ? "ok  " : "FAIL", rate, ppm, 1e3 * wobble,
+              static_cast<double>(at0) * period / fs, read, due, share, static_cast<unsigned long long>(c.read), static_cast<unsigned long long>(c.slots), longest, tunes, wrong, 100 * work / secs);
   return ok;
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // By hand, on a board with an AIC8800D80 that waybeam-sdr's sdr-up.sh has switched: ExpressLRS by it. Receives only. Root; fpvNOW must not have the chip.
 //   aic_elrs hops [N]         how evenly it is tuned at 2.4 GHz: N tunes (200), 20 ms apart, between 2411 and 2461 MHz. No radio is needed
-//   aic_elrs follow [S] [LOG] a radio's packets for S seconds (20), as src/elrs_hopper.h follows it; LOG: each slot
+//   aic_elrs follow [S] [LOG] a radio's packets for S seconds (20), as src/elrs_hopper.h follows it; LOG: each packet
 #include <pthread.h>
 #include <time.h>
 
@@ -29,6 +29,7 @@ std::mutex &fftw_plan_mutex() { // (in fpvnow: src/elrs_links.cpp)
 } // namespace studio
 
 using fpv::ElrsHopper;
+using fpv::ElrsSlots;
 using Rx = wsdr::Aic8800Rx;
 constexpr double kFs = ElrsHopper::kFs;
 
@@ -154,46 +155,49 @@ int main(int argc, char **argv) try {
       }
     } else {
       ElrsHopper h;
-      std::vector<ElrsHopper::Slot> slots;
+      std::vector<studio::elrs::Packet> pk;
       std::vector<int8_t> iq(2 * Rx::kPacket);
-      std::vector<ElrsHopper::cf> x(Rx::kPacket);
-      uint64_t sent = 0, read = 0, sticks = 0, row = 0, row_most = 0;
+      uint64_t sticks = 0, tunes = 0;
+      int lastn = -1;
+      double last = 0, longest = 0;
+      ElrsSlots::Counts half;
       while (now_s() < t0 + much) {
         if (!rx.read(b, iq.data()))
           continue;
         const double t = now_s(), c = cpu_s();
+        h.scans = t < t0 + much / 2; // (the second half: without the Scanner once it follows)
+        if (h.scans)
+          half = h.slots().counts();
         tuner.block(b, t);
         lost += next && b.sample > next ? b.sample - next : 0, next = b.sample + Rx::kPacket, blocks++;
-        for (size_t i = 0; i < x.size(); i++)
-          x[i] = {static_cast<float>(iq[2 * i]) / 64, static_cast<float>(iq[2 * i + 1]) / 64};
-        slots.clear();
-        const auto state = static_cast<size_t>(h.state());
-        h.feed(x.data(), x.size(), b.sample, static_cast<int>(b.mhz), slots);
+        const size_t state = h.slots().follows() < 0 ? 0 : h.scans ? 1 : 2;
+        h.feed(iq.data(), Rx::kPacket, b.sample, t, pk, -1);
         for (ElrsHopper::Tune to; h.tune(to);)
-          tuner.add(to);
+          tuner.add(to), tunes++;
         work[state] += cpu_s() - c, span[state] += Rx::kPacket / kFs, worst = std::max(worst, now_s() - t);
-        for (const auto &s : slots) {
+        for (const auto &p : pk) {
+          if (p.type == studio::elrs::kSticks && p.nonce >= 0) {
+            longest = last > 0 ? std::max(longest, p.t - last) : 0, last = p.t, sticks++, lastn = p.nonce;
+          }
           if (log)
-            std::fprintf(log, "%.4f %d %d %d %d %d %.0f %.1f %d %d %d %d\n", t - t0, s.channel, s.nonce, s.telemetry, s.ok, s.type, static_cast<double>(s.cfo_hz), static_cast<double>(s.dbfs), s.sticks[0], s.sticks[1], s.sticks[2], s.sticks[3]);
-          if (s.telemetry)
-            continue;
-          sent++, read += s.ok, sticks += s.ok && s.type == studio::elrs::kSticks, row = s.ok ? 0 : row + 1, row_most = std::max(row_most, row);
+            std::fprintf(log, "%.4f %.1f %d %d %04x %d %.1f\n", p.t, p.mhz, p.nonce, p.type, p.seed, p.rate_hz, static_cast<double>(p.db));
         }
         came = t;
         if (t > said + 1) {
           said = t;
-          const auto st = h.status();
-          const auto n = h.counts();
-          std::printf("%5.1f s: %s %d Hz, quality %d %%, clock %+.1f ppm; %llu sync packets, learned in %.2f s, %llu hops, %llu tunes\n", t - t0, h.state() == ElrsHopper::State::Waits ? "waits" : h.state() == ElrsHopper::State::Learns ? "learns" : "follows", st.rate_hz,
-                      st.quality, st.clock_ppm, static_cast<unsigned long long>(n.syncs), n.learned_s, static_cast<unsigned long long>(n.hops), static_cast<unsigned long long>(n.tunes));
+          const auto n = h.slots().counts();
+          std::printf("%5.1f s: %s %04x, packets %llu of %llu, answers %llu of %llu, %llu tunes, last counter %d\n", t - t0, h.slots().follows() < 0 ? "looks for a link" : "follows", h.slots().follows() & 0xffff, static_cast<unsigned long long>(n.read),
+                      static_cast<unsigned long long>(n.slots), static_cast<unsigned long long>(n.answers), static_cast<unsigned long long>(n.asked), static_cast<unsigned long long>(tunes), lastn);
           std::fflush(stdout);
         }
       }
-      std::printf("packets: %llu of %llu read (%.1f %%), %llu of them sticks, at most %llu in a row missed\n", static_cast<unsigned long long>(read), static_cast<unsigned long long>(sent), sent ? 100. * static_cast<double>(read) / static_cast<double>(sent) : 0., static_cast<unsigned long long>(sticks),
-                  static_cast<unsigned long long>(row_most));
+      const auto n = h.slots().counts();
+      const auto share = [](uint64_t a, uint64_t b) { return b ? 100. * static_cast<double>(a) / static_cast<double>(b) : 0.; };
+      std::printf("packets: %llu of %llu read (%.1f %%); first half %.1f %%, second %.1f %%; %llu of them sticks, the longest time without %.0f ms\n", static_cast<unsigned long long>(n.read), static_cast<unsigned long long>(n.slots), share(n.read, n.slots), share(half.read, half.slots),
+                  share(n.read - half.read, n.slots - half.slots), static_cast<unsigned long long>(sticks), 1e3 * longest);
       for (int i = 0; i < 3; i++)
         if (span[i] > 0)
-          std::printf("processor while it %s: %.0f %% of a core (%.1f s)\n", i == 0 ? "waits" : i == 1 ? "learns" : "follows", 100 * work[i] / span[i], span[i]);
+          std::printf("processor while it %s: %.0f %% of a core (%.1f s)\n", i == 0 ? "looks for a link" : i == 1 ? "follows" : "follows without scanning", 100 * work[i] / span[i], span[i]);
       std::printf("a block takes at most %.1f ms (it lasts %.2f); %.1f ms of samples lost in all, tunes and all; the last block came %.2f s before the end\n", 1e3 * worst, 1e3 * Rx::kPacket / kFs, 1e3 * static_cast<double>(lost) / kFs, now_s() - came);
     }
     say("the hole at a tune", tuner.holes), say("its end, later than asked for (earlier: -)", tuner.lates), say("the call", tuner.calls);

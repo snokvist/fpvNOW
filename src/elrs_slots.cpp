@@ -779,10 +779,12 @@ struct ElrsSlots::Impl {
     }
   }
   void take(const cf *a, const cf *b, size_t len) {
-    two = true;
+    two = b;
     for (size_t i = 0; i < len;) {
       const size_t o = static_cast<size_t>(fed % kRing), k = std::min(len - i, kRing - o);
-      std::copy_n(a + i, k, ring_a.begin() + static_cast<long>(o)), std::copy_n(b + i, k, ring_b.begin() + static_cast<long>(o));
+      std::copy_n(a + i, k, ring_a.begin() + static_cast<long>(o));
+      if (b)
+        std::copy_n(b + i, k, ring_b.begin() + static_cast<long>(o));
       i += k, fed += k;
     }
   }
@@ -889,6 +891,11 @@ void ElrsSlots::reset(double fs, double centre_hz) { _d->reset(fs, centre_hz); }
 void ElrsSlots::gap(uint64_t lost) { _d->gap(lost); }
 int ElrsSlots::follows() const { return _d->state == Impl::State::Follows ? _d->link : -1; }
 ElrsSlots::Counts ElrsSlots::counts() const { return _d->counts; }
+ElrsSlots::Hop ElrsSlots::hop(int later) const {
+  const long h = 1 + later, s = h * _d->m->hop_every - _d->nonce % _d->m->hop_every; // (its first slot, from slot 0)
+  const double begin = _d->at + static_cast<double>(s) * _d->period;
+  return {_d->t_end - (static_cast<double>(_d->fed) - begin) / kFoldFs, _d->period / kFoldFs - _d->m->burst_s(), _d->channel(_d->orders[0], h)};
+}
 void ElrsSlots::feed(const cf *a, const cf *b, size_t n, double t_end, double utc_end, std::vector<Packet> &pk, int link) {
   _d->begins(n, utc_end), _d->take(a, b, n), _d->look(t_end, utc_end, pk, link);
 }

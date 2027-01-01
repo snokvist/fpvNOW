@@ -77,9 +77,6 @@ public:
   // next: in order, some 0.3 s ahead, never twice; a time already past means at once. After kLostS without a packet the link
   // is lost: one hop (at 0) back to it. Hops given before it and not yet done are then void.
   void feed(const std::complex<float> *x, size_t n, std::vector<Slot> &slots, std::vector<Hop> &hops);
-  // Instead of waiting for a sync packet: the link as one said it, moved on to a later packet of it (its place in the hop order, its counter, and t: s from the
-  // first sample fed; before it: negative). Tuned to that packet's channel. ExpressLRS 3
-  void begin(const Packet &sync);
   Status status() const;
 
   static constexpr double kLostS = 2; // seconds without a packet

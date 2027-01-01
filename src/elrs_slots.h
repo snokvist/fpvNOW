@@ -38,7 +38,7 @@ public:
   // The samples begin anew (a retune): folded into 5 MS/s, or 80 or 20 MS/s around centre_hz. A link that was followed is found again by its clock, without a sync packet
   void reset(double fs = kFoldFs, double centre_hz = kCentre);
   // Contiguous samples of both antennas, shifted; t_end, utc_end: just after the last one. pk: what the Scanner found in them; comes
-  // back with this link's packets, each once. link: the one to follow (Packet::seed), -1: the one heard most
+  // back with this link's packets, each once. link: the one to follow (Packet::seed), -1: the one heard most. b: null with one antenna
   void feed(const cf *a, const cf *b, size_t n, double t_end, double utc_end, std::vector<studio::elrs::Packet> &pk, int link);
   // ... at 80 or 20 MS/s: the bank's words (wsdr::la_i, la_q; both: la_i_b, la_q_b too), of which hardly half are ever unpacked
   void feed(const uint64_t *words, bool both, size_t n, double t_end, double utc_end, std::vector<studio::elrs::Packet> &pk, int link);
@@ -47,6 +47,13 @@ public:
   // Samples were lost before the next feed: how many
   void gap(uint64_t lost);
   int follows() const; // the link; -1: none yet
+  // Where a link that is followed is next, for a receiver that does not hear the whole band (elrs_hopper.h): the hop after the one of the last packet read, or
+  // `later` ones after that. t: when its first packet begins, on the clock of feed's t_end; quiet: s without a packet before it
+  struct Hop {
+    double t, quiet;
+    int channel;
+  };
+  Hop hop(int later) const;
 
   struct Counts {
     uint64_t slots = 0, read = 0; // of the link's packets that were due (its telemetry's slots left out)

@@ -290,11 +290,6 @@ void Follower::feed(const std::complex<float> *x, size_t n, std::vector<Slot> &s
     _d->feed(x, k, slots, hops), x += k, n -= k;
   }
 }
-void Follower::begin(const Packet &sync) {
-  _d->lock(sync, 3);
-  while (_d->at < static_cast<double>(_d->have) + 1)
-    _d->at += _d->period, _d->k++;
-}
 Follower::Status Follower::status() const {
   Status s = _d->st;
   s.tlm_ratio = _d->ratio, s.switches = _d->switches, s.model = _d->m ? _d->model : -1;
