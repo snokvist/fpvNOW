@@ -25,7 +25,7 @@ const auto kTurn = [] {
   return t;
 }();
 
-// A low pass of 2.5 MHz to each side, every fourth sample of it: what would fold onto 2440 to 2444 MHz is 30 dB down and more
+// A low pass of 2.5 MHz to each side, every fourth sample of it: what would fold onto 2440 to 2444 MHz is 27 dB down and more
 constexpr int kTaps = 48;
 const std::array<int16_t, kTaps> kPass = [] {
   std::array<double, kTaps> h;
@@ -75,7 +75,7 @@ void ElrsHopper::feed(const int8_t *iq, size_t n, uint64_t sample, double utc_en
     // (one that was followed a moment ago comes back anywhere: for that the fold is the better one, so by turns)
     const bool calm = _slots.follows() < 0 && _t > _heard + kAlone && (_t > _followed + 10 || std::fmod(_t, 1) < 0.5);
     if (calm != std::exchange(_calm, calm))
-      _scan.gap(0);
+      _scan.gap(1); // (not 0: that says "nobody knows how many were lost", and it forgets when its links are due, by which it finds the weak ones)
     if (calm)
       middle(iq, n, first, 4 * first - sample);
     _scan.feed(calm ? _mid.data() : _few.data(), _few.size(), _t, utc_end, pk);

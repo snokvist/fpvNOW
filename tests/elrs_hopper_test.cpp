@@ -88,11 +88,11 @@ struct Tx {
   }
 };
 
-enum class What { One, Typed, Answers, Two, Anew, Back, Armed, Weak };
+enum class What { One, Typed, Answers, Two, Anew, Back, Armed, Weak, Faint };
 
 // version: the link's; what: see main; scans: ElrsHopper::scans, once it follows
 static bool follow(int rate, double ppm, const char *phrase, double wobble, bool scans, int version = 3, What what = What::One, int other = 0) {
-  const double secs = what == What::Weak ? 12 : what == What::Armed ? 41 : what >= What::Two ? 20 : rate <= 100 ? 14 : 8;
+  const double secs = what == What::Weak ? 12 : what == What::Faint ? 21 : what == What::Armed ? 41 : what >= What::Two ? 20 : rate <= 100 ? 14 : 8;
   std::mt19937 rng(static_cast<unsigned>(rate));
   std::normal_distribution<float> g(0, 0.25f);
   std::uniform_real_distribution<double> u(0, 1);
@@ -124,9 +124,11 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble, bool
   if (what == What::Armed) { // armed with its telemetry at "Disarmed": no sync packets from 5 s on; then not heard for 3 s. (Real ones were 4 to 16 ppm apart: there it takes 3 minutes and more)
     tx[0].quiet = 5 * fs, tx[0].off = 33 * fs, tx[0].on = mark = 36 * fs, name = ", ExpressLRS 4, no sync packets after 5 s, lost for 3 s and back after 36 s";
   }
-  const float loud = what == What::Weak ? 0.34f : 1; // (14 dB over a channel's noise, 8 in the fold, where the Scanner finds neither 3 nor 4)
+  float loud = what == What::Weak ? 0.34f : 1; // (14 dB over a channel's noise, 8 in the fold, where the Scanner finds neither 3 nor 4)
   if (what == What::Weak)
     name = version == 4 ? ", ExpressLRS 4, weak" : ", weak";
+  if (what == What::Faint) // (from 8 s on 7 dB over a channel's noise: no burst stands out then, the Scanner has it only by its clock)
+    tx[0].off = 14 * fs, tx[0].on = mark = 17 * fs, name = version == 4 ? ", ExpressLRS 4, faint from 8 s on, lost for 3 s and back after 17 s" : ", faint from 8 s on, lost for 3 s and back after 17 s";
   double slip = 0; // the chip's sample numbers fall behind at each tune: it counts the hole in 256s, cut off twice, and not its recorder's start (MEASURED: 4 to 6 us each, by a new start; in place, as fpvNOW tunes it now, none that adds up: 100 s at 500 Hz lie within 0.15 ms of a line)
   uint64_t said = 0;
   std::vector<Packet> pk;
@@ -137,6 +139,8 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble, bool
   for (uint64_t t = 0; static_cast<double>(t) < secs * fs;) {
     // A tune: the packet begun is lost, and then some. The stream goes on with a block of its own
     size_t n = x.size() / 2;
+    if (what == What::Faint && static_cast<double>(t) > 8 * fs)
+      loud = 0.15f;
     if (!told.empty() && told[0].first < t + n + static_cast<uint64_t>(1.3e-3 * fs)) // (so long it hears nothing: MEASURED, the middle one. Packets are cut off by it: none may come out wrong)
       mhz = told[0].second, t = std::max(t, told[0].first), told.erase(told.begin()), slip += what == What::Armed ? 0 : ((u(rng) + u(rng)) * 12.8e-6 - 6.5e-6) * fs;
     for (size_t i = 0; i < n; i++) {
@@ -179,8 +183,8 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble, bool
   const auto c = h.slots().counts();
   const long due = at0 < 0 ? 0 : std::count_if(w.sticks.begin() + at0, w.sticks.end(), [](int s) { return s != -2; });
   const double from = (static_cast<double>(at0) * w.period + w.base - 1000 - mark) / fs;
-  const double share = due ? 100.0 * static_cast<double>(read) / static_cast<double>(due) : 0, least = what == What::Two ? 55 : w.ratio == 2 ? 60 : rate <= 100 ? 97 : rate <= 150 ? 91 : 75; // (a tune costs a packet: with every 2nd slot the receiver's, one of the radio's two a hop)
-  const bool ok = h.slots().follows() == w.seed() && !wrong && !others && share > least && at0 >= 0 && from < (version == 4 && rate <= 100 ? 9 : 6);
+  const double share = due ? 100.0 * static_cast<double>(read) / static_cast<double>(due) : 0, least = what == What::Faint ? 30 : what == What::Two ? 55 : w.ratio == 2 ? 60 : rate <= 100 ? 97 : rate <= 150 ? 91 : 75; // (a tune costs a packet: with every 2nd slot the receiver's, one of the radio's two a hop)
+  const bool ok = h.slots().follows() == w.seed() && !wrong && !others && share > least && at0 >= 0 && from < (what == What::Faint ? 2 : version == 4 && rate <= 100 ? 9 : 6);
   std::printf("%s %3d Hz %+.0f ppm, tunes out by %.1f ms%s%s: reads from %.2f s on, %ld of %ld (%.1f %%; its own count %llu of %llu), at most %ld in a row missed, %ld tunes, %ld wrong; %.1f %% of a core\n", ok ? "ok  " : "FAIL", rate, ppm, 1e3 * wobble, scans ? "" : ", no search", name,
               from, read, due, share, static_cast<unsigned long long>(c.read), static_cast<unsigned long long>(c.slots), longest, tunes, wrong, 100 * work / secs);
   return ok;
@@ -204,6 +208,8 @@ int main() {
   all.push_back(std::async(std::launch::async, follow, 500, 100.0, "test phrase", 0.3e-3, false, 4, What::Armed, 0));
   for (const int version : {3, 4})
     all.push_back(std::async(std::launch::async, follow, 250, 12.0, "test phrase", 0.3e-3, true, version, What::Weak, 0));
+  all.push_back(std::async(std::launch::async, follow, 250, 12.0, "test phrase", 0.3e-3, true, 4, What::Faint, 0));
+  all.push_back(std::async(std::launch::async, follow, 500, 12.0, "test phrase", 0.3e-3, true, 3, What::Faint, 0));
   go(250, true, 4, What::Anew), go(500, true, 4, What::Back), go(50, true, 4, What::Back);
   bool ok = true;
   for (auto &a : all) ok &= a.get();
