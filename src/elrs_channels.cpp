@@ -2,6 +2,7 @@
 #include "elrs_channels.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 #include "../third_party/wsdr-studio/elrs.h"
 
@@ -22,6 +23,18 @@ constexpr unsigned kAll = 0x7f; // AUX2 to AUX8
 uint16_t stick_channel(int v) { return static_cast<uint16_t>((v * (kMax - kMin) * 2 / 1023 + kMin * 2 + 1) / 2); }
 
 bool Unpacker::packet(const uint8_t *b, int nonce, int ratio, uint16_t seed, Channels &out, bool hybrid) {
+  const bool turns = (b[6] >> 7) != (_ch[4] == kHigh);
+  if (turns && !_turning) {
+    std::copy_n(b, kBytes, _held.begin()), _held_nonce = nonce, _turning = true;
+    return false;
+  }
+  if (turns) // (it was true: its switch counts too)
+    take(_held.data(), _held_nonce, ratio, seed, out, hybrid);
+  _turning = false;
+  return take(b, nonce, ratio, seed, out, hybrid);
+}
+
+bool Unpacker::take(const uint8_t *b, int nonce, int ratio, uint16_t seed, Channels &out, bool hybrid) {
   // Only with "wide" switches does a stick packet's CRC take in its place in the hop: its seed is not the link's then (ExpressLRS 3)
   const bool wide = ota == 4 ? !hybrid : seed_of(b) != seed;
   int s[4];
@@ -71,7 +84,25 @@ bool Unpacker::full(const uint8_t *b, bool sixteen, Channels &out) {
       return false;
     forget(), _sixteen = sixteen;
   }
-  const bool second = b[0] & 0x40, high1 = b[0] & 0x80;
+  // Does it say something else of AUX1? In ExpressLRS 4 that has 10 bits, and nobody knows from where on the flight controller arms: an eighth of the way is far
+  const auto aux1 = [](const uint8_t *p) {
+    int t[4];
+    return sticks_of(p + 5, t), t[0] << 1;
+  };
+  const auto differs = [&](const uint8_t *p, bool armed, int at) { return (p[0] >> 7) != armed || (ota == 4 && std::abs(aux1(p) - at) > (kHigh - kLow) / 8); };
+  if (differs(b, _ch[ota == 4 ? 13 : 4] == kHigh, _ch[4])) {
+    if (!_turning || differs(b, _held[0] >> 7, aux1(_held.data()))) {
+      std::copy_n(b, kFullBytes, _held.begin()), _turning = true;
+      return false;
+    }
+    take_full(_held.data(), out); // (it was true)
+  }
+  _turning = false;
+  return take_full(b, out);
+}
+
+bool Unpacker::take_full(const uint8_t *b, Channels &out) {
+  const bool sixteen = _sixteen, second = b[0] & 0x40, high1 = b[0] & 0x80;
   const size_t low = sixteen && second ? 8 : 0, high = sixteen ? low + 4 : (second ? 9 : 5) - (ota == 4);
   int s[4], t[4];
   sticks_of(b, s), sticks_of(b + 5, t); // (bytes 1 to 5, and 6 to 10)

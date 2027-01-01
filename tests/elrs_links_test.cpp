@@ -211,14 +211,16 @@ static void channels() {
   CHECK(got.size() == 1);
   links.wanted = kOther; // (picked: it, though the adapter still goes along with the other one)
   send(hybrid(kMine, 1, 0)), send(hybrid(kOther, 1, 7, false));
+  CHECK(got.size() == 1); // (one packet alone does not disarm: it is held until the next says the same)
+  send(hybrid(kOther, 1, 7, false));
   CHECK(got.size() == 2 && got[1].ch[4] == 191 && got[1].ch[6] == 992);
   links.wanted = 0x0001; // (one that is not on the air: nobody else flies instead)
   send(hybrid(kMine, 1, 0)), send(hybrid(kOther, 1, 0));
   CHECK(got.size() == 2);
   links.wanted = -1;
   { // one that was found later than the next one: left out
-    const studio::elrs::Packet late = hybrid(kMine, 0, 0), next = hybrid(kMine, 1, 0, false);
-    send(next), send(late);
+    const studio::elrs::Packet late = hybrid(kMine, 0, 0), next = hybrid(kMine, 1, 0, false), then = hybrid(kMine, 1, 0, false);
+    send(next), send(late), send(then);
     CHECK(got.size() == 3 && got[2].ch[4] == 191);
   }
   t += 3; // lost for a while: its switches may be elsewhere now
@@ -245,10 +247,10 @@ static void channels() {
   for (int n = 0; n < 32; n++) {
     studio::elrs::Packet p = packet(kMine, 250, kSticks);
     p.bytes[6] = static_cast<uint8_t>(n < 24 ? 127 : 0x80), set_crc(p.bytes, static_cast<uint16_t>(kMine ^ (n % 4 + 1) << 8));
-    p.nonce = n < 8 || n >= 24 ? -1 : n;
+    p.nonce = n < 8 || n >= 24 ? -1 : n; // (the first that arms is held: one frame less)
     send(p);
   }
-  CHECK(got.size() == 17 && got[8].ch[4] == 191 && got.back().ch[5] == 1792 && got.back().ch[11] == 1792 && got.back().ch[4] == 1792);
+  CHECK(got.size() == 16 && got[8].ch[4] == 191 && got.back().ch[5] == 1792 && got.back().ch[11] == 1792 && got.back().ch[4] == 1792);
   // 13 bytes, 16 channels: the second set comes as kData; not before a sync packet said how many there are
   got.clear(), links.clear(), links.followed = kMine;
   const auto full = [&](bool second) {

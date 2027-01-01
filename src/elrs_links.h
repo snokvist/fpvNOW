@@ -79,7 +79,8 @@ public:
   static constexpr int kNobody = -2; // wanted: as -1, but nobody's channels go to channels_to (a binding phrase is there, and its link was not heard yet)
   int flown() const; // the one whose channels go to channels_to now; -1: nobody's
   // Each stick packet's channels as it is read, on the adapter's thread: of `wanted`, or without one of the one `followed` last; never of another link that is
-  // heard, or two radios would fly by turns. Not before all of its channels are known (Unpacker). In ExpressLRS 4 from every other packet: those its receiver
+  // heard, or two radios would fly by turns. Not before all of its channels are known, and channel 5 turns only with the second packet that says so
+  // (Unpacker; ElrsLink::arm is what each packet says, steady_arm what three agree on). In ExpressLRS 4 from every other packet: those its receiver
   // cannot have sent (ElrsSlots); at 100 and 333 Hz of a link with 8 channels only. Set before an adapter listens
   std::function<void(const RcChannels &)> channels_to;
   std::function<void(const std::vector<studio::elrs::Packet> &)> tap; // (for a test: each batch of packets, on the adapter's thread)
