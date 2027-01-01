@@ -92,7 +92,8 @@ int main(int argc, char **argv) try {
       };
       std::vector<studio::elrs::Packet> pk;
       std::vector<int8_t> iq(2 * Rx::kPacket);
-      uint64_t sticks = 0, tunes = 0;
+      uint64_t sticks = 0, tunes = 0, behind = 0;
+      double at_once = 1e18;
       int lastn = -1;
       double last = 0, longest = 0;
       ElrsSlots::Counts half;
@@ -101,6 +102,8 @@ int main(int argc, char **argv) try {
           continue;
         const double t = now_s(), c = cpu_s();
         h.scans = t < t0 + much / 2; // (the second half: without the Scanner while packets come)
+        const double since = t - static_cast<double>(b.sample + b.samples) / kFs; // (the least of it: a block that came at once)
+        at_once = std::min(at_once, since), h.late = since - at_once > 8e-3, behind += h.late; // (as fpvNOW: src/decode.cpp, hop_bank)
         if (h.scans)
           half = h.slots().counts();
         tuner.block(b);
@@ -138,6 +141,7 @@ int main(int argc, char **argv) try {
       for (int i = 0; i < 3; i++)
         if (span[i] > 0)
           std::printf("processor while it %s: %.0f %% of a core (%.1f s)\n", i == 0 ? "looks for a link" : i == 1 ? "follows" : "follows without scanning", 100 * work[i] / span[i], span[i]);
+      std::printf("%llu of %llu blocks were read more than 8 ms late\n", static_cast<unsigned long long>(behind), static_cast<unsigned long long>(blocks));
       std::printf("a block takes at most %.1f ms (it lasts %.2f); %.1f ms of samples lost in all, tunes and all; the last block came %.2f s before the end\n", 1e3 * worst, 1e3 * Rx::kPacket / kFs, 1e3 * static_cast<double>(lost) / kFs, now_s() - came);
     }
     say("the hole at a tune", tuner.holes), say("its end, later than asked for (earlier: -)", tuner.lates);
