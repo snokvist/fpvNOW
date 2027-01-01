@@ -32,6 +32,7 @@ struct ElrsLink {
   uint16_t id = 0; // the seed its packets' CRC is right with: its binding phrase's (wsdr-studio's link id)
   int rate = 0;    // packets a second
   int seen = 0;    // %: its packets decoded in the last 2 s, of those it sent
+  int ratio = 0;   // it leaves one packet in so many out, for its receiver to answer in (0: none, or not known)
   float db = NAN;  // its transmitter's packets over the channels' noise, the last second's mean
   bool lost = false;
   int sticks[4] = {-1, -1, -1, -1}; // channels 1-4 (roll, pitch, throttle, yaw), 0..1023; -1: none yet

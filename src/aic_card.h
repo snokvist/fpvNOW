@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// An AIC8800D80, the Wi-Fi of a small board (Radxa Zero 3W), as a receiver for analog video: 20 MS/s, one antenna. waybeam-sdr's aic8800/ has its
+// An AIC8800D80, the Wi-Fi of a small board (Radxa Zero 3W), as a receiver for analog video, or for ExpressLRS in Digital and Sim: 20 MS/s, one antenna. waybeam-sdr's aic8800/ has its
 // driver, its firmware and the scripts that switch it from Wi-Fi and back; they are looked for in a folder aic8800/ beside fpvnow. Its packets go to
 // the decoder as they are (aic_samples.h): that processor has no time to spare for wsdr::Receiver's words.
 #pragma once
 #include <atomic>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 
 #include "card.h"
+#include "elrs_hopper.h"
 #include "mt_mode.h"
 
 namespace fpv {
@@ -23,7 +25,7 @@ public:
   AicCard();
   ~AicCard() override;
   bool on() const override;
-  bool elrs() const override { return false; } // (the band is four times as wide as its stream)
+  bool elrs_in_analog() const override { return false; }
   std::unique_ptr<Adapter> open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) override;
   void want(bool sdr) override;
   bool settle() override;
@@ -40,6 +42,7 @@ private:
   std::atomic<bool> _stop{false}, _failed{false};
   mutable std::mutex _m;
   std::string _said; // why it stopped by itself
+  std::deque<ElrsHopper::Tune> _hops; // (_m) asked for by the decoder, for _run
   std::thread _run;
 };
 

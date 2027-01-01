@@ -201,6 +201,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     if (o.own && own_due && !listener.leaving())
       own_due = false, o.own->want(s.card == Job::Elrs);
   };
+  // (one that cannot listen in Analog has the picture there; the setting stays, for Digital and Sim)
+  const auto card_wants = [&] { return s.card == Job::Elrs && !card->elrs_in_analog() ? Job::Picture : s.card; };
   actions.jobs = [&] {
     if (o.sim) { // (the radio's: what one source had is free before the other takes it; listen_for_sim goes on)
       listener.leave();
@@ -208,7 +210,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       own_due = true, own_wants();
     }
     const bool rx2 = replay.empty() && adapters.size() >= 2 && s.rx2 == Job::Elrs && !has_cu;
-    const Job own = card && card->on() ? o.sim ? Job::Picture : s.card : Job::Off;
+    const Job own = card && card->on() ? o.sim ? Job::Picture : card_wants() : Job::Off;
     const bool other = rx2 != rx2_elrs || own != card_job || (listener.on() && !cu_elrs());
     if (!cu_elrs())
       listener.leave(); // (first: its thread adds links)
@@ -557,7 +559,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       if (card_rx && card->plain() > 0)
         lock = 1, pal = card->plain_lines() > 480;
       if (!o_sim)
-        m.adapters.push_back({Kind::Card, card->title(), words, false, card->elrs()});
+        m.adapters.push_back({Kind::Card, card->title(), words, false, card->elrs_in_analog()});
     }
     if (o_sim) { // (not shown: what its Radio offers)
       if (own)
@@ -569,7 +571,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       m.gain_max = std::max(1, (adapters.empty() ? card_rx : adapters[0])->gain_max());
     m.can_scan = scanner() != nullptr;
     m.ready = m.can_scan && replay.empty() && !seen;
-    m.elrs_tab = replay.empty() && (adapters.size() >= 2 || has_cu || (card && card->elrs()));
+    m.elrs_tab = replay.empty() && (adapters.size() >= 2 || has_cu || (card && card->elrs_in_analog()));
     if (o_sim) {
       elrs.show(o, s, !listener.on() ? "" : own && s.card == Job::Elrs ? ElrsView::card(*own) : ElrsView::rx2());
       if (!listener.on() && s.card == Job::Elrs)
@@ -580,6 +582,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       elrs.show(o, s, (rx2_elrs && not_open[1].empty()) || (cu_elrs() && listener.on()) ? ElrsView::rx2() : card_job == Job::Elrs ? ElrsView::card(*card) : "");
       if (cu_elrs() && !listener.on() && !s.uart)
         o.menu.elrs_note = listener.deaf(s);
+      else if (card && s.card == Job::Elrs && !card->elrs_in_analog() && !s.uart)
+        o.menu.elrs_note = "The built-in Wi-Fi has the picture in Analog. It listens in Digital and in Sim";
       else if (card && s.card == Job::Elrs && card_job != Job::Elrs && !s.uart && !card->words().empty())
         o.menu.elrs_note = card->words(); // (being taken from Wi-Fi, or why not)
     }
@@ -602,7 +606,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         o.status = "Scanning: looking for video on every channel";
         m.headline = "Scanning";
       } else if (adapters.empty() && card_job != Job::Picture) {
-        o.status = s.card == Job::Picture && !card->words().empty() ? card->name + ": " + card->words()
+        o.status = card && card_wants() == Job::Picture && !card->words().empty() ? card->name + ": " + card->words()
                                                                      : (unopened.empty() ? "No receiver: plug in an RTL8812BU" : unopened) + ", or set the built-in Wi-Fi to Video (Signal)";
         m.headline = "No receiver";
         m.tone = MenuState::Tone::Idle;

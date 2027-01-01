@@ -137,8 +137,6 @@ int main(int argc, char **argv) {
     fpv::UartSticks uart; // (it goes on listening over a switch)
     fpv::Air air;         // (what was known over the air stays known: armed during a switch, the menu closes once the radio is heard)
     const std::unique_ptr<fpv::Card> card = fpv::find_card(); // (kept over a switch between analog and digital; at the end back to Wi-Fi)
-    if (card && !card->elrs() && s.card == fpv::Job::Elrs) // (chosen with another one)
-      s.card = fpv::Job::Off;
     std::string said;
     for (;;) { // analog, digital or the simulator, and another when the menu switches
       const int mode = s.mode();

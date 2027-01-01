@@ -118,6 +118,26 @@ static void clock_back() {
   CHECK(links.list().empty());
 }
 
+// Where its receiver has its turn nothing comes from the radio: no loss, whether that answers or not
+static void turns() {
+  for (const bool answers : {false, true}) {
+    fpv::ElrsLinks links;
+    double t = 1000;
+    for (int k = 0; k < 600; k++) {
+      studio::elrs::Packet p;
+      p.t = p.t_utc = t += 1 / 150.0, p.rate_hz = 150, p.seed = 0x1234, p.ota = 3, fpv::g_now = t;
+      p.type = k % 2 ? studio::elrs::kTelemetry : k % 100 == 0 ? kSync : kSticks, p.bytes[0] = static_cast<uint8_t>(p.type);
+      if (p.type == kSync)
+        p.bytes[3] = 7 << 1; // (1:2)
+      const bool comes = k % 2 ? answers : k < 400 || k % 4 == 0; // (at the end every second one is lost)
+      links.add(comes ? std::vector{p} : std::vector<studio::elrs::Packet>{}, t, 80);
+      if (k == 399)
+        CHECK(links.list().at(0).ratio == 2 && links.list().at(0).seen >= 99);
+    }
+    CHECK(std::abs(links.list().at(0).seen - 66) <= 3); // (1.33 s of the 2 at a half)
+  }
+}
+
 // "Wide" switches: packets read as another link's before a sync packet names theirs. It then stands alone; a link that has named itself stays
 static void named() {
   fpv::ElrsLinks links;
@@ -133,12 +153,12 @@ static void named() {
       s += std::to_string(l.id) + " ";
     return s;
   };
-  send(0x3638, kSticks), send(0x3438, kSticks), send(0x1234, kSticks);
-  CHECK(ids() == "13880 13368 4660 ");
-  send(0x3438, kSync);
-  CHECK(ids() == "13368 4660 ");
-  send(0x3538, kSync), send(0x3438, kSync);
-  CHECK(ids() == "13368 4660 13624 ");
+  send(0x2638, kSticks), send(0x2438, kSticks), send(0x1234, kSticks);
+  CHECK(ids() == "9784 9272 4660 ");
+  send(0x2438, kSync);
+  CHECK(ids() == "9272 4660 ");
+  send(0x2538, kSync), send(0x2438, kSync);
+  CHECK(ids() == "9272 4660 9528 ");
   // The adapter begins anew and names it wrongly at first: still the one that is known, its channels handed on
   fpv::ElrsLinks again;
   int got = 0;
@@ -148,14 +168,14 @@ static void named() {
     p.t = p.t_utc = t += 0.02, p.rate_hz = 50, p.seed = seed, p.type = type, p.ota = 3, p.bytes[0] = static_cast<uint8_t>(type);
     again.add({p}, t, 80);
   };
-  packet(0x3438, kSync), again.followed = 0x3438;
+  packet(0x2438, kSync), again.followed = 0x2438;
   for (int k = 0; k < 20; k++)
-    packet(0x3438, kSticks);
+    packet(0x2438, kSticks);
   const int before = got;
   for (int k = 0; k < 20; k++)
-    packet(0x3738, kSticks);
-  CHECK(again.list().size() == 1 && again.list()[0].id == 0x3438 && again.list()[0].seen >= 40 && got >= before);
-  packet(0x3738, kSync), packet(0x3738, kSticks); // (another radio after all: it says so itself)
+    packet(0x2738, kSticks);
+  CHECK(again.list().size() == 1 && again.list()[0].id == 0x2438 && again.list()[0].seen >= 40 && got >= before);
+  packet(0x2738, kSync), packet(0x2738, kSticks); // (another radio after all: it says so itself)
   CHECK(again.list().size() == 2);
 }
 
@@ -297,6 +317,7 @@ int main() {
   channels();
   battery();
   clock_back();
+  turns();
   fpv::g_now = 1000;
   for (const int rate : {250, 333}) {
     const bool full = rate == 333;

@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// ExpressLRS by a receiver that hears 20 MHz of the band at a time (an AIC8800D80, 20 MS/s) and loses some samples whenever it is tuned. Every fourth of its
+// samples is what ElrsSlots takes of a Realtek adapter: the band folded into 5 MHz, here a quarter of it. So it is tuned to 2442 MHz and steps of 5 from there only:
+// then every channel lies where it always does. ElrsSlots finds the link, without a binding phrase, and reads it; this says where to tune for its next
+// hops, and only where they lie outside of what is heard. No radio in here: samples in, packets and tunes out.
+#pragma once
+#include <complex>
+#include <cstdint>
+#include <vector>
+
+#include "elrs_slots.h"
+
+namespace fpv {
+
+class ElrsHopper {
+public:
+  static constexpr double kFs = 20e6;
+  static constexpr int kHome = 2442; // MHz: where it looks for a link: the sync channel is near the middle
+  struct Tune {
+    uint64_t by = 0; // from this sample on it has to hear there; 0: at once
+    int mhz = 0;
+  };
+  ElrsHopper() { _scan.reset(kFoldFs, ElrsSlots::kCentre), _slots.reset(); }
+  // A block of samples (signed 8 bits, I Q), taken at mhz; sample: its first one's number (more than the last block's end: some were lost). utc_end: just after its
+  // last one. pk: the packets in them, as ElrsSlots::feed gives them; link: as there
+  void feed(const int8_t *iq, size_t n, uint64_t sample, double utc_end, std::vector<studio::elrs::Packet> &pk, int link);
+  // The next tune that is due within kAhead, each once
+  bool tune(Tune &t);
+  static constexpr double kAhead = 0.03; // s
+  const ElrsSlots &slots() const { return _slots; }
+  bool unread() const { return _scan.unread(); }
+  bool scans = true; // also while a link is followed (for the others); else only when nothing of it was read for kMissed
+  static constexpr double kMissed = 0.1; // s
+  bool late = false; // newer samples wait already: no search now while a link is followed (it is most of the work, and a tune told late costs more packets)
+
+private:
+  studio::elrs::Scanner _scan;
+  ElrsSlots _slots;
+  std::vector<std::complex<float>> _few;
+  uint64_t _next = ~0ull; // the sample due next, of every fourth
+  double _t = 0;          // the last one's time: their number / 5 million
+  int _mhz = kHome;       // the last tune's
+  uint64_t _read = 0;     // packets of the link,
+  double _last = 0;       // ... and the time of the last one (s)
+  double _sure = 0;       // up to here (s) all hops lie within it
+};
+
+} // namespace fpv

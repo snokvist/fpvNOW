@@ -9,9 +9,11 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
 
 #include "aic8800.h"
+#include "aic_tuner.h"
 #include "decode.h"
 #include "pci_feed.h"
 #include "receiver.h"
@@ -28,11 +30,11 @@ static_assert(Rx::kPacket % kBank == 0 && kBank % 16 == 0);
 bool switched() { return access("/run/modprobe.d/aic8800-sdr.conf", F_OK) == 0; }
 
 // When a sample was taken, from when its packet was read: the packet that came the soonest after its samples says how the two clocks stand
-// (forgotten at 50 us a second: they do not run alike)
+// (forgotten at 50 us a second: they do not run alike; at 2 ms while it hops: its sample numbers fall behind at each tune)
 struct SampleClock {
   double off = 1e18, last = 0;
-  double at(uint64_t end, double now) {
-    off = std::min(off + 50e-6 * (now - last), now - static_cast<double>(end) / kFs);
+  double at(uint64_t end, double now, bool hops) {
+    off = std::min(off + (hops ? 2e-3 : 50e-6) * (now - last), now - static_cast<double>(end) / kFs);
     last = now;
     return off + static_cast<double>(end) / kFs;
   }
@@ -53,7 +55,7 @@ bool AicCard::there() {
   return false;
 }
 
-AicCard::AicCard() : Card("AIC8800D80", "AIC", ""), _feed(new PciFeed), _sink(std::make_shared<BankSink>()) { // (not cleared: its room for banks is never touched)
+AicCard::AicCard() : Card("AIC8800D80", "AIC", "the whole band, 20 MHz at a time: it follows ExpressLRS 3, not 4"), _feed(new PciFeed), _sink(std::make_shared<BankSink>()) { // (not cleared: its room for banks is never touched)
   _feed->want_hz = 5805e6, _feed->want_igi = -1, _feed->put = 0;
 }
 
@@ -113,6 +115,10 @@ std::string AicCard::words() const {
 std::unique_ptr<Adapter> AicCard::open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) {
   end(); // (the last one's)
   auto a = std::make_unique<Adapter>(slot, *_feed, _sink, gain_db, opts, pic, true);
+  a->hop = [this](ElrsHopper::Tune t) {
+    const std::lock_guard l(_m);
+    _hops.push_back(t);
+  };
   _stop = false;
   _run = std::thread([this] { run(); });
   return a;
@@ -122,6 +128,7 @@ void AicCard::run() {
   raise_priority();
   pthread_setname_np(pthread_self(), "chip");
   Rx rx;
+  std::optional<AicTuner> tuner; // (ExpressLRS: the stream goes along with a link)
   SampleClock clock;
   bool streams = false;
   int faults = 0;              // in a row
@@ -150,7 +157,32 @@ void AicCard::run() {
       came = t;
       if (t - began > 5)
         faults = 0;
-      const double from = clock.at(b.sample + Rx::kPacket, t) - Rx::kPacket / kFs + now_s() - t;
+      const double from = clock.at(b.sample + Rx::kPacket, t, tuner.has_value()) - Rx::kPacket / kFs + now_s() - t;
+      const bool hops = mhz == ElrsHopper::kHome;
+      if (!hops)
+        tuner.reset();
+      else if (!tuner && b.mhz == mhz && b.gain == gain) {
+        tuner.emplace(rx), gen++, at = 0;
+        const std::lock_guard l(_m);
+        _hops.clear();
+      }
+      if (tuner) {
+        right = t;
+        tuner->block(b, t);
+        wsdr::BankMeta m;
+        m.fs = kFs, m.centre_hz = mhz * 1e6, m.gen = gen, m.seq = b.sample, m.t_utc = from;
+        {
+          const std::lock_guard l(_sink->m);
+          if (!_sink->to)
+            break;
+          _sink->to->bank(p, Rx::kPacket, m, [] { return true; });
+        }
+        _feed->put.fetch_add(1, std::memory_order_relaxed);
+        const std::lock_guard l(_m);
+        for (; !_hops.empty(); _hops.pop_front())
+          tuner->add(_hops.front());
+        continue;
+      }
       if (b.mhz == mhz && b.gain == gain) {
         right = t;
       } else if (t - right > 0.5) {
@@ -159,7 +191,7 @@ void AicCard::run() {
         asked = t;
         b.mhz != mhz ? rx.hop_now(mhz) : rx.set_gain(gain);
       }
-      if (b.mhz != mhz) // (from before the hop)
+      if (b.mhz != mhz || hops) // (from before the hop, or before the gain)
         continue;
       if (b.mhz != at || b.sample < next)
         gen++, seq = 0, at = b.mhz;
@@ -178,6 +210,7 @@ void AicCard::run() {
       _feed->put.fetch_add(Rx::kPacket / kBank, std::memory_order_relaxed);
     } catch (const std::exception &e) {
       std::fprintf(stderr, "%s: %s\n", name.c_str(), e.what());
+      tuner.reset(); // (before the stream's end)
       try {
         rx.stop();
       } catch (const std::exception &) {
@@ -191,6 +224,7 @@ void AicCard::run() {
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
   }
+  tuner.reset();
   try {
     rx.stop();
   } catch (const std::exception &e) {

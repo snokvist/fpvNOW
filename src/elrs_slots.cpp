@@ -431,16 +431,20 @@ struct ElrsSlots::Impl {
         bit[k++] = one[j] - zero[j];
     }
     std::memset(r.raw, 0, sizeof r.raw);
+    float sure = 1e30F; // by how much the least clear half byte is ahead of any other
     for (int c = 0; c < words; c++) {
-      float most = -1e30F;
+      float most = -1e30F, second = -1e30F;
       int which = 0;
       for (int x = 0; x < 16; x++) {
         float s = 0;
         for (int b = 0; b < m->code; b++)
           s += codewords()[x] >> (7 - b) & 1 ? bit[words * b + c] : -bit[words * b + c];
         if (s > most)
-          most = s, which = x;
+          second = most, most = s, which = x;
+        else
+          second = std::max(second, s);
       }
+      sure = std::min(sure, most - second);
       r.raw[c / 2] |= static_cast<uint8_t>(which << (c % 2 ? 4 : 0));
     }
     for (int i = 0; i < m->bytes; i++)
@@ -451,7 +455,8 @@ struct ElrsSlots::Impl {
       const auto e = all.begin() + i * n;
       own += e[syms[static_cast<size_t>(i)]], top += *std::max_element(e, e + n);
     }
-    r.good = own / top;
+    // (samples were lost there, gap(), so many that a half byte could as well be another: the rest agrees with itself, and the CRC alone would have to tell)
+    r.good = sure < 1e-4F * top / static_cast<float>(m->payload_syms) ? 0 : own / top;
   }
   std::vector<float> kept;
 
@@ -499,6 +504,11 @@ struct ElrsSlots::Impl {
       late_ -= lag, unsure = waited = theirs.known = false;
       return true;
     }
+    for (const double off : {-1.5 * kWobble * kChip, 1.5 * kWobble * kChip})
+      if (loose && slot(s, p, off)) {
+        late_ += off;
+        return true;
+      }
     return false;
   }
   bool slot(long s, Packet &p, double later) {
@@ -564,13 +574,20 @@ struct ElrsSlots::Impl {
     if (!r.emitter && counts.read % 16 == 0)
       e = 0.3 * std::clamp(apart(from, 0.2, 0.2), -0.3, 0.3), carrier(e);
     late *= kChip;
-    period = std::clamp(period + 0.002 * late, m->slot_us * 5.0 * (1 - 1e-4), m->slot_us * 5.0 * (1 + 1e-4));
-    heard = begin, late_ = 0.2 * late + e * kChip;
-    if (later > 0)
+    if (!loose)
+      period = std::clamp(period + 0.002 * late, m->slot_us * 5.0 * (1 - 1e-4), m->slot_us * 5.0 * (1 + 1e-4));
+    else if (timed)
+      slip += 0.1 * late;
+    heard = begin, late_ = (loose && timed ? 1 : 0.2) * late + e * kChip;
+    loose = loose && !timed;
+    if (later > 0 && later == lag)
       lag += 0.1 * late;
     return true;
   }
   double late_ = 0; // of its packet, the part the clock goes along with
+  // After a gap of about so many samples: the next packet sets the clock. slip: how far off such gaps are on average
+  bool loose = false;
+  double slip = 0;
 
   // Slot s is its receiver's: an answer in it? That one keeps a time and a carrier of its own. Until they are known its sync word is looked for, but
   // only on this channel, and from half a gap before to half a gap after the slot's own time; then it is read as the link's packets are
@@ -779,10 +796,12 @@ struct ElrsSlots::Impl {
     }
   }
   void take(const cf *a, const cf *b, size_t len) {
-    two = true;
+    two = b;
     for (size_t i = 0; i < len;) {
       const size_t o = static_cast<size_t>(fed % kRing), k = std::min(len - i, kRing - o);
-      std::copy_n(a + i, k, ring_a.begin() + static_cast<long>(o)), std::copy_n(b + i, k, ring_b.begin() + static_cast<long>(o));
+      std::copy_n(a + i, k, ring_a.begin() + static_cast<long>(o));
+      if (b)
+        std::copy_n(b + i, k, ring_b.begin() + static_cast<long>(o));
       i += k, fed += k;
     }
   }
@@ -851,7 +870,9 @@ struct ElrsSlots::Impl {
     std::stable_sort(pk.begin(), pk.end(), [](const Packet &x, const Packet &y) { return x.t < y.t; });
   }
 
-  void gap(uint64_t lost) { // (nothing old may lie there)
+  void gap(uint64_t lost, bool about) { // (nothing old may lie there)
+    if (about && state == State::Follows)
+      at += slip, loose = true;
     for (uint64_t i = 0; i < std::min<uint64_t>(lost, kRing * wide); i++)
       if (wide > 1)
         words_a[(fed * wide + i) % words_a.size()] = words_b[(fed * wide + i) % words_a.size()] = 0;
@@ -886,9 +907,14 @@ struct ElrsSlots::Impl {
 ElrsSlots::ElrsSlots() : _d(new Impl) {}
 ElrsSlots::~ElrsSlots() = default;
 void ElrsSlots::reset(double fs, double centre_hz) { _d->reset(fs, centre_hz); }
-void ElrsSlots::gap(uint64_t lost) { _d->gap(lost); }
+void ElrsSlots::gap(uint64_t lost, bool about) { _d->gap(lost, about); }
 int ElrsSlots::follows() const { return _d->state == Impl::State::Follows ? _d->link : -1; }
 ElrsSlots::Counts ElrsSlots::counts() const { return _d->counts; }
+ElrsSlots::Hop ElrsSlots::hop(int later) const {
+  const long h = 1 + later, s = h * _d->m->hop_every - _d->nonce % _d->m->hop_every; // (its first slot, from slot 0)
+  const double begin = _d->at + static_cast<double>(s) * _d->period;
+  return {_d->t_end - (static_cast<double>(_d->fed) - begin) / kFoldFs, _d->period / kFoldFs - _d->m->burst_s(), _d->channel(_d->orders[0], h)};
+}
 void ElrsSlots::feed(const cf *a, const cf *b, size_t n, double t_end, double utc_end, std::vector<Packet> &pk, int link) {
   _d->begins(n, utc_end), _d->take(a, b, n), _d->look(t_end, utc_end, pk, link);
 }
