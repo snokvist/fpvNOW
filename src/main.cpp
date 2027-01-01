@@ -144,6 +144,9 @@ int main(int argc, char **argv) {
       const int mode = s.mode();
       const bool digital = mode == 1, trial = !analog.replay.empty() || !video_in.empty() || seconds > 0;
       analog.sim = mode == 2;
+      using Clock = fpv::BoardClocks;
+      const bool board = !win.desktop(); // (no time for a signal beside the game, and its clocks are ours to hold)
+      const fpv::BoardClocks clocks(!board ? std::vector<Clock::Part>{} : mode == 2 ? std::vector{Clock::Graphics, Clock::Processor} : digital ? std::vector{Clock::Processor, Clock::Memory, Clock::VideoDecoder} : std::vector<Clock::Part>{}); // (Analog keeps them busy by itself)
       const auto simulator = [&]() -> std::string { // (its socket is there only while it is on; the receiver's sticks go to it)
         const auto card_listens = [&](bool on) {
           if (card)
@@ -151,7 +154,7 @@ int main(int argc, char **argv) {
         };
         std::optional<fpv::SimCard> game;
         try {
-          game.emplace(sim::kSocket, win.layer() != nullptr);
+          game.emplace(sim::kSocket, board);
         } catch (const std::exception &e) {
           card_listens(false);
           return e.what();
@@ -164,10 +167,6 @@ int main(int argc, char **argv) {
         uart.pass_on([&](const fpv::RcChannels &c) { game->sticks(c); });
         fpv::AnalogOptions with = analog;
         with.sticks = [&](const fpv::RcChannels &c) { game->sticks(c); }, with.own = card.get();
-        const bool board = win.layer() != nullptr; // (a screen with no desktop: no time for a signal beside the game)
-        std::optional<fpv::BoardClocks> clocks;
-        if (board)
-          clocks.emplace();
         std::optional<fpv::GameProcess> ours; // (ends first)
         if (const std::string p = fpv::GameProcess::installed(); !p.empty())
           ours.emplace(p, [&] { return !game->game().empty(); }, [&](std::string w) { game->waits(std::move(w)); }, 5, board);

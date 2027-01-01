@@ -16,7 +16,7 @@
 
 namespace fpv {
 
-BoardClocks::BoardClocks(const std::string &graphics, const std::string &processor) {
+BoardClocks::BoardClocks(const std::vector<Part> &parts, const std::string &devices, const std::string &processor) {
   struct Clock {
     int fd;
     std::string was, name;
@@ -36,7 +36,8 @@ BoardClocks::BoardClocks(const std::string &graphics, const std::string &process
         clocks.push_back({fd, was, name});
     }
   };
-  look(graphics, "gpu"), look(processor, "policy");
+  for (const Part p : parts) // (as Rockchip names them)
+    p == Processor ? look(processor, "policy") : look(devices, p == Graphics ? "gpu" : p == Memory ? "dmc" : "rkvdec");
   int ends[2];
   if (!clocks.empty() && pipe2(ends, O_CLOEXEC) == 0) {
     sigset_t every, before; // (the keeper begins deaf: what ends fpvNOW is often sent to both)

@@ -485,6 +485,7 @@ struct Kms : Host, PictureLayer {
     cfg = c;
     return eglCreatePlatformWindowSurface(ed, cfg, surf, nullptr);
   }
+  bool desktop() const override { return false; }
   void set_fullscreen(bool) override {} // (it is)
   void set_vsync(bool) override {}      // (Impl::waiting)
 

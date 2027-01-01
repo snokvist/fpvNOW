@@ -33,14 +33,14 @@ int main() {
   };
   put("dmc", "dmc_ondemand\n"), put("fde60000.gpu", "simple_ondemand\n"), put("policy0", "interactive\n");
   {
-    const fpv::BoardClocks c(dir, dir);
+    const fpv::BoardClocks c({fpv::BoardClocks::Graphics, fpv::BoardClocks::Processor}, dir, dir);
     want(is("fde60000.gpu", "performance") && is("policy0", "performance"), "held while it lives");
-    want(is("dmc", "dmc_ondemand"), "the memory's is left alone");
+    want(is("dmc", "dmc_ondemand"), "what was not asked for is left alone");
   }
   want(is("fde60000.gpu", "simple_ondemand") && is("policy0", "interactive"), "put back at its end");
   const pid_t p = fork();
   if (p == 0) {
-    const fpv::BoardClocks c(dir, dir);
+    const fpv::BoardClocks c({fpv::BoardClocks::Graphics, fpv::BoardClocks::Processor}, dir, dir);
     pause();
     _exit(0);
   }
@@ -52,7 +52,7 @@ int main() {
   want(soon("performance"), "held by another program");
   kill(p, SIGKILL), waitpid(p, nullptr, 0);
   want(soon("simple_ondemand") && (usleep(50000), is("policy0", "interactive")), "put back when that is killed");
-  const fpv::BoardClocks none(dir / "nothing", dir / "nothing");
+  const fpv::BoardClocks none({fpv::BoardClocks::Graphics}, dir / "nothing", dir / "nothing");
   fs::remove_all(dir);
   return bad != 0;
 }

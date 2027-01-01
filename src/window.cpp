@@ -242,6 +242,7 @@ void Window::show_menu(int tab) {
 bool Window::closed() const { return _p->closed; }
 
 bool Window::strips() const { return _p->host->strips(); }
+bool Window::desktop() const { return _p->host->desktop(); }
 PictureLayer *Window::layer() const { return _p->host->layer(); }
 
 bool Window::presentation_times() const { return _p->host->presents(); }

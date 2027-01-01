@@ -50,6 +50,7 @@ struct Host {
   virtual bool presents() const = 0;     // swap()'s records come back
   virtual bool strips() const { return true; } // a picture in parts is of use without vsync: a drawing of each costs little
   // The picture in a layer under the window, which is transparent there; null: none, the window draws it
+  virtual bool desktop() const { return true; }
   virtual PictureLayer *layer() { return nullptr; }
   virtual void layer_show() {}                   // what done() gave last: at the next refresh, where layer_at() says
   virtual void layer_at(int, int, int, int) {}   // x, y, w, h in the window; w 0: nothing of it is to be seen
