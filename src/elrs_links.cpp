@@ -121,9 +121,8 @@ void ElrsLinks::telemetry(State &l, const studio::elrs::Packet &p) {
 
 bool ElrsLinks::channels_of(State &l, const studio::elrs::Packet &p, Channels &ch) {
   using namespace studio::elrs;
-  // ExpressLRS 4 (as elrs-pocket reads it, src/radio/packet.cpp, where it is measured against a real radio): a sync packet has the rate's number in byte 3
-  // and this one after it, with a second bit for 12 channels; only it says the switch mode. Sticks are what p.type says: never a packet that could be the
-  // receiver's answer (Scanner, ElrsSlots)
+  // ExpressLRS 4 (the layout as elrs-pocket has it, src/radio/packet.cpp, where it is measured against a real radio): a sync packet has the rate's number in
+  // byte 3 and this one after it; only it says the switch mode. Sticks are what p.type says: never a packet that could be the receiver's answer (Scanner, ElrsSlots)
   const bool four = p.ota == 4;
   l.unpacker.ota = four ? 4 : 3;
   if (p.type == kSync) {
@@ -132,12 +131,24 @@ bool ElrsLinks::channels_of(State &l, const studio::elrs::Packet &p, Channels &c
       return false;
     if (four && l.sixteen != (mode != 0)) // (what is known of the switches was read the other way)
       l.unpacker.forget();
+    if (!std::exchange(l.halves, 0)) // (none since the sync packet before: it has 8 channels now)
+      l.more = false;
     l.told = true, l.ratio = code ? 256 >> code : 0, l.sixteen = mode != 0;
     l.unpacker.sync(l.sixteen);
     return false;
   }
-  if (mode_for(p.rate_hz)->bytes == kFullBytes) // (its second set of channels is kData in p.type)
+  if (mode_for(p.rate_hz)->bytes == kFullBytes) { // (its second set of channels is kData in p.type)
+    // ExpressLRS 4.0 and 4.1 have no word for 12 channels in the sync packet (its top bit is one only later): a second set shows them. With an odd counter
+    // it is the radio's; three since the last sync packet, as elrs-pocket counts them (src/radio/main.cpp, `halves`: one or two can be damaged ones).
+    // Then, and with 16, nothing of the link goes on, its sticks and arm in the list neither: they are in every other packet only, and would stand still
+    if (four && packet_type(p.full) == kSticks && p.full[0] & 0x40 && (seed_of(p.bytes) ^ p.seed) & 1 && ++l.halves > 2)
+      l.more = true;
+    if (four && (l.sixteen || l.more)) {
+      std::fill_n(l.out.sticks, 4, -1), std::fill_n(l.out.steady, 4, -1), l.out.arm = l.out.steady_arm = -1, l.steady.three.clear();
+      return false;
+    }
     return l.told && (four ? p.type : packet_type(p.full)) == kSticks && l.unpacker.full(p.full, l.sixteen, ch);
+  }
   return p.type == kSticks && (l.told || !four) && l.unpacker.packet(p.bytes, l.told ? p.nonce : -1 /* (how many bits a "wide" switch has goes by the ratio) */, l.ratio, p.seed, ch, l.sixteen);
 }
 
@@ -166,12 +177,18 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
       l.out.id = p.seed;
       _order.push_back(p.seed);
     }
+    // One of ExpressLRS 4 whose counter is 0 reads as its link's own seed, and the Scanner hands it on without a version when it has lost count of the
+    // link (a hole of two slots): with the type it was sent with, which is "sticks" for a receiver's answer too. Of a link of 4 only what is named so
+    if (p.ota == 4)
+      l.four = true;
+    else if (l.four)
+      continue;
     if (l.out.rate == p.rate_hz)
       l.other = 0;
     else if (!fresh && ++l.other < 3) // (a wrong decode)
       continue;
     else // (set anew at the transmitter: nothing said before counts)
-      l.other = 0, l.out.rate = p.rate_hz, l.out.mode.clear(), l.out.battery = l.out.gauged = l.out.metered = l.out.heard = false, l.out.most_volts = 0, l.frame.clear(), l.want = 1, l.gaps.clear(), l.unpacker.forget(), l.told = false;
+      l.other = 0, l.out.rate = p.rate_hz, l.out.mode.clear(), l.out.battery = l.out.gauged = l.out.metered = l.out.heard = false, l.out.most_volts = 0, l.frame.clear(), l.want = 1, l.gaps.clear(), l.unpacker.forget(), l.told = l.more = false, l.halves = 0;
     if (p.t_utc > l.last + kLost)
       l.unpacker.forget();
     const bool late = p.t_utc < l.last; // (the Scanner had it after the slot reader had the next one)

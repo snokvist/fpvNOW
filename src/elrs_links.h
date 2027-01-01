@@ -101,7 +101,10 @@ private:
     Unpacker unpacker;
     bool told = false;    // a sync packet has come at this rate, and said:
     int ratio = 0;        // as its last sync packet had them: 1 packet in so many is telemetry's (0: none),
-    bool sixteen = false; // "hybrid" switches (at an 8-channel rate: 16 channels; in ExpressLRS 4 there 12 too)
+    bool sixteen = false; // "hybrid" switches (at an 8-channel rate: 16 channels; in ExpressLRS 4 there 12 too, where the sync packet says them)
+    bool four = false;    // it has named itself as one of ExpressLRS 4
+    int halves = 0;       // ExpressLRS 4 at an 8-channel rate: second sets of channels since the last sync packet that are surely the radio's,
+    bool more = false;    // ... and there were three: it has 12 channels
     std::vector<uint8_t> frame;
     size_t last_n = 0; // its last chunk's bytes
     int want = 1;

@@ -301,12 +301,39 @@ static void channels() {
   for (int k = 0; k < 8; k++)
     full4();
   CHECK(got.size() == 1 && got[0].ch[0] == 2046 && got[0].ch[4] == 2046 && got[0].ch[5] == 0 && got[0].ch[13] == 1792);
-  for (const int how : {1, 0x80}) {
+  for (const int how : {1, 0x80}) { // (16, and 12 as later versions say it)
     sync4(333, how), sync4(333, how), sync4(333, how);
     for (int k = 0; k < 30; k++)
       full4();
+    CHECK(got.size() == 1 && links.list().at(0).sticks[0] == -1 && links.list().at(0).arm == -1); // (nor sticks in the list that would stand still)
   }
-  CHECK(got.size() == 1);
+  // ... 12 as 4.0 and 4.1 have them: the sync packet says 8, and a second set comes. It counts with an odd counter (an even one could be an answer), the third
+  // time since the last sync packet; from then on nothing, until a sync packet comes after none of them
+  const auto second4 = [&](int counter) {
+    studio::elrs::Packet p = as4(packet(kMine, 333, kData));
+    p.full[0] = 0x40;
+    const uint16_t c = crc16(p.full, 11, static_cast<uint16_t>(kMine ^ counter));
+    p.full[11] = static_cast<uint8_t>(c), p.full[12] = static_cast<uint8_t>(c >> 8);
+    from_full(p.full, p.bytes), send(p);
+  };
+  sync4(333, 0), sync4(333, 0), sync4(333, 0);
+  for (int k = 0; k < 8; k++)
+    full4(), second4(2 * k);
+  CHECK(got.size() == 2 && links.list().at(0).sticks[0] == 1023);
+  second4(1), full4(), second4(3), full4();
+  CHECK(got.size() == 4);
+  second4(5), full4(), full4();
+  CHECK(got.size() == 4 && links.list().at(0).sticks[0] == -1);
+  sync4(333, 0), full4();
+  CHECK(got.size() == 4);
+  sync4(333, 0), full4();
+  CHECK(got.size() == 5 && links.list().at(0).sticks[0] == 1023);
+  // ... and one of its packets that the Scanner hands on without a version (its counter 0, the link's count lost): not taken, it could be an answer
+  {
+    studio::elrs::Packet p = hybrid(kMine, 0, 5, false);
+    p.rate_hz = 333, send(p);
+    CHECK(got.size() == 5 && links.list().at(0).arm == 1);
+  }
   // A binding phrase whose link was not heard yet: nobody else flies meanwhile
   got.clear(), links.clear(), links.wanted = fpv::ElrsLinks::kNobody, links.followed = kOther;
   for (int k = 0; k < 7; k++)
