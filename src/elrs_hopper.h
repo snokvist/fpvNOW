@@ -31,6 +31,7 @@ public:
   bool unread() const { return _scan.unread(); }
   bool scans = true; // also while a link is followed (for the others); else only when nothing of it was read for kMissed
   static constexpr double kMissed = 0.1; // s
+  bool late = false; // newer samples wait already: no search now while a link is followed (it is most of the work, and a tune told late costs more packets)
 
 private:
   studio::elrs::Scanner _scan;

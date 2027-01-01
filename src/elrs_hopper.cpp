@@ -32,7 +32,7 @@ void ElrsHopper::feed(const int8_t *iq, size_t n, uint64_t sample, double utc_en
     _few[i] = {re * c - im * s, re * s + im * c};
   }
   pk.clear();
-  if (scans || _slots.follows() < 0 || _t > _last + kMissed)
+  if (_slots.follows() < 0 || (!late && (scans || _t > _last + kMissed)))
     _scan.feed(_few.data(), _few.size(), _t, utc_end, pk);
   else
     _scan.gap(_few.size());
