@@ -310,7 +310,8 @@ static void channels() {
     CHECK(got.size() == 1 && links.list().at(0).sticks[0] == -1 && links.list().at(0).arm == -1); // (nor sticks in the list that would stand still)
   }
   // ... 12 as 4.0 and 4.1 have them: the sync packet says 8, and a second set comes. It counts with an odd counter (an even one could be an answer), the third
-  // within a second of the one before; from then on nothing, until there was none for 11 s (sync packets end it not: they come three at a time after a change)
+  // within a second of the one before; from then on nothing, until there was none for 11 s and then a sync packet comes (not by time alone: an armed radio may send
+  // none, and its sets never change places then; nor by sync packets alone: they come three at a time after a change)
   const auto second4 = [&](int counter) {
     studio::elrs::Packet p = as4(packet(kMine, 333, kData));
     p.full[0] = 0x40;
@@ -328,7 +329,11 @@ static void channels() {
   CHECK(got.size() == 4 && links.list().at(0).sticks[0] == -1);
   sync4(333, 0), sync4(333, 0), sync4(333, 0), full4();
   CHECK(got.size() == 4);
-  t += 11, sync4(333, 0);
+  t += 30;
+  for (int k = 0; k < 30; k++)
+    full4();
+  CHECK(got.size() == 4 && links.list().at(0).arm == -1);
+  sync4(333, 0);
   for (int k = 0; k < 8; k++)
     full4();
   CHECK(got.size() == 5 && links.list().at(0).sticks[0] == 1023);

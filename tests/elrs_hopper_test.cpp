@@ -36,6 +36,7 @@ struct Tx {
   double period, base = 1000;                         // samples: a slot; its first one
   long shift = 0;                                     // its packet counter and its place in the hop order are so much ahead of its slots
   double from = 0, to = 1e18, off = 1e18, on = 1e18;  // it sends in [from, to), but not in [off, on)
+  double quiet = 1e18;                                // from here on it sends no sync packets
   int ratio = 8;                                      // every so many-th slot is its receiver's ...
   bool answers = false;                               // ... which answers there, at the radio's own time and carrier (as heard next to the quad)
   long slot = -1;
@@ -55,7 +56,7 @@ struct Tx {
       uint8_t b[kFullBytes] = {0};
       const bool full = m.bytes == kFullBytes, answer = nonce % ratio == 0;
       int stick = -1;
-      if (chan == (v == 4 ? kSyncChannel4 : kSyncChannel) && id % m.hop_every == m.hop_every - 1) {
+      if (chan == (v == 4 ? kSyncChannel4 : kSyncChannel) && id % m.hop_every == m.hop_every - 1 && start < quiet) {
         const uint8_t how = static_cast<uint8_t>((ratio == 2 ? 7 : 5) << 1 | 1);
         const uint8_t s[kBytes] = {kSync, static_cast<uint8_t>(index), static_cast<uint8_t>(nonce), v == 4 ? static_cast<uint8_t>(number4(m.rate_hz)) : how, v == 4 ? how : uid[3], uid[4], uid[5], 0};
         std::copy(s, s + kBytes, b);
@@ -87,11 +88,11 @@ struct Tx {
   }
 };
 
-enum class What { One, Typed, Answers, Two, Anew, Back };
+enum class What { One, Typed, Answers, Two, Anew, Back, Armed };
 
 // version: the link's; what: see main; scans: ElrsHopper::scans, once it follows
 static bool follow(int rate, double ppm, const char *phrase, double wobble, bool scans, int version = 3, What what = What::One, int other = 0) {
-  const double secs = what >= What::Two ? 20 : rate <= 100 ? 14 : 8;
+  const double secs = what == What::Armed ? 41 : what >= What::Two ? 20 : rate <= 100 ? 14 : 8;
   std::mt19937 rng(static_cast<unsigned>(rate));
   std::normal_distribution<float> g(0, 0.25f);
   std::uniform_real_distribution<double> u(0, 1);
@@ -120,7 +121,10 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble, bool
   } else if (what == What::Back) { // not heard for 3 s, its clock goes on
     tx[0].off = 6 * fs, tx[0].on = mark = 9 * fs, name = ", ExpressLRS 4, lost for 3 s and back after 9 s";
   }
-  double slip = 0; // the chip's sample numbers fall behind at each tune: it counts the hole in 256s, cut off twice, and not its recorder's start (MEASURED: 4 to 6 us each)
+  if (what == What::Armed) { // armed with its telemetry at "Disarmed": no sync packets from 5 s on; then not heard for 3 s. (Real ones were 4 to 16 ppm apart: there it takes 3 minutes and more)
+    tx[0].quiet = 5 * fs, tx[0].off = 33 * fs, tx[0].on = mark = 36 * fs, name = ", ExpressLRS 4, no sync packets after 5 s, lost for 3 s and back after 36 s";
+  }
+  double slip = 0; // the chip's sample numbers fall behind at each tune: it counts the hole in 256s, cut off twice, and not its recorder's start (MEASURED: 4 to 6 us each, by a new start; in place, as fpvNOW tunes it now, none that adds up: 100 s at 500 Hz lie within 0.15 ms of a line)
   uint64_t said = 0;
   std::vector<Packet> pk;
   long wrong = 0, read = 0, at0 = -1, last = -1, longest = 0, tunes = 0, others = 0;
@@ -131,7 +135,7 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble, bool
     // A tune: the packet begun is lost, and then some. The stream goes on with a block of its own
     size_t n = x.size() / 2;
     if (!told.empty() && told[0].first < t + n + static_cast<uint64_t>(1.3e-3 * fs)) // (so long it hears nothing: MEASURED, the middle one. Packets are cut off by it: none may come out wrong)
-      mhz = told[0].second, t = std::max(t, told[0].first), told.erase(told.begin()), slip += ((u(rng) + u(rng)) * 12.8e-6 - 6.5e-6) * fs;
+      mhz = told[0].second, t = std::max(t, told[0].first), told.erase(told.begin()), slip += what == What::Armed ? 0 : ((u(rng) + u(rng)) * 12.8e-6 - 6.5e-6) * fs;
     for (size_t i = 0; i < n; i++) {
       const uint64_t now = t + i;
       cf v = hiss[(now + now / hiss.size() * 7919) % hiss.size()];
@@ -194,6 +198,7 @@ int main() {
       go(rate, true, version, What::Typed);
   go(500, true, 4, What::Answers), go(250, false, 4, What::Answers), go(50, true, 4, What::Answers);
   go(500, true, 4, What::Two, 3), go(250, true, 4, What::Two, 4), go(150, true, 3, What::Two, 4);
+  all.push_back(std::async(std::launch::async, follow, 500, 100.0, "test phrase", 0.3e-3, false, 4, What::Armed, 0));
   go(250, true, 4, What::Anew), go(500, true, 4, What::Back), go(50, true, 4, What::Back);
   bool ok = true;
   for (auto &a : all) ok &= a.get();

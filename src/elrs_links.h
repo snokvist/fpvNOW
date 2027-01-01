@@ -106,7 +106,8 @@ private:
     bool four = false;    // it has named itself as one of ExpressLRS 4
     int halves = 0;       // ExpressLRS 4 at an 8-channel rate: second sets of channels that are surely the radio's, each within a second of the one before,
     double half = -1e9;   // ... when the last one came,
-    double more = -1e9;   // ... and up to when it counts as one of 12 channels, as there were three
+    bool twelve = false;  // ... and as there were three, it counts as one of 12 channels: up to the first sync packet
+    double more = -1e9;   // ... from here on
     std::vector<uint8_t> frame;
     size_t last_n = 0; // its last chunk's bytes
     int want = 1;

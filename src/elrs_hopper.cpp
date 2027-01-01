@@ -10,6 +10,7 @@ using namespace studio::elrs;
 namespace {
 constexpr double kReach = 8.9;     // MHz to each side: as far as the receiver's own filter leaves it whole
 constexpr double kMargin = 0.2e-3; // s: before a packet begins it is there
+constexpr double kEvery = 10, kFor = 0.1; // s: so often, and so long, the Scanner hears a link that is followed without it
 constexpr int kLowest = 2407, kHighest = 2472, kStep = 5;
 } // namespace
 
@@ -32,7 +33,9 @@ void ElrsHopper::feed(const int8_t *iq, size_t n, uint64_t sample, double utc_en
     _few[i] = {re * c - im * s, re * s + im * c};
   }
   pk.clear();
-  if (_slots.follows() < 0 || (!late && (scans || _t > _last + kMissed)))
+  // (ExpressLRS 4: the Scanner knows a packet by the link's counter, which it goes on counting by its own clock: unchecked for two minutes that can be wrong, and a
+  // link lost then is never found again if it sends no sync packets, as an armed radio with its telemetry at "Disarmed")
+  if (_slots.follows() < 0 || (!late && (scans || _t > _last + kMissed || std::fmod(_t, kEvery) < kFor)))
     _scan.feed(_few.data(), _few.size(), _t, utc_end, pk);
   else
     _scan.gap(_few.size());

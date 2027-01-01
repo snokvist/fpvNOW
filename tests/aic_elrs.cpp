@@ -2,7 +2,7 @@
 // By hand, on a board with an AIC8800D80 that waybeam-sdr's sdr-up.sh has switched: ExpressLRS by it. Receives only. Root; fpvNOW must not have the chip.
 //   aic_elrs hops [N]         how evenly it is tuned at 2.4 GHz: N tunes (200), 20 ms apart, between 2411 and 2461 MHz. No radio is needed
 //   aic_elrs follow [S] [LOG] [LINK] a radio's packets for S seconds (20), as src/elrs_hopper.h follows it; LOG: each packet; LINK: the one to follow, as the text names it (28d4), none: the one heard most.
-//     CHANNELS=FILE: what fpvNOW would fly by (src/elrs_links.h): the system clock (s), the version, "armed" as the packet has it, and the 16 channels (172 .. 1811), one line for each time they are handed on
+//     CHANNELS=FILE: what fpvNOW would fly by (src/elrs_links.h): the system clock (s), the version, "armed" as the packet has it, and the 16 channels (172 .. 1811, at 100 and 333 Hz 0 .. 2046), one line for each time they are handed on
 #include <pthread.h>
 #include <time.h>
 
@@ -81,6 +81,8 @@ int main(int argc, char **argv) try {
       ElrsHopper h;
       fpv::ElrsLinks links;
       FILE *flown = std::getenv("CHANNELS") ? std::fopen(std::getenv("CHANNELS"), "w") : nullptr;
+      if (std::getenv("CHANNELS") && !flown)
+        return std::fprintf(stderr, "cannot write %s\n", std::getenv("CHANNELS")), 1;
       const double clock = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count() - now_s();
       const studio::elrs::Packet *its = nullptr;
       links.wanted = link;
