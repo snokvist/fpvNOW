@@ -361,7 +361,7 @@ int main() {
     put(k, m2, 242), refresh(k);
     k.layer_at(0, 0, 0, 0);
     check(m2.held() == 1, "hiding: held until it is off the screen");
-    refresh(k);
+    k.swap(nullptr), refresh(k); // (the window's drawing in its place)
     check(on_layer() == 0 && m2.held() == 0 && std::none_of(g.fbs.begin(), g.fbs.end(), [](const auto &f) { return f.second.format == kNv12; }), "hidden: nothing is held, no framebuffer kept");
     put(k, m2, 243), refresh(k);
     check(on_layer() == 0, "one that comes meanwhile is not seen");
