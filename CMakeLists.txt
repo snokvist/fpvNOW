@@ -135,7 +135,7 @@ foreach(f src/mt_link.sh external/waybeam-now/third_party/devourer/tests/mt7921_
   get_filename_component(n ${f} NAME)
   configure_file(${f} ${CMAKE_CURRENT_BINARY_DIR}/${n} COPYONLY)
 endforeach()
-set_source_files_properties(src/elrs_slots.cpp PROPERTIES COMPILE_OPTIONS "-O3;-fcx-limited-range")
+set_source_files_properties(src/elrs_slots.cpp src/elrs_hopper.cpp PROPERTIES COMPILE_OPTIONS "-O3;-fcx-limited-range")
 set_source_files_properties(src/fm_sound.cpp PROPERTIES COMPILE_OPTIONS "-O3;-fassociative-math;-fno-signed-zeros;-fno-trapping-math;-fno-math-errno") # (its filter, several samples at a time)
 # The OSD's font (the HDZero goggles' Betaflight font, third_party/fpvdroid-osd), built into fpvnow by src/osd.cpp
 set(OSD_FONT ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fpvdroid-osd/BTFL_000.bmp)

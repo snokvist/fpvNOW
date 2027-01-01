@@ -38,6 +38,14 @@ private:
   studio::elrs::Scanner _scan;
   ElrsSlots _slots;
   std::vector<std::complex<float>> _few;
+  // While nothing of the link is heard the Scanner gets the middle alone, 2440 to 2444 MHz, where both sync channels are, and not the fold: that lays the noise of
+  // four times as much on them, and a sync packet is what a link is known by (of ExpressLRS 4 nothing else). MEASURED beside the running simulator: 16 dB over
+  // the noise so, 10 in the fold, where the Scanner needs 9 without a break
+  void middle(const int8_t *iq, size_t n, uint64_t first, size_t skip);
+  std::vector<std::complex<float>> _mid;
+  std::vector<int16_t> _re = std::vector<int16_t>(64), _im = _re; // the samples with the last block's end before them
+  double _heard = -1, _followed = -1e9; // (s) the last packet of the link from the Scanner; when it was followed last
+  bool _calm = false;                   // the Scanner has the middle now
   uint64_t _next = ~0ull; // the sample due next, of every fourth
   double _t = 0;          // the last one's time: their number / 5 million
   int _mhz = kHome;       // the last tune's

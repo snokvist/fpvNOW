@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Offline: made ExpressLRS transmitters of 3 and of 4 over the whole band, and a receiver as the AIC8800D80 is: 20 MHz of it, 4 bits, and up to 1.9 ms lost at each tune.
 // One link at each rate; of 4 also with a receiver that answers at the radio's own time (nothing but the packet counter tells its answers from sticks then),
-// two links at once, a radio begun anew, and a link lost and back. And with the binding phrase typed in, which says the hop order.
+// two links at once, a radio begun anew, a link lost and back, and a weak one. And with the binding phrase typed in, which says the hop order.
 #include <algorithm>
 #include <cstdio>
 #include <future>
@@ -88,11 +88,11 @@ struct Tx {
   }
 };
 
-enum class What { One, Typed, Answers, Two, Anew, Back, Armed };
+enum class What { One, Typed, Answers, Two, Anew, Back, Armed, Weak };
 
 // version: the link's; what: see main; scans: ElrsHopper::scans, once it follows
 static bool follow(int rate, double ppm, const char *phrase, double wobble, bool scans, int version = 3, What what = What::One, int other = 0) {
-  const double secs = what == What::Armed ? 41 : what >= What::Two ? 20 : rate <= 100 ? 14 : 8;
+  const double secs = what == What::Weak ? 12 : what == What::Armed ? 41 : what >= What::Two ? 20 : rate <= 100 ? 14 : 8;
   std::mt19937 rng(static_cast<unsigned>(rate));
   std::normal_distribution<float> g(0, 0.25f);
   std::uniform_real_distribution<double> u(0, 1);
@@ -124,6 +124,9 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble, bool
   if (what == What::Armed) { // armed with its telemetry at "Disarmed": no sync packets from 5 s on; then not heard for 3 s. (Real ones were 4 to 16 ppm apart: there it takes 3 minutes and more)
     tx[0].quiet = 5 * fs, tx[0].off = 33 * fs, tx[0].on = mark = 36 * fs, name = ", ExpressLRS 4, no sync packets after 5 s, lost for 3 s and back after 36 s";
   }
+  const float loud = what == What::Weak ? 0.34f : 1; // (14 dB over a channel's noise, 8 in the fold, where the Scanner finds neither 3 nor 4)
+  if (what == What::Weak)
+    name = version == 4 ? ", ExpressLRS 4, weak" : ", weak";
   double slip = 0; // the chip's sample numbers fall behind at each tune: it counts the hole in 256s, cut off twice, and not its recorder's start (MEASURED: 4 to 6 us each, by a new start; in place, as fpvNOW tunes it now, none that adds up: 100 s at 500 Hz lie within 0.15 ms of a line)
   uint64_t said = 0;
   std::vector<Packet> pk;
@@ -140,7 +143,7 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble, bool
       const uint64_t now = t + i;
       cf v = hiss[(now + now / hiss.size() * 7919) % hiss.size()];
       for (Tx &one : tx)
-        one.next(now, mhz, rng), v += one.at(now);
+        one.next(now, mhz, rng), v += loud * one.at(now);
       const auto four = [](float a) { return static_cast<int8_t>(std::clamp(std::floor(a * 4), -8.f, 7.f) * 16 + 8); };
       x[2 * i] = four(v.real()), x[2 * i + 1] = four(v.imag());
     }
@@ -199,6 +202,8 @@ int main() {
   go(500, true, 4, What::Answers), go(250, false, 4, What::Answers), go(50, true, 4, What::Answers);
   go(500, true, 4, What::Two, 3), go(250, true, 4, What::Two, 4), go(150, true, 3, What::Two, 4);
   all.push_back(std::async(std::launch::async, follow, 500, 100.0, "test phrase", 0.3e-3, false, 4, What::Armed, 0));
+  for (const int version : {3, 4})
+    all.push_back(std::async(std::launch::async, follow, 250, 12.0, "test phrase", 0.3e-3, true, version, What::Weak, 0));
   go(250, true, 4, What::Anew), go(500, true, 4, What::Back), go(50, true, 4, What::Back);
   bool ok = true;
   for (auto &a : all) ok &= a.get();
