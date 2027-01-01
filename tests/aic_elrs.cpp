@@ -18,7 +18,7 @@
 #include <thread>
 #include <vector>
 
-#include "../external/waybeam-sdr/src/aic8800.h"
+#include "../src/aic_tuner.h"
 #include "../src/elrs_hopper.h"
 
 namespace studio {
@@ -46,93 +46,6 @@ static void ahead() { // (ahead of ordinary threads, as fpvNOW's)
     std::fprintf(stderr, "no priority\n");
 }
 
-// Tells the chip on a thread of its own, so much ahead of a sample's time that the first block from there begins with it: how much, it learns
-class Tuner {
-public:
-  explicit Tuner(Rx &rx) : _rx(rx), _thread([this] { run(); }) {}
-  ~Tuner() {
-    {
-      const std::lock_guard l(_m);
-      _stop = true;
-    }
-    _cv.notify_one(), _thread.join();
-  }
-  void add(ElrsHopper::Tune t) {
-    const std::lock_guard l(_m);
-    _todo.push_back(t), _cv.notify_one();
-  }
-  void block(const Rx::Block &b, double t) { // each, as it comes
-    const std::lock_guard l(_m);
-    const uint64_t end = b.sample + Rx::kPacket;
-    _off = std::min(_off + 2e-3 * (t - _last), t - static_cast<double>(end) / kFs), _last = t; // (2 ms a second: its sample numbers fall behind by up to 0.5)
-    // (a tune that was refused, or overtaken by the next, never shows: what was told before the one that is here is over)
-    const auto here = b.tuned != _tuned ? std::find_if(_waits.begin(), _waits.end(), [&](const ElrsHopper::Tune &w) { return w.mhz == static_cast<int>(b.mhz); }) : _waits.end();
-    _tuned = b.tuned;
-    if (here != _waits.end()) {
-      const ElrsHopper::Tune w = *here;
-      overtaken += static_cast<unsigned>(here - _waits.begin());
-      _waits.erase(_waits.begin(), here + 1);
-      if (_end)
-        holes.push_back(1e3 * static_cast<double>(b.sample - _end) / kFs);
-      if (w.by) {
-        const double late = (static_cast<double>(b.sample) - static_cast<double>(w.by)) / kFs;
-        lates.push_back(1e3 * late);
-        if (std::abs(late) < 5e-3)
-          _lead = std::clamp(_lead + 0.1 * late, 1e-3, 0.02);
-      }
-    } else if (!_waits.empty() && !_telling && t - _told > 0.01) { // (refused, in the middle of somebody's frame: the last one once more)
-      refused++, _again = _waits.back().mhz, _waits.clear(), _cv.notify_one();
-    }
-    _end = end;
-  }
-  std::vector<double> holes, lates, calls; // ms (after the end, or with no thread about)
-  unsigned refused = 0, overtaken = 0;
-  double lead() const { return _lead; }
-
-private:
-  void run() {
-    ahead();
-    std::unique_lock l(_m);
-    for (;;) {
-      if (_stop)
-        return;
-      if ((_todo.empty() && !_again) || _off > 1e17) {
-        _cv.wait_for(l, std::chrono::milliseconds(20));
-        continue;
-      }
-      ElrsHopper::Tune t{0, _again};
-      if (!_todo.empty()) {
-        const double at = _todo.front().by ? _off + static_cast<double>(_todo.front().by) / kFs - _lead : 0, wait = at - now_s();
-        if (wait > (_again ? 5e-3 : 50e-6)) { // (time for the other first?)
-          if (!_again) {
-            _cv.wait_for(l, std::chrono::duration<double>(wait));
-            continue;
-          }
-        } else
-          t = _todo.front(), _todo.pop_front();
-      }
-      _again = 0, _waits.push_back(t), _telling = true;
-      l.unlock();
-      const double a = now_s();
-      _rx.hop_now(t.mhz);
-      const double took = now_s() - a;
-      l.lock();
-      _telling = false, _told = now_s();
-      calls.push_back(1e3 * took);
-    }
-  }
-  Rx &_rx;
-  std::mutex _m;
-  std::condition_variable _cv;
-  bool _stop = false, _telling = false;
-  int _again = 0; // MHz
-  uint32_t _tuned = 0;
-  std::deque<ElrsHopper::Tune> _todo, _waits;
-  double _off = 1e18, _last = 0, _lead = 4e-3, _told = 0;
-  uint64_t _end = 0;
-  std::thread _thread;
-};
-
 static void say(const char *what, std::vector<double> v) {
   if (v.empty())
     return void(std::printf("%s: none\n", what));
@@ -152,7 +65,7 @@ int main(int argc, char **argv) try {
   rx.start({.mhz = ElrsHopper::kHome});
   ahead();
   {
-    Tuner tuner(rx);
+    fpv::AicTuner tuner(rx, true);
     Rx::Block b;
     const double t0 = now_s();
     double said = t0, work[3] = {0, 0, 0}, span[3] = {0, 0, 0}, worst = 0, came = t0;

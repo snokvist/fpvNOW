@@ -557,7 +557,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       if (card_rx && card->plain() > 0)
         lock = 1, pal = card->plain_lines() > 480;
       if (!o_sim)
-        m.adapters.push_back({Kind::Card, card->title(), words, false, card->elrs()});
+        m.adapters.push_back({Kind::Card, card->title(), words, false, card->elrs_in_analog()});
     }
     if (o_sim) { // (not shown: what its Radio offers)
       if (own)
@@ -569,7 +569,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       m.gain_max = std::max(1, (adapters.empty() ? card_rx : adapters[0])->gain_max());
     m.can_scan = scanner() != nullptr;
     m.ready = m.can_scan && replay.empty() && !seen;
-    m.elrs_tab = replay.empty() && (adapters.size() >= 2 || has_cu || (card && card->elrs()));
+    m.elrs_tab = replay.empty() && (adapters.size() >= 2 || has_cu || (card && card->elrs_in_analog()));
     if (o_sim) {
       elrs.show(o, s, !listener.on() ? "" : own && s.card == Job::Elrs ? ElrsView::card(*own) : ElrsView::rx2());
       if (!listener.on() && s.card == Job::Elrs)

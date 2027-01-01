@@ -23,6 +23,7 @@
 #include "receiver.h"
 #include "stream88xx.h"
 #include "elrs_links.h"
+#include "elrs_hopper.h"
 #include "elrs_slots.h"
 #include "fm_sound.h"
 #include "scan.h"
@@ -206,8 +207,9 @@ public:
   void park();                                // no decoding (another adapter scans): the merge is not to wait for it
   void scan();                                // scan with this adapter, then parked until tune() (a recording: nothing found)
   // ExpressLRS: its links to `to`; until tune(). A Realtek adapter has the whole band folded into 5 MS/s, and reads one link (ElrsLinks::wanted) slot by
-  // slot (ElrsSlots); a MediaTek card has all of it as it is.
+  // slot (ElrsSlots); a MediaTek card has all of it as it is; an AIC8800D80 hears a quarter of it, and goes along with the link (ElrsHopper): where to, hop is told.
   void listen_elrs(ElrsLinks *to);
+  std::function<void(ElrsHopper::Tune)> hop; // (an AIC8800D80's: set before listen_elrs(); called on its decoder's thread)
   bool too_slow_for_elrs() const; // its USB 2 link does not carry 5 MS/s
   struct ScanState {
     bool done = false; // a scan has ended (since the last scan())
@@ -242,6 +244,7 @@ private:
   void decode(const Bank &b);
   void scan_bank(const Bank &b); // (_thread)
   void elrs_bank(const Bank &b); // (_thread)
+  void hop_bank(const Bank &b);  // (_thread) ... an AIC8800D80's
   void unpack_a(const Bank &b);  // (_thread) path A to _a
   void retune(double hz, int rate_sel = 1);
   // Each adapter's work on two threads (a busy machine slows one; it must keep up at 40 MS/s): _thread unpacks, joins
@@ -306,6 +309,8 @@ private:
   std::atomic<bool> _folds{false};    // _slots reads: all adapters, but not recordings and a simulator's
   std::atomic<double> _elrs_fs{0};    // ... at so many samples a second: 5 million (Realtek), 20 (an MT7922: RxCaps::folds20) or 80
   ElrsSlots _slots;
+  std::unique_ptr<ElrsHopper> _hopper; // (an AIC8800D80's, in place of the two)
+  std::vector<int8_t> _iq;
   unsigned _turn = 0; // of the samples, against ElrsSlots::kShift: ten of them are once round
   std::vector<studio::elrs::Packet> _pk;
   // The step's banks: at its hardware centre (the chip's 5 MHz grid), and of its own retune (past the settings generation

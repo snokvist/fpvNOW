@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "decode.h"
 #include "picture_layer.h"
+#include "aic8800_unpack.h"
 #include "aic_samples.h"
 
 #include <fcntl.h>
@@ -624,7 +625,7 @@ std::string Adapter::status() const {
 wsdr::RxSettings Adapter::for_chip() const {
   wsdr::RxSettings s = _rs;
   s.folds = _mode == Mode::Elrs && _folds;
-  s.agc |= _mt && _mode == Mode::Elrs; // (an MT7921AU's too: the gain set is the picture's)
+  s.agc |= (_mt || _aic) && _mode == Mode::Elrs; // (an MT7921AU's too: the gain set is the picture's)
   if (s.folds) // (the picture's may be low for a strong transmitter near by. Folded, an 8822C hears nothing at 10 dB; MEASURED only at 20)
     s.gain_db = std::max(s.gain_db, 20.0);
   s.rest_us = _mode == Mode::Elrs ? 1000 : 0; // (not for a picture: it would be so much later)
@@ -716,7 +717,7 @@ void Adapter::listen_elrs(ElrsLinks *to) {
     sel = !_mt ? 4 : _caps.folds20 ? 2 : 0;
     _elrs_fs = wsdr::Receiver::rate_of(sel);
   }
-  if (_folds)
+  if (_folds || _aic)
     retune(kFoldHz, sel);
   else
     retune(kElrsHz);
@@ -744,6 +745,8 @@ void Adapter::unpack_a(const Bank &b) {
 // A bank while listening for ExpressLRS: those of the retune to the band, path A, to the scanner (afresh on a
 // new run; a bank missed: a gap, no burst spans it); its packets to the links
 void Adapter::elrs_bank(const Bank &b) {
+  if (_aic)
+    return hop_bank(b);
   const wsdr::BankMeta &m = b.meta;
   ElrsLinks *links = _elrs;
   if (!links || std::abs(m.centre_hz - kElrsHz) > 40e6) // (the chip's channel nearest: 2437 or 2442 MHz on an 8812BU)
@@ -800,6 +803,30 @@ void Adapter::elrs_bank(const Bank &b) {
   }
   _es->feed(_a.data(), _a.size(), t_end, t_end, _pk, both ? _b.data() : nullptr);
   links->add(_pk, t_end, _es->channels(), _es->unread());
+}
+
+// An AIC8800D80's: each packet of its run, whose number (seq) is that of its first sample, wherever it was tuned to
+void Adapter::hop_bank(const Bank &b) {
+  const wsdr::BankMeta &m = b.meta;
+  ElrsLinks *links = _elrs;
+  if (!links || m.centre_hz != kFoldHz)
+    return;
+  _centre = m.centre_hz;
+  if (_es_fresh.exchange(false) || m.gen != _es_gen || !_hopper)
+    _hopper = std::make_unique<ElrsHopper>(), _es_gen = m.gen, links->followed = -1;
+  _iq.resize(2 * b.bytes);
+  wsdr::aic8800_unpack(b.data.data(), _iq.data(), b.bytes);
+  const double t_end = m.t_utc + static_cast<double>(b.bytes) / m.fs;
+  const int wanted = std::max(links->wanted.load(), -1);
+  _hopper->scans = wanted < 0; // (one is chosen: no search for others beside it, which takes half a core of its small processor)
+  _hopper->feed(_iq.data(), b.bytes, m.seq, t_end, _pk, wanted);
+  for (ElrsHopper::Tune t; _hopper->tune(t);)
+    if (hop)
+      hop(t);
+  for (auto &p : _pk)
+    p.t = p.t_utc; // (the computer's clock, as with the others)
+  links->followed = _hopper->slots().follows();
+  links->add(_pk, t_end, studio::elrs::kChannels, _hopper->unread());
 }
 
 void Adapter::scan() {
