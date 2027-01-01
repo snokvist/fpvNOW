@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "decode.h" // now_s
+#include "elrs_follow.h" // number4
 
 // (wsdr-studio's dsp.cpp has it; the ExpressLRS decoder is the only one of its parts here)
 namespace studio {
@@ -19,6 +20,7 @@ namespace fpv {
 namespace {
 
 constexpr double kLost = 2, kLostFew = 7, kGone = 60; // s without a packet: lost (under 10 channels heard: later), gone
+constexpr double kMore = 11;                         // s: ExpressLRS sends a sync packet every 5
 
 // A CRSF frame put together from its chunks: address, length (of what follows), type, payload, checksum; whole
 // numbers big-endian. One that would not need all the chunks that came (spare: the bytes it may leave over), or whose checksum is wrong, was put together from two frames (a chunk was missed): left out. Read: the battery (0x08) and the flight mode (0x21).
@@ -120,24 +122,38 @@ void ElrsLinks::telemetry(State &l, const studio::elrs::Packet &p) {
 
 bool ElrsLinks::channels_of(State &l, const studio::elrs::Packet &p, Channels &ch) {
   using namespace studio::elrs;
-  if (p.ota == 4) {
-    if (p.type != kSticks)
-      return false;
-    ch = at_rest();
-    for (size_t i = 0; i < 4; i++)
-      ch[i] = stick_channel(l.out.sticks[i]);
-    ch[4] = l.out.arm ? rc::kHigh : rc::kLow;
-    return true;
-  }
+  // ExpressLRS 4 (the layout as elrs-pocket has it, src/radio/packet.cpp, where it is measured against a real radio): a sync packet has the rate's number in
+  // byte 3 and this one after it; only it says the switch mode. Sticks are what p.type says: never a packet that could be the receiver's answer (Scanner, ElrsSlots)
+  const bool four = p.ota == 4;
+  l.unpacker.ota = four ? 4 : 3;
   if (p.type == kSync) {
-    const int code = p.bytes[3] >> 1 & 7;
-    l.told = true, l.ratio = code ? 256 >> code : 0, l.sixteen = p.bytes[3] & 1;
+    const int how = p.bytes[four ? 4 : 3], code = how >> 1 & 7, mode = (how & 1) | (four ? how >> 7 << 1 : 0);
+    if (four && (mode == 3 || p.bytes[3] != number4(p.rate_hz))) // (about to go to another rate: it says that one's)
+      return false;
+    if (four && l.sixteen != (mode != 0)) // (what is known of the switches was read the other way)
+      l.unpacker.forget();
+    if (p.t_utc >= l.more)
+      l.twelve = false;
+    l.told = true, l.ratio = code ? 256 >> code : 0, l.sixteen = mode != 0;
     l.unpacker.sync(l.sixteen);
     return false;
   }
-  if (mode_for(p.rate_hz)->bytes == kFullBytes) // (its second set of channels is kData in p.type)
-    return l.told && packet_type(p.full) == kSticks && l.unpacker.full(p.full, l.sixteen, ch);
-  return p.type == kSticks && l.unpacker.packet(p.bytes, l.told ? p.nonce : -1 /* (how many bits a "wide" switch has goes by the ratio) */, l.ratio, p.seed, ch);
+  if (mode_for(p.rate_hz)->bytes == kFullBytes) { // (its second set of channels is kData in p.type)
+    // ExpressLRS 4.0 and 4.1 have no word for 12 channels in the sync packet (its top bit is one only later): a second set shows them. With an odd counter
+    // it is the radio's; three in a row, as elrs-pocket counts them (src/radio/main.cpp, `halves`: one or two can be damaged ones), and then up to a sync packet
+    // after two of their times (the sets can change places at one: the odd counters may have only the first set up to the next, and an armed radio may send none). Then, and with 16, nothing of the link goes on, its sticks and arm in the list neither: they are in every other packet only, and would stand still
+    if (four && packet_type(p.full) == kSticks && p.full[0] & 0x40 && (seed_of(p.bytes) ^ p.seed) & 1) {
+      l.halves = p.t_utc < l.half + 1 ? l.halves + 1 : 1, l.half = p.t_utc;
+      if (l.halves > 2)
+        l.twelve = true, l.more = p.t_utc + kMore;
+    }
+    if (four && (l.sixteen || l.twelve)) {
+      std::fill_n(l.out.sticks, 4, -1), std::fill_n(l.out.steady, 4, -1), l.out.arm = l.out.steady_arm = -1, l.steady.three.clear();
+      return false;
+    }
+    return l.told && (four ? p.type : packet_type(p.full)) == kSticks && l.unpacker.full(p.full, l.sixteen, ch);
+  }
+  return p.type == kSticks && (l.told || !four) && l.unpacker.packet(p.bytes, l.told ? p.nonce : -1 /* (how many bits a "wide" switch has goes by the ratio) */, l.ratio, p.seed, ch, l.sixteen);
 }
 
 void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, int channels, bool unread) {
@@ -147,11 +163,7 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
       l.recent.clear(), l.last = std::min(l.last, t_utc);
   if (tap && !pk.empty())
     tap(pk);
-  const auto flies = [&]() -> const State * { // the one flown, while it is heard
-    const auto l = _links.find(static_cast<uint16_t>(_flown));
-    return _flown >= 0 && l != _links.end() && t_utc < l->second.last + kLost ? &l->second : nullptr;
-  };
-  if (const int f = followed; f >= 0 && !(flies() && flies()->four)) // (another radio that is switched on does not take over from it)
+  if (const int f = followed; f >= 0)
     _flown = f;
   const int picked = wanted;
   _scanned = t_utc, _fed_at = now_s(), _channels = channels, _unread = unread;
@@ -169,18 +181,22 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
       l.out.id = p.seed;
       _order.push_back(p.seed);
     }
+    // One of ExpressLRS 4 whose counter is 0 reads as its link's own seed, and the Scanner hands it on without a version when it has lost count of the
+    // link (a hole of two slots): with the type it was sent with, which is "sticks" for a receiver's answer too. Of a link of 4 only what is named so
+    if (p.ota == 4)
+      l.four = true;
+    else if (l.four)
+      continue;
     if (l.out.rate == p.rate_hz)
       l.other = 0;
     else if (!fresh && ++l.other < 3) // (a wrong decode)
       continue;
     else // (set anew at the transmitter: nothing said before counts)
-      l.other = 0, l.out.rate = p.rate_hz, l.out.mode.clear(), l.out.battery = l.out.gauged = l.out.metered = l.out.heard = false, l.out.most_volts = 0, l.frame.clear(), l.want = 1, l.gaps.clear(), l.unpacker.forget(), l.told = false;
+      l.other = 0, l.out.rate = p.rate_hz, l.out.mode.clear(), l.out.battery = l.out.gauged = l.out.metered = l.out.heard = false, l.out.most_volts = 0, l.frame.clear(), l.want = 1, l.gaps.clear(), l.unpacker.forget(), l.told = false, l.halves = 0, l.twelve = false;
     if (p.t_utc > l.last + kLost)
       l.unpacker.forget();
     const bool late = p.t_utc < l.last; // (the Scanner had it after the slot reader had the next one)
     l.last = std::max(l.last, p.t_utc);
-    if (p.ota == 4 && (l.four = true) && !flies())
-      _flown = p.seed;
     const int type = p.type;
     if (type == studio::elrs::kSync && p.ota == 3 && !std::exchange(l.named, true)) // (what was read of it before, with "wide" switches as another's: Scanner)
       std::erase_if(_order, [&](uint16_t id) { return id != p.seed && !((id ^ p.seed) & ~0x700) && !_links[id].named && _links.erase(id); });

@@ -221,7 +221,7 @@ int main() {
       for (int i = 0; i < 100; i++)
         say(kSeed, 3), i % 5 ? void() : say(0x1111, 4);
     };
-    say(0x1111, 4), v.links.followed = kSeed, both();
+    v.links.followed = 0x1111, both();
     CHECK(v.links.flown() == 0x1111 && shown() == 0x1111);
     u.elrs_link = kSeed;
     CHECK(shown() == kSeed && v.links.flown() == kSeed);
@@ -229,13 +229,19 @@ int main() {
     type("mine");
     CHECK(shown() == -1 && v.links.flown() == -1);
     CHECK(u.elrs_link == kSeed); // (kept: the phrase is forgotten when fpvNOW ends, or with its last letter)
+    { // (its UID goes to the adapter, which knows the link's hop order by it)
+      uint64_t id = 0;
+      for (const uint8_t b : studio::elrs::uid_of_phrase("mine"))
+        id = id << 8 | b;
+      CHECK(v.links.yours == id);
+    }
     {
       fpv::Overlay o; // (Stick control does not take it either)
       v.show(o, u, "x");
       CHECK(o.menu.link_waits && o.menu.stick_note.rfind("First pick", 0) == 0);
     }
     type("");
-    CHECK(shown() == kSeed && v.links.flown() == kSeed);
+    CHECK(shown() == kSeed && v.links.flown() == kSeed && v.links.yours == 0);
     type("mine"), shown(), click(0x1111);
     CHECK(shown() == 0x1111 && v.links.flown() == 0x1111);
     { // ... also after another mode

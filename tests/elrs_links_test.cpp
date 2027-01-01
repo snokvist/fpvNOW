@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../src/decode.h"
+#include "../src/elrs_follow.h"
 #include "../src/elrs_links.h"
 
 using namespace studio::elrs;
@@ -210,14 +211,16 @@ static void channels() {
   CHECK(got.size() == 1);
   links.wanted = kOther; // (picked: it, though the adapter still goes along with the other one)
   send(hybrid(kMine, 1, 0)), send(hybrid(kOther, 1, 7, false));
+  CHECK(got.size() == 1); // (one packet alone does not disarm: it is held until the next says the same)
+  send(hybrid(kOther, 1, 7, false));
   CHECK(got.size() == 2 && got[1].ch[4] == 191 && got[1].ch[6] == 992);
   links.wanted = 0x0001; // (one that is not on the air: nobody else flies instead)
   send(hybrid(kMine, 1, 0)), send(hybrid(kOther, 1, 0));
   CHECK(got.size() == 2);
   links.wanted = -1;
   { // one that was found later than the next one: left out
-    const studio::elrs::Packet late = hybrid(kMine, 0, 0), next = hybrid(kMine, 1, 0, false);
-    send(next), send(late);
+    const studio::elrs::Packet late = hybrid(kMine, 0, 0), next = hybrid(kMine, 1, 0, false), then = hybrid(kMine, 1, 0, false);
+    send(next), send(late), send(then);
     CHECK(got.size() == 3 && got[2].ch[4] == 191);
   }
   t += 3; // lost for a while: its switches may be elsewhere now
@@ -244,10 +247,10 @@ static void channels() {
   for (int n = 0; n < 32; n++) {
     studio::elrs::Packet p = packet(kMine, 250, kSticks);
     p.bytes[6] = static_cast<uint8_t>(n < 24 ? 127 : 0x80), set_crc(p.bytes, static_cast<uint16_t>(kMine ^ (n % 4 + 1) << 8));
-    p.nonce = n < 8 || n >= 24 ? -1 : n;
+    p.nonce = n < 8 || n >= 24 ? -1 : n; // (the first that arms is held: one frame less)
     send(p);
   }
-  CHECK(got.size() == 17 && got[8].ch[4] == 191 && got.back().ch[5] == 1792 && got.back().ch[11] == 1792 && got.back().ch[4] == 1792);
+  CHECK(got.size() == 16 && got[8].ch[4] == 191 && got.back().ch[5] == 1792 && got.back().ch[11] == 1792 && got.back().ch[4] == 1792);
   // 13 bytes, 16 channels: the second set comes as kData; not before a sync packet said how many there are
   got.clear(), links.clear(), links.followed = kMine;
   const auto full = [&](bool second) {
@@ -263,39 +266,103 @@ static void channels() {
   for (int k = 0; k < 8; k++)
     send(full(k & 1));
   CHECK(got.size() == 5 && got.back().ch[8] == 2046 && got.back().ch[0] == 0);
-  // ExpressLRS 4: the sticks and the arm switch, the others at rest
+  // ExpressLRS 4: how its switches are packed only a sync packet says; channel 5 is "armed", and channel 14 too; what could be its receiver's answer
+  // (kData: an even packet counter) is nothing
   got.clear(), links.clear(), links.followed = kMine;
-  studio::elrs::Packet four = hybrid(kMine, 0, 5);
-  four.ota = 4, send(four), four.type = kData, send(four);
-  CHECK(got.size() == 1 && got[0].ch[0] == 1811 && got[0].ch[4] == 1792 && got[0].ch[5] == 191);
-  // ... it is never followed: it flies all the same, and another radio takes over only when it is gone
-  got.clear(), links.clear();
-  const auto of4 = [&](uint16_t seed) { // (kMine armed, kOther not)
-    studio::elrs::Packet p = hybrid(seed, 0, 5, seed == kMine);
-    p.ota = 4;
-    return p;
+  const auto as4 = [](studio::elrs::Packet p, int nonce = -1) { return p.ota = 4, p.nonce = nonce, p; };
+  const auto sync4 = [&](int rate, int how, int says = 0) { // (says: the rate it names, if another)
+    studio::elrs::Packet p = as4(packet(kMine, rate, kSync));
+    p.bytes[3] = static_cast<uint8_t>(number4(says ? says : rate)), p.bytes[4] = static_cast<uint8_t>(how), send(p);
   };
-  send(of4(kMine)), send(of4(kOther));
-  CHECK(got.size() == 1);
-  links.followed = kOther;
-  send(of4(kMine)), send(of4(kOther));
-  CHECK(got.size() == 2 && got[1].ch[4] == 1792);
-  t += 3;
-  send(of4(kOther)), send(of4(kOther)), send(of4(kMine));
-  CHECK(got.size() > 2 && got.back().ch[4] == 191);
-  // ... or without anyone followed: gone, and another one is switched on
-  got.clear(), links.clear();
-  send(of4(kMine));
-  t += 3;
-  send(of4(kOther)), send(of4(kMine));
-  CHECK(got.size() == 2 && got[0].ch[4] == 1792 && got[1].ch[4] == 191);
+  for (int k = 0; k < 7; k++)
+    send(as4(hybrid(kMine, k, 5)));
+  sync4(250, 1, 500); // (about to go to 500 Hz: that one's switches, not these)
+  send(as4(hybrid(kMine, 0, 5)));
+  CHECK(got.empty());
+  sync4(250, 1);
+  for (int k = 0; k < 7; k++) {
+    studio::elrs::Packet p = as4(hybrid(kMine, k, 5));
+    send(p), p.type = kData, p.bytes[1] = 0, send(p);
+  }
+  CHECK(got.size() == 1 && got[0].ch[0] == 1811 && got[0].ch[4] == 1792 && got[0].ch[13] == 1792 && got[0].ch[5] == 1792 && links.list().at(0).sticks[0] == 1023);
+  // ... "wide": which switch, by the packet counter, six bits each; the odd ones are enough for all of them
+  sync4(250, 0);
+  for (int n = 1; n < 32; n += 2) {
+    studio::elrs::Packet p = as4(packet(kMine, 250, kSticks), n);
+    p.bytes[6] = 0x80 | 63, send(p);
+  }
+  CHECK(got.size() == 10 && got.back().ch[5] == 1792 && got.back().ch[11] == 1792 && got.back().ch[13] == 1792);
+  // ... 13 bytes: of a link with 8 channels, AUX1 with all its steps beside "armed"; with 16 or 12 none
+  got.clear(), links.clear(), links.followed = kMine;
+  const auto full4 = [&] {
+    studio::elrs::Packet p = as4(packet(kMine, 333, kSticks));
+    p.full[0] = 0x80, p.full[1] = p.full[6] = 0xff, p.full[2] = p.full[7] = 0x03;
+    from_full(p.full, p.bytes), send(p);
+  };
+  sync4(333, 0);
+  for (int k = 0; k < 8; k++)
+    full4();
+  CHECK(got.size() == 1 && got[0].ch[0] == 2046 && got[0].ch[4] == 2046 && got[0].ch[5] == 0 && got[0].ch[13] == 1792);
+  for (const int how : {1, 0x80}) { // (16, and 12 as later versions say it)
+    sync4(333, how), sync4(333, how), sync4(333, how);
+    for (int k = 0; k < 30; k++)
+      full4();
+    CHECK(got.size() == 1 && links.list().at(0).sticks[0] == -1 && links.list().at(0).arm == -1); // (nor sticks in the list that would stand still)
+  }
+  // ... 12 as 4.0 and 4.1 have them: the sync packet says 8, and a second set comes. It counts with an odd counter (an even one could be an answer), the third
+  // within a second of the one before; from then on nothing, until there was none for 11 s and then a sync packet comes (not by time alone: an armed radio may send
+  // none, and its sets never change places then; nor by sync packets alone: they come three at a time after a change)
+  const auto second4 = [&](int counter) {
+    studio::elrs::Packet p = as4(packet(kMine, 333, kData));
+    p.full[0] = 0x40;
+    const uint16_t c = crc16(p.full, 11, static_cast<uint16_t>(kMine ^ counter));
+    p.full[11] = static_cast<uint8_t>(c), p.full[12] = static_cast<uint8_t>(c >> 8);
+    from_full(p.full, p.bytes), send(p);
+  };
+  sync4(333, 0), sync4(333, 0), sync4(333, 0);
+  for (int k = 0; k < 8; k++)
+    full4(), second4(2 * k);
+  CHECK(got.size() == 2 && links.list().at(0).sticks[0] == 1023);
+  second4(1), full4(), second4(3), full4();
+  CHECK(got.size() == 4);
+  second4(5), full4(), full4();
+  CHECK(got.size() == 4 && links.list().at(0).sticks[0] == -1);
+  sync4(333, 0), sync4(333, 0), sync4(333, 0), full4();
+  CHECK(got.size() == 4);
+  t += 30;
+  for (int k = 0; k < 30; k++)
+    full4();
+  CHECK(got.size() == 4 && links.list().at(0).arm == -1);
+  sync4(333, 0);
+  for (int k = 0; k < 8; k++)
+    full4();
+  CHECK(got.size() == 5 && links.list().at(0).sticks[0] == 1023);
+  for (int k = 0; k < 4; k++) // (damaged ones, now and then)
+    t += 1.2, second4(1);
+  full4();
+  CHECK(got.size() == 6 && links.list().at(0).sticks[0] == 1023);
+  // ... and one of its packets that the Scanner hands on without a version (its counter 0, the link's count lost): not taken, it could be an answer
+  {
+    studio::elrs::Packet p = hybrid(kMine, 0, 5, false);
+    p.rate_hz = 333, send(p);
+    CHECK(got.size() == 6 && links.list().at(0).arm == 1);
+  }
+  // One that turns the arm switch is held, and the link is lost: nothing of it counts when the link is back
+  got.clear(), links.clear(), links.followed = kMine;
+  send(hybrid(kMine, 3, 5)), t += 3;
+  for (const int k : {0, 1, 2, 4, 5, 6})
+    send(hybrid(kMine, k, 0));
+  CHECK(got.empty());
+  send(hybrid(kMine, 3, 0));
+  CHECK(got.size() == 1 && got[0].ch[4] == 1792);
   // A binding phrase whose link was not heard yet: nobody else flies meanwhile
-  links.wanted = fpv::ElrsLinks::kNobody, links.followed = kOther;
-  send(of4(kOther));
-  CHECK(got.size() == 2);
+  got.clear(), links.clear(), links.wanted = fpv::ElrsLinks::kNobody, links.followed = kOther;
+  for (int k = 0; k < 7; k++)
+    send(hybrid(kOther, k, 0));
+  CHECK(got.empty());
   links.wanted = kOther;
-  send(of4(kOther));
-  CHECK(got.size() == 3);
+  send(hybrid(kOther, 0, 0));
+  CHECK(got.size() == 1);
   links.wanted = -1;
   // Set to another rate: how many channels it had there says nothing, until its next sync packet
   got.clear(), links.clear(), links.followed = kMine;

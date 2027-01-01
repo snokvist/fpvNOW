@@ -7,7 +7,8 @@
 // Made for wsdr-pocket (the M5Stack Cardputer Zero's own Wi-Fi chip hears 5 MHz at a time); fpvNOW's adapters hear the whole band
 // and need only its hop order (hop_sequence). Live there at 50, 100, 250, 333 and 500 Hz
 // (30 s each with one radio, 2026-12-28); 150 Hz differs only in the numbers of its Mode: made packets only so far.
-// ExpressLRS 4: from its source, and tried on made packets only.
+// ExpressLRS 4: from its source, and measured in elrs-pocket, which has this file as it is (its docs/measurements.md, 2026-12-30): a RadioMaster XR2 with the
+// official transmitter build of 4.1.0 heard at all six rates, 137227 of 137238 packets in five minutes at 500 Hz; and sent to a real receiver at all six.
 #pragma once
 
 #include <array>
@@ -27,6 +28,18 @@ inline double channel_mhz(int k) { return 2400.4 + k; }
 using Uid = std::array<uint8_t, 6>;
 // The order in which the link with this UID uses the channels. ota: ExpressLRS 3 or 4
 std::array<uint8_t, kHopLength> hop_sequence(const Uid &uid, int ota = 3);
+// ExpressLRS 4's numbers of the rates, in a sync packet
+inline int number4(int rate_hz) {
+  switch (rate_hz) {
+  case 50: return 21;
+  case 100: return 23;
+  case 150: return 24;
+  case 250: return 27;
+  case 333: return 28;
+  case 500: return 29;
+  default: return -1;
+  }
+}
 
 class Follower {
 public:

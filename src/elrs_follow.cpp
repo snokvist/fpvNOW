@@ -26,19 +26,6 @@ std::array<uint8_t, kHopLength> hop_sequence(const Uid &u, int ota) {
   return q;
 }
 
-// ExpressLRS 4's numbers of the rates, in a sync packet
-static int number4(int rate_hz) {
-  switch (rate_hz) {
-  case 50: return 21;
-  case 100: return 23;
-  case 150: return 24;
-  case 250: return 27;
-  case 333: return 28;
-  case 500: return 29;
-  default: return -1;
-  }
-}
-
 struct Follower::Impl {
   Uid uid;
   double fs, off;
@@ -190,7 +177,8 @@ struct Follower::Impl {
 
   bool read(Slot &s) { // what take() came to
     const bool full = m->bytes == kFullBytes;
-    if (step != Demod::Step::Read || !bytes_from_symbols(syms.data(), *m, full ? s.full : s.bytes, &s.fixed))
+    // (sharp 0: a symbol of which nothing was heard, its samples lost. What Hamming made of such a packet has passed the CRC by chance)
+    if (step != Demod::Step::Read || in.sharp <= 0 || !bytes_from_symbols(syms.data(), *m, full ? s.full : s.bytes, &s.fixed))
       return false;
     // (13 bytes: the CRC begins with all 16 bits of the seed, of which from_full says 14)
     // ExpressLRS 4: with the packet counter in it, but for a sync packet's
@@ -206,10 +194,11 @@ struct Follower::Impl {
     if (std::abs(err) > 0.3e-3 * fs) // (another one's with this phrase, or chance)
       return false;
     s.type = packet_type(s.bytes);
-    if (ota == 4 && s.type == kSync) {
-      // (it does not take in the counter, so it has to say what is known: ExpressLRS's receivers begin anew too when it does not)
+    if (s.type == kSync) {
+      // (its CRC does not take in the counter, in 3 neither, so it has to say what is known: ExpressLRS's receivers begin anew too when it does not.
+      // A radio whose counter went on by itself, or was begun anew on the same beat, would else be followed beside its slots for good)
       if (s.bytes[2] != s.nonce || s.bytes[1] != (index0 + hop_of(k)) % kHopLength) {
-        restarted = ours(s.bytes, seed ^ q) == 4 && s.bytes[3] == number4(m->rate_hz) && s.bytes[1] < kHopLength && seq4[s.bytes[1]] == s.channel;
+        restarted = ours(s.bytes, seed ^ q) == ota && (ota == 3 || s.bytes[3] == number4(m->rate_hz)) && s.bytes[1] < kHopLength && (ota == 4 ? seq4 : seq3)[s.bytes[1]] == s.channel;
         return false;
       }
     } else if (ota == 4 && s.nonce % 2 == 0) {

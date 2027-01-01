@@ -28,8 +28,9 @@ public:
   bool tune(Tune &t);
   static constexpr double kAhead = 0.03; // s
   const ElrsSlots &slots() const { return _slots; }
+  void yours(uint64_t uid) { _slots.yours(uid); } // (ElrsSlots::yours)
   bool unread() const { return _scan.unread(); }
-  bool scans = true; // also while a link is followed (for the others); else only when nothing of it was read for kMissed
+  bool scans = true; // also while a link is followed (for the others); else only when nothing of it was read for kMissed, and for a moment every 10 s
   static constexpr double kMissed = 0.1; // s
   bool late = false; // newer samples wait already: no search now while a link is followed (it is most of the work, and a tune told late costs more packets)
 
@@ -37,6 +38,15 @@ private:
   studio::elrs::Scanner _scan;
   ElrsSlots _slots;
   std::vector<std::complex<float>> _few;
+  // While nothing of the link is heard (for 1 s; and in the 10 s after one was followed by turns with the fold) the Scanner gets the middle alone, 2440 to 2444 MHz, where both sync channels are, and not the fold: that lays the noise of
+  // four times as much on them, and a sync packet is what a link is known by (of ExpressLRS 4 nothing else). MEASURED beside the running simulator: 16 dB over
+  // the noise so, 10 in the fold, where the Scanner needs 9 without a break
+  void middle(const int8_t *iq, size_t n, uint64_t first, size_t skip);
+  std::vector<std::complex<float>> _mid;
+  std::vector<int16_t> _re = std::vector<int16_t>(64), _im = _re; // the samples with the last block's end before them
+  double _heard = -1, _followed = -1e9; // (s) the last packet of the link from the Scanner; when it was followed last
+  int _which = -1;                      // the link that was followed last
+  bool _calm = false;                   // the Scanner has the middle now
   uint64_t _next = ~0ull; // the sample due next, of every fourth
   double _t = 0;          // the last one's time: their number / 5 million
   int _mhz = kHome;       // the last tune's

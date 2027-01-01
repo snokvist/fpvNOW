@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // By hand, on a board with an AIC8800D80 that waybeam-sdr's sdr-up.sh has switched: ExpressLRS by it. Receives only. Root; fpvNOW must not have the chip.
 //   aic_elrs hops [N]         how evenly it is tuned at 2.4 GHz: N tunes (200), 20 ms apart, between 2411 and 2461 MHz. No radio is needed
-//   aic_elrs follow [S] [LOG] [LINK] a radio's packets for S seconds (20), as src/elrs_hopper.h follows it; LOG: each packet; LINK: the one to follow, as the text names it (28d4), none: the one heard most
+//   aic_elrs follow [S] [LOG] [LINK] a radio's packets for S seconds (20), as src/elrs_hopper.h follows it; LOG: each packet; LINK: the one to follow, as the text names it (28d4), none: the one heard most.
+//     CHANNELS=FILE: what fpvNOW would fly by (src/elrs_links.h): the system clock (s), the version, "armed" as the packet has it, and the 16 channels (172 .. 1811, at 100 and 333 Hz 0 .. 2046), one line for each time they are handed on
 #include <pthread.h>
 #include <time.h>
 
@@ -20,20 +21,17 @@
 
 #include "../src/aic_tuner.h"
 #include "../src/elrs_hopper.h"
-
-namespace studio {
-std::mutex &fftw_plan_mutex() { // (in fpvnow: src/elrs_links.cpp)
-  static std::mutex m;
-  return m;
-}
-} // namespace studio
+#include "../src/elrs_links.h"
 
 using fpv::ElrsHopper;
 using fpv::ElrsSlots;
 using Rx = wsdr::Aic8800Rx;
 constexpr double kFs = ElrsHopper::kFs;
 
-static double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+namespace fpv {
+double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); } // (in fpvnow: src/decode.cpp)
+} // namespace fpv
+using fpv::now_s;
 static double cpu_s() {
   timespec t;
   clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
@@ -62,7 +60,7 @@ int main(int argc, char **argv) try {
   FILE *log = argc > 3 ? std::fopen(argv[3], "w") : nullptr;
   const int link = argc > 4 ? static_cast<int>(std::strtol(argv[4], nullptr, 16)) : -1;
   Rx rx;
-  rx.start({.mhz = ElrsHopper::kHome, .in_place = !std::getenv("AGAIN"), .renew = fpv::kAicRenew}); // (AGAIN=1: each tune by a new start of the recorder)
+  rx.start({.mhz = ElrsHopper::kHome, .gain = std::getenv("GAIN") ? static_cast<unsigned>(std::atoi(std::getenv("GAIN"))) : 255, .in_place = !std::getenv("AGAIN"), .renew = fpv::kAicRenew}); // (AGAIN=1: each tune by a new start of the recorder; GAIN=0 .. 15: fixed)
   ahead();
   {
     fpv::AicTuner tuner(rx, true);
@@ -81,9 +79,23 @@ int main(int argc, char **argv) try {
       }
     } else {
       ElrsHopper h;
+      fpv::ElrsLinks links;
+      FILE *flown = std::getenv("CHANNELS") ? std::fopen(std::getenv("CHANNELS"), "w") : nullptr;
+      if (std::getenv("CHANNELS") && !flown)
+        return std::fprintf(stderr, "cannot write %s\n", std::getenv("CHANNELS")), 1;
+      const double clock = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count() - now_s();
+      const studio::elrs::Packet *its = nullptr;
+      links.wanted = link;
+      links.channels_to = [&](const fpv::RcChannels &c) {
+        std::fprintf(flown, "%.4f %d %d", clock + its->t_utc, its->ota, (its->bytes[6] & 0x80) != 0);
+        for (const int v : c.ch)
+          std::fprintf(flown, " %d", v);
+        std::fputc('\n', flown);
+      };
       std::vector<studio::elrs::Packet> pk;
       std::vector<int8_t> iq(2 * Rx::kPacket);
-      uint64_t sticks = 0, tunes = 0;
+      uint64_t sticks = 0, tunes = 0, behind = 0;
+      double at_once = 1e18;
       int lastn = -1;
       double last = 0, longest = 0;
       ElrsSlots::Counts half;
@@ -92,6 +104,8 @@ int main(int argc, char **argv) try {
           continue;
         const double t = now_s(), c = cpu_s();
         h.scans = t < t0 + much / 2; // (the second half: without the Scanner while packets come)
+        const double since = t - static_cast<double>(b.sample + b.samples) / kFs; // (the least of it: a block that came at once)
+        at_once = std::min(at_once, since), h.late = since - at_once > 8e-3, behind += h.late; // (as fpvNOW: src/decode.cpp, hop_bank)
         if (h.scans)
           half = h.slots().counts();
         tuner.block(b);
@@ -101,7 +115,10 @@ int main(int argc, char **argv) try {
         for (ElrsHopper::Tune to; h.tune(to);)
           tuner.add(to), tunes++;
         work[state] += cpu_s() - c, span[state] += b.samples / kFs, worst = std::max(worst, now_s() - t);
+        links.followed = h.slots().follows();
         for (const auto &p : pk) {
+          if (flown)
+            its = &p, links.add({p}, t, 80);
           if (p.type == studio::elrs::kSticks && p.nonce >= 0) {
             longest = last > 0 ? std::max(longest, p.t - last) : 0, last = p.t, sticks++, lastn = p.nonce;
           }
@@ -117,6 +134,8 @@ int main(int argc, char **argv) try {
           std::fflush(stdout);
         }
       }
+      if (flown)
+        std::fclose(flown);
       const auto n = h.slots().counts();
       const auto share = [](uint64_t a, uint64_t b) { return b ? 100. * static_cast<double>(a) / static_cast<double>(b) : 0.; };
       std::printf("packets: %llu of %llu read (%.1f %%); first half %.1f %%, second %.1f %%; %llu of them sticks, the longest time without %.0f ms\n", static_cast<unsigned long long>(n.read), static_cast<unsigned long long>(n.slots), share(n.read, n.slots), share(half.read, half.slots),
@@ -124,6 +143,7 @@ int main(int argc, char **argv) try {
       for (int i = 0; i < 3; i++)
         if (span[i] > 0)
           std::printf("processor while it %s: %.0f %% of a core (%.1f s)\n", i == 0 ? "looks for a link" : i == 1 ? "follows" : "follows without scanning", 100 * work[i] / span[i], span[i]);
+      std::printf("%llu of %llu blocks were read more than 8 ms late\n", static_cast<unsigned long long>(behind), static_cast<unsigned long long>(blocks));
       std::printf("a block takes at most %.1f ms (it lasts %.2f); %.1f ms of samples lost in all, tunes and all; the last block came %.2f s before the end\n", 1e3 * worst, 1e3 * Rx::kPacket / kFs, 1e3 * static_cast<double>(lost) / kFs, now_s() - came);
     }
     say("the hole at a tune", tuner.holes), say("its end, later than asked for (earlier: -)", tuner.lates);
