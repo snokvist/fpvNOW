@@ -2,11 +2,9 @@
 #include "sim_card.h"
 
 #include <fcntl.h>
-#include <linux/futex.h>
 #include <poll.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
-#include <sys/syscall.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -19,6 +17,7 @@
 #include <cstring>
 #include <random>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "../sim/protocol.h"
@@ -46,7 +45,7 @@ std::vector<uint64_t> noise_words() {
 // What a simulator's plain pictures come in: closed once none of them is shown any more
 struct PlainBuffers {
   sim::Buffers what{};
-  std::array<int, sim::PictureFeed::kSlots> fds;
+  std::array<int, sim::Buffers::kSlots> fds;
   PlainBuffers() { fds.fill(-1); }
   PlainBuffers(const PlainBuffers &) = delete;
   PlainBuffers &operator=(const PlainBuffers &) = delete;
@@ -61,30 +60,30 @@ struct PlainBuffers {
 struct Client {
   int sock = -1;
   PciFeed *feed = nullptr;
-  sim::PictureFeed *pictures = nullptr; // (in its place)
+  bool plain = false; // its pictures come as they are, in `buffers`, and `finished` is the newest (kind 0: none since the last look)
+  sim::Finished finished{};
   std::shared_ptr<PlainBuffers> buffers;
   uint64_t at = 0;
   Client() = default;
   Client(const Client &) = delete;
   Client &operator=(const Client &) = delete;
   ~Client() { close(); }
-  bool there() const { return feed || pictures; }
+  bool there() const { return sock >= 0; }
   void close() {
-    if (pictures)
-      munmap(pictures, sizeof *pictures), pictures = nullptr;
     if (feed)
       munmap(feed, sizeof *feed), feed = nullptr;
-    buffers.reset();
+    buffers.reset(), plain = false, finished = {};
     if (sock >= 0)
       ::close(sock), sock = -1;
   }
 };
 
-// The next thing it says; its length, 0: it is gone, < 0: nothing. Its Buffers are taken in here
+// The next thing it says; its length, 0: it is gone, < 0: nothing. What is of its pictures is taken in here
 ssize_t hear(Client &c, sim::Shape &shape) {
   union {
     sim::Shape shape;
     sim::Buffers buffers;
+    sim::Finished finished;
   } u{};
   iovec v{&u, sizeof u};
   constexpr size_t kFds = sizeof PlainBuffers::fds;
@@ -99,7 +98,9 @@ ssize_t hear(Client &c, sim::Shape &shape) {
       fds = x->cmsg_len - CMSG_LEN(0), std::memcpy(got->fds.data(), CMSG_DATA(x), std::min(fds, kFds));
   if (n == sizeof shape && u.shape.kind == sim::Shape::kKind)
     shape = u.shape;
-  if (n == sizeof(sim::Buffers) && u.buffers.kind == sim::Buffers::kKind && c.pictures) {
+  if (n == sizeof(sim::Finished) && u.finished.kind == sim::Finished::kKind)
+    c.finished = u.finished;
+  if (n == sizeof(sim::Buffers) && u.buffers.kind == sim::Buffers::kKind && c.plain) {
     const sim::Buffers &b = got->what = u.buffers;
     if (fds == kFds && b.width == 720 && (b.height == 576 || b.height == 480) && (b.format == kXbgr || b.format == kXrgb) && b.stride >= 720 * 4 && b.stride < 1 << 16)
       c.buffers = std::move(got);
@@ -186,7 +187,7 @@ bool SimCard::take(Field &into) {
 
 std::string SimCard::words() const {
   const std::lock_guard l(_m);
-  return !_game.empty() ? "" : !_said.empty() ? _said : _waits;
+  return !_game.empty() ? _mute ? "The game gives no picture: fpvnow.log says more" : "" : !_said.empty() ? _said : _waits;
 }
 
 void SimCard::waits(std::string words) {
@@ -218,6 +219,7 @@ void SimCard::run() {
   double heard = -1e9;             // (steady_s) ... when
   double due = steady_s();         // the next bank of noise
   double looked = 0;
+  double came = 0;                 // the simulator that is there
 
   const auto bank = [&](const uint8_t *data, double t_utc, double centre, const auto &whole) { // to the decoder; whole(): as Adapter::bank
     wsdr::BankMeta m;
@@ -262,21 +264,24 @@ void SimCard::run() {
       return no(sim::Welcome::NotThisVideo, "it sends digital video, which is not taken yet");
     if (client.there())
       return no(sim::Welcome::Busy, "there is one already");
-    const size_t size = plain ? sizeof(sim::PictureFeed) : sizeof(PciFeed);
-    const int fd = memfd_create("fpvnow-sim", MFD_CLOEXEC | MFD_ALLOW_SEALING); // (sealed: it cannot be cut short under us)
-    void *m = fd >= 0 && ftruncate(fd, static_cast<off_t>(size)) == 0 && fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) == 0 ? mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
-    if (m != MAP_FAILED) {
-      client.sock = s, client.at = 0;
-      if (plain)
-        client.pictures = static_cast<sim::PictureFeed *>(m);
-      else
-        client.feed = static_cast<PciFeed *>(m), client.feed->want_hz = _feed->want_hz.load();
+    const auto welcome = [&](int fd) {
       if (answer(s, sim::Welcome::Yes, fd)) {
-        _wide = false, set(name, "", s);
+        _wide = false, set(name, "", s), came = steady_s();
         std::fprintf(stderr, "simulator: %s is there\n", name.c_str()), turned_away.clear();
       } else {
         client.close();
       }
+    };
+    if (plain) {
+      client.sock = s, client.plain = true;
+      return welcome(-1);
+    }
+    constexpr size_t size = sizeof(PciFeed);
+    const int fd = memfd_create("fpvnow-sim", MFD_CLOEXEC | MFD_ALLOW_SEALING); // (sealed: it cannot be cut short under us)
+    void *m = fd >= 0 && ftruncate(fd, static_cast<off_t>(size)) == 0 && fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) == 0 ? mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+    if (m != MAP_FAILED) {
+      client.sock = s, client.at = 0, client.feed = static_cast<PciFeed *>(m), client.feed->want_hz = _feed->want_hz.load();
+      welcome(fd);
     } else {
       ::close(s);
     }
@@ -284,45 +289,43 @@ void SimCard::run() {
       ::close(fd);
   };
 
-  while (!_stop) {
-    const double now = steady_s();
-    if (now - looked > 0.02) { // the one there is gone; someone new
-      looked = now;
-      pollfd p{client.sock, POLLIN, 0};
+  const auto listen_to = [&](int ms) { // the one that is there: what it has said, or says within ms; or it is gone
+    pollfd p{client.sock, POLLIN, 0};
+    for (int k = 0; k < 16 && client.there() && poll(&p, 1, k ? 0 : ms) > 0; k++) {
       sim::Shape b{};
-      const bool says = client.there() && poll(&p, 1, 0) > 0;
-      const ssize_t n = says && !(p.revents & (POLLHUP | POLLERR)) ? hear(client, b) : 0;
+      const ssize_t n = p.revents & (POLLHUP | POLLERR) ? 0 : hear(client, b);
       if (b.kind == sim::Shape::kKind)
         _wide = b.wide;
-      if (says && n == 0) {
+      if (n == 0) {
         set("", ""); // (its socket is used no more)
         client.close();
         std::fprintf(stderr, "simulator: gone\n");
       }
+    }
+  };
+
+  while (!_stop) {
+    const double now = steady_s();
+    if (now - looked > 0.02) { // the one there is gone; someone new
+      looked = now;
+      listen_to(0);
       take_in(); // (only now: it may be the same one, back at once)
     }
-    if (client.pictures) {
-      sim::PictureFeed &f = *client.pictures;
-      uint32_t put = f.put.load(std::memory_order_acquire);
-      if (put == static_cast<uint32_t>(client.at)) {
-        const timespec t{0, 5000000};
-        syscall(SYS_futex, reinterpret_cast<uint32_t *>(&f.put), FUTEX_WAIT, put, &t, nullptr, 0);
-        put = f.put.load(std::memory_order_acquire);
-      }
-      if (put != static_cast<uint32_t>(client.at)) { // (the newest only)
-        client.at = put;
-        const uint32_t n = (put - 1) % sim::PictureFeed::kSlots;
-        if (const sim::PictureFeed::Meta m = f.meta[n]; client.buffers && m.set == client.buffers->what.set && std::abs(m.t_utc - now_s()) < 1) {
-          const sim::Buffers &b = client.buffers->what;
-          auto g = std::make_shared<GpuFrame>();
-          g->fd = client.buffers->fds[n], g->width = b.width, g->height = b.height, g->stride = b.stride, g->offset = b.offset, g->modifier = b.modifier, g->format = b.format;
-          g->square = false, g->hold = client.buffers;
-          plain(std::move(g), m.t_utc);
-        }
+    if (client.plain) {
+      listen_to(5);
+      const sim::Finished m = std::exchange(client.finished, {}); // (the newest only)
+      if (client.buffers && m.kind && m.set == client.buffers->what.set && m.slot < sim::Buffers::kSlots && std::abs(m.t_utc - now_s()) < 1) {
+        const sim::Buffers &b = client.buffers->what;
+        auto g = std::make_shared<GpuFrame>();
+        g->fd = client.buffers->fds[m.slot], g->width = b.width, g->height = b.height, g->stride = b.stride, g->offset = b.offset, g->modifier = b.modifier, g->format = b.format;
+        g->square = false, g->hold = client.buffers;
+        plain(std::move(g), m.t_utc);
       }
       due = steady_s();
+      _mute = client.plain && due - std::max(came, _plain_at.load()) > 3;
       continue;
     }
+    _mute = false;
     if (client.feed) {
       PciFeed &f = *client.feed;
       const double want = _feed->want_hz;

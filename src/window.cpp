@@ -626,8 +626,14 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         p.under = false, p.host->layer_at(0, 0, 0, 0), dirty = full_upload = true;
       glBindTexture(GL_TEXTURE_2D, p.tex);
       if (f.gpu) {
-        if (!p.import(std::move(f.gpu)))
-          throw std::runtime_error("the graphics driver does not take the decoder's pictures");
+        const bool own = f.gpu->square; // (our decoder's; a game's are another program's, and no reason to end)
+        if (!p.import(std::move(f.gpu))) {
+          if (own)
+            throw std::runtime_error("the graphics driver does not take the decoder's pictures");
+          if (!std::exchange(p.game_told, true))
+            std::fprintf(stderr, "neither the display nor the graphics driver takes the game's pictures: they are not shown\n");
+          continue;
+        }
       } else if (f.width != p.tex_w || f.height != p.tex_h) {
         p.tex_w = f.width, p.tex_h = f.height;
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, f.width, f.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, f.px.data());

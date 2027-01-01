@@ -82,7 +82,7 @@ of one core with it (docs/measurements.md).
 Where fpvNOW has the screen to itself (`FPVNOW_KMS`, no desktop), there is no time to make a radio signal and decode it beside the game, nor to copy pictures. So there
 the camera's picture is shown as it is, without noise and without breaking up. fpvNOW starts the game with `--plain` for that:
 
-- A game opens its `sim::Link` with `plain`, says once which six buffers of the graphics chip its pictures come in (`link.buffers()`, dmabufs), and for each picture when the
+- A game opens its `sim::Link` with `plain`, says once which eight buffers of the graphics chip its pictures come in (`link.buffers()`, dmabufs), and for each picture when the
   graphics chip has finished it (`link.finished()`). They go to the display's own layer as they are. Everything else (sticks, the fields' time, the shape) is as above.
 - While Sim runs there, the board's graphics chip and processor are held at their highest clock (`src/board_clocks.h`), and put back after it, also when fpvNOW is killed.
 - Such a picture is not recorded.

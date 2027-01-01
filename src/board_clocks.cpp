@@ -3,11 +3,10 @@
 
 #include <fcntl.h>
 #include <signal.h>
-#include <sys/prctl.h>
+#include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include <cerrno>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -19,7 +18,7 @@ namespace fpv {
 BoardClocks::BoardClocks(const std::vector<Part> &parts, const std::string &devices, const std::string &processor) {
   struct Clock {
     int fd;
-    std::string was, name;
+    std::string was, file, name;
   };
   std::vector<Clock> clocks;
   const auto look = [&](const std::string &all, std::string_view part) {
@@ -33,32 +32,30 @@ BoardClocks::BoardClocks(const std::vector<Part> &parts, const std::string &devi
       if (!(std::ifstream(f) >> was) || was == "performance")
         continue;
       if (const int fd = open(f.c_str(), O_WRONLY | O_CLOEXEC); fd >= 0)
-        clocks.push_back({fd, was, name});
+        clocks.push_back({fd, was, f, name});
     }
   };
   for (const Part p : parts) // (as Rockchip names them)
     p == Processor ? look(processor, "policy") : look(devices, p == Graphics ? "gpu" : p == Memory ? "dmc" : "rkvdec");
   int ends[2];
   if (!clocks.empty() && pipe2(ends, O_CLOEXEC) == 0) {
-    sigset_t every, before; // (the keeper begins deaf: what ends fpvNOW is often sent to both)
-    sigfillset(&every), pthread_sigmask(SIG_SETMASK, &every, &before);
-    _keeper = fork();
-    if (_keeper == 0) { // (only what is safe after a fork of many threads)
-      prctl(PR_SET_NAME, "fpvnow-clocks");
-      dup2(ends[0], 0); // (the rest of what fpvNOW has open is closed: nobody waits for an end that this one holds)
-      int next = 1;
-      for (Clock &c : clocks) // (each fd is higher than the place it goes to, or there already: they were opened after 0, 1 and 2)
-        dup2(c.fd, next), c.fd = next++;
-      close_range(static_cast<unsigned>(next), ~0U, 0);
-      char c;
-      while (read(0, &c, 1) < 0 && errno == EINTR) {
-      }
-      bool ok = true;
-      for (const Clock &k : clocks)
-        ok &= pwrite(k.fd, k.was.data(), k.was.size(), 0) > 0;
-      _exit(!ok);
-    }
-    pthread_sigmask(SIG_SETMASK, &before, nullptr);
+    // the keeper: a shell, which has nothing of this program's memory. It begins deaf: what ends fpvNOW is often sent to all of its group
+    std::vector<std::string> words{"sh", "-c", "cat > /dev/null; while [ $# -gt 1 ]; do printf %s \"$1\" > \"$2\"; shift 2; done", "fpvnow-clocks"};
+    for (const Clock &c : clocks)
+      words.insert(words.end(), {c.was, c.file});
+    std::vector<char *> argv;
+    for (std::string &w : words)
+      argv.push_back(w.data());
+    argv.push_back(nullptr);
+    sigset_t every;
+    sigfillset(&every);
+    posix_spawnattr_t how;
+    posix_spawnattr_init(&how), posix_spawnattr_setsigmask(&how, &every), posix_spawnattr_setflags(&how, POSIX_SPAWN_SETSIGMASK);
+    posix_spawn_file_actions_t files;
+    posix_spawn_file_actions_init(&files), posix_spawn_file_actions_adddup2(&files, ends[0], 0);
+    if (posix_spawn(&_keeper, "/bin/sh", &files, &how, argv.data(), environ) != 0)
+      _keeper = -1;
+    posix_spawn_file_actions_destroy(&files), posix_spawnattr_destroy(&how);
     close(ends[0]), _alive = ends[1];
   }
   for (const Clock &c : clocks) {

@@ -88,6 +88,7 @@ struct Window::Impl {
   GLuint osd_prog = 0, osd_tex = 0;
   bool under = false; // the picture is in the display's layer (Host::layer): the window has a hole there
   bool unseen = false; // pictures come that neither the display nor the graphics chip takes (NV12 with no layer for it)
+  bool game_told = false; // ... or a game's, said once
   int shape_w = 0, shape_h = 0; // a GpuFrame's own (0: 4:3 or 16:9)
   hdz::Osd osd_grid;
   std::vector<osd::Box> osd_boxes; // (where it has characters)

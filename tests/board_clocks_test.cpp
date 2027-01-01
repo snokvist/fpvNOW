@@ -21,7 +21,7 @@ int main() {
   const fs::path dir = mkdtemp(name);
   fs::create_directories(dir / "dmc"), fs::create_directories(dir / "fde60000.gpu"), fs::create_directories(dir / "policy0");
   const auto put = [&](const char *chip, const char *what) { std::ofstream(dir / chip / (chip[0] == 'p' ? "scaling_governor" : "governor")) << what; };
-  // (a file keeps the longer word's end, which the kernel's does not: its beginning counts)
+  // (a file keeps a longer word's end, which the kernel's does not: its beginning counts)
   const auto is = [&](const char *chip, const std::string &what) {
     std::ifstream f(dir / chip / (chip[0] == 'p' ? "scaling_governor" : "governor"));
     return std::string(std::istreambuf_iterator<char>(f), {}).rfind(what, 0) == 0;

@@ -428,7 +428,7 @@ struct Kms : Host, PictureLayer {
   }
   void settle() { // a picture on its way to the screen: with it the display refuses another mode. None after it until the mode is there
     still = true;
-    drop(ready, 0);
+    drop(ready, 0), p->waiting = false; // (for that one: it does not come any more)
     for (int i = 0; i < 20 && busy; i++) {
       pollfd f{fd, POLLIN, 0};
       if (poll(&f, 1, 20) > 0)

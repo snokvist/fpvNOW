@@ -146,7 +146,7 @@ int main(int argc, char **argv) {
       analog.sim = mode == 2;
       using Clock = fpv::BoardClocks;
       const bool board = !win.desktop(); // (no time for a signal beside the game, and its clocks are ours to hold)
-      const fpv::BoardClocks clocks(!board ? std::vector<Clock::Part>{} : mode == 2 ? std::vector{Clock::Graphics, Clock::Processor} : digital ? std::vector{Clock::Processor, Clock::Memory, Clock::VideoDecoder} : std::vector<Clock::Part>{}); // (Analog keeps them busy by itself)
+      const fpv::BoardClocks clocks(board && mode == 2 ? std::vector{Clock::Graphics, Clock::Processor} : std::vector<Clock::Part>{}); // (Analog keeps them busy by itself. Digital would gain 2.5 ms by Processor, Memory and VideoDecoder)
       const auto simulator = [&]() -> std::string { // (its socket is there only while it is on; the receiver's sticks go to it)
         const auto card_listens = [&](bool on) {
           if (card)

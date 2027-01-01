@@ -38,7 +38,7 @@ public:
   void picture(int width, int height, const std::function<void(uint8_t *)> &put); // the same, put there by the caller: a copy less
   // plain: the buffers that they come in, the graphics chip's (the fds stay the caller's: what is sent are copies of them), and each picture once it is in one
   // of them: the next one after the last, round and round. Any thread
-  void buffers(const Buffers &what, const std::array<int, PictureFeed::kSlots> &fds);
+  void buffers(const Buffers &what, const std::array<int, Buffers::kSlots> &fds);
   void finished(uint32_t slot);
   void signal(float cn_a_db, float cn_b_db) { _cn[0] = cn_a_db, _cn[1] = cn_b_db; } // at the receiver's two antennas (Transmitter::make)
   void channel(double hz) { _hz = hz; }
@@ -62,9 +62,9 @@ private:
   const std::string _name, _socket;
   const Transmitter::Standard _standard;
   const bool _plain;
-  PictureFeed *_to = nullptr; // (under _filling) plain: where they are counted, while fpvNOW is there
+  int _to = -1;               // (under _filling) plain: the socket, while fpvNOW is there
   Buffers _buffers{};         // (under _filling) ... and what they come in; set 0: nothing yet
-  std::array<int, PictureFeed::kSlots> _fds{};
+  std::array<int, Buffers::kSlots> _fds{};
   std::atomic<double> _hz;
   std::array<std::atomic<float>, 2> _cn{40.f, 40.f};
   std::atomic<bool> _stop{false}, _connected{false}, _wide{false};
