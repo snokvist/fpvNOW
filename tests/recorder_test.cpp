@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The recorder (src/recorder.cpp) with digital video: a recording that goes on in a new file, as the stream's parameters
 // changed, keeps its sound track also when the camera's sound comes back later than its picture. One that never had sound,
-// and the next recording after one that had, have none. (Skipped where GStreamer has no Matroska writer.)
+// and the next recording after one that had, have none. A full file: it goes on in the next, no picture missing. A camera whose clock for
+// its sound is off: its times follow. (Skipped where GStreamer has no Matroska writer.)
+#include <gst/app/gstappsink.h>
 #include <gst/gst.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -77,6 +80,29 @@ bool has_sound(const fs::path &p) { // (its track's kind, in the file as text)
   return s.find("A_OPUS") != std::string::npos;
 }
 
+// When its packets of sound are to be heard (s)
+std::vector<double> sound_times(const fs::path &p) {
+  std::vector<double> v;
+  GstElement *pipe = gst_parse_launch("filesrc name=f ! matroskademux name=d  d.audio_0 ! queue max-size-time=0 ! appsink name=s sync=false  d.video_0 ! queue max-size-time=0 ! fakesink sync=false async=false", nullptr);
+  GstElement *f = gst_bin_get_by_name(GST_BIN(pipe), "f"), *sink = gst_bin_get_by_name(GST_BIN(pipe), "s");
+  g_object_set(f, "location", p.c_str(), nullptr);
+  gst_element_set_state(pipe, GST_STATE_PLAYING);
+  while (GstSample *x = gst_app_sink_try_pull_sample(GST_APP_SINK(sink), 5 * GST_SECOND))
+    v.push_back(static_cast<double>(GST_BUFFER_PTS(gst_sample_get_buffer(x))) / GST_SECOND), gst_sample_unref(x);
+  gst_element_set_state(pipe, GST_STATE_NULL);
+  gst_object_unref(f), gst_object_unref(sink), gst_object_unref(pipe);
+  return v;
+}
+size_t pictures_in(const fs::path &p) { // (their slices, by their bytes)
+  std::ifstream f(p, std::ios::binary);
+  const std::string s{std::istreambuf_iterator<char>(f), {}};
+  const std::vector<uint8_t> b = bytes(kSlice[0]);
+  size_t n = 0;
+  for (size_t at = 0; (at = s.find(std::string(b.begin(), b.end()), at)) != std::string::npos; at++)
+    n++;
+  return n;
+}
+
 double g_t = 1e9; // (the time the packets carry: made up)
 void video(fpv::Recorder &r, int size, int n, bool sound) {
   for (int i = 0; i < n; i++, g_t += 0.02) {
@@ -131,6 +157,48 @@ int main(int argc, char **argv) {
     check(has_sound(f[0]) && has_sound(f[1]), "both have sound");
     check(!has_sound(f[2]), "the next recording: a camera without sound");
     check(!has_sound(f[3]) && !has_sound(f[4]), "two files of it");
+  }
+  fs::remove_all(g_dir / "Videos");
+  {
+    fpv::Recorder r(1 << 20);
+    now::AccessUnit u = picture(0);
+    u.data.insert(u.data.end(), {0, 0, 0, 1, 38 << 1, 1}), u.data.insert(u.data.end(), 20000, 0xff), u.data.push_back(0x80); // (filler)
+    const uint8_t opus[3] = {0xf8, 0xff, 0xfe};
+    g_t += 5;
+    r.sound(opus, sizeof opus, g_t), r.toggle(false);
+    for (int i = 0; i < 200; i++, g_t += 0.02) {
+      r.sound(opus, sizeof opus, g_t), r.frame(u, g_t);
+      std::this_thread::sleep_for(std::chrono::milliseconds(3)); // (as its size is looked at)
+    }
+  }
+  size_t n = 0, silent = 0;
+  const std::vector<fs::path> full = files();
+  for (const fs::path &p : full)
+    n += pictures_in(p), silent += !has_sound(p);
+  check(full.size() >= 3 && full.size() <= 5, "full files: " + std::to_string(full.size()) + " of them, 4 MB by 1");
+  check(n == 200 && silent == 0, "all pictures are in them: " + std::to_string(n) + ", and sound in each");
+  for (const double off : {-0.0095, 0.0095, 0.}) { // the sound's clock; it comes up to 15 ms late, too
+    fs::remove_all(g_dir / "Videos");
+    std::vector<double> came;
+    const double begun = g_t += 5;
+    {
+      fpv::Recorder r;
+      const uint8_t opus[3] = {0xf8, 0xff, 0xfd};
+      r.sound(opus, sizeof opus, begun - 0.01), r.toggle(false);
+      for (double a = begun; g_t < begun + 60; g_t += 0.02) {
+        r.frame(picture(0), g_t);
+        for (; a < g_t; a += 0.02 * (1 + off)) {
+          const double late = 0.005 * static_cast<double>(came.size() * 7 % 4);
+          r.sound(opus, sizeof opus, a + late), came.push_back(a + late - begun);
+        }
+      }
+    }
+    const std::vector<double> at = files().size() == 1 ? sound_times(files()[0]) : std::vector<double>{};
+    double most = 0, step = 0;
+    for (size_t i = 250; i < std::min(at.size(), came.size()); i++)
+      most = std::max(most, std::abs(at[i] - came[i])), step = std::max(step, std::abs(at[i] - at[i - 1] - 0.02));
+    check(at.size() == came.size() && most < 0.035 && step < 0.002,
+          "the sound's clock off by " + std::to_string(100 * off) + " %: " + std::to_string(at.size()) + " packets of " + std::to_string(came.size()) + ", at most " + std::to_string(1000 * most) + " ms off, a step by " + std::to_string(1000 * step) + " ms");
   }
   fs::remove_all(g_dir);
   return g_fail > 0;

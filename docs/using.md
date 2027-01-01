@@ -49,6 +49,7 @@ count. A radio plugged in as a USB joystick is not taken for one, unless it is s
 `Videos/fpvNOW`, one MKV file with H.265 video and without fpvNOW's own figures. Digital video and its sound are saved as
 they came (the camera's own OSD is in its picture); analog video is encoded on the graphics chip (`vah265enc`, about
 8 Mbit/s). It has sound if sound was coming when it began. A file that was cut off still plays.
+On a card with FAT, which takes no larger file, a recording goes on in a new one at 4 GB.
 
 ## Analog
 
