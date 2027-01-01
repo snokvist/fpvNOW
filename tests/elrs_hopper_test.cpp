@@ -142,7 +142,7 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble, bool
     if (what == What::Faint && static_cast<double>(t) > 8 * fs)
       loud = 0.15f;
     if (!told.empty() && told[0].first < t + n + static_cast<uint64_t>(1.3e-3 * fs)) // (so long it hears nothing: MEASURED, the middle one. Packets are cut off by it: none may come out wrong)
-      mhz = told[0].second, t = std::max(t, told[0].first), told.erase(told.begin()), slip += what == What::Armed ? 0 : ((u(rng) + u(rng)) * 12.8e-6 - 6.5e-6) * fs;
+      mhz = told[0].second, t = std::max(t, told[0].first), told.erase(told.begin()), slip += what == What::Armed || (what == What::Faint && !scans) ? 0 : ((u(rng) + u(rng)) * 12.8e-6 - 6.5e-6) * fs;
     for (size_t i = 0; i < n; i++) {
       const uint64_t now = t + i;
       cf v = hiss[(now + now / hiss.size() * 7919) % hiss.size()];
@@ -210,6 +210,8 @@ int main() {
     all.push_back(std::async(std::launch::async, follow, 250, 12.0, "test phrase", 0.3e-3, true, version, What::Weak, 0));
   all.push_back(std::async(std::launch::async, follow, 250, 12.0, "test phrase", 0.3e-3, true, 4, What::Faint, 0));
   all.push_back(std::async(std::launch::async, follow, 500, 12.0, "test phrase", 0.3e-3, true, 3, What::Faint, 0));
+  for (const int version : {3, 4}) // (and picked: the Scanner hardly hears it while it is followed. Without the slip, which it could not follow then)
+    all.push_back(std::async(std::launch::async, follow, 250, 12.0, "test phrase", 0.3e-3, false, version, What::Faint, 0));
   go(250, true, 4, What::Anew), go(500, true, 4, What::Back), go(50, true, 4, What::Back);
   bool ok = true;
   for (auto &a : all) ok &= a.get();

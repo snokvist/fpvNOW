@@ -90,7 +90,8 @@ void ElrsHopper::feed(const int8_t *iq, size_t n, uint64_t sample, double utc_en
   _slots.feed(_few.data(), nullptr, _few.size(), _t, utc_end, pk, link);
   if (const int now = _slots.follows(); now >= 0) {
     // (another one than last: the Scanner would look for the one that is gone at each of its slots, for a minute. MEASURED beside the simulator: 95 % of a core with such a one, 72 without)
-    if (now != std::exchange(_which, now))
+    // (Not with a link picked: then the Scanner hears next to nothing of it while it is followed, and what it forgets here would be missed when the link is lost)
+    if (const int before = std::exchange(_which, now); scans && before >= 0 && before != now)
       _scan.gap(0);
     _followed = _t;
   }
