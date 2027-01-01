@@ -119,8 +119,8 @@ filters for it (demod() -90 ms, 0.2 dB worse at 1 dB, 0.1 better at 5 and 3), 10
   pictures; newest packet to decoded 1.8 ms, to the screen 7.8 (90 % 12.0, most 57.9). The kernel's "mpp_rkvdec2 ... resetting" comes with damaged
   pictures and the picture goes on: a recording with nothing lost 0 times in 13 s, with 0.5 % of its packets lost 9 times, live 55 times.
   With retransmission, at the lowest power (`--tx-qdb -127`), on the bench: 105 s, 5131 frames, none with a loss, the camera at 15 Mbit/s in place of 3.3;
-  decoded 2.0 ms, to the screen 7.1 (90 % 12.0, most 28.6). Range and full power are not tried. A lost slice is not made up for (waybeam-link does that,
-  `core/src/hevc_conceal.cpp`): only if it turns out to be needed.
+  decoded 2.0 ms, to the screen 7.1 (90 % 12.0, most 28.6). Range and full power are not tried. A lost slice was not made up for then; it is now (`src/slice_repair.h`, after
+  waybeam-link's `core/src/hevc_conceal.cpp`), and whether the resets go with that is NOT measured on the board yet.
   The decoder's resets cannot be set away: 720p50 with 0.5 % lost, the same packets each time, 10 s: 7 resets, 512 pictures of 526 frames, the longest hole 60 ms;
   waybeam-hub's DISABLE_ERROR 0xffff with fast play 7 resets, 511 pictures; its split_parse 9, 507, and 22 ms to decoded in place of 2.
 - **Digital, for later**: the board has Rockchip's `librockchip_mpp` and no GStreamer element for it. waybeam-hub shows the way: the decoder writes

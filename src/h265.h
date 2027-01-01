@@ -2,7 +2,8 @@
 // Digital video: H.265 over RTP, as waybeam-now's now_link hands it out (--video-out), decoded on the graphics chip
 // (GStreamer's VA-API plugin), or by a Rockchip board's video decoder (mpp.h), into buffers that the window or the display
 // takes as they are, without a copy. waybeam-now's own H265Depay puts the frames together. The camera sends no keyframes:
-// the picture builds up over the first frames, and one with a loss in it is shown all the same (it heals within the refresh).
+// the picture builds up over the first frames, and one with a loss in it is shown all the same (it heals within the refresh):
+// the slices it lacks are written anew first, as "the same as in the picture before" (slice_repair.h), so that the decoder gets a valid one.
 #pragma once
 #include <atomic>
 #include <cstdint>
@@ -14,6 +15,7 @@
 
 #include "../external/waybeam-now/include/now/h265_depay.h"
 #include "gpu_frame.h"
+#include "slice_repair.h"
 
 typedef struct _GstElement GstElement;
 typedef struct _GstAppSink GstAppSink;
@@ -44,6 +46,8 @@ public:
   bool take(Field &into);
   struct Stats {
     now::DepayStats in;         // packets, frames, damaged ones
+    uint64_t mended = 0;        // of the damaged ones: made valid for the decoder (slice_repair.h) ...
+    uint64_t unmended = 0;      // ... and those it got as they came, which are not
     uint64_t bytes = 0;         // of the frames
     uint64_t pictures = 0;      // decoded
     uint64_t reopened = 0;      // the decoder, after an error

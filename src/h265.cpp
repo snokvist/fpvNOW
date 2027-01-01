@@ -237,12 +237,22 @@ void H265Video::close() {
 void H265Video::receive() {
   raise_priority();
   double first = 0; // the frame under way: its first packet
+  SliceRepair repair;
+  now::AccessUnit ahead;          // a picture made in place of one that was lost whole: it goes before the frame that refers to it
+  const char *refused = nullptr;  // why the last frame with a loss stayed as it came
   now::H265Depay depay([&](now::AccessUnit &&au) {
     const double now = now_s();
-    push(au, {first > 0 ? first : now, now}); // (0: one packet ended two frames)
+    const Times t{first > 0 ? first : now, now}; // (0: one packet ended two frames)
+    const SliceRepair::Done done = repair.take(au.data, au.damaged, ahead.data);
+    if (done == SliceRepair::Done::Broken && refused != repair.why()) // (once for each reason: they come in runs)
+      std::fprintf(stderr, "H.265: a frame with a loss goes to the decoder as it came: %s\n", refused = repair.why());
+    if (!ahead.data.empty())
+      push(ahead, t);
+    push(au, t);
     first = 0;
     _frame(au, now);
     std::lock_guard l(_m);
+    _st.mended += done == SliceRepair::Done::Mended, _st.unmended += done == SliceRepair::Done::Broken;
     _st.bytes += au.data.size();
     if (!au.sps.empty())
       _params = std::move(au);
