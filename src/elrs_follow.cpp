@@ -193,10 +193,11 @@ struct Follower::Impl {
     if (std::abs(err) > 0.3e-3 * fs) // (another one's with this phrase, or chance)
       return false;
     s.type = packet_type(s.bytes);
-    if (ota == 4 && s.type == kSync) {
-      // (it does not take in the counter, so it has to say what is known: ExpressLRS's receivers begin anew too when it does not)
+    if (s.type == kSync) {
+      // (its CRC does not take in the counter, in 3 neither, so it has to say what is known: ExpressLRS's receivers begin anew too when it does not.
+      // A radio whose counter went on by itself, or was begun anew on the same beat, would else be followed beside its slots for good)
       if (s.bytes[2] != s.nonce || s.bytes[1] != (index0 + hop_of(k)) % kHopLength) {
-        restarted = ours(s.bytes, seed ^ q) == 4 && s.bytes[3] == number4(m->rate_hz) && s.bytes[1] < kHopLength && seq4[s.bytes[1]] == s.channel;
+        restarted = ours(s.bytes, seed ^ q) == ota && (ota == 3 || s.bytes[3] == number4(m->rate_hz)) && s.bytes[1] < kHopLength && (ota == 4 ? seq4 : seq3)[s.bytes[1]] == s.channel;
         return false;
       }
     } else if (ota == 4 && s.nonce % 2 == 0) {
