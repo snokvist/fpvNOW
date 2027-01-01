@@ -30,7 +30,8 @@
 #include "../src/recorder.h"
 #include "../sim/transmitter.h"
 #include "../src/pci_feed.h"
-#include "mt_card.h" // (Receiver has one: its constructor here wants to know what it is)
+#include "aic8800.h" // (Receiver has one: its constructor here wants to know what it is)
+#include "mt_card.h" // (likewise)
 #include "mt_chip.h"
 #include "../src/sound.h"
 #include "../src/stick_nav.h"

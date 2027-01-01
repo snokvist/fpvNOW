@@ -13,6 +13,7 @@
 
 #include "aic8800.h"
 #include "decode.h"
+#include "pci_feed.h"
 #include "receiver.h"
 
 namespace fpv {
