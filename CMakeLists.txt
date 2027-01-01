@@ -87,7 +87,7 @@ target_compile_options(elrs PRIVATE -O3 -fcx-limited-range)
 
 # Digital video (src/h265.cpp): waybeam-now's RTP H.265 receiver, by itself (its tree has a devourer of its own, another
 # one than waybeam-sdr's), and GStreamer around the graphics chip's decoder
-add_library(now_h265 STATIC ${WAYBEAM}/src/h265_depay.cpp)
+add_library(now_h265 STATIC ${WAYBEAM}/src/h265_depay.cpp src/slice_repair.cpp)
 target_include_directories(now_h265 PRIVATE ${WAYBEAM}/include)
 if(FPVNOW_MPP)
   target_sources(now_h265 PRIVATE src/mpp.cpp)
@@ -199,6 +199,9 @@ add_executable(recorder_test tests/recorder_test.cpp src/recorder.cpp src/h265.c
 target_link_libraries(recorder_test PRIVATE now_h265 elrs kp fpvdroid_extra wsdrcore nlohmann_json::nlohmann_json PkgConfig::GST Threads::Threads)
 target_compile_options(recorder_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME recorder COMMAND recorder_test)
+add_executable(slice_repair_test tests/slice_repair_test.cpp src/slice_repair.cpp)
+target_compile_options(slice_repair_test PRIVATE -O2 -Wall -Wextra)
+add_test(NAME slice_repair COMMAND slice_repair_test)
 set_tests_properties(recorder PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(link_process_test tests/link_process_test.cpp src/link_process.cpp src/settings.cpp)
 set_source_files_properties(tests/link_process_test.cpp PROPERTIES INCLUDE_DIRECTORIES "${WAYBEAM}/src;${WAYBEAM}/include")
