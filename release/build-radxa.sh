@@ -3,10 +3,11 @@
 # GAME=/folder: with the simulator, as fpvnow-sim's release/radxa/build.sh made it.
 # AIC=/folder: with the board's own Wi-Fi as a receiver: aic8800_bsp.ko and aic8800_fdrv.ko, built for exactly the board's kernel (waybeam-sdr's
 #   aic8800/driver/build.sh). Its firmware is AICSemi's, under terms of its own, and not in the package: aic8800/fetch-firmware.sh gets it, once.
+#   For a board of your own, not to hand on: the modules are the vendor's GPL driver with a patch, and fpvnow-source.tar.gz has the patch only.
 #
 # Built on a PC in an Ubuntu 24.04 folder, with Ubuntu's compiler and libraries for arm64. No root and no Docker: bwrap.
 # The folder is made once in ~/.cache/fpvnow-release-radxa (about 2 GB). The checkout's committed state is what is built.
-# SHADERS=/folder: a .cache/ from the board, with Mesa's shaders of the simulator: without it Sim's first start takes 12 s, not 4.4 (MEASURED).
+# SHADERS=/folder: a .cache/ from the board; its mesa_shader_cache_db/ is taken, Mesa's shaders of the simulator: without it Sim's first start takes 12 s, not 4.4 (MEASURED).
 #   Take it after a first start of a freshly unpacked package (else the game's own cache has a part of them), and anew when the game's shaders change.
 #   They are for that Mesa and that chip; any other makes its own.
 set -euo pipefail
@@ -20,6 +21,7 @@ LIBS_OF="libfftw3-single3 libfontconfig1 libfreetype6 libexpat1 libpng16-16t64 z
 
 [ -z "$(git -C "$TOP" status --porcelain)" ] || { echo "there are changes that are not committed: a release is built from a commit" >&2; exit 1; }
 [[ $V =~ ^[0-9A-Za-z.+-]+$ ]] || { echo "a version like 0.1.0" >&2; exit 1; }
+[ -z "${SHADERS:-}" ] || [ -d "$SHADERS/mesa_shader_cache_db" ] || { echo "no mesa_shader_cache_db in $SHADERS" >&2; exit 1; }
 [ -z "${GAME:-}" ] || { [ -x "$GAME/fpvnow-sim" ] && [ -f "$GAME/libfpvnow_link.arm64.so" ]; } || { echo "no fpvnow-sim with its libfpvnow_link.arm64.so in $GAME" >&2; exit 1; }
 
 in_root() { # [bwrap options] -- COMMAND...
@@ -74,9 +76,11 @@ cp "$SRC/third_party/chakra-petch/OFL.txt" "$P/licenses/ChakraPetch-OFL.txt"; cp
 cp "$D/external/devourer/src/mt7921/LICENSE-mt76" "$P/licenses/mt76.txt"; cp "$D/external/devourer/src/mt7921u/LICENSE-birriasdr" "$P/licenses/BirriaSDR.txt"; cp "$D/external/devourer/LICENSE" "$P/licenses/devourer.txt"
 # (the PC's text, without the part about the VA plugin, which is not in this package)
 awk 'BEGIN { RS = ""; ORS = "\n\n" } !/libgstva/' "$SRC/release/licenses-README.md" > "$P/licenses/README.md"
-echo '`lib/` and `font/`: Ubuntu 24.04'"'"'s, unchanged, each with its licence here (`lib*.txt`, `zlib1g.txt`, `NotoSans-OFL.txt`); their sources: https://packages.ubuntu.com.' >> "$P/licenses/README.md"
+echo '`lib/` and `font/`: Ubuntu 24.04'"'"'s, unchanged, each with its licence here (`lib*.txt`, `zlib1g.txt`, `NotoSans-OFL.txt`); their sources: https://packages.ubuntu.com, in these versions:' >> "$P/licenses/README.md"
+for p in $LIBS_OF fonts-noto-core; do f=$(ls "$C/debs/${p}"_*.deb | tail -1); f=${f##*/}; f=${f%_*}; echo "- ${f%%_*} ${f#*_}" | sed 's/%3a/:/'; done >> "$P/licenses/README.md"
 [ -z "${GAME:-}" ] || cp -rL "$GAME" "$P/game"
-[ -z "${SHADERS:-}" ] || cp -r "$SHADERS" "$P/.cache" # (fpvnow.sh: HOME is the package's folder)
+# (fpvnow.sh: HOME is the package's folder. Only Mesa's: others keep the board's own paths in .cache/)
+[ -z "${SHADERS:-}" ] || { mkdir "$P/.cache"; cp -r "$SHADERS/mesa_shader_cache_db" "$P/.cache/"; }
 [ -z "${AIC:-}" ] || { mkdir "$P/aic8800"; cp "$AIC"/aic8800_{bsp,fdrv}.ko "$D"/aic8800/tools/{sdr-up.sh,sdr-down.sh,chip.sh,fetch-firmware.sh,firmware.sha256} "$P/aic8800/"; }
 chmod 755 "$P"/{fpvnow,now_link,fpvnow.sh}
 
