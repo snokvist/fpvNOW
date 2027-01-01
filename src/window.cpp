@@ -319,6 +319,7 @@ void lay_out(Painter &pt, const Overlay &ov, bool hud, int w, int h, int px, int
 void Window::run(MenuActions actions, int field_fd, const std::function<bool(Field &)> &take, const std::function<bool()> &stop,
                  const std::function<void(const Shown &)> &shown, const std::function<Overlay()> &overlay) {
   Impl &p = *_p;
+  const std::function<void()> picture_set = actions.picture;
   actions.fullscreen = [&p] { p.set_fullscreen(!p.is_fs); };
   p.menu->tell(std::move(actions));
   if (std::exchange(p.last_mode, p.s->mode()) != p.s->mode())
@@ -643,6 +644,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         } catch (const std::exception &e) { // (the picture goes on without)
           std::fprintf(stderr, "Fine lines: %s\n", e.what());
           p.s->fine_lines = false;
+          picture_set(); // (as the menu's switch does: the picture can go into the display's layer again)
         }
       }
       if (card || full_upload || !have_field)
