@@ -4,6 +4,8 @@
 #include <fcntl.h>
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
+#include <linux/magic.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -23,9 +25,14 @@ namespace fpv {
 namespace {
 
 constexpr size_t kRoom = 256 << 20; // waiting to be written, at most (analog: 3 s; digital: minutes)
+constexpr uint64_t kFatMost = 4'000'000'000; // FAT takes 4.29 GB a file: with room for what is under way, and the index
 constexpr double kJitterS = 0.06;   // sound this far from its place: a gap (or late, and what is in its place stays)
+// A camera's clock for its sound can be off by 1 % (MEASURED with one: 0.75 %): digital sound's times follow when it comes, so gently that how unevenly
+// it comes is not heard: each packet by this part of what it is off, and by at most 2 % of its length
+constexpr double kFollow = 0.01, kFollowMost = 0.0004;
 constexpr double kBehindS = 0.2;    // no sound for this long: silence, as the file's writer waits for both (analog's pictures
                                     // meanwhile: 17 MB, well under what write() waits at)
+constexpr double kPacketS = 0.02;    // digital sound: a packet
 constexpr double kMarkS = 2;        // the places to start from (seeking) marked here: this far apart (h265parse marks a stream's own)
 
 std::string folder() {
@@ -57,7 +64,7 @@ GstBuffer *buffer(std::vector<uint8_t> data, double at) { // (kept, not copied)
 
 } // namespace
 
-Recorder::Recorder() { _thread = std::thread(&Recorder::run, this); }
+Recorder::Recorder(uint64_t most) : _given(most) { _thread = std::thread(&Recorder::run, this); }
 
 Recorder::~Recorder() {
   {
@@ -169,8 +176,8 @@ void Recorder::run() {
 void Recorder::write(Item &i) {
   std::string why;
   if (i.kind != Item::Kind::Sound) {
-    // Other parameters or another size, a clock that was set, or no picture for a minute: a file of its own
-    if (_pipe && ((!i.format.empty() && i.format != _format) || jumped(i.t)))
+    // Other parameters or another size, a clock that was set, no picture for a minute, or a full file: a file of its own
+    if (_pipe && ((!i.format.empty() && (i.format != _format || (!i.damaged && full()))) || jumped(i.t)))
       close();
     if (!_pipe && (i.format.empty() || i.damaged)) // (digital: it begins at the stream's parameters, a few times a second)
       return;
@@ -190,7 +197,7 @@ void Recorder::write(Item &i) {
       return;
     if (at > _sound_next + kJitterS)
       silence(at);
-    push_sound(std::move(i.data));
+    push_sound(std::move(i.data), _piece == kPacketS ? std::clamp(kFollow * (at - _sound_next), -kFollowMost, kFollowMost) : 0);
     return;
   }
   if (_last > 0 && i.t <= _last)
@@ -204,17 +211,23 @@ void Recorder::write(Item &i) {
   gst_app_src_push_buffer(GST_APP_SRC(_video), b);
 }
 
+bool Recorder::full() const {
+  std::error_code ec;
+  const auto size = _most ? std::filesystem::file_size(_path, ec) : 0;
+  return !ec && size > _most;
+}
+
 void Recorder::silence(double until) {
   while (_sound_next + _piece <= until)
     push_sound(_silence);
 }
 
-// The pieces one after another, however unevenly they came
-void Recorder::push_sound(std::vector<uint8_t> piece) {
+// The pieces one after another, however unevenly they came (later: the next one, by so much)
+void Recorder::push_sound(std::vector<uint8_t> piece, double later) {
   GstBuffer *b = buffer(std::move(piece), _sound_next);
   GST_BUFFER_DURATION(b) = static_cast<GstClockTime>(_piece * GST_SECOND);
   gst_app_src_push_buffer(GST_APP_SRC(_sound), b);
-  _sound_next += _piece;
+  _sound_next += _piece + later;
 }
 
 bool Recorder::open(const Item &first, std::string &why) {
@@ -287,7 +300,9 @@ bool Recorder::open(const Item &first, std::string &why) {
     gst_object_unref(pad);
     gst_object_unref(parse);
   }
-  _piece = raw ? double(FmSound::kBlock) / FmSound::kRate : 0.02;
+  struct statfs disk {};
+  _most = _given ? _given : statfs(_path.c_str(), &disk) == 0 && disk.f_type == MSDOS_SUPER_MAGIC ? kFatMost : 0;
+  _piece = raw ? double(FmSound::kBlock) / FmSound::kRate : kPacketS;
   _silence = raw ? std::vector<uint8_t>(2 * FmSound::kBlock) : std::vector<uint8_t>{0xf8, 0xff, 0xfe}; // (Opus: 20 ms of nothing)
   _format = first.format, _t0 = first.t, _last = 0, _marked = 0, _sound_next = 0;
   std::lock_guard l(_m);

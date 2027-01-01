@@ -126,10 +126,12 @@ filters for it (demod() -90 ms, 0.2 dB worse at 1 dB, 0.1 better at 5 and 3), 10
 - **Recording Digital** (2027-01-01): works with the board's own GStreamer, nothing is encoded. The folder is the system's for videos: `XDG_VIDEOS_DIR="/media"` in
   `$XDG_CONFIG_HOME/user-dirs.dirs` gives `/media/fpvNOW`; without it HOME's is used, which may be memory. 20 s of 720p50 at 15 Mbit/s: 1020 pictures, 1019 packets of sound, no
   hole; to the screen 7.5 ms meanwhile, 7.3 before. 0.4 s from the key to "Saved", and then it is on the card. fpvNOW killed in the middle of one: all up to
-  then is there, without an index. The power cut in the middle: not tried. The card's FAT takes 4 GB a file: some 35 minutes at 15 Mbit/s.
-  **Its sound** goes by when it came, as the picture does, one packet after another; 60 ms off, it is put right by silence or by leaving one out. Camera 5743's sound
-  runs -77 ppm against the board's clock, its picture -24 (177 s): that is 60 ms in some 13 minutes. A camera with a clock as slow as waybeam-hub once measured (-0.75 %)
-  would get a hole every 8 s: by calculation only.
+  then is there, without an index. The power cut in the middle: not tried. 
+  **4 GB, FAT's most for a file**, some 35 minutes at 15 Mbit/s: the recording ended there, without an index (MEASURED on the board's card). Now it goes on in a new file at
+  4.0 GB, on a disk with FAT only: 11497 made-up pictures sent, 10007 and 1490 in the two files, sound in both.
+  **The sound's clock**: camera 5743's runs -77 ppm against the board's, its picture -24 (177 s); waybeam-hub once measured a camera with -0.75 %. In a file the sound's times
+  follow when it comes, by at most 2 % (`src/recorder.cpp`): 0.95 % off for a minute, no packet left out, no silence put in, 27 ms off at most; before, 0.58 s off. Live it is made
+  longer or shorter by as little (`src/sound_pace.h`): at 0.75 %, 16 breaks in 30 s before, now at most one, of a single sample. Tried with made-up clocks on a PC, not with such a camera.
 - **Digital, for later**: the board has Rockchip's `librockchip_mpp` and no GStreamer element for it. waybeam-hub shows the way: the decoder writes
   NV12 pictures straight into the display's buffers, no copy at all. `Screen` needs a second kind of buffer for that.
 

@@ -4,6 +4,7 @@
 #include "decode.h"
 #include "fm_sound.h"
 #include "h265.h"
+#include "sound_pace.h"
 
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
@@ -14,6 +15,7 @@
 #include <cstdio>
 #include <fstream>
 #include <string>
+#include <vector>
 
 namespace fpv {
 namespace {
@@ -21,11 +23,11 @@ namespace {
 // Digital: one packet waits (20 ms), so that the next may come late or be missing: then Opus makes one up (plc). Packets
 // numbered half a second on or back are a camera that started again
 constexpr const char *kDigital = "caps=application/x-rtp,media=audio,clock-rate=48000,encoding-name=OPUS,payload=98 ! "
-                                 "rtpjitterbuffer latency=20 do-lost=true max-dropout-time=500 max-misorder-time=500 ! rtpopusdepay ! opusdec plc=true";
+                                 "rtpjitterbuffer latency=20 do-lost=true max-dropout-time=500 max-misorder-time=500 ! rtpopusdepay ! opusdec name=decoder plc=true ! audio/x-raw,format=S16LE,channels=1,rate=48000";
 // Analog: its blocks come evenly; one more of them (10 ms) is what the Steam Deck's output needs to have no gaps
 constexpr const char *kAnalog = "min-latency=10000000 caps=audio/x-raw,format=S16LE,layout=interleaved,channels=1,rate=";
-// The rest of the delay is the output's reserve. Neither the sender's clock nor the sound card's is this PC's: the output
-// corrects the first in steps of 20 ms, the second of 10 (its own 40 ms are all of the reserve)
+// The rest of the delay is the output's reserve. Neither the sender's clock nor the sound card's is this PC's: a camera's is followed
+// (sound_pace.h); the output corrects analog's in steps of 20 ms, the sound card's of 10 (its own 40 ms are all of the reserve)
 constexpr const char *kIn = "appsrc name=src is-live=true format=time do-timestamp=true block=false max-bytes=0 max-buffers=16 leaky-type=downstream ";
 constexpr const char *kPulse = " ! pulsesink name=out client-name=fpvNOW"; // (PulseAudio, or PipeWire as it)
 constexpr const char *kAlsa = " ! audioconvert ! audioresample ! alsasink name=out"; // where there is neither (a small board): the first sound card itself
@@ -33,6 +35,34 @@ constexpr const char *kReserve = " alignment-threshold=20000000 discont-wait=200
 constexpr const char *kQuick = " buffer-time=20000 latency-time=5000";
 // (a small board: with 20 ms the sound card ran dry all the time beside the decoder, and began again each time: half a core. MEASURED on a Radxa Zero 3W)
 constexpr const char *kAmple = " buffer-time=60000 latency-time=15000";
+
+// Around the decoder: a packet's time is taken before it, as the decoder's own go on by its samples, and then jump by 20 ms
+struct Follow {
+  SoundPace pace;
+  double at = 0; // the next block's
+};
+GstPadProbeReturn packet_in(GstPad *, GstPadProbeInfo *info, gpointer f) {
+  if (const GstBuffer *b = GST_PAD_PROBE_INFO_BUFFER(info); GST_BUFFER_PTS_IS_VALID(b))
+    static_cast<Follow *>(f)->at = static_cast<double>(GST_BUFFER_PTS(b)) / GST_SECOND;
+  return GST_PAD_PROBE_OK;
+}
+GstPadProbeReturn block_out(GstPad *, GstPadProbeInfo *info, gpointer p) {
+  Follow &f = *static_cast<Follow *>(p);
+  GstBuffer *b = GST_PAD_PROBE_INFO_BUFFER(info);
+  GstMapInfo m;
+  if (!gst_buffer_map(b, &m, GST_MAP_READ))
+    return GST_PAD_PROBE_OK;
+  const size_t n = m.size / 2;
+  double at = f.at;
+  auto *v = new std::vector<int16_t>(f.pace.run(reinterpret_cast<const int16_t *>(m.data), n, at));
+  f.at += static_cast<double>(n) / 48000; // (one that Opus makes up for a lost packet comes without a time)
+  gst_buffer_unmap(b, &m);
+  gst_buffer_unref(b);
+  b = gst_buffer_new_wrapped_full(GST_MEMORY_FLAG_READONLY, v->data(), 2 * v->size(), 0, 2 * v->size(), v, [](gpointer o) { delete static_cast<std::vector<int16_t> *>(o); });
+  GST_BUFFER_PTS(b) = static_cast<GstClockTime>(std::max(0., at) * GST_SECOND), GST_BUFFER_DURATION(b) = v->size() * GST_SECOND / 48000;
+  info->data = b;
+  return GST_PAD_PROBE_OK;
+}
 
 } // namespace
 
@@ -78,6 +108,13 @@ bool Sound::open() {
   GstElement *pipe = gst_parse_launch((kIn + (_open == Of::Digital ? std::string(kDigital) : kAnalog + std::to_string(FmSound::kRate)) + out + kReserve + (_alsa ? kAmple : kQuick)).c_str(), &e);
   std::string why = e ? e->message : "";
   g_clear_error(&e);
+  if (GstElement *decoder = pipe ? gst_bin_get_by_name(GST_BIN(pipe), "decoder") : nullptr) {
+    auto *f = new Follow;
+    GstPad *in = gst_element_get_static_pad(decoder, "sink"), *outward = gst_element_get_static_pad(decoder, "src");
+    gst_pad_add_probe(in, GST_PAD_PROBE_TYPE_BUFFER, packet_in, f, nullptr);
+    gst_pad_add_probe(outward, GST_PAD_PROBE_TYPE_BUFFER, block_out, f, [](gpointer p) { delete static_cast<Follow *>(p); });
+    gst_object_unref(in), gst_object_unref(outward), gst_object_unref(decoder);
+  }
   const bool failed = !pipe || !why.empty() || gst_element_set_state(pipe, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE;
   if (failed && pipe && why.empty())
     why = bus_error(pipe);

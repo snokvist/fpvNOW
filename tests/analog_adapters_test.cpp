@@ -239,7 +239,7 @@ void Window::run(MenuActions actions, int, const std::function<bool(Field &)> &,
   while (!stop() && !g_look(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), overlay()))
     usleep(20000);
 }
-Recorder::Recorder() = default;
+Recorder::Recorder(uint64_t) : _given(0) {}
 Recorder::~Recorder() = default;
 void Recorder::toggle(bool) {}
 void Recorder::say(const std::string &) {}
