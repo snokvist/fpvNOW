@@ -56,7 +56,7 @@ The RTL8822CE needs nothing built for the kernel: `pci_rx`, `pcie_direct_run.py`
 
 The board's own Wi-Fi as a receiver for analog video, in progress ([radxa/](../radxa/README.md)). In the menu it is the built-in Wi-Fi. A folder `aic8800/` beside `fpvnow` has what
 switches it: `sdr-up.sh`, `sdr-down.sh`, `chip.sh`, `fetch-firmware.sh` and `firmware.sha256` from waybeam-sdr's `aic8800/tools`, the two modules, built for exactly the
-kernel that runs (`aic8800/driver/build.sh`), and `firmware/`, which `fetch-firmware.sh` gets. fpvNOW has to run as root. There is no Wi-Fi while it receives; the end of fpvNOW gives it back.
+kernel that runs (`aic8800/driver/build.sh`), and `firmware/`, which `fetch-firmware.sh` gets. fpvNOW has to run as root. There is no Wi-Fi while it receives; the end of fpvNOW gives it back. For ExpressLRS by it, run the screen at 1920x1080 where you can: at 1280x720 the board's own HDMI output sends a line at 2450 MHz, and a weak transmitter is missed (which mode disturbs what: waybeam-sdr's `aic8800/HDMI.md`).
 
 ### The package for the Radxa
 
