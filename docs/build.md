@@ -61,7 +61,9 @@ kernel that runs (`aic8800/driver/build.sh`), and `firmware/`, which `fetch-firm
 ### The package for the Radxa
 
 On a PC: `release/build-radxa.sh VERSION` makes its build folder (Ubuntu 24.04 with its compiler and libraries for arm64) and the package. With the simulator: fpvnow-sim's
-`release/radxa/build.sh OUTDIR` after that, and the package again with `GAME=OUTDIR`. With the built-in receiver: `AIC=/folder` with the two modules. On the board: unpack it, and `fpvnow.sh` starts it;
+`release/radxa/build.sh OUTDIR` after that, and the package again with `GAME=OUTDIR`. With the built-in receiver: `AIC=/folder`, the `build/` that waybeam-sdr's
+`aic8800/driver/build.sh` left: the two modules, and their source for `fpvnow-radxa-source.tar.gz`, which has to be handed on beside the package. On the board: unpack it, with the built-in receiver run
+`aic8800/fetch-firmware.sh` once (it needs the internet, for some 600 kB from Radxa), and `fpvnow.sh` starts it;
 what it has to say is in `fpvnow.log` beside it.
 
 Settings, the camera's key and the simulator's laps are in the unpacked folder (`cfg/`, `.local/`): copy both to the new one at an update, and never hand on a folder that was used.

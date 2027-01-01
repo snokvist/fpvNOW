@@ -1,9 +1,9 @@
 #!/bin/bash
 # release/build-radxa.sh VERSION [OUTDIR]: the package for a small board with no desktop (Radxa Zero 3W: arm64, glibc 2.39, Mesa, Rockchip's MPP).
 # GAME=/folder: with the simulator, as fpvnow-sim's release/radxa/build.sh made it.
-# AIC=/folder: with the board's own Wi-Fi as a receiver: aic8800_bsp.ko and aic8800_fdrv.ko, built for exactly the board's kernel (waybeam-sdr's
-#   aic8800/driver/build.sh). Its firmware is AICSemi's, under terms of its own, and not in the package: aic8800/fetch-firmware.sh gets it, once.
-#   For a board of your own, not to hand on: the modules are the vendor's GPL driver with a patch, and fpvnow-source.tar.gz has the patch only.
+# AIC=/folder: with the board's own Wi-Fi as a receiver: the build/ that waybeam-sdr's aic8800/driver/build.sh left, for exactly the board's kernel: its two
+#   modules, and their source (the vendor's, GPL-2.0), which goes into fpvnow-radxa-source.tar.gz. Hand the package on only with that file beside it.
+#   The chip's firmware is AICSemi's, under terms of its own, and in neither: on the board aic8800/fetch-firmware.sh gets it from Radxa, once.
 #
 # Built on a PC in an Ubuntu 24.04 folder, with Ubuntu's compiler and libraries for arm64. No root and no Docker: bwrap.
 # The folder is made once in ~/.cache/fpvnow-release-radxa (about 2 GB). The checkout's committed state is what is built.
@@ -23,6 +23,8 @@ LIBS_OF="libfftw3-single3 libfontconfig1 libfreetype6 libexpat1 libpng16-16t64 z
 [[ $V =~ ^[0-9A-Za-z.+-]+$ ]] || { echo "a version like 0.1.0" >&2; exit 1; }
 [ -z "${SHADERS:-}" ] || [ -d "$SHADERS/mesa_shader_cache_db" ] || { echo "no mesa_shader_cache_db in $SHADERS" >&2; exit 1; }
 [ -z "${GAME:-}" ] || { [ -x "$GAME/fpvnow-sim" ] && [ -f "$GAME/libfpvnow_link.arm64.so" ]; } || { echo "no fpvnow-sim with its libfpvnow_link.arm64.so in $GAME" >&2; exit 1; }
+
+[ -z "${AIC:-}" ] || { [ -f "$AIC/aic8800_fdrv.ko" ] && [ -f "$AIC/src/aic8800_fdrv/aic_sdr.c" ]; } || { echo "no modules with their src/ in $AIC" >&2; exit 1; }
 
 in_root() { # [bwrap options] -- COMMAND...
   local o=(); while [ "$1" != -- ]; do o+=("$1"); shift; done; shift
@@ -61,7 +63,14 @@ END
 # The committed files, this repository's and its submodules' (not the vendor drivers under devourer, which are not built)
 rm -rf "$C/src" "$C/build" "$C/pack"; mkdir -p "$C/src/$NAME-source" "$C/build" "$C/pack/$NAME"/{lib,font,licenses} "$OUT"
 for m in . external/waybeam-sdr external/waybeam-sdr/external/devourer external/waybeam-now; do mkdir -p "$C/src/$NAME-source/$m"; git -C "$TOP/$m" archive HEAD | tar x -C "$C/src/$NAME-source/$m"; done
-SRC=$C/src/$NAME-source; echo "$V ($(git -C "$TOP" rev-parse --short HEAD))" > "$SRC/VERSION"
+SRC=$C/src/$NAME-source
+if [ -n "${AIC:-}" ]; then # the modules' source as the vendor has it: what they were built from, with our patch taken off again, where driver/build.sh looks for it
+  S=$SRC/external/aic8800/src/SDIO/driver_fw/driver/aic8800; mkdir -p "$S"; git -C "$TOP" show HEAD:LICENSE > "$SRC/external/aic8800/LICENSE"
+  # (aicwf_firmware_array.c is firmware for other chips as text. It is not compiled, and not ours to hand on)
+  (cd "$AIC/src" && find . -type f \( -name '*.[ch]' -o -name Makefile -o -name Kconfig \) ! -name '*.mod.c' ! -name aicwf_firmware_array.c -print0 | tar c --null -T -) | tar x -C "$S"
+  (cd "$S" && patch -s -R -p1 < "$SRC/external/waybeam-sdr/aic8800/driver/aic8800-sdr.patch") || { echo "the modules were not built with this aic8800-sdr.patch" >&2; exit 1; }
+fi
+echo "$V ($(git -C "$TOP" rev-parse --short HEAD))" > "$SRC/VERSION"
 in_root --ro-bind "$SRC" /src --bind "$C/build" /build -- bash -ec "
   cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=/arm64.cmake -DFPVNOW_KMS=ON -DFPVNOW_WAYLAND=OFF -DFPVNOW_X11=OFF -DFPVNOW_MT_SDR:STRING=waybeam-sdr/mediatek
   nice cmake --build /build -j ${JOBS:-$(nproc)} --target fpvnow now_link" > "$C/build.log" 2>&1 || { tail -30 "$C/build.log"; exit 1; }
@@ -81,7 +90,16 @@ for p in $LIBS_OF fonts-noto-core; do f=$(ls "$C/debs/${p}"_*.deb | tail -1); f=
 [ -z "${GAME:-}" ] || cp -rL "$GAME" "$P/game"
 # (fpvnow.sh: HOME is the package's folder. Only Mesa's: others keep the board's own paths in .cache/)
 [ -z "${SHADERS:-}" ] || { mkdir "$P/.cache"; cp -r "$SHADERS/mesa_shader_cache_db" "$P/.cache/"; }
-[ -z "${AIC:-}" ] || { mkdir "$P/aic8800"; cp "$AIC"/aic8800_{bsp,fdrv}.ko "$D"/aic8800/tools/{sdr-up.sh,sdr-down.sh,chip.sh,fetch-firmware.sh,firmware.sha256} "$P/aic8800/"; }
+if [ -n "${AIC:-}" ]; then
+  mkdir "$P/aic8800"; cp "$AIC"/aic8800_{bsp,fdrv}.ko "$D"/aic8800/tools/{sdr-up.sh,sdr-down.sh,chip.sh,fetch-firmware.sh,firmware.sha256} "$P/aic8800/"
+  cat >> "$P/licenses/README.md" <<'EOF'
+
+`aic8800/*.ko`: the AIC8800 Wi-Fi driver, (C) AICSemi and RivieraWaves, GPL-2.0 (`fpvNOW-GPL-2.0.txt`; https://github.com/radxa-pkg/aic8800/issues/54), changed by fpvNOW's
+authors to hand over radio samples (2026-12-31 and 2027-01-01). Their whole source is in `fpvnow-radxa-source.tar.gz`, which is where you got this package: `external/aic8800`, the change
+`external/waybeam-sdr/aic8800/driver/aic8800-sdr.patch`, and `build.sh` beside it, which makes the modules from both. The kernel they are for: `docs/build.md` there.
+The chip's firmware is AICSemi's and not in this package: `aic8800/fetch-firmware.sh` gets it from Radxa.
+EOF
+fi
 chmod 755 "$P"/{fpvnow,now_link,fpvnow.sh}
 
 # What each needs is in lib/ or on the board
@@ -95,5 +113,5 @@ help=$(in_root --ro-bind "$P" /p -- qemu-aarch64-static /p/fpvnow --help 2>&1 ||
 ! grep -rlF "$HOME" "$P" || { echo "a path of this computer is in the package" >&2; exit 1; }
 T=$(git -C "$TOP" log -1 --format=%ct)
 pack() { tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$T" -C "$1" -c "$2" | gzip -n9 > "$OUT/$3"; }
-pack "$C/pack" "$NAME" $ASSET.tar.gz; pack "$C/src" "$NAME-source" fpvnow-source.tar.gz
-(cd "$OUT" && sha256sum $ASSET.tar.gz fpvnow-source.tar.gz > sha256sums-radxa.txt && ls -l | awk 'NR > 1 {print $5, $9}')
+pack "$C/pack" "$NAME" $ASSET.tar.gz; pack "$C/src" "$NAME-source" fpvnow-radxa-source.tar.gz
+(cd "$OUT" && sha256sum $ASSET.tar.gz fpvnow-radxa-source.tar.gz > sha256sums-radxa.txt && ls -l | awk 'NR > 1 {print $5, $9}')
