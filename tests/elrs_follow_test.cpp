@@ -173,6 +173,7 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
       if (v.cut && k % 50 == 7) CHECK(!s.ok);
       if (s.telemetry) CHECK(k % 8 == 0 || v.early > 0 || (v.slip && static_cast<double>(s.at) > 2.5 * fs)); // (one that has slipped: until it is found again)
       if (s.telemetry && v.slip && static_cast<double>(s.at) > (secs - 1.5) * fs) CHECK((k + v.slip) % 8 == 0);
+      if (v.slip && &s == &slots.back() && f.status().locks == 2) CHECK(s.nonce == static_cast<uint8_t>(k + v.slip)); // (from the slot of that sync packet on)
       if (first < 0) {
         first = k;
         if (v.soon) CHECK(s.ok || s.telemetry); // (none that it could not hear)

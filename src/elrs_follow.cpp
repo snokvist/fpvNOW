@@ -260,6 +260,8 @@ struct Follower::Impl {
       }
       if (ota == 4 && !s.ok && !s.telemetry && !s.doubtful && may_be_sync())
         sure = false; // (until the next sync packet, however long: a radio whose telemetry is "disarmed" sends none once armed. No sign tells that from missed ones)
+      if (restarted) // (who counts on from this slot counts right)
+        s.nonce = s.bytes[2], s.telemetry = false;
       if (tuned)
         slots.push_back(s);
       if (restarted) { // that packet says all there is to know, as a receiver of ExpressLRS takes it: no search, which could wait 5 s for the next one

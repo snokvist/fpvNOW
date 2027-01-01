@@ -50,7 +50,7 @@ public:
   struct Slot {        // one of the link's slots, as soon as its packet is read, or its time is over
     uint64_t at = 0;   // the sample where its packet begins, or should have
     int channel = 0;
-    uint8_t nonce = 0; // the link's packet counter
+    uint8_t nonce = 0; // the link's packet counter (where a sync packet says another than was known, that one: not ok, and a new lock)
     bool telemetry = false; // the transmitter listens in this one (ExpressLRS 4: or its receiver was heard in it)
     bool ok = false;   // read, and it is this link's; the rest only then
     // ExpressLRS 4: a packet came, but it may be its receiver's answer, which looks like a stick packet there: not ok, it does not count, and its sticks
