@@ -16,13 +16,13 @@
 #include <sys/prctl.h>
 
 #include "analog.h"
+#include "board_clocks.h"
 #include "card.h"
 #include "decode.h"
 #include "digital.h"
 #include "elrs_view.h"
 #include "link_process.h"
 #include "game_process.h"
-#include "gpu_clock.h"
 #include "recorder.h"
 #include "settings.h"
 #include "sim_card.h"
@@ -165,9 +165,9 @@ int main(int argc, char **argv) {
         fpv::AnalogOptions with = analog;
         with.sticks = [&](const fpv::RcChannels &c) { game->sticks(c); }, with.own = card.get();
         const bool board = win.layer() != nullptr; // (a screen with no desktop: no time for a signal beside the game)
-        std::optional<fpv::GpuClock> clock;
+        std::optional<fpv::BoardClocks> clocks;
         if (board)
-          clock.emplace();
+          clocks.emplace();
         std::optional<fpv::GameProcess> ours; // (ends first)
         if (const std::string p = fpv::GameProcess::installed(); !p.empty())
           ours.emplace(p, [&] { return !game->game().empty(); }, [&](std::string w) { game->waits(std::move(w)); }, 5, board);

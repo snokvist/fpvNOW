@@ -117,7 +117,7 @@ ExternalProject_Add(pci_rx BUILD_ALWAYS ON DEPENDS wsdr_fw now_link SOURCE_DIR $
                     INSTALL_COMMAND ${CMAKE_COMMAND} -E copy_if_different <BINARY_DIR>/pci_rx ${WAYBEAM}/third_party/devourer/tests/pcie_direct_run.py ${CMAKE_CURRENT_BINARY_DIR})
 
 find_package(nlohmann_json 3 REQUIRED)
-add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/fm_sound.cpp src/decode.cpp src/elrs_slots.cpp src/elrs_follow.cpp src/scan.cpp src/window.cpp src/own_battery.cpp src/fine_lines.cpp src/painter.cpp src/menu.cpp src/propwash.cpp src/settings.cpp src/elrs_links.cpp src/elrs_channels.cpp src/elrs_view.cpp src/crsf_serial.cpp src/uart_sticks.cpp src/stick_nav.cpp src/gamepad.cpp src/card.cpp src/aic_card.cpp src/mt_mode.cpp src/pci_card.cpp src/sim_card.cpp src/game_process.cpp src/gpu_clock.cpp src/osd.cpp src/hud.cpp
+add_executable(fpvnow src/main.cpp src/analog.cpp src/digital.cpp src/link_process.cpp src/usb_adapters.cpp src/h265.cpp src/sound.cpp src/recorder.cpp src/fm_sound.cpp src/decode.cpp src/elrs_slots.cpp src/elrs_follow.cpp src/scan.cpp src/window.cpp src/own_battery.cpp src/fine_lines.cpp src/painter.cpp src/menu.cpp src/propwash.cpp src/settings.cpp src/elrs_links.cpp src/elrs_channels.cpp src/elrs_view.cpp src/crsf_serial.cpp src/uart_sticks.cpp src/stick_nav.cpp src/gamepad.cpp src/card.cpp src/aic_card.cpp src/mt_mode.cpp src/pci_card.cpp src/sim_card.cpp src/game_process.cpp src/board_clocks.cpp src/osd.cpp src/hud.cpp
                ${WINDOW_SOURCES})
 target_compile_definitions(fpvnow PRIVATE ${WINDOW_DEFINES})
 target_include_directories(fpvnow PRIVATE ${PROTO_OUT})
@@ -177,9 +177,9 @@ add_executable(game_process_test tests/game_process_test.cpp src/game_process.cp
 target_link_libraries(game_process_test PRIVATE Threads::Threads)
 target_compile_options(game_process_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME game_process COMMAND game_process_test)
-add_executable(gpu_clock_test tests/gpu_clock_test.cpp src/gpu_clock.cpp)
-target_compile_options(gpu_clock_test PRIVATE -O2 -Wall -Wextra)
-add_test(NAME gpu_clock COMMAND gpu_clock_test)
+add_executable(board_clocks_test tests/board_clocks_test.cpp src/board_clocks.cpp)
+target_compile_options(board_clocks_test PRIVATE -O2 -Wall -Wextra)
+add_test(NAME board_clocks COMMAND board_clocks_test)
 add_executable(sound_trap_test tests/sound_trap_test.cpp)
 target_compile_options(sound_trap_test PRIVATE -O2 -Wall -Wextra)
 add_test(NAME sound_trap COMMAND sound_trap_test)
