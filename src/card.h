@@ -14,6 +14,7 @@ namespace fpv {
 
 class Adapter;
 class Picture;
+struct Field;
 
 class Card {
 public:
@@ -29,10 +30,15 @@ public:
   virtual std::string link_adapter() const { return ""; }
   virtual bool link(const std::vector<std::string> &) { return false; } // now_link's command line, run until want(false); false: not now, words() says why
   virtual bool can_link() const { return false; }                       // false: it cannot be had now, and that does not pass by itself: words() says why
+  virtual bool elrs() const { return true; } // it can listen for ExpressLRS
+  virtual bool elrs_in_analog() const { return elrs(); } // ... in Analog too (an AIC8800D80 has the picture there)
   virtual bool linking() const { return false; }                        // it runs, or the card is not back from it yet
   // The Signal tab's
   std::string title() const { return "Built-in Wi-Fi \xc2\xb7 " + name; }
   virtual std::string game() const { return ""; } // a simulator's
+  virtual double plain() const { return 0; }               // ... which gives its picture as it is, with no signal (Video::Picture): so many a second; 0: not now
+  virtual int plain_lines() const { return 0; }            // ... of so many lines
+  virtual bool take(Field &) { return false; }             // ... the newest of them, as Picture::take; the window's thread. What is waited on is Picture::fd all the same
   virtual bool wide() const { return false; }              // ... whose camera is a 16:9 one
   virtual std::string words() const = 0; // why it has no job done now; "": it is on
   virtual std::string idle_words() const { return "Taken from Wi-Fi, not used here"; }

@@ -30,7 +30,8 @@
 #include "../src/recorder.h"
 #include "../sim/transmitter.h"
 #include "../src/pci_feed.h"
-#include "mt_card.h" // (Receiver has one: its constructor here wants to know what it is)
+#include "aic8800.h" // (Receiver has one: its constructor here wants to know what it is)
+#include "mt_card.h" // (likewise)
 #include "mt_chip.h"
 #include "../src/sound.h"
 #include "../src/stick_nav.h"
@@ -226,6 +227,8 @@ struct Window::Impl {};
 Window::Window(Settings &, bool) : _p(nullptr) {}
 Window::~Window() = default;
 bool Window::presentation_times() const { return true; }
+bool Window::strips() const { return true; }
+PictureLayer *Window::layer() const { return nullptr; }
 std::function<bool(double, const Overlay &)> g_look; // (seconds, the figures): true ends the run
 MenuActions g_menu;                                   // what the menu can do
 Settings *g_set = nullptr;                            // ... and its settings
@@ -236,9 +239,10 @@ void Window::run(MenuActions actions, int, const std::function<bool(Field &)> &,
   while (!stop() && !g_look(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), overlay()))
     usleep(20000);
 }
-Recorder::Recorder() = default;
+Recorder::Recorder(uint64_t) : _given(0) {}
 Recorder::~Recorder() = default;
 void Recorder::toggle(bool) {}
+void Recorder::say(const std::string &) {}
 void Recorder::end() {}
 bool Recorder::on() const { return false; }
 Recorder::State Recorder::state() const { return {}; }

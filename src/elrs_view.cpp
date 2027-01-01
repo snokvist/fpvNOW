@@ -103,12 +103,25 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   if (listening)
     m.elrs_note += ls.empty() ? links.unread() ? " There seems to be a link at a rate that fpvNOW cannot read: F1000, F500, D500 or D250." : " Looking for links ..."
                                : s.simulator ? " Click yours to fly with it" : " Click the one to show";
+  links.looked_at = s.elrs_page;
+  // Its radio went from ExpressLRS 3 to 4, or back: the same phrase gives its link another number then (uid ^ 3, uid ^ 4 << 8)
+  const auto heard = [&](int id) { return std::any_of(ls.begin(), ls.end(), [&](const ElrsLink &l) { return l.id == id && !l.lost; }); };
+  if (const int was = s.elrs_link, now_is = was ^ (3 ^ 4 << 8); was >= 0 && !heard(was) && heard(now_is)) {
+    s.elrs_link = now_is;
+    if (s.stick_link == was)
+      s.stick_link = now_is;
+    s.save();
+  }
   // the binding phrase: its link is "yours", and the one picked (saved once it is found), until another is clicked
   const bool by_phrase = !s.phrase.empty() && s.phrase_over != s.phrase_edits;
+  uint64_t uid = 0;
+  for (const uint8_t b : studio::elrs::uid_of_phrase(s.phrase))
+    uid = uid << 8 | b;
+  links.yours = s.phrase.empty() ? 0 : uid;
   const ElrsLink *mine = nullptr;
   if (!s.phrase.empty())
-    for (const ElrsLink &l : ls)
-      if (studio::elrs::seed_matches(l.id, s.phrase))
+    for (const ElrsLink &l : ls) // (two numbers match, one for each version: one that is heard, and of two alike the one picked)
+      if (studio::elrs::seed_matches(l.id, s.phrase) && (!mine || (mine->lost == l.lost ? l.id == s.elrs_link : mine->lost)))
         mine = &l;
   if (mine && by_phrase && s.elrs_link != mine->id) {
     s.elrs_link = mine->id;
@@ -152,7 +165,9 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
       if (l.lost) {
         d = "Not heard for a while";
       } else {
-        d = "Heard " + std::to_string(l.seen) + "% of its packets";
+        // (beside the one that is followed the others are heard a part of the time: how much of them says nothing)
+        const int f = links.followed;
+        d = f < 0 || f == l.id ? "Heard " + std::to_string(l.seen) + "% of its packets" : "Heard";
         if (!std::isnan(l.db))
           d += ", " + std::to_string(static_cast<int>(std::lround(l.db))) + " dB";
         if (l.heard)
@@ -213,9 +228,9 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
 void ElrsView::log(double t) {
   std::fprintf(stderr, "%5.1f s ELRS: %d channels in the span\n", t, links.channels());
   for (const ElrsLink &l : links.list())
-    std::fprintf(stderr, "  link %04X %d Hz: seen %d%%, %.0f dB%s; sticks %d %d %d %d, arm %d; receiver %s %d dBm LQ %d; %.1f V; mode '%s'\n", l.id,
+    std::fprintf(stderr, "  link %04X %d Hz: seen %d%%, %.0f dB%s; sticks %d %d %d %d, arm %d; receiver %s %d dBm LQ %d; %.1f V; mode '%s'; leaves out 1 in %d\n", l.id,
                  l.rate, l.seen, l.db, l.lost ? ", LOST" : "", l.sticks[0], l.sticks[1], l.sticks[2], l.sticks[3], l.arm,
-                 l.heard ? "heard" : "-", l.dbm, l.lq, l.volts, l.mode.c_str());
+                 l.heard ? "heard" : "-", l.dbm, l.lq, l.volts, l.mode.c_str(), l.ratio);
 }
 
 } // namespace fpv

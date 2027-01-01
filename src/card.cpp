@@ -6,6 +6,7 @@
 
 #include <cstdio>
 
+#include "aic_card.h"
 #include "mt_mode.h"
 #include "pci_card.h"
 
@@ -18,12 +19,14 @@ std::unique_ptr<Card> find_card() {
     return std::make_unique<MtCard>(mt, mt_at);
   if (const std::string at = PciCard::find(); !at.empty())
     return std::make_unique<PciCard>(at);
+  if (AicCard::there())
+    return std::make_unique<AicCard>();
   return nullptr;
 }
 
 int run_script(const std::string &cmd, const char *tag, const std::function<void(const std::string &)> &line) {
   // (exec: no shell left in fpvNOW's process group for a Ctrl+C to end)
-  FILE *p = popen(("exec setsid -w " + std::string(geteuid() == 0 ? "" : "sudo -n ") + cmd + " 2>&1").c_str(), "r");
+  FILE *p = popen(("exec setsid " + std::string(geteuid() == 0 ? "" : "sudo -n ") + cmd + " 2>&1").c_str(), "r");
   if (!p)
     return -1;
   char b[512];

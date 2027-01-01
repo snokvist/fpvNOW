@@ -86,7 +86,7 @@ template <typename N> class Separator final : public LineSeparator {
   static constexpr int kN = N::kN;
 
 public:
-  explicit Separator(const FilterColour &filter) : _filter(filter) {}
+  Separator(const FilterColour &filter, int ahead) : _filter(filter), _line(static_cast<size_t>(kKept + ahead)) {}
   void set_std(const VideoStd &s) override;
   void sync_snr(float snr) override { set_luma_mhz(roll_off(snr)); }
   void forget() override;
@@ -94,6 +94,7 @@ public:
   std::optional<Burst> take(const SampleRings &R, double ls, Place at, const BrightnessScale &scale) override;
   void refer(const LineColour &c) override;
   void pass(Place at) override { next(at); }
+  void turn() override;
   bool draw(uint32_t *row, BlackWhite bw) override;
   void lost_row(int field, int64_t k) override { _drawn.lost(field, k); }
 
@@ -152,8 +153,8 @@ private:
   // How many threes of samples a line's pixels are made from (onto_grid): one for every two of them, and as many more
   // as the last pixel's taps reach on. And how many are read: whole vectors of them.
   static constexpr int kThrees = kEntries + (kTaps + 1) / 3, kThreesRead = (kThrees + kN - 1) & ~(kN - 1);
-  // The line that ended so many lines before the last one.
-  const Line &back(int lines) const { return _line[(_last + kKept - lines) % kKept]; }
+  // The line that ended so many lines before the last one, as the drawing has them (turn).
+  const Line &back(int lines) const { return _line[(_turned + _line.size() - static_cast<size_t>(lines)) % _line.size()]; }
   // take()'s passes
   void onto_grid(Line &l, const float *ring, double between);
   template <bool LOW> void bands(Line &l, int x0, int x1);
@@ -192,8 +193,11 @@ private:
   static_assert(kCT / 2 < 16 && kYT / 2 < 16 && kLT / 2 < 8);
   bool _roll = false;    // the brightness is rolled off ...
   float _roll_mhz = 0;   // ... from here
-  Line _line[kKept];     // the lines kept ...
-  int _last = 0;         // ... the one that ended last, and the others before it in turn (back)
+  // The lines kept, in a ring: kKept, and as many more as may be taken ahead of their turn (make). The one taken last,
+  // the tracking's; and the one turned last, the drawing's, with the others before it in turn (back). One and the same
+  // after each line where no line is taken ahead.
+  std::vector<Line> _line;
+  size_t _last = 0, _turned = 0;
   // A line's colour band and low brightness are made whole only if it is in colour (take, bands). Whether the line
   // refer() had last was: take() takes the next to be so too, and refer() makes them whole after all where it was
   // not and the line is.
@@ -216,11 +220,11 @@ private:
 
 }  // namespace
 
-std::unique_ptr<LineSeparator> LineSeparator::make(const FilterColour &filter, [[maybe_unused]] bool half) {
+std::unique_ptr<LineSeparator> LineSeparator::make(const FilterColour &filter, [[maybe_unused]] bool half, int ahead) {
 #if defined(__aarch64__)
-  if (half) return std::make_unique<Separator<Lanes16>>(filter);
+  if (half) return std::make_unique<Separator<Lanes16>>(filter, ahead);
 #endif
-  return std::make_unique<Separator<Lanes32>>(filter);
+  return std::make_unique<Separator<Lanes32>>(filter, ahead);
 }
 
 namespace {
@@ -310,11 +314,12 @@ template <typename N> void Separator<N>::forget() {
   }
   _frame_comb.forget();
   _drawn = {};
+  _turned = _last;  // (none is waiting for its turn: the caller has seen to that)
 }
 
 // The oldest of the lines kept makes room for the one that has ended, at `at`: nothing of it yet.
 template <typename N> typename Separator<N>::Line &Separator<N>::next(Place at) {
-  _last = (_last + 1) % kKept;
+  _last = (_last + 1) % _line.size();
   Line &l = _line[_last];
   l.at = at;
   l.have = l.col = false;
@@ -537,8 +542,13 @@ template <typename N> void Separator<N>::refer(const LineColour &c) {
   l.k_uv = 0.215f * l.scale.span / std::max(_kept * c.size, 1e-6f);
   const bool whole = _was_col;  // (as take() found it for this line)
   _was_col = l.col;
+  if (l.col && !whole) bands<true>(l, 0, kEntries);  // (take() made the burst alone)
+}
+
+template <typename N> void Separator<N>::turn() {
+  _turned = (_turned + 1) % _line.size();
+  Line &l = _line[_turned];
   if (!l.col) return;
-  if (!whole) bands<true>(l, 0, kEntries);  // (take() made the burst alone)
   // Two turns in one: off the subcarrier to baseband (bands), and from the oscillator onto the reference
   const V rr = N::all(l.rr), ri = N::all(l.ri), v = N::all(l.v);
   const T *ec = _ec[0].data(), *es = _es[0].data();

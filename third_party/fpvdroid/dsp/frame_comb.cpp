@@ -30,7 +30,7 @@ template <typename N> void FrameComb<N>::line(int at, T *qr, T *qi, const T *yl,
       const V r = N::load(qr + x), i = N::load(qi + x), y = N::load(yl + x);
       const V r0 = N::load(br + x), i0 = N::load(bi + x), dr = r - r0, di = i - i0, d2 = dr * dr + di * di;
       // (most of a picture has nothing in it that turned over: a sky, a wall)
-      if (any_over(d2, least)) {
+      if (N::any_over(d2, least)) {
         const V sr = r + r0, si = i + i0, sum = (sr * sr + si * si) * N::over(vmax(d2, least));
         const V same = vmin(vmax(y_top - vabs(y - N::load(by + x)) * y_slope, zero), one);
         // how much of what is between the two is taken out: up to half

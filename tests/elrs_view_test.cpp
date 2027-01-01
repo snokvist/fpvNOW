@@ -221,7 +221,7 @@ int main() {
       for (int i = 0; i < 100; i++)
         say(kSeed, 3), i % 5 ? void() : say(0x1111, 4);
     };
-    say(0x1111, 4), v.links.followed = kSeed, both();
+    v.links.followed = 0x1111, both();
     CHECK(v.links.flown() == 0x1111 && shown() == 0x1111);
     u.elrs_link = kSeed;
     CHECK(shown() == kSeed && v.links.flown() == kSeed);
@@ -229,13 +229,19 @@ int main() {
     type("mine");
     CHECK(shown() == -1 && v.links.flown() == -1);
     CHECK(u.elrs_link == kSeed); // (kept: the phrase is forgotten when fpvNOW ends, or with its last letter)
+    { // (its UID goes to the adapter, which knows the link's hop order by it)
+      uint64_t id = 0;
+      for (const uint8_t b : studio::elrs::uid_of_phrase("mine"))
+        id = id << 8 | b;
+      CHECK(v.links.yours == id);
+    }
     {
       fpv::Overlay o; // (Stick control does not take it either)
       v.show(o, u, "x");
       CHECK(o.menu.link_waits && o.menu.stick_note.rfind("First pick", 0) == 0);
     }
     type("");
-    CHECK(shown() == kSeed && v.links.flown() == kSeed);
+    CHECK(shown() == kSeed && v.links.flown() == kSeed && v.links.yours == 0);
     type("mine"), shown(), click(0x1111);
     CHECK(shown() == 0x1111 && v.links.flown() == 0x1111);
     { // ... also after another mode
@@ -261,6 +267,40 @@ int main() {
     // (Analog: the phrase leaves the link picked alone until its own is there)
     u.set_mode(0), u.elrs_link = kSeed, type("other"), shown();
     CHECK(u.elrs_link == kSeed);
+  }
+  { // a link that was picked, and its radio goes from ExpressLRS 3 to 4: by the same phrase it has another number then
+    fpv::Air air;
+    fpv::ElrsView v(uart, air);
+    fpv::Settings u;
+    const auto uid = studio::elrs::uid_of_phrase("mine");
+    const int as3 = ((uid[4] << 8 | uid[5]) ^ 3) & 0x3FFF, as4 = ((uid[4] << 8 | uid[5]) ^ 4 << 8) & 0x3FFF;
+    const auto hear = [&](int id) { show(v, u, 3, false, static_cast<uint16_t>(id)); };
+    u.elrs_link = u.stick_link = as3;
+    hear(as3), hear(kSeed);
+    CHECK(u.elrs_link == as3 && u.stick_link == as3); // (somebody else's: no)
+    for (int i = 0; i < 15; i++) { // (both at once: two radios, and the one that was picked stays)
+      show(v, u, 0.1, false, static_cast<uint16_t>(as3)), show(v, u, 0.1, false, static_cast<uint16_t>(as4));
+      CHECK(u.elrs_link == as3);
+    }
+    hear(as4);
+    CHECK(u.elrs_link == as4 && u.stick_link == as4 && v.links.wanted == as4);
+    hear(as3); // (and back)
+    CHECK(u.elrs_link == as3);
+    u.stick_link = kSeed, hear(as4); // (the menu is another one's)
+    CHECK(u.elrs_link == as4 && u.stick_link == kSeed);
+    // with the phrase typed the same, the menu too, and not by turns while the old number is still in the list
+    u.stick_link = as4, u.phrase = "mine", u.phrase_edits++;
+    for (const int id : {as3, as4, as3}) {
+      hear(id);
+      for (int i = 0; i < 40; i++) {
+        show(v, u, 0.025, false, static_cast<uint16_t>(id));
+        CHECK(u.elrs_link == id && u.stick_link == id);
+      }
+    }
+    g_now += 3, v.links.add({}, g_now, 80); // (both silent)
+    fpv::Overlay o;
+    v.show(o, u, "Listening."), hear(as4);
+    CHECK(u.elrs_link == as4 && u.stick_link == as4);
   }
   { // the receiver on a serial port moves the menu, whatever the system clock says
     const int radio = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);

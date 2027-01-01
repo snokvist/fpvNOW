@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // A made link that hops over the whole band, folded into 5 MS/s, heard by elrs::Scanner and ElrsSlots as an Adapter has them: how many of its
-// packets are read at each rate, plain and mirrored, under noise, under a strong emitter, over a hole and over a retune.
+// packets are read at each rate, plain and mirrored, under noise, under a strong emitter, over a hole and over a retune. Of ExpressLRS 3, and of 4:
+// there a packet that comes out as sticks with an even packet counter, as its receiver's answers have it, counts as wrong.
+// With the binding phrase typed in (ElrsSlots::yours) a link is to be known from its first sync packet on.
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -52,6 +54,14 @@ struct Case {
   float answer = 1;       // its receiver's level
   double answers_least = 0.9;
   double least = 0.97;    // of the packets from the time on when it is known
+  int ota = 3;            // ExpressLRS 3 or 4
+  int other_ota = 0;      // ... of `other` (0: the same)
+  bool alike = false;     // its receiver answers at the radio's own time and carrier: nothing but the packet counter tells them apart (ExpressLRS 4)
+  const char *typed = nullptr; // the binding phrase typed in (ElrsSlots::yours): the link's own, or another's
+  int strays = 0;         // so many packets may come out with another's packet counter
+  double astray = 0;      // this share of the Scanner's packets is said to be on a channel 7 MHz away
+  double by = 0;          // s: known by then at the latest
+  int says = 0;           // ExpressLRS 4: its sync packets name this rate, as before it goes there: not to be followed
   // out
   int found = 0; // answers the Scanner saw by itself
   int asked = 0, answers = 0;
@@ -67,9 +77,11 @@ static void run(Case &c) {
   const double fs = c.both ? 20e6 : c.whole ? 80e6 : fpv::kFoldFs, centre = c.whole ? 2442e6 : fpv::ElrsSlots::kCentre;
   const Mode &m = *mode_for(c.rate);
   Uid uid = uid_of_phrase(c.phrase);
-  uint16_t seed = static_cast<uint16_t>(((uid[4] << 8 | uid[5]) ^ 3) & 0x3FFF), seed16 = static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3), before = seed;
+  int v = c.ota;
+  const auto seed_of_uid = [&] { return static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ (v == 4 ? 4 << 8 : 3)); };
+  uint16_t seed16 = seed_of_uid(), seed = seed16 & 0x3FFF, before = seed;
   bool mirrored = !(uid[5] & 1), changed = false;
-  auto order = hop_sequence(uid);
+  auto order = hop_sequence(uid, v);
   std::mt19937 rng(7);
   std::normal_distribution<float> g(0, c.noise);
   std::uniform_real_distribution<float> wobble(0, 1);
@@ -78,6 +90,10 @@ static void run(Case &c) {
   Scanner sc;
   fpv::ElrsSlots sl;
   sc.reset(c.whole ? fpv::ElrsSlots::scan_fs(fs) : fs, centre), sl.reset(fs, centre);
+  uint64_t typed = 0;
+  for (const uint8_t b : uid_of_phrase(c.typed ? c.typed : ""))
+    typed = typed << 8 | b;
+  sl.yours(c.typed ? typed : 0);
   std::map<long, std::array<uint8_t, kFullBytes>> truth;
   const size_t n = c.whole && !c.both && !c.holes ? 65536 : 8192;
   std::vector<cf> late_a(n * (c.holes ? 40 : 16)), late_b(late_a.size()); // (what bursts put beyond the bank in hand)
@@ -100,12 +116,13 @@ static void run(Case &c) {
     }
   };
   int sum = 0;
+  double synced = 0; // its last sync packet
   for (uint64_t at = 0;; at += n) {
     const double t = static_cast<double>(at) / fs, e = t + static_cast<double>(n) / fs;
     if (t > c.seconds)
       break;
     if (c.other && !changed && t > c.seconds / 2)
-      changed = true, uid = uid_of_phrase(c.other), seed16 = static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3), seed = seed16 & 0x3FFF, mirrored = !(uid[5] & 1), order = hop_sequence(uid);
+      changed = true, uid = uid_of_phrase(c.other), v = c.other_ota ? c.other_ota : v, seed16 = seed_of_uid(), seed = seed16 & 0x3FFF, mirrored = !(uid[5] & 1), order = hop_sequence(uid, v);
     if (jumps < 0 && t > c.seconds / 2)
       jumps = next;
     for (; begin + (static_cast<double>(next) + std::min(c.jump, 0.)) * T < e; next++) { // its packets that begin in this bank
@@ -118,33 +135,36 @@ static void run(Case &c) {
       else if (c.after > 0)
         odd = (none ? c.after : 0) + (wobble(rng) < 0.35F ? 9e-6 : 0) + 2e-6 * static_cast<double>(wobble(rng));
       uint8_t p[kFullBytes] = {0};
-      if (answers) {
-        p[0] = kTelemetry | (m.bytes == kFullBytes ? 4 : 0);
+      if (answers) { // (ExpressLRS 4: link statistics and data by turns, with the types of sticks and of data)
+        p[0] = v == 4 ? static_cast<uint8_t>(next / ratio % 2) : kTelemetry | (m.bytes == kFullBytes ? 4 : 0);
         for (int i = 1; i < (m.bytes == kFullBytes ? 11 : 7); i++)
           p[i] = static_cast<uint8_t>(next * 13 + i);
       } else if (hop % 40 == 0 && in == 1 + (ratio == 2 && next % 2 == 0)) {
-        const uint8_t y[7] = {kSync, static_cast<uint8_t>(hop % kHopLength), static_cast<uint8_t>(next), static_cast<uint8_t>((8 - std::countr_zero(static_cast<unsigned>(ratio))) << 1 | 1), uid[3], uid[4], uid[5]};
-        std::copy(y, y + 7, p);
+        const uint8_t how = static_cast<uint8_t>((8 - std::countr_zero(static_cast<unsigned>(ratio))) << 1 | 1);
+        const uint8_t y[7] = {kSync, static_cast<uint8_t>(hop % kHopLength), static_cast<uint8_t>(next), v == 4 ? static_cast<uint8_t>(number4(c.says ? c.says : c.rate)) : how, v == 4 ? how : uid[3], uid[4], uid[5]};
+        std::copy(y, y + 7, p), synced = begin + static_cast<double>(next) * T;
         odd -= c.after > 0 ? 9e-6 : 0;
       } else {
         p[0] = kSticks;
         for (int i = 1; i < (m.bytes == kFullBytes ? 11 : 7); i++)
           p[i] = static_cast<uint8_t>(next * 37 + i * 11);
       }
+      const int counter = v == 4 && (p[0] & 3) != kSync ? static_cast<int>(next & 255) : 0; // (ExpressLRS 4: in the CRC)
       if (m.bytes == kFullBytes) {
-        const uint16_t q = crc16(p, 11, seed16);
+        const uint16_t q = crc16(p, 11, static_cast<uint16_t>(seed16 ^ counter));
         p[11] = static_cast<uint8_t>(q), p[12] = static_cast<uint8_t>(q >> 8);
       } else {
-        set_crc(p, c.wide && p[0] == kSticks ? seed ^ (in + 1) << 8 : seed);
+        set_crc(p, static_cast<uint16_t>((c.wide && p[0] == kSticks ? seed ^ (in + 1) << 8 : seed) ^ counter));
       }
       std::copy(p, p + kFullBytes, truth[next].begin());
       if (answers)
         asked.insert(next);
       std::vector<int> sy;
       symbols_from_bytes(p, m, sy);
-      const double f = channel_mhz(ch) * 1e6 - centre + (answers ? -31e3 : cfo); // (folds by itself)
+      const bool apart = answers && !c.alike;
+      const double f = channel_mhz(ch) * 1e6 - centre + (apart ? -31e3 : cfo); // (folds by itself)
       // (the burst's own time falls between two samples: its samples are taken there)
-      const double when = begin + static_cast<double>(next) * T - t + (answers ? 60e-6 : odd) + (later ? c.jump * T : 0), whole = std::floor(when * fs) / fs;
+      const double when = begin + static_cast<double>(next) * T - t + (apart ? 60e-6 : odd) + (later ? c.jump * T : 0), whole = std::floor(when * fs) / fs;
       std::vector<cf> x = elrs_burst(m, sy, fs, mirrored ? -f : f, 0, 1, when - whole + 1e-9);
       const size_t o = static_cast<size_t>(std::lround(whole * fs));
       for (size_t i = 0; i < x.size() && o + i < late_a.size(); i++) {
@@ -194,11 +214,17 @@ static void run(Case &c) {
         few[i] = a[each * i] * 60.F, few_b[i] = b[each * i] * 60.F;
       sc.feed(few.data(), few.size(), e - away, utc, pk, c.both ? few_b.data() : nullptr);
       c.found += static_cast<int>(std::count_if(pk.begin(), pk.end(), [](const Packet &p) { return p.type == kTelemetry; }));
+      for (Packet &p : pk)
+        if (c.astray > 0 && wobble(rng) < c.astray)
+          p.mhz += p.mhz > 2440 ? -7 : 7;
       besides(e);
       sl.feed(w.data(), c.both, n, e - away, utc, pk, -1);
     } else {
       sc.feed(a.data(), n, e - away, utc, pk, b.data());
       c.found += static_cast<int>(std::count_if(pk.begin(), pk.end(), [](const Packet &p) { return p.type == kTelemetry; }));
+      for (Packet &p : pk)
+        if (c.astray > 0 && wobble(rng) < c.astray)
+          p.mhz += p.mhz > 2440 ? -7 : 7;
       besides(e);
       sl.feed(a.data(), b.data(), n, e - away, utc, pk, -1);
     }
@@ -217,10 +243,14 @@ static void run(Case &c) {
       const auto it = truth.find(k);
       if (std::abs(x - static_cast<double>(k)) * T > 0.1e-3 || it == truth.end() || (p.seed != seed && p.seed != before) || p.rate_hz != c.rate || std::memcmp(it->second.data(), m.bytes == kFullBytes ? p.full : p.bytes, static_cast<size_t>(m.bytes)))
         c.wrong++;
+      else if (p.type == kSticks && (asked.count(k) || (p.ota == 4 && k % 2 == 0))) // (an answer as sticks, or what could be one)
+        c.wrong++;
       else if (got[k]++)
         c.twice++;
-      if (c.wrong == 0 && (p.nonce >= 0 ? p.nonce != (k & 255) : along && sl.follows() >= 0 && t > c.seconds - 1))
+      // (after a retune the counter is the computer's clock's until a sync packet says it: no packet has one before)
+      if (c.wrong == 0 && (p.nonce >= 0 ? p.nonce != (k & 255) : along && sl.follows() >= 0 && t > c.seconds - 1 && (away == 0 || (synced > away + 0.05 && e > synced + 0.02))))
         c.miscounted++;
+      c.miscounted += c.ota == 3 && away > 0 && synced < away && p.nonce >= 0;
       (t < c.seconds / 2 ? c.db_first : c.db_last) = p.type == kTelemetry ? (t < c.seconds / 2 ? c.db_first : c.db_last) : p.db;
       c.alone += sl.follows() < 0, c.db += static_cast<double>(p.db), sum++;
     }
@@ -286,6 +316,54 @@ int main(int argc, char **argv) { // [a part of the names of the cases to run]
   cases.push_back({.name = "whole band, holes before the packets later", .rate = 250, .phrase = odd, .seconds = 3, .holes = true, .whole = true});
   cases.push_back({.name = "whole band, mirrored", .rate = 333, .phrase = even, .seconds = 3, .retune = true, .whole = true});
   cases.push_back({.name = "whole band, weak later: -4 dB in 5 MHz", .rate = 500, .phrase = odd, .seconds = 2, .later = 4.5F, .whole = true});
+  // ExpressLRS 4. (At 100 and 333 Hz its answers are not read: they are not laid out as 3's)
+  const auto four = [&](Case c) { c.ota = 4, c.answers_least = mode_for(c.rate)->bytes == kFullBytes ? 0 : c.answers_least, cases.push_back(c); };
+  for (const int rate : {500, 333, 250, 150, 100, 50})
+    four({.name = "ExpressLRS 4", .rate = rate, .phrase = rate % 100 ? odd : even, .seconds = rate == 50 ? 9. : 4.});
+  four({.name = "ExpressLRS 4, weak later: -4 dB", .rate = 500, .phrase = odd, .later = 1.12F, .least = 0.5});
+  four({.name = "ExpressLRS 4, weak later: -9 dB", .rate = 50, .phrase = odd, .seconds = 11, .later = 2.F, .least = 0.9});
+  four({.name = "ExpressLRS 4, emitter", .rate = 500, .phrase = odd, .emitter = true, .answers_least = 0.8, .least = 0.97});
+  four({.name = "ExpressLRS 4, hole", .rate = 250, .phrase = even, .hole = true});
+  four({.name = "ExpressLRS 4, retune", .rate = 500, .phrase = odd, .retune = true});
+  four({.name = "ExpressLRS 4, retune", .rate = 100, .phrase = odd, .seconds = 7, .retune = true});
+  for (const int ratio : {2, 4, 8, 16})
+    four({.name = ratio == 2 ? "ExpressLRS 4, answers alike in every 2nd slot later" : ratio == 4 ? "ExpressLRS 4, answers alike in every 4th slot later" : ratio == 8 ? "ExpressLRS 4, answers alike in every 8th slot later" : "ExpressLRS 4, answers alike in every 16th slot later",
+          .rate = ratio == 4 ? 250 : ratio == 16 ? 150 : 500, .phrase = odd, .ratio = ratio, .alike = true});
+  four({.name = "ExpressLRS 4, answers alike in every 2nd slot later", .rate = 333, .phrase = odd, .ratio = 2, .alike = true});
+  four({.name = "ExpressLRS 4, answers alike in every 2nd slot later", .rate = 50, .phrase = odd, .seconds = 9, .ratio = 2, .alike = true});
+  four({.name = "ExpressLRS 4, uneven, 1 in 4, then 1 in 2 with answers", .rate = 500, .phrase = odd, .ratio = 2, .after = 55e-6, .silent = 0.1F, .first_ratio = 4, .least = 0.9});
+  four({.name = "ExpressLRS 4, uneven, 1 in 2 with answers alike, then 1 in 8 with some", .rate = 250, .phrase = even, .ratio = 8, .after = 55e-6, .silent = 0.5F, .silent_first = 0.1F, .first_ratio = 2, .least = 0.95, .alike = true});
+  four({.name = "ExpressLRS 4, another transmitter of 4 later", .rate = 250, .phrase = even, .seconds = 12, .other = odd});
+  four({.name = "ExpressLRS 4, one of 3 later", .rate = 500, .phrase = even, .seconds = 12, .other = odd, .other_ota = 3});
+  cases.push_back({.name = "ExpressLRS 3, one of 4 later", .rate = 500, .phrase = even, .seconds = 18, .other = odd, .other_ota = 4}); // (heard half as often: only every other packet counts)
+  four({.name = "ExpressLRS 4, the same phrase with 3 later", .rate = 150, .phrase = odd, .seconds = 12, .other = odd, .other_ota = 3});
+  four({.name = "ExpressLRS 4, folded 4 times", .rate = 500, .phrase = odd, .seconds = 3, .whole = true, .both = true});
+  four({.name = "ExpressLRS 4, folded 4 times, weak later: -4 dB in 5 MHz", .rate = 333, .phrase = even, .seconds = 3, .later = 2.2F, .whole = true, .both = true});
+  four({.name = "ExpressLRS 4, whole band", .rate = 250, .phrase = odd, .seconds = 3, .whole = true});
+  four({.name = "ExpressLRS 4, whole band, answers alike in every 2nd slot later", .rate = 500, .phrase = odd, .seconds = 3, .ratio = 2, .whole = true, .alike = true});
+  // The binding phrase typed in: followed from the first sync packet on, with no hops heard first
+  for (const int v : {3, 4})
+    for (const int rate : {500, 150, 50})
+      cases.push_back({.name = v == 4 ? "ExpressLRS 4, its phrase typed in" : "its phrase typed in", .rate = rate, .phrase = odd, .seconds = rate == 50 ? 9. : 4., .ota = v, .typed = odd});
+  four({.name = "ExpressLRS 4, another phrase typed in", .rate = 500, .phrase = odd, .typed = even});
+  cases.push_back({.name = "another phrase typed in", .rate = 250, .phrase = odd, .typed = even});
+  four({.name = "ExpressLRS 4, folded 4 times, its phrase typed in", .rate = 333, .phrase = even, .seconds = 3, .whole = true, .both = true, .typed = even});
+  four({.name = "ExpressLRS 4, one of 3 later, whose phrase is typed in", .rate = 500, .phrase = even, .seconds = 12, .other = odd, .other_ota = 3, .typed = odd});
+  // A hole that was not counted, or a retune with stamps a slot off: the packets come whole slots later than their counter says. None may come out
+  // with another's counter (with "wide" switches it says which switch a packet has), and the slots are read again from the next sync packet on.
+  // (A whole hop later the place in the hop fits: the first hop can lie on the same 5 MHz, so a few come out before one is seen that does not)
+  cases.push_back({.name = "wide switches, all a slot later", .rate = 500, .phrase = odd, .seconds = 8, .wide = true, .jump = 1});
+  cases.push_back({.name = "wide switches, all 2 slots later", .rate = 250, .phrase = even, .seconds = 8, .wide = true, .jump = 2});
+  cases.push_back({.name = "wide switches, all a hop later", .rate = 500, .phrase = odd, .seconds = 8, .wide = true, .jump = 4, .strays = 8});
+  cases.push_back({.name = "all a slot later", .rate = 250, .phrase = even, .seconds = 8, .jump = 1, .strays = 2});
+  four({.name = "ExpressLRS 4, all a slot later", .rate = 500, .phrase = odd, .seconds = 8, .jump = 1});
+  // ExpressLRS 4, its order among the last of the 32768 that are made, and the Scanner wrong about the channel of some packets: as soon as 3
+  const char *late = "made up 1"; // (order 31710)
+  four({.name = "ExpressLRS 4, one of the last orders", .rate = 500, .phrase = late, .by = 1.2});
+  four({.name = "ExpressLRS 4, one of the last orders, 5 % said on another channel", .rate = 500, .phrase = late, .seconds = 6, .astray = 0.05, .by = 1.6});
+  cases.push_back({.name = "5 % said on another channel", .rate = 500, .phrase = odd, .astray = 0.05, .by = 1});
+  cases.push_back({.name = "wide switches, 5 % said on another channel", .rate = 250, .phrase = odd, .wide = true, .astray = 0.05});
+  four({.name = "ExpressLRS 4, its sync packets name another rate", .rate = 500, .phrase = odd, .says = 250});
   if (argc > 1)
     std::erase_if(cases, [&](const Case &c) { return !std::strstr(c.name, argv[1]); });
   {
@@ -305,7 +383,7 @@ int main(int argc, char **argv) { // [a part of the names of the cases to run]
   }
   int failed = 0;
   for (const Case &c : cases) {
-    const bool ok = c.from > 0 && c.sent > 50 && c.read >= c.least * c.sent && c.wrong == 0 && c.twice == 0 && c.miscounted == 0 && (c.after <= 0 || c.slots >= c.least) && c.answers >= c.answers_least * c.asked && std::abs(c.db_last - c.db_first - 20 * std::log10(c.louder)) < (c.later > 0 ? 99 : 2) && (!c.retune || (c.back > 0 && c.back < 1)) && (!c.other || (c.back > 0 && c.back < 7));
+    const bool ok = c.says ? c.from == 0 && c.wrong == 0 : (c.by <= 0 || c.from <= c.by) && c.from > 0 && c.sent > 50 && c.read >= c.least * c.sent && c.wrong == 0 && c.twice == 0 && c.miscounted <= c.strays && (c.after <= 0 || c.slots >= c.least) && c.answers >= c.answers_least * c.asked && std::abs(c.db_last - c.db_first - 20 * std::log10(c.louder)) < (c.later > 0 ? 99 : 2) && (!c.retune || (c.back > 0 && c.back < 1)) && (!c.other || (c.back > 0 && c.back < 7));
     failed += !ok;
     std::printf("%s %3d Hz, %s: %d of %d read (%.1f %%), %d wrong, %d twice, %.0f dB; known from %.2f s", ok ? "ok  " : "FAIL", c.rate, c.name, c.read, c.sent, 100. * c.read / std::max(c.sent, 1), c.wrong, c.twice, c.db, c.from);
     std::printf("; answers %d of %d (the Scanner alone %d); by slots %.1f %%", c.answers, c.asked, c.found, 100 * c.slots);

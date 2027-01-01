@@ -1,7 +1,9 @@
 // fpvDROID decoder: fields into frames. A field is every other line of the picture: W x A pixels (RGBX), into a
 // frame of W x 2A.
 #pragma once
+#include <atomic>
 #include <cstdint>
+#include <thread>
 #include <vector>
 
 #include "video.h"
@@ -65,12 +67,15 @@ private:
 class FieldFrames {
 public:
   // fields: DecoderOpts::fields
-  FieldFrames(int width, bool fields, FrameSink sink, PictureKeeper keep);
+  // thread: the fields into the frame, the sink and the keeper on a thread of its own, a part at a time in the same order (the same
+  // pictures to the bit). The next field waits at its beginning until the one before is out.
+  FieldFrames(int width, bool fields, FrameSink sink, PictureKeeper keep, bool thread = false);
+  ~FieldFrames();
   void set_std(const VideoStd &s);
   // No field in hand, and none kept towards a woven frame or for smooth lines: the lock is lost.
   void restart();
   // The field in hand has had no row yet, and will have none: it is no picture, and nothing of it goes out.
-  void discard() { _field = -1; }
+  void discard() { idle(), _field = -1; }
   // A field begins (0: A, the lower one; 1: B, whose row k is drawn above A's row k): the one in hand is done, and
   // what is not out yet of its frame, its last rows never drawn, goes out. pic: the switches as they stand (strips or
   // not is the field's from its beginning to its end).
@@ -83,10 +88,18 @@ public:
   // once there are a strip's worth of them. Final: with smooth lines the frame line below an upper field's row is made
   // with the row after it too.
   void drawn(int64_t k, double t, PictureOpts pic);
-  uint64_t frames() const { return _frames; }  // finished pictures, since construction
+  // finished pictures, since construction (any thread: the drawing may have one of its own, draw_stage.h)
+  uint64_t frames() const { return _frames.load(std::memory_order_relaxed); }
 
 private:
+  struct Part {
+    int y0 = 0, y1 = 0, field = 0;
+    bool smooth = false;
+  };
   void put_part(int y1, PictureOpts pic);
+  void put(const Part &p);
+  void idle();
+  void work();
   LineTimes times_of(int y0, int y1) const;
   void emit(int y0, int y1, const LineTimes &t);
 
@@ -106,7 +119,13 @@ private:
   std::vector<double> _row_t;  // when the samples each of the field's rows was drawn from were taken (LineTimes)
   PictureInHand _frame;        // the picture being drawn, and the one before while the keeper has it (emit)
   Deinterlacer _deint;
-  uint64_t _frames = 0;
+  std::atomic<uint64_t> _frames{0};
+  // The thread's: parts put, and those done
+  static constexpr uint32_t kParts = 64;  // (a field has fewer)
+  Part _ring[kParts];
+  std::atomic<uint32_t> _put{0}, _done{0};
+  std::atomic<bool> _quit{false};
+  std::thread _worker;  // (none: each part at once)
 };
 
 }  // namespace kp

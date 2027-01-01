@@ -25,6 +25,7 @@
 namespace fpv {
 
 struct Field;
+class PictureLayer;
 
 struct Shown { // one field on the screen
   uint64_t seq;
@@ -90,6 +91,9 @@ public:
   ~Window();
   std::string describe() const; // what the compositor offers
   bool presentation_times() const; // the compositor says when each field went up (else shown() has the swaps only: X11)
+  bool strips() const;          // pictures in parts are of use here (Host)
+  bool desktop() const;         // false: a small board's screen with nothing else on it (Host)
+  PictureLayer *layer() const;  // for the decoder to draw into (Host)
   void show_menu(int tab);      // the menu open on a tab
   bool closed() const;          // by its user
   // Runs until the window is closed or stop() is true (and can run again, on another source; actions: what this one's

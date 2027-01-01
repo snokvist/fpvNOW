@@ -38,6 +38,7 @@ private:
   std::atomic<bool> _heard{false}, _stop{false};
   Of _open = Of::Off; // what the pipeline is for, or is to be
   std::string _said; // the last failure
+  bool _alsa = false; // the sound card itself
   std::mutex _m; // the pipeline, made and ended by _thread
   GstElement *_pipe = nullptr, *_src = nullptr;
   std::thread _thread;

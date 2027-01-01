@@ -98,8 +98,7 @@ bool Window::Impl::import(std::shared_ptr<GpuFrame> f) {
   static const auto create = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
   static const auto destroy = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
   static const auto target = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
-  constexpr EGLint kXrgb = 'X' | 'R' << 8 | '2' << 16 | '4' << 24; // (DRM_FORMAT_XRGB8888: B, G, R, X in memory)
-  const EGLint attr[] = {EGL_WIDTH, f->width, EGL_HEIGHT, f->height, EGL_LINUX_DRM_FOURCC_EXT, kXrgb,
+  const EGLint attr[] = {EGL_WIDTH, f->width, EGL_HEIGHT, f->height, EGL_LINUX_DRM_FOURCC_EXT, static_cast<EGLint>(f->format),
                          EGL_DMA_BUF_PLANE0_FD_EXT, f->fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, static_cast<EGLint>(f->offset),
                          EGL_DMA_BUF_PLANE0_PITCH_EXT, static_cast<EGLint>(f->stride),
                          EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, static_cast<EGLint>(f->modifier & 0xffffffff),
@@ -114,24 +113,47 @@ bool Window::Impl::import(std::shared_ptr<GpuFrame> f) {
   return true;
 }
 
+// Wayland where there is one (the desktop, the Deck's Desktop Mode), else X11 (the Deck's Game Mode: its gamescope
+// takes X11 windows only, and Steam starts games there without WAYLAND_DISPLAY), else the screen itself (a small board with no
+// desktop). CMakeLists.txt: which are built in
+static std::unique_ptr<Host> display_server([[maybe_unused]] Window::Impl &p, [[maybe_unused]] bool fullscreen) {
+#ifdef FPVNOW_WAYLAND
+  if (const char *wl = std::getenv("WAYLAND_DISPLAY"); wl && *wl)
+    return wayland_host(p, fullscreen);
+#endif
+#ifdef FPVNOW_KMS
+  if (const char *x = std::getenv("DISPLAY"); !x || !*x)
+    return kms_host(p);
+#endif
+#ifdef FPVNOW_X11
+  return x11_host(p, fullscreen);
+#else
+  throw std::runtime_error("no display that this build can use");
+#endif
+}
+
 Window::Window(Settings &s, bool fullscreen) : _p(new Impl) {
   Impl &p = *_p;
   p.vsync = s.vsync, p.fullscreen = fullscreen, p.s = &s;
   p.menu = std::make_unique<Menu>(s);
-  // Wayland where there is one (the desktop, the Deck's Desktop Mode), else X11 (the Deck's Game Mode: its gamescope
-  // takes X11 windows only, and Steam starts games there without WAYLAND_DISPLAY)
-  const char *wl = std::getenv("WAYLAND_DISPLAY");
-  p.host = wl && *wl ? wayland_host(p, fullscreen) : x11_host(p, fullscreen);
+  p.host = display_server(p, fullscreen);
 
   p.ed = p.host->egl_display();
   if (!eglInitialize(p.ed, nullptr, nullptr) || !eglBindAPI(EGL_OPENGL_ES_API))
     throw std::runtime_error("EGL: no display");
   const EGLint cfg_attr[] = {EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
                              EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE};
-  EGLConfig cfg;
+  EGLConfig cfgs[64];
   EGLint n = 0;
-  if (!eglChooseConfig(p.ed, cfg_attr, &cfg, 1, &n) || n < 1)
+  if (!eglChooseConfig(p.ed, cfg_attr, cfgs, 64, &n))
+    n = 0;
+  const EGLConfig *const pick = std::find_if(cfgs, cfgs + n, [&](EGLConfig c) {
+    EGLint v = 0;
+    return !p.host->visual() || (eglGetConfigAttrib(p.ed, c, EGL_NATIVE_VISUAL_ID, &v) && v == p.host->visual());
+  });
+  if (pick == cfgs + n)
     throw std::runtime_error("EGL: no OpenGL ES 3 config");
+  const EGLConfig cfg = *pick;
   const EGLint ctx_attr[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE};
   p.ctx = eglCreateContext(p.ed, cfg, EGL_NO_CONTEXT, ctx_attr);
   p.es = p.host->egl_surface(p.ed, cfg);
@@ -186,6 +208,17 @@ Window::Window(Settings &s, bool fullscreen) : _p(new Impl) {
   p.paint = std::make_unique<Painter>();
   const char *ext = eglQueryString(p.ed, EGL_EXTENSIONS);
   p.ages = ext && std::strstr(ext, "EGL_EXT_buffer_age");
+  // The screen's size and rate, where the host sets them: as chosen, for the menu to choose another
+  p.screen = std::make_unique<ScreenModes>(
+      ScreenMode{s.screen_w, s.screen_h, s.screen_hz}, [&p] { return p.host->modes(); },
+      [&p](const ScreenMode &m) {
+        const bool ok = p.host->set_mode(m.w, m.h, m.hz);
+        p.changed.fill({}), p.dirty = true; // (all of it drawn anew)
+        return ok;
+      },
+      [&s](const ScreenMode &m) { s.screen_w = m.w, s.screen_h = m.h, s.screen_hz = m.hz, s.save(); });
+  p.screen->begin();
+  p.menu->screen = p.screen.get();
 }
 
 Window::~Window() {
@@ -207,6 +240,10 @@ void Window::show_menu(int tab) {
 }
 
 bool Window::closed() const { return _p->closed; }
+
+bool Window::strips() const { return _p->host->strips(); }
+bool Window::desktop() const { return _p->host->desktop(); }
+PictureLayer *Window::layer() const { return _p->host->layer(); }
 
 bool Window::presentation_times() const { return _p->host->presents(); }
 
@@ -283,12 +320,14 @@ void lay_out(Painter &pt, const Overlay &ov, bool hud, int w, int h, int px, int
 void Window::run(MenuActions actions, int field_fd, const std::function<bool(Field &)> &take, const std::function<bool()> &stop,
                  const std::function<void(const Shown &)> &shown, const std::function<Overlay()> &overlay) {
   Impl &p = *_p;
+  const std::function<void()> picture_set = actions.picture;
   actions.fullscreen = [&p] { p.set_fullscreen(!p.is_fs); };
   p.menu->tell(std::move(actions));
   if (std::exchange(p.last_mode, p.s->mode()) != p.s->mode())
     p.pad.read(steady_s(), false); // (what was pressed during the switch: for a menu that has changed)
   p.shown = &shown;
   p.gpu.reset(), p.gpu_before.reset(), p.fine.reset(); // (the last run's picture)
+  p.under = p.unseen = false, p.shape_w = p.shape_h = 0, p.host->layer_at(0, 0, 0, 0);
   Field f;
   Overlay ov;
   bool have_field = false, card = false, full_upload = true, dirty = true;
@@ -318,7 +357,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     }
     // the camera's shape (4:3 or 16:9), as large as fits, black beside it
     // (a digital picture's own)
-    const int aw = p.gpu ? p.gpu->width : p.s->wide ? 16 : 4, ah = p.gpu ? p.gpu->height : p.s->wide ? 9 : 3;
+    const int aw = p.shape_w ? p.shape_w : p.s->wide ? 16 : 4, ah = p.shape_w ? p.shape_h : p.s->wide ? 9 : 3;
     int pw = p.w, ph = p.h;
     if (pw * ah > ph * aw)
       pw = ph * aw / ah;
@@ -381,6 +420,28 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       }
     }
     const auto picture = [&](float x, float y, float w, float h, float radius) { // (rounded: the corners show the menu)
+      if (p.under) { // (a hole in its place: the layer is behind it)
+        p.host->layer_at(static_cast<int>(x), static_cast<int>(y), static_cast<int>(w), static_cast<int>(h));
+        if (radius <= 0) {
+          glEnable(GL_SCISSOR_TEST);
+          glScissor(static_cast<int>(x), p.h - static_cast<int>(y + h), static_cast<int>(w), static_cast<int>(h));
+          glClearColor(0, 0, 0, 0);
+          glClear(GL_COLOR_BUFFER_BIT);
+          glDisable(GL_SCISSOR_TEST);
+          return;
+        }
+        glViewport(static_cast<int>(x), p.h - static_cast<int>(y + h), static_cast<int>(w), static_cast<int>(h));
+        glUseProgram(p.prog);
+        glUniform3f(p.box, w, h, radius);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, p.tex);
+        glBindVertexArray(p.vao);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glDisable(GL_BLEND);
+        return;
+      }
       glUseProgram(p.prog);
       glUniform3f(p.box, w, h, radius);
       quad(p.prog, p.gpu ? p.gpu_tex : p.tex, x, y, w, h, radius > 0);
@@ -393,7 +454,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
       glClearColor(0, 0, 0, 1);
       glClear(GL_COLOR_BUFFER_BIT);
-      glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE); // (the window stays opaque: blending keeps its alpha at 1)
+      glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, p.under); // (the window stays opaque: blending keeps its alpha at 1)
       p.menu->fullscreen = p.is_fs;
       if (p.menu->open) { // the menu, the picture small in its preview
         const Rect pv = p.menu->draw(*p.paint, p.w, p.h, ov.menu, at);
@@ -462,6 +523,25 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       shown_by = steady_s() + 0.5;
     return (dirty || p.menu->moving()) && steady_s() < shown_by;
   };
+  // The newest picture; one in a buffer of its own straight to the display where that takes it (put)
+  bool put = false;
+  const auto take_one = [&] {
+    put = false;
+    if (!take(f))
+      return false;
+    if (!f.gpu)
+      return true;
+    if (const int w = f.gpu->square ? f.gpu->width : 0, h = f.gpu->square ? f.gpu->height : 0; w != p.shape_w || h != p.shape_h)
+      p.shape_w = w, p.shape_h = h, dirty = true;
+    put = p.host->layer_put(f.gpu, {f.seq, f.t_first, f.t_last, f.t_decoded, now_s(), 0, false, false});
+    const bool nobody = !put && f.gpu->uv_stride; // (the window's texture is of one plane)
+    if (nobody && !p.unseen)
+      std::fprintf(stderr, "no layer of this display takes the decoder's pictures (%.4s, %dx%d): they are not shown\n", reinterpret_cast<const char *>(&f.gpu->format), f.gpu->width, f.gpu->height);
+    p.unseen = nobody;
+    if (put || p.unseen)
+      f.gpu.reset();
+    return !p.unseen;
+  };
   while (!p.closed && (shows_switch() || !stop())) { // (asked each time: it forgets a switch taken back)
     // the server's events, or the decoders' fd (vsync: only once the server has taken the last present; their newest
     // field waits)
@@ -506,6 +586,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         dirty = true, p.host->update_pointer();
       if (have_field && now - last_field > kFrozenS)
         o.status = "PICTURE FROZEN " + std::to_string(static_cast<int>(now - last_field)) + " s" + (o.status.empty() ? "" : ": " + o.status);
+      if (p.unseen)
+        o.status = "No layer of this display takes the decoder's pictures" + (o.status.empty() ? "" : ": " + o.status);
       if (now < next_figures - 0.005) { // (the figures: 10 a second, as a flight controller's OSD; in between only the sticks)
         const auto sticks = o.sticks, lean = o.lean;
         o = ov, o.sticks = sticks, o.lean = lean;
@@ -515,6 +597,10 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       if (!(o == ov))
         ov = std::move(o), dirty = true;
       p.menu->tick(ov.menu, now);
+      if (p.host->modes_new) // (a screen plugged in or switched on later)
+        p.host->modes_new = false, p.screen->again(), dirty = true;
+      if (p.screen->tick(now) || p.screen->trial()) // (its seconds are counted down in the menu)
+        dirty = true;
       const hdz::Osd g = osd::grid(ov, now);
       if (std::memcmp(g.cell, p.osd_grid.cell, sizeof g.cell) != 0) // (blinking too)
         p.osd_grid = g, p.osd_boxes = osd::boxes(g), dirty = true;
@@ -523,11 +609,31 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     }
     if (p.pend_w > 0 && (p.pend_w != p.w || p.pend_h != p.h))
       dirty = true;
-    if (can_draw && field_in && take(f)) {
+    if (can_draw && field_in && take_one()) {
+      if (f.layered || put) { // (on its way already: the window is drawn with it only when that has changed)
+        if (!put)
+          p.host->layer_show();
+        const double swapped = now_s();
+        shown(Shown{f.seq, f.t_first, f.t_last, f.t_decoded, swapped, -1, false, false});
+        if (!p.under)
+          p.under = dirty = true;
+        have_field = true, card = false, full_upload = true, last_field = now;
+        if (dirty || p.menu->moving() || (p.s->hud && !p.menu->open && p.hud && p.hud->moving()))
+          draw(false);
+        continue;
+      }
+      if (p.under)
+        p.under = false, p.host->layer_at(0, 0, 0, 0), dirty = full_upload = true;
       glBindTexture(GL_TEXTURE_2D, p.tex);
       if (f.gpu) {
-        if (!p.import(std::move(f.gpu)))
-          throw std::runtime_error("the graphics driver does not take the decoder's pictures");
+        const bool own = f.gpu->square; // (our decoder's; a game's are another program's, and no reason to end)
+        if (!p.import(std::move(f.gpu))) {
+          if (own)
+            throw std::runtime_error("the graphics driver does not take the decoder's pictures");
+          if (!std::exchange(p.game_told, true))
+            std::fprintf(stderr, "neither the display nor the graphics driver takes the game's pictures: they are not shown\n");
+          continue;
+        }
       } else if (f.width != p.tex_w || f.height != p.tex_h) {
         p.tex_w = f.width, p.tex_h = f.height;
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, f.width, f.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, f.px.data());
@@ -545,6 +651,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         } catch (const std::exception &e) { // (the picture goes on without)
           std::fprintf(stderr, "Fine lines: %s\n", e.what());
           p.s->fine_lines = false;
+          picture_set(); // (as the menu's switch does: the picture can go into the display's layer again)
         }
       }
       if (card || full_upload || !have_field)
@@ -565,7 +672,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       glBindTexture(GL_TEXTURE_2D, p.tex);
       p.tex_w = 720, p.tex_h = 576;
       glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 720, 576, 0, GL_RGBA, GL_UNSIGNED_BYTE, card_px.data());
-      p.gpu.reset(), p.gpu_before.reset();
+      p.gpu.reset(), p.gpu_before.reset(), p.shape_w = p.shape_h = 0;
+      p.under = false, p.host->layer_at(0, 0, 0, 0);
       card = true, have_field = false, full_upload = true, dirty = true;
     }
     // (the figures and a new size go up with the next field; without fields, by themselves)

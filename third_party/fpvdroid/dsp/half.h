@@ -16,8 +16,14 @@
 #endif
 
 // Functions that use the FP16 instructions are compiled for cores that have them, and only such a core runs them
-// (half::cpu_has_fp16). Elsewhere than arm64 the attributes are nothing.
-#if defined(__aarch64__)
+// (half::cpu_has_fp16). Elsewhere than arm64 the attributes are nothing. Nor are they where the whole build is for
+// such a core already (-mcpu=cortex-a55, say): the attribute would name fewer of the core's instructions than the
+// build has, and GCC puts no always_inline function of the build's into one that has fewer ("target specific option
+// mismatch", at every pass of lanes.h).
+#if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+#define KP_HALF_CODE
+#define KP_HALF_INLINE inline __attribute__((always_inline))
+#elif defined(__aarch64__)
 #define KP_HALF_CODE __attribute__((target("arch=armv8.2-a+fp16")))
 #define KP_HALF_INLINE KP_HALF_CODE inline __attribute__((always_inline))  // (into such a function, or no build)
 #else

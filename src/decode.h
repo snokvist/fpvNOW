@@ -23,6 +23,7 @@
 #include "receiver.h"
 #include "stream88xx.h"
 #include "elrs_links.h"
+#include "elrs_hopper.h"
 #include "elrs_slots.h"
 #include "fm_sound.h"
 #include "scan.h"
@@ -59,8 +60,11 @@ struct Field {
   uint64_t field = 0;
   int done = 0;
   bool upper = false;
+  bool layered = false;           // it is in the display's layer, in place of px (picture_layer.h)
   std::shared_ptr<GpuFrame> gpu;  // digital video: the picture, in place of px (h265.h)
 };
+
+class PictureLayer;
 
 class Picture {
 public:
@@ -80,6 +84,7 @@ public:
   void sound(const int16_t *s, size_t n, bool silent, double t, double carrier);
   bool has_sound() const { return now_s() - _heard < 1; } // (there is one now)
   bool strips() const { return _strips; }
+  void set_layer(PictureLayer *l); // null: none. One adapter's pictures go there (while nothing is recorded)
   void set_strips(bool on); // (then the decoders anew: Adapter::set_picture)
   // The transmitter's sound carrier taken out of the picture (sound_trap.h); at once
   bool sound_trap() const { return _trap; }
@@ -93,10 +98,19 @@ public:
 
 private:
   kp::FieldMerge merge(); // (with its sink: into _newest)
+  void share(int only);
+  void out(const kp::Frame &f, std::span<const float> rows, int only); // (under _m; only: the one adapter it is from, -1: the merge's) a whole field, or a strip's rows, into _newest; rows: each row's noise over carrier
   std::mutex _m;
   int _adapters;
   kp::FieldMerge _merge;
   Field _newest;
+  PictureLayer *_layer = nullptr;
+  uint8_t *_rows = nullptr; // the picture in hand goes there, its rows [0, _in_layer) have
+  int _in_layer = 0;
+  enum class Way { Window, Layer, None } _way = Way::Window; // where the field in hand goes, from its first row on (None: the layer changed in its midst)
+  double _began = 0;        // (its first row's capture time)
+  bool into_layer(const kp::Frame &f, int only); // (under _m)
+  uint32_t _gave = 0;        // the adapters that have given whole fields, a bit each
   bool _new = false;
   std::atomic<bool> _strips;
   std::atomic<bool> _trap{false};
@@ -150,7 +164,8 @@ public:
   // card: beside pci_rx, whose core is kept free (bind_to_core); else from a simulator (sim_card.h)
   Adapter(int index, PciFeed &feed, double gain_db, const kp::PictureOpts &opts, Picture &pic, bool card = true);
   // Or a simulator (sim_card.h), which calls bank() by way of `from`; it sends no sound. feed: its frequency and gain alone
-  Adapter(int index, PciFeed &feed, std::shared_ptr<BankSink> from, double gain_db, const kp::PictureOpts &opts, Picture &pic);
+  // aic: or an AIC8800D80 (aic_card.h), likewise: one antenna, 4+4 bits a sample (aic_samples.h), its chip's gain control when Automatic (want_igi -1, else dB)
+  Adapter(int index, PciFeed &feed, std::shared_ptr<BankSink> from, double gain_db, const kp::PictureOpts &opts, Picture &pic, bool aic = false);
   // A bank for the decoder, copied; false: it was written over meanwhile (whole() is asked after the copy), and is left out
   template <class Whole> bool bank(const uint8_t *data, size_t bytes, const wsdr::BankMeta &m, Whole whole) {
     std::unique_ptr<Bank> b = spare();
@@ -168,6 +183,8 @@ public:
   uint64_t lost_banks() const; // the receiver's (the computer collected them too late) and ours
   kp::DecoderStats stats() const; // (never waits for the decoder)
   std::string status() const; // the receiver's state, banks so far, the level of path A (dBFS), the hardware centre
+  // How old the samples were at the most when demod() and decode() took them, ms, since this was last asked
+  std::string behind();
   bool lost() const;          // the adapter is gone or has given up (for good), or is being opened again
   void let_go();              // a lost one's old connection closed: it holds its USB port's lock, whichever adapter is there next
   void reopen(const Plugged &at); // a lost one on USB, back (or another of its chip()): opened again as it was set; throws (then still lost)
@@ -190,8 +207,9 @@ public:
   void park();                                // no decoding (another adapter scans): the merge is not to wait for it
   void scan();                                // scan with this adapter, then parked until tune() (a recording: nothing found)
   // ExpressLRS: its links to `to`; until tune(). A Realtek adapter has the whole band folded into 5 MS/s, and reads one link (ElrsLinks::wanted) slot by
-  // slot (ElrsSlots); a MediaTek card has all of it as it is.
+  // slot (ElrsSlots); a MediaTek card has all of it as it is; an AIC8800D80 hears a quarter of it, and goes along with the link (ElrsHopper): where to, hop is told.
   void listen_elrs(ElrsLinks *to);
+  std::function<void(ElrsHopper::Tune)> hop; // (an AIC8800D80's: set before listen_elrs(); called on its decoder's thread)
   bool too_slow_for_elrs() const; // its USB 2 link does not carry 5 MS/s
   struct ScanState {
     bool done = false; // a scan has ended (since the last scan())
@@ -219,25 +237,43 @@ private:
   void read_feed(); // (_player)
   bool _replaying = false;
   PciFeed *_feed = nullptr;
+  bool _aic = false;
+  size_t samples(const Bank &b) const { return _aic ? b.bytes : b.bytes / 8; }
   bool _bind = false; // its decoder threads to their core (bind_to_core)
   std::thread _player;
   void decode(const Bank &b);
   void scan_bank(const Bank &b); // (_thread)
   void elrs_bank(const Bank &b); // (_thread)
+  void hop_bank(const Bank &b);  // (_thread) ... an AIC8800D80's
   void unpack_a(const Bank &b);  // (_thread) path A to _a
   void retune(double hz, int rate_sel = 1);
   // Each adapter's work on two threads (a busy machine slows one; it must keep up at 40 MS/s): _thread unpacks, joins
   // the antennas, runs the demodulator (FrontEnd::demod) and has the sound and the Sound filter,
   // _decoder the line quality and the picture decoder (FrontEnd::decode), as fpvDROID's FrontEnd allows
   struct Job {
-    std::vector<std::complex<float>> a; // the joined samples (for the line quality)
+    std::vector<std::complex<float>> a; // the joined samples (for the line quality; an AIC8800D80's: every kThin-th)
+    size_t n = 0;                       // how many there were
     kp::Demodulated d;                  // the discriminator's output, and the samples lost just before it (its cut)
   };
   void decoder();
   void drain(); // (_thread) wait until _decoder has done every job
   void note_picture(); // (_decoder) picture_db from _q
   void note_stats(const kp::DecoderStats &s); // stats()
-  FmSound _fm; // (_thread)
+  FmSound _fm; // (_thread; an AIC8800D80's: _sound_thread)
+  // An AIC8800D80's sound on a thread of its own: on its small processor _thread has the whole of a core to do without it. What _thread has for it
+  struct Heard {
+    std::vector<float> d; // the discriminator's output, a copy: the Sound filter works in place
+    size_t lost = 0;      // samples missing before it
+    double t_end = 0;
+  };
+  void hear(const float *d, size_t n, size_t lost, double t_end); // the sound out of it, to the Picture
+  void sound_thread();
+  std::mutex _hm; // the two queues and _hstop
+  std::condition_variable _hcv;
+  std::deque<Heard> _heard, _hspare;
+  bool _hstop = false;
+  size_t _unheard = 0; // (_thread) samples that were not given to it, since the last that were
+  std::thread _sound_thread;
   SoundTrap _trap; // (_thread)
   std::vector<float> _sorted;
   std::mutex _jm;
@@ -273,6 +309,8 @@ private:
   std::atomic<bool> _folds{false};    // _slots reads: all adapters, but not recordings and a simulator's
   std::atomic<double> _elrs_fs{0};    // ... at so many samples a second: 5 million (Realtek), 20 (an MT7922: RxCaps::folds20) or 80
   ElrsSlots _slots;
+  std::unique_ptr<ElrsHopper> _hopper; // (an AIC8800D80's, in place of the two)
+  std::vector<int8_t> _iq;
   unsigned _turn = 0; // of the samples, against ElrsSlots::kShift: ten of them are once round
   std::vector<studio::elrs::Packet> _pk;
   // The step's banks: at its hardware centre (the chip's 5 MHz grid), and of its own retune (past the settings generation
@@ -291,12 +329,16 @@ private:
   std::deque<std::unique_ptr<Bank>> _queue, _spare;
   std::atomic<bool> _stop{false};
   std::atomic<uint64_t> _lost{0};
+  std::atomic<float> _late_demod{0}, _late_decode{0}; // the most since behind() was last asked, s
+  bool _skips = false; // (_thread) _decoder is too far behind: no more for it until it is through with what it has
   std::thread _thread;
   // the decoder (its halves on _thread and _decoder_thread), made afresh on each stream run (gen)
   uint32_t _gen = ~0u;
   uint64_t _next_seq = 0;
   std::shared_ptr<kp::Combiner> _comb = std::make_shared<kp::Combiner>();
   std::unique_ptr<kp::LineQuality> _lq;
+  std::mutex _lq_m; // (the drawing can have a thread of its own, and asks it: decode.cpp, kDrawThread)
+  std::atomic<bool> _acquiring{true}; // ... and this, as the decoder last had it
   std::unique_ptr<kp::FrontEnd> _fe;
   std::mutex _fe_m;
   mutable std::mutex _stats_m; // (held for a copy only: _fe_m is held for a whole bank's decoding, and the window asks)

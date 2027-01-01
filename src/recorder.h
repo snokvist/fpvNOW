@@ -22,8 +22,9 @@ struct Overlay;
 
 class Recorder {
 public:
-  Recorder();
+  explicit Recorder(uint64_t most = 0); // most: bytes in a file, then it goes on in the next one (0: what the disk can take)
   ~Recorder(); // (ends the file)
+  void say(const std::string &what); // where its state is shown, for some seconds
   void toggle(bool wide); // begins a recording, or ends it (wide: analog's shape, 16:9 not 4:3)
   void end();             // ... ends it, if there is one
   bool on() const;
@@ -53,10 +54,10 @@ private:
   bool open(const Item &first, std::string &why);
   void close();
   void give_up(const std::string &why); // (the recording ended, by itself)
-  void say(const std::string &what);
   bool jumped(double t) const { return t < _last - 1 || t > _last + 60; }
+  bool full() const;
   void silence(double until);
-  void push_sound(std::vector<uint8_t> piece);
+  void push_sound(std::vector<uint8_t> piece, double later = 0);
   bool stopping() const;
 
   mutable std::mutex _m; // what follows
@@ -72,6 +73,8 @@ private:
   // _thread's: the file
   GstElement *_pipe = nullptr, *_video = nullptr, *_sound = nullptr;
   std::string _path, _format;
+  const uint64_t _given;               // (the constructor's)
+  uint64_t _most = 0;                  // this file's (0: no limit)
   double _t0 = 0, _last = 0;           // its first picture, its last
   bool _had_sound = false;             // this recording's file before had sound: so has the next, which can begin before the sound is back
   std::vector<uint8_t> _silence;       // a piece of its sound without any

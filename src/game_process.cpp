@@ -22,8 +22,8 @@ std::string GameProcess::installed() {
   return access(p.c_str(), X_OK) == 0 ? p : "";
 }
 
-GameProcess::GameProcess(std::string program, std::function<bool()> there, std::function<void(std::string)> says, double least)
-    : _thread([this, p = std::move(program), t = std::move(there), y = std::move(says), least] { run(p, t, y, least); }) {}
+GameProcess::GameProcess(std::string program, std::function<bool()> there, std::function<void(std::string)> says, double least, bool plain)
+    : _thread([this, p = std::move(program), t = std::move(there), y = std::move(says), least, plain] { run(p, t, y, least, plain); }) {}
 
 GameProcess::~GameProcess() {
   {
@@ -39,9 +39,11 @@ bool GameProcess::wait(double s) {
   return !_wake.wait_for(l, std::chrono::duration<double>(s), [this] { return _stop; });
 }
 
-int GameProcess::start(std::string program) {
+int GameProcess::start(std::string program, bool plain) {
   char size[] = "--resolution", least[] = "1x1", own[] = "--", by[] = "--by-fpvnow"; // (its window stays out of the way: Godot's words, then its own)
-  char *const argv[] = {program.data(), size, least, own, by, nullptr};
+  char display[] = "--display-driver", offscreen[] = "offscreen", driver[] = "--rendering-driver", es[] = "opengl3_es", pictures[] = "--plain", sound[] = "--audio-output-latency", ms[] = "30"; // (the first: of the game's own Godot for such a board; the last: of 15 ms its sound ran out now and then, beside ExpressLRS)
+  char *const windowed[] = {program.data(), size, least, own, by, nullptr}, *const bare[] = {program.data(), display, offscreen, driver, es, sound, ms, own, by, pictures, nullptr};
+  char *const *const argv = plain ? bare : windowed;
   const int in = open("/dev/null", O_RDONLY | O_CLOEXEC);
   sigset_t all, was; // (a SIGTERM before the child has its own handling would only set a flag of this program's, and be lost)
   sigfillset(&all), pthread_sigmask(SIG_SETMASK, &all, &was);
@@ -66,10 +68,10 @@ int GameProcess::start(std::string program) {
   return pid;
 }
 
-void GameProcess::run(std::string program, const std::function<bool()> &there, const std::function<void(std::string)> &says, double least) {
+void GameProcess::run(std::string program, const std::function<bool()> &there, const std::function<void(std::string)> &says, double least, bool plain) {
   constexpr double kLook = 0.2, kSlow = 15; // s
-  while (wait(kOthersS) && !there()) {
-    const pid_t pid = start(program);
+  for (double before = plain ? 0 : kOthersS; wait(before) && !there(); before = kOthersS) { // (on such a board nobody else starts one)
+    const pid_t pid = start(program, plain);
     if (pid < 0)
       return says("The game could not be started");
     std::fprintf(stderr, "simulator: started %s\n", program.c_str());

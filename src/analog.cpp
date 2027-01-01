@@ -87,11 +87,13 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     return v;
   };
   // Without Vsync the picture goes up in strips, as it is decoded (and merged: kp::FieldMerge::strip)
-  const auto strips_now = [&] { return !s.vsync; };
+  const auto layer_now = [&] { return s.fine_lines && s.smooth_lines ? nullptr : win.layer(); }; // (Fine lines: the graphics chip's work on the picture)
+  const auto strips_now = [&] { return layer_now() || (!s.vsync && win.strips()); };
   const auto picture_opts = [&] {
     return kp::PictureOpts{.comb = s.comb, .smooth_lines = s.smooth_lines, .hold_frames = static_cast<uint8_t>(s.hold_frames), .auto_levels = s.auto_levels,
                            .noise_filter = s.noise_filter, .follow_carrier = s.weak_recovery}; // (strips: the Picture's)
   };
+  pic.set_strips(strips_now()), pic.set_layer(layer_now());
   double base = 0; // (replays: the latest first bank of them, so that all play from one moment)
   double end = 1e300;
   for (const std::string &r : replay) {
@@ -157,7 +159,12 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   };
   MenuActions actions;
   actions.quit = [&] { stop = true; };
-  actions.record = [&] { recorder.toggle(s.wide); };
+  actions.record = [&] {
+    if (!recorder.on() && card && card->plain() > 0) // (a small board: the picture never comes by here)
+      recorder.say("Sim's picture is not recorded here");
+    else
+      recorder.toggle(s.wide);
+  };
   actions.sound = sound_on;
   actions.tune = tune;
   // The one that scans: the first on the picture, the computer's own card where there is none on USB
@@ -194,6 +201,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     if (o.own && own_due && !listener.leaving())
       own_due = false, o.own->want(s.card == Job::Elrs);
   };
+  // (one that cannot listen in Analog has the picture there; the setting stays, for Digital and Sim)
+  const auto card_wants = [&] { return s.card == Job::Elrs && !card->elrs_in_analog() ? Job::Picture : s.card; };
   actions.jobs = [&] {
     if (o.sim) { // (the radio's: what one source had is free before the other takes it; listen_for_sim goes on)
       listener.leave();
@@ -201,7 +210,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       own_due = true, own_wants();
     }
     const bool rx2 = replay.empty() && adapters.size() >= 2 && s.rx2 == Job::Elrs && !has_cu;
-    const Job own = card && card->on() ? o.sim ? Job::Picture : s.card : Job::Off;
+    const Job own = card && card->on() ? o.sim ? Job::Picture : card_wants() : Job::Off;
     const bool other = rx2 != rx2_elrs || own != card_job || (listener.on() && !cu_elrs());
     if (!cu_elrs())
       listener.leave(); // (first: its thread adds links)
@@ -385,10 +394,11 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       return {};
     });
   };
-  const auto of_decoders = [&] { return std::array<int, 7>{s.comb, s.smooth_lines, s.hold_frames, s.auto_levels, s.noise_filter, s.weak_recovery, s.vsync}; };
+  const auto of_decoders = [&] { return std::array<int, 7>{s.comb, s.smooth_lines, s.hold_frames, s.auto_levels, s.noise_filter, s.weak_recovery, strips_now()}; };
   auto decoders_have = of_decoders();
   actions.picture = [&] {
     pic.set_sound_trap(s.sound_trap);
+    pic.set_layer(layer_now());
     if (of_decoders() == decoders_have) // (Sound filter, Fine lines: the decoders go on, and keep their lock)
       return;
     decoders_have = of_decoders();
@@ -543,13 +553,17 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         words = !card_error.empty() ? "It did not open: " + card_error
                 : !card_rx               ? card->idle_words()
                 : card_job == Job::Elrs ? card_rx->lost() ? stopped() : elrs.adapter_words(card_rx->lost_banks())
+                : card->plain() > 0    ? std::string("Its picture as it is")
+                : !card->game().empty() && !card->words().empty() ? card->words()
                                       : video(*card_rx, card->tag, static_cast<size_t>(card_slot));
+      if (card_rx && card->plain() > 0)
+        lock = 1, pal = card->plain_lines() > 480;
       if (!o_sim)
-        m.adapters.push_back({Kind::Card, card->title(), words});
+        m.adapters.push_back({Kind::Card, card->title(), words, false, card->elrs_in_analog()});
     }
     if (o_sim) { // (not shown: what its Radio offers)
       if (own)
-        m.adapters.push_back({Kind::Card, own->title(), ""});
+        m.adapters.push_back({Kind::Card, own->title(), "", false, own->elrs()});
       if (usb_elrs)
         m.adapters.push_back({Kind::Elrs, "", ""});
     }
@@ -557,7 +571,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       m.gain_max = std::max(1, (adapters.empty() ? card_rx : adapters[0])->gain_max());
     m.can_scan = scanner() != nullptr;
     m.ready = m.can_scan && replay.empty() && !seen;
-    m.elrs_tab = replay.empty() && (adapters.size() >= 2 || has_cu || card);
+    m.elrs_tab = replay.empty() && (adapters.size() >= 2 || has_cu || (card && card->elrs_in_analog()));
     if (o_sim) {
       elrs.show(o, s, !listener.on() ? "" : own && s.card == Job::Elrs ? ElrsView::card(*own) : ElrsView::rx2());
       if (!listener.on() && s.card == Job::Elrs)
@@ -568,6 +582,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       elrs.show(o, s, (rx2_elrs && not_open[1].empty()) || (cu_elrs() && listener.on()) ? ElrsView::rx2() : card_job == Job::Elrs ? ElrsView::card(*card) : "");
       if (cu_elrs() && !listener.on() && !s.uart)
         o.menu.elrs_note = listener.deaf(s);
+      else if (card && s.card == Job::Elrs && !card->elrs_in_analog() && !s.uart)
+        o.menu.elrs_note = "The built-in Wi-Fi has the picture in Analog. It listens in Digital and in Sim";
       else if (card && s.card == Job::Elrs && card_job != Job::Elrs && !s.uart && !card->words().empty())
         o.menu.elrs_note = card->words(); // (being taken from Wi-Fi, or why not)
     }
@@ -590,7 +606,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         o.status = "Scanning: looking for video on every channel";
         m.headline = "Scanning";
       } else if (adapters.empty() && card_job != Job::Picture) {
-        o.status = s.card == Job::Picture && !card->words().empty() ? card->name + ": " + card->words()
+        o.status = card && card_wants() == Job::Picture && !card->words().empty() ? card->name + ": " + card->words()
                                                                      : (unopened.empty() ? "No receiver: plug in an RTL8812BU" : unopened) + ", or set the built-in Wi-Fi to Video (Signal)";
         m.headline = "No receiver";
         m.tone = MenuState::Tone::Idle;
@@ -600,7 +616,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         m.tone = MenuState::Tone::Idle;
       } else if (o_sim && !card->words().empty()) {
         o.status = card->words();
-        m.headline = "No game";
+        m.headline = card->game().empty() ? "No game" : "No picture";
         m.tone = MenuState::Tone::Idle;
       } else if (o_sim) {
         o.status = "No picture from the game";
@@ -699,7 +715,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     double next_status = t0 + 1, next_gain = t0 + 1;
     const bool presents = win.presentation_times();
     win.run(
-        actions, pic.fd(), [&](Field &f) { return pic.take(f); },
+        actions, pic.fd(), [&](Field &f) { return pic.take(f) || (card && card->take(f)); },
         [&] {
           if (!stop && s.mode() != (o.sim ? 2 : 0)) // (the menu's switch: the window goes on meanwhile)
             return listener.let_go();
@@ -747,8 +763,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
             next_status = now + 5;
             const auto line = [&](const std::string &name, Adapter &a) {
               const kp::DecoderStats st = a.stats();
-              std::fprintf(stderr, "%5.1f s %s: %s; %s, sync S/N %.1f, %.0f %% of lines locked\n", now - t0, name.c_str(), a.status().c_str(),
-                           a.lost() ? "gone" : st.acquiring ? "searching" : "locked", st.sync_snr, 100 * st.lock_recent);
+              std::fprintf(stderr, "%5.1f s %s: %s; %s, sync S/N %.1f, %.0f %% of lines locked; %llu banks dropped, at most behind: %s\n", now - t0, name.c_str(), a.status().c_str(),
+                           a.lost() ? "gone" : st.acquiring ? "searching" : "locked", st.sync_snr, 100 * st.lock_recent, static_cast<unsigned long long>(a.lost_banks()), a.behind().c_str());
             };
             for (size_t i = 0; i < adapters.size(); i++)
               line("adapter " + std::to_string(i), *adapters[i]);

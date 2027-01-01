@@ -32,6 +32,7 @@ struct ElrsLink {
   uint16_t id = 0; // the seed its packets' CRC is right with: its binding phrase's (wsdr-studio's link id)
   int rate = 0;    // packets a second
   int seen = 0;    // %: its packets decoded in the last 2 s, of those it sent
+  int ratio = 0;   // it leaves one packet in so many out, for its receiver to answer in (0: none, or not known)
   float db = NAN;  // its transmitter's packets over the channels' noise, the last second's mean
   bool lost = false;
   int sticks[4] = {-1, -1, -1, -1}; // channels 1-4 (roll, pitch, throttle, yaw), 0..1023; -1: none yet
@@ -74,11 +75,14 @@ public:
   // The link its adapter is to go along with over the whole band, if it can (Settings::elrs_link; -1: the one heard most), and the one it does
   // go along with (-1: none, it stays where it is)
   std::atomic<int> wanted{-1}, followed{-1};
+  std::atomic<uint64_t> yours{0}; // the binding phrase's UID, for the adapter (ElrsSlots::yours); 0: none typed. Like the phrase it is in no file and no log
+  std::atomic<bool> looked_at{false}; // the list is on the screen: the adapter is to hear the others as well as it can
   static constexpr int kNobody = -2; // wanted: as -1, but nobody's channels go to channels_to (a binding phrase is there, and its link was not heard yet)
   int flown() const; // the one whose channels go to channels_to now; -1: nobody's
-  // Each stick packet's channels as it is read, on the adapter's thread: of `wanted`, or without one of the one `followed` last (one of ExpressLRS 4 is never followed: of the
-  // first that has named itself, until it is lost); never of another link that is heard, or two radios would fly by turns. Not before all of its channels are known (Unpacker). In ExpressLRS 4: the sticks and the arm switch, the others stay
-  // at rest. Set before an adapter listens
+  // Each stick packet's channels as it is read, on the adapter's thread: of `wanted`, or without one of the one `followed` last; never of another link that is
+  // heard, or two radios would fly by turns. Not before all of its channels are known, and channel 5 turns only with the second packet that says so
+  // (Unpacker; ElrsLink::arm is what each packet says, steady_arm what three agree on). In ExpressLRS 4 from every other packet: those its receiver
+  // cannot have sent (ElrsSlots); at 100 and 333 Hz of a link with 8 channels only. Set before an adapter listens
   std::function<void(const RcChannels &)> channels_to;
   std::function<void(const std::vector<studio::elrs::Packet> &)> tap; // (for a test: each batch of packets, on the adapter's thread)
 
@@ -92,7 +96,6 @@ private:
     ElrsLink out;
     double last = 0;
     bool named = false; // a sync packet has come: it is the link's own ID
-    bool four = false;  // it is one of ExpressLRS 4
     std::deque<Recent> recent; // the last 2 s
     Steady steady;
     // the telemetry being read: the CRSF frame's chunks so far, the index due next, the last data packet, the last gaps
@@ -100,7 +103,12 @@ private:
     Unpacker unpacker;
     bool told = false;    // a sync packet has come at this rate, and said:
     int ratio = 0;        // as its last sync packet had them: 1 packet in so many is telemetry's (0: none),
-    bool sixteen = false; // "hybrid" switches (at an 8-channel rate: 16 channels)
+    bool sixteen = false; // "hybrid" switches (at an 8-channel rate: 16 channels; in ExpressLRS 4 there 12 too, where the sync packet says them)
+    bool four = false;    // it has named itself as one of ExpressLRS 4
+    int halves = 0;       // ExpressLRS 4 at an 8-channel rate: second sets of channels that are surely the radio's, each within a second of the one before,
+    double half = -1e9;   // ... when the last one came,
+    bool twelve = false;  // ... and as there were three, it counts as one of 12 channels: up to the first sync packet
+    double more = -1e9;   // ... from here on
     std::vector<uint8_t> frame;
     size_t last_n = 0; // its last chunk's bytes
     int want = 1;

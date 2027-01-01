@@ -91,6 +91,9 @@ struct Lanes32 {
   // kN 32-bit floats at p; and v's entries as such, four at a time: f(where in v they are, the four)
   KP_LANE_FN static V from_floats(const float *p) { return load4(p); }
   template <typename F> KP_LANE_FN static void wide(V v, F f) { f(0, v); }
+  // x where a's lane is over b's, y elsewhere; and whether any of a's lanes is over b's
+  KP_LANE_FN static V where_over(V a, V b, V x, V y) { return a > b ? x : y; }
+  KP_LANE_FN static bool any_over(V a, V b) { return kp::any_over(a, b); }
   // A row's entries from p on, K vectors of them, for a filter's windows: from<At>(v) is the kN from entry At + kN v on
   template <int K> struct Windows {
     const T *p;
@@ -150,14 +153,13 @@ struct Lanes16 {
     return v;
   }
   KP_LANE_FN static void store(T *p, V v) { std::memcpy(p, &v, sizeof v); }
+  // (Four to 32-bit floats and back by NEON's own, which every arm64 core has: of __builtin_convertvector g++, 14 and
+  // 15, makes four conversions of one float each and puts the vector together again, eleven instructions for one.)
   KP_LANE_FN static v4f load_wide(const T *p) {
-    V4 h;
-    std::memcpy(&h, p, sizeof h);
-    return __builtin_convertvector(h, v4f);
+    return reinterpret_cast<v4f>(vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(p))));
   }
   KP_LANE_FN static void store_wide(T *p, v4f v) {
-    const V4 h = __builtin_convertvector(v, V4);
-    std::memcpy(p, &h, sizeof h);
+    vst1_u16(p, vreinterpret_u16_f16(vcvt_f16_f32(reinterpret_cast<float32x4_t>(v))));
   }
   KP_LANE_FN static V all(float x) {
     const _Float16 h = static_cast<_Float16>(x);
@@ -188,9 +190,20 @@ struct Lanes16 {
   }
   template <int I> KP_LANE_FN static V splat(V v) { return __builtin_shufflevector(v, v, I, I, I, I, I, I, I, I); }
   KP_HALF_CODE static inline V from_floats(const float *p) { return reinterpret_cast<V>(half::load8f(p)); }
+  // (By NEON's own comparison: of the operator on 16-bit floats GCC, 14 and 15, makes eight comparisons, each lane as
+  // a 32-bit float and a branch. On a Cortex-A55 the discriminator took 27 cycles a sample so, and 12 with this.)
+  KP_HALF_CODE static inline V where_over(V a, V b, V x, V y) {
+    using F = float16x8_t;
+    return reinterpret_cast<V>(
+        vbslq_f16(vcgtq_f16(reinterpret_cast<F>(a), reinterpret_cast<F>(b)), reinterpret_cast<F>(x), reinterpret_cast<F>(y)));
+  }
+  KP_HALF_CODE static inline bool any_over(V a, V b) {
+    return vmaxvq_u16(vcgtq_f16(reinterpret_cast<float16x8_t>(a), reinterpret_cast<float16x8_t>(b))) != 0;
+  }
   template <typename F> KP_LANE_FN static void wide(V v, F f) {
-    f(0, __builtin_convertvector(__builtin_shufflevector(v, v, 0, 1, 2, 3), v4f));
-    f(4, __builtin_convertvector(__builtin_shufflevector(v, v, 4, 5, 6, 7), v4f));
+    const float16x8_t h = reinterpret_cast<float16x8_t>(v);
+    f(0, reinterpret_cast<v4f>(vcvt_f32_f16(vget_low_f16(h))));
+    f(4, reinterpret_cast<v4f>(vcvt_high_f32_f16(h)));
   }
   // (Read as whole vectors, and a window put together from two of those: from memory three windows in four would cross
   // an 8-byte boundary. MEASURED (LG G7, the front end's filters): a Cortex-A55 takes 1.9 times as long over them read

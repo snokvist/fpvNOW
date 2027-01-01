@@ -14,6 +14,7 @@
 #include "biquad.h"
 #include "burst_lock.h"
 #include "deinterlace.h"
+#include "draw_stage.h"
 #include "drawn_levels.h"
 #include "field_rhythm.h"
 #include "filter_colour.h"
@@ -49,9 +50,9 @@ class Decoder final : public AnalogDecoder {
 public:
   Decoder(FrameSink sink, PictureKeeper keep, const DecoderOpts &o, const std::atomic<PictureOpts> &picture)
       : o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs), drawer(kPictureWidth, fs, filter_colour),
-        sep(LineSeparator::make(filter_colour, o.half_floats && half::cpu_has_fp16())),
-        filt(fs, o.colour), snap(filt), clock(fs), misread(fs, o.force_invert, o.std_force),
-        out(kPictureWidth, o.fields, std::move(sink), std::move(keep)), torn(fs),
+        stage(o.draw_thread, o.half_floats && half::cpu_has_fp16(), fs, kPictureWidth, o.fields, std::move(sink),
+              std::move(keep)),
+        filt(fs, o.colour), snap(filt), clock(fs), misread(fs, o.force_invert, o.std_force), torn(fs),
         pic_levels(fs), strays(fs), hold(fs, o.coast ? o.coast_s : 0) {
     acq.resize(static_cast<size_t>(fs * kAcqS));
     set_std(o.std_force == 2 ? kPal : kNtsc);
@@ -67,7 +68,7 @@ public:
     s.lines = lines;
     s.lines_locked = lines_locked;
     s.fields = fields_seen;
-    s.frames = out.frames();
+    s.frames = stage.frames();
     s.acquisitions = acquisitions;
     s.losses = losses;
     s.line_us = T / fs * 1e6;
@@ -105,7 +106,9 @@ public:
     return {acquiring, sync_snr(), levels.tip, levels.blank, depth_ref, levels.sign, acq_missed, acq_mean};
   }
   void filtered_by(ChannelFilter::Shape f) override {
-    filter_colour.set_filter(o.filter_colour ? f : ChannelFilter::Shape{});
+    if (!o.filter_colour) f = {};
+    filter_colour.set_filter(f);
+    stage.filtered_by(f);
   }
 
   // A block of discriminator output, MHz.
@@ -209,7 +212,9 @@ private:
   // With the comb filter (PictureOpts::comb): the whole-line separator (line_separator.h), in place of the notch
   // chain and LineDrawer, off the discriminator's output as it is. It draws each line once the lines it is combed
   // with are in: one line late (NTSC, with the lines above and below it) or two (PAL, with the lines two away).
-  std::unique_ptr<LineSeparator> sep;
+  // ... and behind it the fields and the frames (deinterlace.h). Both are the drawing, reached through here: on this
+  // thread, or on one of its own (DecoderOpts::draw_thread, draw_stage.h).
+  DrawStage stage;
   bool comb = false;          // the lines go through it (refresh_switches)
   uint64_t stream_epoch = 0;  // bumped where the sample stream may have jumped: lines across it don't comb
   BurstLock burst;  // fpvDROID: colour. The reference the lines' bursts give (PAL: and each line's V switch)
@@ -238,7 +243,6 @@ private:
   Misread misread;  // fpvDROID: while the lock is poor, is the signal not what it was taken for? (acquire.h)
   // The field being drawn, a row at a time, and the frames it goes out in (deinterlace.h); which field that is (-1:
   // none), and the line it began at
-  FieldFrames out;
   int cur_field = -1;
   int64_t field_line0 = 0;
   uint64_t fields_seen = 0;
@@ -480,12 +484,11 @@ private:
     rhythm.reset();
     T = s.T_us * 1e-6 * fs;
     hold.set_std(T);
-    out.set_std(s);
+    stage.set_std(s);
     torn.set_std(s);
     drawn.forget();
     pic_levels.set_std(s);
     filters_change([&] { filt.set_std(s); });
-    sep->set_std(s);
     stream_epoch++;
     drawer.set_std(s);
     burst.set_std(&s == &kPal);
@@ -504,7 +507,7 @@ private:
     // back (it draws each a line or two late) are not drawn: their rows keep what the picture before had.
     filters_change([&] { comb = pic.comb; });
     stream_epoch++;
-    sep->forget();
+    stage.forget();
   }
 
   void count_line(bool locked) {
@@ -593,7 +596,7 @@ private:
     misread.restart();
     lines = lines_locked = 0;
     cur_field = -1;
-    out.restart();
+    stage.restart();
     recent_n = recent_locked = recent_pos = 0;
     line_start = -1;
     levels.restart();
@@ -696,8 +699,8 @@ private:
   void notch_line(LineInfo &l, bool torn_line) {
     l.colour = colour(filt.burst(R, l.ls), torn_line);
     if (!to_draw(l.k)) return;
-    drawer.draw(row_to_draw(l.k), R, l, filt.cdel(), pic_levels.drawn());
-    row_drawn(l.k);
+    drawer.draw(stage.row(l.k, torn.hold_row(cur_field, l.k, 0)), R, l, filt.cdel(), pic_levels.drawn());
+    stage.drawn(l.k, drawn_at(), pic);
   }
 
   // ... through the whole-line separator (line_separator.h): the line onto the pixel grid, and its burst from
@@ -706,12 +709,12 @@ private:
   // lines after the picture's last bring its last rows.)
   void comb_line(const LineInfo &l, bool picture, bool torn_line) {
     const LineSeparator::Place at{l.field, l.k, stream_epoch, fields_seen};
-    if (picture) sep->refer(colour(sep->take(R, l.ls, at, l.scale), torn_line));
-    else sep->pass(at);
-    const int64_t above = l.k - sep->lag();
+    if (picture) stage.refer(colour(stage.take(R, l.ls, at, l.scale), torn_line));
+    else stage.pass(at);
+    const int64_t above = l.k - stage.lag();
     if (!to_draw(above)) return;
-    if (was_lost(sep->lag())) sep->lost_row(l.field, above);
-    else if (sep->draw(row_to_draw(above), pic_levels.drawn())) row_drawn(above);
+    if (was_lost(stage.lag())) stage.lost_row(l.field, above);
+    else stage.draw(above, torn.hold_row(cur_field, above, stage.lag()), pic_levels.drawn(), drawn_at(), pic);
   }
 
   // Is the signal a clean one, by the last lines' sync? (Without the hold its snr is not measured: it counts as clean.)
@@ -730,15 +733,11 @@ private:
     return c;
   }
 
-  // Row k of the field being drawn, as pixels. Held (Hold torn lines has it so: torn_lines.h), the line is drawn beside
+  // A row of the field being drawn is held (Hold torn lines has it so: torn_lines.h, hold_row): its line is drawn beside
   // the picture all the same, for what the drawers carry on from one row into the next (DrawnRow).
-  uint32_t *row_to_draw(int64_t k) {
-    return out.row(k, torn.hold_row(cur_field, k, comb ? sep->lag() : 0));
-  }
-
-  // Row k of the field has been drawn: the newest sample it was drawn from is the newest taken, that far before the
-  // end of the block in hand.
-  void row_drawn(int64_t k) { out.drawn(k, blk_t > 0 ? blk_t - static_cast<double>(blk_end - n) / fs : 0, pic); }
+  // When a row that is drawn now was taken: the newest sample it is drawn from is the newest taken, that far before
+  // the end of the block in hand.
+  double drawn_at() const { return blk_t > 0 ? blk_t - static_cast<double>(blk_end - n) / fs : 0; }
 
   // The line in hand is closed, and the next begins at next_start. moved: its sync was at other levels than the
   // kept ones (end_line).
@@ -847,7 +846,7 @@ private:
       if (noise.round()) {
         if (const float snr = noise.snr(depth); snr > 0) {
           burst.sync_snr(snr);  // (colour goes by it ...
-          sep->sync_snr(snr);   // ... and how much fine detail the whole-line separator keeps)
+          stage.sync_snr(snr);   // ... and how much fine detail the whole-line separator keeps)
         }
         snr_now = noise.snr(depth, SyncNoise::kEvery);
       }
@@ -868,8 +867,8 @@ private:
   // A field begins, at line s.line (the first of its vertical sync): the one before it is done. (Or it is the one in
   // hand, moved before it had a line of picture: that is no picture of its own.)
   void start_field(FieldStart s) {
-    if (cur_field >= 0 && picture_line() < 0) out.discard();
-    out.begin(s.kind, pic);
+    if (cur_field >= 0 && picture_line() < 0) stage.discard();
+    stage.begin(s.kind, pic);
     cur_field = s.kind;
     field_line0 = s.line;
     fields_seen++;

@@ -353,7 +353,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
                               : on_card              ? "Carries the link"
                               : card_elrs()          ? listener.words(elrs)
                                                      : card->idle_words(),
-                              can_carry});
+                              can_carry, card->elrs()});
       }
       m.elrs_tab = !m.adapters.empty();
       // (one that was lost: its links' figures say so; one that never listened: none)
@@ -421,9 +421,11 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
     link.reset();
     const H265Video::Stats st = video.stats();
     timing.report("pictures " + std::to_string(st.pictures), "packet in");
-    std::fprintf(stderr, "stream: %llu packets, %llu gaps, %llu frames, %llu with a loss; decoder: %llu pictures, opened again %llu times\n",
+    std::fprintf(stderr, "stream: %llu packets, %llu gaps, %llu frames, %llu with a loss (%llu mended, %llu not, %llu with no slice to mend); decoder: %llu pictures, opened again %llu times\n",
                  static_cast<unsigned long long>(st.in.packets), static_cast<unsigned long long>(st.in.gaps),
                  static_cast<unsigned long long>(st.in.aus), static_cast<unsigned long long>(st.in.damaged_aus),
+                 static_cast<unsigned long long>(st.mended), static_cast<unsigned long long>(st.unmended),
+                 static_cast<unsigned long long>(st.in.damaged_aus - std::min(st.in.damaged_aus, st.mended + st.unmended)), // (what was lost was beside them, as often the sound)
                  static_cast<unsigned long long>(st.pictures), static_cast<unsigned long long>(st.reopened));
     std::fprintf(stderr, "sound: %llu packets, %llu lost\n", static_cast<unsigned long long>(st.in.audio), static_cast<unsigned long long>(st.in.audio_lost));
   } catch (const std::exception &e) {

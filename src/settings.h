@@ -42,6 +42,8 @@ struct Settings : OwnSettings {
   bool weak_recovery = true, noise_filter = true, auto_levels = false;
   bool fine_lines = false; // the lines between made up by a small network on the graphics chip (fine_lines.h); with smooth_lines
   bool sound_trap = true; // the transmitter's sound carrier taken out of the picture (sound_trap.h)
+  int screen_w = 0, screen_h = 0; // the screen's size and rate, where fpvNOW sets them (screen_mode.h); 0: by itself
+  double screen_hz = 0;
   bool vsync = false; // each picture shown whole, paced by the compositor; off: drawn as it is decoded
   // signal
   bool gain_auto = true; // automatic gain (fpvNOW's for the 8812BUs: Adapter::steer_gain); else gain_db
@@ -50,6 +52,7 @@ struct Settings : OwnSettings {
   // fpvNOW ends, never saved
   std::string phrase;
   int phrase_edits = 0; // how often it was changed (Menu)
+  bool elrs_page = false; // the list of links is on the screen (Menu). Not saved
   // digital video: the camera (its link id, its Wi-Fi channel), whether lost video is sent again (then this end transmits),
   // the transmit power in quarter dB under the adapter's own
   int camera_id = 0, camera_channel = 0; // (0: none picked yet)

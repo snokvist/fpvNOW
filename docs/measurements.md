@@ -235,3 +235,9 @@ calibration's mailbox does not answer: the TX calibration failed in 52 of 102 (a
 picture's channel, locked 60 to 65 ms later; back 182 to 436 ms, the first packet 7 to 48 ms later. RTL8822CE on a Steam Deck, 9 times: 37 to 62 ms, locked 62 to 65 ms later; back 46 to 51 ms, 6 to 57 ms.
 The 8812BU had 2 restarts and lost 1993 banks (0.4 s) meanwhile, on a computer busy with other work; the Deck none. Before a fix in devourer (`Halrf8822b.cpp`, ltec_wait) an 8812BU hung in the calibration of
 such a switch after 3 to 18 of them, with fpvNOW 0.3.1's way of listening too; since then 70 of 70 (in 8 of them the transmit half of the calibration failed; receiving does not need it).
+
+**Sim and Digital on a Radxa Zero 3W, 2027-01-01** (RK3566, Mali-G52, 1 GB, its own screen at 100 Hz, no desktop). Sim, the game's demo, PAL: 50.0 pictures a second, from one to the next 20 ms in the middle, 30 at
+the most (a refresh more); none of 1550 left out; the game takes 83 % of a core at the clock the board picks. As the PC draws the same scene it was 2.7 a second. What made the difference, for each picture: the lens, motors and
+arms worked out once in place of for each pixel, and no 2D drawing with Godot's lamps; the field with 5,600 triangles in place of 51,200 (400 ms to 13 ms on the graphics chip); the picture handed on as it is, not fetched
+(28 ms). Digital, recordings played in (`tools/play_h265.cpp`, no radio), decoded by the board's own decoder: 720p50 and 1080p60, none left out; from the newest packet to decoded 4.8 and 5.6 ms in the middle, to the screen 11.4 and
+13.8 ms; with 0.5 % of the packets missing the decoder goes on. With processor, memory and decoder held at their highest clocks: decoded after 3.1 ms. The board is 89 % idle at 1080p60. Not tried: a camera over the air.

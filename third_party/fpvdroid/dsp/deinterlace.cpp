@@ -35,6 +35,8 @@ inline v16b all16(uint8_t x) { return v16b{} + x; }
 inline v16b mean(v16b a, v16b b) {
 #if defined(__SSE2__)
   return reinterpret_cast<v16b>(_mm_avg_epu8(reinterpret_cast<__m128i>(a), reinterpret_cast<__m128i>(b)));
+#elif defined(__aarch64__)  // (g++ for arm64 makes seven of it written so, and two and three of less() and more())
+  return reinterpret_cast<v16b>(vrhaddq_u8(reinterpret_cast<uint8x16_t>(a), reinterpret_cast<uint8x16_t>(b)));
 #else
   return __builtin_convertvector((__builtin_convertvector(a, v16w) + __builtin_convertvector(b, v16w) + 1) >> 1, v16b);
 #endif
@@ -42,8 +44,17 @@ inline v16b mean(v16b a, v16b b) {
 // ... and these are one instruction each too, or two or three without one for it
 inline v16b least(v16b a, v16b b) { return a < b ? a : b; }
 inline v16b most(v16b a, v16b b) { return a < b ? b : a; }
+#if defined(__aarch64__)
+inline v16b less(v16b a, v16b b) {  // a - b, or 0
+  return reinterpret_cast<v16b>(vqsubq_u8(reinterpret_cast<uint8x16_t>(a), reinterpret_cast<uint8x16_t>(b)));
+}
+inline v16b more(v16b a, v16b b) {  // a + b, or 255
+  return reinterpret_cast<v16b>(vqaddq_u8(reinterpret_cast<uint8x16_t>(a), reinterpret_cast<uint8x16_t>(b)));
+}
+#else
 inline v16b less(v16b a, v16b b) { return most(a, b) - b; }                  // a - b, or 0
 inline v16b more(v16b a, v16b b) { return a + least(b, ~a); }                // a + b, or 255
+#endif
 inline v16b apart(v16b a, v16b b) { return most(a, b) - least(a, b); }
 inline bool none(v16b a) {
   const v2q h = reinterpret_cast<v2q>(a);
@@ -227,10 +238,39 @@ void Deinterlacer::smooth(const uint8_t *f, const uint8_t *drawn, bool upper, in
   }
 }
 
-FieldFrames::FieldFrames(int width, bool fields, FrameSink sink, PictureKeeper keep)
-    : _w(width), _fields(fields), _sink(std::move(sink)), _keep(std::move(keep)), _spare(width) {}
+FieldFrames::FieldFrames(int width, bool fields, FrameSink sink, PictureKeeper keep, bool thread)
+    : _w(width), _fields(fields), _sink(std::move(sink)), _keep(std::move(keep)), _spare(width) {
+  if (thread && fields) _worker = std::thread([this] { work(); });
+}
+
+FieldFrames::~FieldFrames() {
+  if (!_worker.joinable()) return;
+  idle();
+  _quit = true;
+  _put.fetch_add(1, std::memory_order_release);
+  _put.notify_one();
+  _worker.join();
+}
+
+// All parts are in and out
+void FieldFrames::idle() {
+  if (!_worker.joinable()) return;
+  const uint32_t put = _put.load(std::memory_order_relaxed);
+  for (uint32_t d; (d = _done.load(std::memory_order_acquire)) != put;) _done.wait(d, std::memory_order_acquire);
+}
+
+void FieldFrames::work() {
+  for (uint32_t at = 0;; at++) {
+    _put.wait(at, std::memory_order_acquire);
+    if (_quit) return;
+    put(_ring[at % kParts]);
+    _done.store(at + 1, std::memory_order_release);
+    _done.notify_one();
+  }
+}
 
 void FieldFrames::set_std(const VideoStd &s) {
+  idle();
   _std = &s;
   const auto black = [&](int lines) {
     std::vector<uint8_t> px(static_cast<size_t>(_w) * lines * 4, 0);
@@ -247,6 +287,7 @@ void FieldFrames::set_std(const VideoStd &s) {
 }
 
 void FieldFrames::restart() {
+  idle();
   _field = -1;
   _strips = false;
   _have_a = _have_b = false;
@@ -258,6 +299,7 @@ void FieldFrames::begin(int field, PictureOpts pic) {
   if (_field == 0) _have_a = true;
   if (_field == 1) _have_b = true;
   if (_fields && _field >= 0) put_part(H, pic);
+  idle();
   if (!_fields && _have_a && _have_b) {
     weave(_a.data(), _b.data(), _w, _std->window.lines, _frame.now->data());
     emit(0, H, {});
@@ -278,6 +320,7 @@ uint32_t *FieldFrames::row(int64_t k, bool held) {
 }
 
 void FieldFrames::drawn(int64_t k, double t, PictureOpts pic) {
+  if (k >= _std->window.lit_to) return;  // (black in the frame, which may be on its way already)
   _row_t[k] = t;
   _drawn[k] = !_beside;
   if (_fields && k == _std->window.lit_to - 1) put_part(_std->window.frame_lines(), pic);
@@ -289,26 +332,33 @@ void FieldFrames::drawn(int64_t k, double t, PictureOpts pic) {
 // Frame lines [_part_y, y1) of the field in hand into the frame, interpolated (smooth lines) or each of the field's
 // lines twice, over the picture before, and the frame to the sink with those lines new.
 void FieldFrames::put_part(int y1, PictureOpts pic) {
-  const int A = _std->window.lines;
-  y1 = std::min(y1, _std->window.frame_lines());
-  if (y1 <= _part_y) return;
-  const bool upper = _field == 1;
+  const Part p{_part_y, std::min(y1, _std->window.frame_lines()), _field, pic.smooth_lines};
+  if (p.y1 <= p.y0) return;
+  _part_y = p.y1;
+  if (!_worker.joinable()) return put(p);
+  const uint32_t n = _put.load(std::memory_order_relaxed);
+  _ring[n % kParts] = p;
+  _put.store(n + 1, std::memory_order_release);
+  _put.notify_one();
+}
+
+void FieldFrames::put(const Part &p) {
+  const int A = _std->window.lines, y1 = p.y1;
+  const bool upper = p.field == 1;
   const uint8_t *f = (upper ? _b : _a).data();
   uint8_t *frame = _frame.now->data();
-  for (int y = _part_y; y < y1; y++)
+  for (int y = p.y0; y < y1; y++)
     if (!_drawn[y >> 1]) _frame.keep(y, y + 1, static_cast<size_t>(_w) * 4);
-  if (pic.smooth_lines) {
+  if (p.smooth) {
     // (of the rows that are not black: the picture's first and last are its edges)
     const int top = _std->window.lit_from, rows = _std->window.lit_to - top;
     const size_t skip = static_cast<size_t>(_w) * top * 4;
-    _deint.smooth(f + skip, _drawn.data() + top, upper, _w, rows, frame + 2 * skip, _part_y - 2 * top, y1 - 2 * top);
+    _deint.smooth(f + skip, _drawn.data() + top, upper, _w, rows, frame + 2 * skip, p.y0 - 2 * top, y1 - 2 * top);
   } else {
     _deint.forget();
-    double_lines(f, _drawn.data(), _w, A, frame, _part_y, y1);
+    double_lines(f, _drawn.data(), _w, A, frame, p.y0, y1);
   }
-  const int y0 = _part_y;
-  _part_y = y1;
-  emit(y0, y1, times_of(y0, y1));
+  emit(p.y0, y1, times_of(p.y0, y1));
 }
 
 // When the field rows in frame lines [y0, y1) were taken (LineTimes: of the first and the last of them drawn)
@@ -325,11 +375,11 @@ void FieldFrames::emit(int y0, int y1, const LineTimes &t) {
   const int H = _std->window.frame_lines();
   const bool done = y1 >= H;
   if (done) {
-    _frames++;
+    _frames.store(_frames.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     _frame.finished();
   }
   if (!_sink) return;
-  const Frame f{_frame.now->data(), _w, H, y0, y1, t, _frame.rest()};
+  const Frame f{_frame.now->data(), _w, H, y0, y1, t, _frame.rest(), {}, _fields ? _field : -1};
   _sink(f);
   if (done && _keep) _frame.offer(_keep, f);  // kept: the next picture's lines below come from it
 }

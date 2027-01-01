@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The window's insides, shared by window.cpp (the picture, the OSD, the menu, the loop, what input does) and its two
-// display servers, window_wayland.cpp and window_x11.cpp.
+// display servers, window_wayland.cpp and window_x11.cpp, or the screen without one, window_kms.cpp.
 #pragma once
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
@@ -14,11 +14,14 @@
 
 #include "fine_lines.h"
 #include "gamepad.h"
+#include "gpu_frame.h"
 #include "hud.h"
 #include "menu.h"
 #include "osd.h"
 #include "own_battery.h"
 #include "painter.h"
+#include "picture_layer.h"
+#include "screen_mode.h"
 #include "window.h"
 
 namespace fpv {
@@ -27,11 +30,17 @@ namespace fpv {
 struct Host {
   virtual ~Host() = default;
   virtual EGLDisplay egl_display() = 0;
+  virtual EGLint visual() const { return 0; } // the EGLConfig has to have this EGL_NATIVE_VISUAL_ID (0: any)
   virtual EGLSurface egl_surface(EGLDisplay ed, EGLConfig cfg) = 0; // the window's, at the Impl's w x h
   virtual void resize() {}                                         // (to the Impl's new w x h)
   virtual void set_fullscreen(bool on) = 0;
   virtual void update_pointer() {} // (hidden over the picture at full screen)
   virtual void set_vsync(bool on) = 0;
+  // What the screen and the board can show, for the menu; empty: the system's business
+  virtual std::vector<ScreenMode> modes() { return {}; }
+  bool modes_new = false; // (set by the host: they are other ones since; the window asks again)
+  // 0 0 0: by itself; hz 0: the highest of that size. Impl's w and h are the new ones after it. False: refused, the one before stays
+  virtual bool set_mode(int, int, double) { return false; }
   // Swaps, with field's record (nullptr: no field in it) for the server to report on; returns the time it was swapped
   virtual double swap(const Shown *field) = 0;
   // Waits up to ms for the server's events (dispatched here) or, with want_field, the decoders' fd: true if a field
@@ -39,12 +48,20 @@ struct Host {
   virtual bool wait(int field_fd, bool want_field, int ms) = 0;
   virtual std::string about() const = 0; // "Wayland, presentation times, tearing control"
   virtual bool presents() const = 0;     // swap()'s records come back
+  virtual bool strips() const { return true; } // a picture in parts is of use without vsync: a drawing of each costs little
+  // The picture in a layer under the window, which is transparent there; null: none, the window draws it
+  virtual bool desktop() const { return true; }
+  virtual PictureLayer *layer() { return nullptr; }
+  virtual void layer_show() {}                   // what done() gave last: at the next refresh, where layer_at() says
+  virtual void layer_at(int, int, int, int) {}   // x, y, w, h in the window; w 0: nothing of it is to be seen
+  // ... and a finished picture in its own buffer into the same layer (gpu_frame.h), of whatever format that takes: at the next refresh, its hold
+  // kept until the display is done with it. The window's thread. False: not this one; s: for the report
+  virtual bool layer_put(const std::shared_ptr<GpuFrame> &, const Shown &) { return false; }
 };
 
 std::unique_ptr<Host> wayland_host(Window::Impl &p, bool fullscreen); // throws with no compositor
 std::unique_ptr<Host> x11_host(Window::Impl &p, bool fullscreen);     // ... with no X server
-
-struct GpuFrame;
+std::unique_ptr<Host> kms_host(Window::Impl &p);                      // ... with no screen, or another program on it
 
 struct Window::Impl {
   bool vsync, fullscreen; // fullscreen: as asked; is_fs: as the server has it
@@ -69,6 +86,10 @@ struct Window::Impl {
   bool import(std::shared_ptr<GpuFrame> f); // false: the driver does not take it
   // The figures as OSD characters (osd.h): their grid, its layer, and the layer's texture (as far as it was taken)
   GLuint osd_prog = 0, osd_tex = 0;
+  bool under = false; // the picture is in the display's layer (Host::layer): the window has a hole there
+  bool unseen = false; // pictures come that neither the display nor the graphics chip takes (NV12 with no layer for it)
+  bool game_told = false; // ... or a game's, said once
+  int shape_w = 0, shape_h = 0; // a GpuFrame's own (0: 4:3 or 16:9)
   hdz::Osd osd_grid;
   std::vector<osd::Box> osd_boxes; // (where it has characters)
   kp::OsdLayer osd_layer;
@@ -91,6 +112,7 @@ struct Window::Impl {
   bool waiting = false; // vsync: the server has not taken the last present yet
   Settings *s = nullptr;
   std::unique_ptr<Menu> menu;
+  std::unique_ptr<ScreenModes> screen; // (empty where the system sets them)
   bool dirty = false;
   const void *dragging = nullptr; // who (a seat) has the button down on the menu (its slider follows that pointer only)
   const void *clicked = nullptr;  // ... clicked on the picture last, when (ms), for a double click
