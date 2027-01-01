@@ -106,6 +106,7 @@ private:
   PictureLayer *_layer = nullptr;
   uint8_t *_rows = nullptr; // the picture in hand goes there, its rows [0, _in_layer) have
   int _in_layer = 0;
+  enum class Way { Window, Layer, None } _way = Way::Window; // where the field in hand goes, from its first row on (None: the layer changed in its midst)
   double _began = 0;        // (its first row's capture time)
   bool into_layer(const kp::Frame &f, int only); // (under _m)
   uint32_t _gave = 0;        // the adapters that have given whole fields, a bit each
@@ -255,7 +256,21 @@ private:
   void drain(); // (_thread) wait until _decoder has done every job
   void note_picture(); // (_decoder) picture_db from _q
   void note_stats(const kp::DecoderStats &s); // stats()
-  FmSound _fm; // (_thread)
+  FmSound _fm; // (_thread; an AIC8800D80's: _sound_thread)
+  // An AIC8800D80's sound on a thread of its own: on its small processor _thread has the whole of a core to do without it. What _thread has for it
+  struct Heard {
+    std::vector<float> d; // the discriminator's output, a copy: the Sound filter works in place
+    size_t lost = 0;      // samples missing before it
+    double t_end = 0;
+  };
+  void hear(const float *d, size_t n, size_t lost, double t_end); // the sound out of it, to the Picture
+  void sound_thread();
+  std::mutex _hm; // the two queues and _hstop
+  std::condition_variable _hcv;
+  std::deque<Heard> _heard, _hspare;
+  bool _hstop = false;
+  size_t _unheard = 0; // (_thread) samples that were not given to it, since the last that were
+  std::thread _sound_thread;
   SoundTrap _trap; // (_thread)
   std::vector<float> _sorted;
   std::mutex _jm;

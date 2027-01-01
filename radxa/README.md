@@ -105,7 +105,11 @@ filters for it (demod() -90 ms, 0.2 dB worse at 1 dB, 0.1 better at 5 and 3), 10
 
   The middle depends on how the fields fall on the refreshes (10 ms apart). So a weak signal is in real time, with little to spare: demod and decode are
   one thread each and nearly full, and at a lower clock (heat) they would not do. At 5 dB 50 blocks were skipped once, as the stopped sound card was opened
-  again; why it stopped is not known. Not in it: fading, a moving transmitter, interference.
+  again. (The kernel stops the stream on purpose when a screen is plugged in or its mode is set, hdmi-codec.c: it is opened again after 0.2 s now.) Not in it: fading, a moving transmitter, interference.
+  Since then the sound's decoder has a thread of its own (`Adapter::sound_thread`), and hears the buffer that the Sound filter leaves: at 5 dB demod 73,
+  decode 89, draw 81, weave 45, sound 32; 50 pictures a second, 99 % within 31 ms. All of it together is no less work, and decode is the limit now.
+  The clocks, tried at 5 dB (`devfreq`, `cpufreq`): the memory is at its highest by itself; held there, or the graphics chip or the processor at theirs,
+  nothing changes that can be seen. Tried and dropped: the sound's mixer in two steps (as many multiplications, 206 ms in place of 212).
 - **Digital, for later**: the board has Rockchip's `librockchip_mpp` and no GStreamer element for it. waybeam-hub shows the way: the decoder writes
   NV12 pictures straight into the display's buffers, no copy at all. `Screen` needs a second kind of buffer for that.
 

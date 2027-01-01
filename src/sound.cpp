@@ -8,6 +8,8 @@
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
 
+#include <unistd.h>
+
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -109,24 +111,25 @@ void Sound::close() {
 
 void Sound::run() {
   using Clock = std::chrono::steady_clock;
-  // A screen's sound goes with its picture: another mode, or the cable out, stops the sound card, and alsasink goes on asking it without a
-  // pause (MEASURED on a Radxa Zero 3W: a whole core). Nothing tells of it but the kernel's word on the card: it is opened again then
-  double looked = 0;
+  // A screen's sound goes with its picture: the kernel stops the stream whenever a screen is plugged in or its mode is set, "to notify user to
+  // re-open" (hdmi-codec.c), and alsasink goes on asking it without a pause (MEASURED on a Radxa Zero 3W: a whole core). It is opened again then
+  double looked = 0, reopened = 0;
   int stood = 0;
   const auto stands = [&] {
     const double now = steady_s();
-    if (!_alsa || now < looked + 0.3)
+    if (!_alsa || now < looked + 0.1)
       return false;
     looked = now;
-    bool stopped = false; // (whichever card it is: one that nobody plays on says "closed")
+    bool stopped = false;
     for (int card = 0; card < 4; card++)
       for (int pcm = 0; pcm < 4; pcm++) {
-        std::string state;
-        std::getline(std::ifstream("/proc/asound/card" + std::to_string(card) + "/pcm" + std::to_string(pcm) + "p/sub0/status"), state);
-        stopped |= state == "state: SETUP";
+        std::ifstream in("/proc/asound/card" + std::to_string(card) + "/pcm" + std::to_string(pcm) + "p/sub0/status");
+        std::string state, owner, colon, id;
+        if (std::getline(in, state) && state == "state: SETUP" && in >> owner >> colon >> id) // (ours: one of our threads opened it)
+          stopped |= access(("/proc/self/task/" + id).c_str(), F_OK) == 0;
       }
     stood = stopped ? stood + 1 : 0;
-    return stood >= 4;
+    return stood >= 2;
   };
   Clock::time_point next; // (after a failure: again in 5 s)
   while (!_stop) {
@@ -159,8 +162,13 @@ void Sound::run() {
     }
     if (m)
       gst_message_unref(m);
-    if (!failed && stands())
-      std::fprintf(stderr, "sound: the sound card has stopped: opened again\n"), failed = true, stood = 0;
+    if (!failed && stands()) {
+      failed = true, stood = 0;
+      if (const double now = steady_s(); now > reopened + 5)
+        reopened = now, std::fprintf(stderr, "sound: the sound card has stopped: opened again\n");
+      else // (that did not help)
+        next = Clock::now() + std::chrono::seconds(5);
+    }
     if (failed)
       close();
   }
