@@ -1158,7 +1158,7 @@ float Menu::adapter_rows(Painter &p, Rect c, float y, const MenuState &st) {
   for (const AdapterRow &r : st.adapters) {
     divider(p, c, y);
     const bool card = r.kind == AdapterRow::Kind::Card, tx = card && r.video && _s.tx_port == kCardPlace;
-    const Job job = r.kind == AdapterRow::Kind::First ? Job::Picture : r.kind == AdapterRow::Kind::Elrs ? (_s.rx2 == Job::Elrs ? Job::Elrs : Job::Off) : !card ? (_s.digital || _s.rx2 == Job::Elrs ? _s.rx2 : Job::Picture) : tx ? Job::Picture : _s.card;
+    const Job job = r.kind == AdapterRow::Kind::First ? Job::Picture : r.kind == AdapterRow::Kind::Elrs ? (_s.rx2 == Job::Elrs ? Job::Elrs : Job::Off) : !card ? (_s.digital || _s.rx2 == Job::Elrs ? _s.rx2 : Job::Picture) : tx || (!_s.digital && !r.elrs && _s.card == Job::Elrs) ? Job::Picture : _s.card; // (the last: in Analog it has the picture, whatever it does elsewhere)
     const std::string video = card && !st.tx_ports.empty() ? "Spare" : "Video"; // (Spare: beside one on USB)
     const bool choice = job != Job::Elrs && (card ? !_s.digital || r.video : _s.digital && r.kind == AdapterRow::Kind::Second);
     const std::string words = job == Job::Elrs ? "ELRS" : job == Job::Off || (card && !choice) ? "Off" : video;
@@ -1192,9 +1192,10 @@ float Menu::elrs_source(Painter &p, Rect c, float y, const MenuState &st) {
     if (there || now == what)
       of.push_back(what), words.push_back(word);
   };
-  bool card = false, rx2 = false, only = false;
+  bool card = false, rx2 = false, only = false, picture = false; // (picture: the card has it, and keeps it when another is the source)
   for (const AdapterRow &r : st.adapters) {
     rx2 |= r.kind == AdapterRow::Kind::Second, only |= r.kind == AdapterRow::Kind::Elrs;
+    picture |= r.kind == AdapterRow::Kind::Card && !r.elrs && !_s.digital && !_s.simulator;
     // (not while it carries the digital link: that would be gone)
     card |= r.kind == AdapterRow::Kind::Card && r.elrs && !(_s.digital && r.video && (_s.tx_port == kCardPlace || st.tx_port == kCardPlace || (_s.card == Job::Picture && st.tx_ports.empty())));
   }
@@ -1202,7 +1203,7 @@ float Menu::elrs_source(Painter &p, Rect c, float y, const MenuState &st) {
   offer(kRx2, only ? "USB" : "RX2", rx2 || only);
   offer(kUart, "UART", true); // (also with none plugged in: once left it would be gone. Its words say so)
   const int at = static_cast<int>(std::find(of.begin(), of.end(), now) - of.begin());
-  const float h = choice_row(p, c, y, _s.simulator ? "Radio" : "Source", st.elrs_note + (_s.digital && rx2 ? "\nOn the ground: RX2 on or off can stop the picture for about 10 s" : ""), dp(74), words, at, [this, of](int i) {
+  const float h = choice_row(p, c, y, _s.simulator ? "Radio" : "Source", st.elrs_note + (_s.digital && rx2 ? "\nOn the ground: RX2 on or off can stop the picture for about 10 s" : ""), dp(74), words, at, [this, of, picture](int i) {
     const Of to = of[static_cast<size_t>(i)];
     if (_s.uart != (to == kUart))
       _s.stick_link = -1; // (it was for the other's sticks)
@@ -1210,7 +1211,7 @@ float Menu::elrs_source(Painter &p, Rect c, float y, const MenuState &st) {
     if (to == kRx2 || _s.rx2 == Job::Elrs)
       _s.rx2 = to == kRx2 ? Job::Elrs : Job::Picture;
     if (to == kCard || _s.card == Job::Elrs)
-      _s.card = to == kCard ? Job::Elrs : Job::Off;
+      _s.card = to == kCard ? Job::Elrs : picture ? Job::Picture : Job::Off;
     if (to == kCard && _s.tx_port == kCardPlace && !_s.simulator)
       _s.tx_port.clear(); // (never the one that transmits; the simulator's radio changes nothing of digital's)
     _s.save();

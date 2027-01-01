@@ -54,7 +54,7 @@ public:
         if (std::abs(late) < 5e-3)
           _lead = std::clamp(_lead + 0.1 * late, 1e-3, 0.02);
       }
-    } else if (!_waits.empty() && !_telling && t - _told > 0.01) { // (refused, in the middle of somebody's frame: the last one once more)
+    } else if (!_waits.empty() && !_telling && t - _told > 0.01) { // (refused, in the middle of somebody's frame: the last one once more. At 500 Hz the next tune comes before that)
       refused++, _again = _waits.back().mhz, _waits.clear(), _cv.notify_one();
     }
     _end = end;
@@ -84,6 +84,10 @@ private:
       ElrsHopper::Tune t{0, _again};
       if (!_todo.empty()) {
         const double at = _todo.front().by ? _off + static_cast<double>(_todo.front().by) / ElrsHopper::kFs - _lead : 0, wait = at - steady();
+        if (wait > 1) { // (by the numbers of a stream before this one)
+          _todo.pop_front();
+          continue;
+        }
         if (wait > (_again ? 5e-3 : 50e-6)) { // (time for the other first?)
           if (!_again) {
             _cv.wait_for(l, std::chrono::duration<double>(wait));

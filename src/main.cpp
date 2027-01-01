@@ -142,9 +142,6 @@ int main(int argc, char **argv) {
       const int mode = s.mode();
       const bool digital = mode == 1, trial = !analog.replay.empty() || !video_in.empty() || seconds > 0;
       analog.sim = mode == 2;
-      const bool lent = mode == 0 && card && !card->elrs_in_analog() && s.card == fpv::Job::Elrs; // (it has the picture there, and ExpressLRS again after it)
-      if (lent)
-        s.card = fpv::Job::Picture;
       using Clock = fpv::BoardClocks;
       const bool board = !win.desktop(); // (no time for a signal beside the game, and its clocks are ours to hold)
       const fpv::BoardClocks clocks(!board ? std::vector<Clock::Part>{} : mode == 2 ? std::vector{Clock::Graphics, Clock::Processor} : digital ? std::vector{Clock::Processor, Clock::Memory, Clock::VideoDecoder} : std::vector<Clock::Part>{}); // (Analog keeps them busy by itself)
@@ -174,8 +171,6 @@ int main(int argc, char **argv) {
         return fpv::run_analog(win, s, sound, recorder, &*game, uart, air, with, seconds, log, g_stop);
       };
       const std::string why = mode == 2 ? simulator() : digital ? fpv::run_digital(win, s, sound, recorder, card.get(), uart, air, video_in, analog.adapters, seconds, log, g_stop) : fpv::run_analog(win, s, sound, recorder, card.get(), uart, air, analog, seconds, log, g_stop);
-      if (lent && s.card == fpv::Job::Picture)
-        s.card = fpv::Job::Elrs;
       if (!why.empty() && why != said)
         std::fprintf(stderr, "%s: %s\n", mode == 2 ? "simulator" : digital ? "digital" : "analog", why.c_str());
       said = why;

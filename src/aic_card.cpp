@@ -55,7 +55,7 @@ bool AicCard::there() {
   return false;
 }
 
-AicCard::AicCard() : Card("AIC8800D80", "AIC", "the whole band, 20 MHz at a time"), _feed(new PciFeed), _sink(std::make_shared<BankSink>()) { // (not cleared: its room for banks is never touched)
+AicCard::AicCard() : Card("AIC8800D80", "AIC", "the whole band, 20 MHz at a time: it follows ExpressLRS 3, not 4"), _feed(new PciFeed), _sink(std::make_shared<BankSink>()) { // (not cleared: its room for banks is never touched)
   _feed->want_hz = 5805e6, _feed->want_igi = -1, _feed->put = 0;
 }
 
@@ -161,7 +161,7 @@ void AicCard::run() {
       const bool hops = mhz == ElrsHopper::kHome;
       if (!hops)
         tuner.reset();
-      else if (!tuner && b.mhz == mhz) {
+      else if (!tuner && b.mhz == mhz && b.gain == gain) {
         tuner.emplace(rx), gen++, at = 0;
         const std::lock_guard l(_m);
         _hops.clear();
@@ -191,7 +191,7 @@ void AicCard::run() {
         asked = t;
         b.mhz != mhz ? rx.hop_now(mhz) : rx.set_gain(gain);
       }
-      if (b.mhz != mhz) // (from before the hop)
+      if (b.mhz != mhz || hops) // (from before the hop, or before the gain)
         continue;
       if (b.mhz != at || b.sample < next)
         gen++, seq = 0, at = b.mhz;
