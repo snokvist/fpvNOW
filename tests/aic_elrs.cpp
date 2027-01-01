@@ -60,7 +60,7 @@ int main(int argc, char **argv) try {
   FILE *log = argc > 3 ? std::fopen(argv[3], "w") : nullptr;
   const int link = argc > 4 ? static_cast<int>(std::strtol(argv[4], nullptr, 16)) : -1;
   Rx rx;
-  rx.start({.mhz = ElrsHopper::kHome, .in_place = !std::getenv("AGAIN"), .renew = fpv::kAicRenew}); // (AGAIN=1: each tune by a new start of the recorder)
+  rx.start({.mhz = ElrsHopper::kHome, .gain = std::getenv("GAIN") ? static_cast<unsigned>(std::atoi(std::getenv("GAIN"))) : 255, .in_place = !std::getenv("AGAIN"), .renew = fpv::kAicRenew}); // (AGAIN=1: each tune by a new start of the recorder; GAIN=0 .. 15: fixed)
   ahead();
   {
     fpv::AicTuner tuner(rx, true);
