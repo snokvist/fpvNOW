@@ -22,6 +22,7 @@ public:
 private:
   int _fd = -1;
   uint64_t _down = 0; // a bit for each of kPins (panel.cpp)
+  double _rest[8] = {}; // no change of it counts before then: contacts bounce
   PadKeys _keys;
 };
 

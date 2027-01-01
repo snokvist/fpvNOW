@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The window with no desktop at all (window_impl.h): the whole screen of a small board, by Linux's own interface to the display
 // (KMS, atomic) and OpenGL ES on its buffers (GBM). Each picture goes up at the next refresh, the newest one where several are ready,
-// and the display says when. Keys: a keyboard, a remote over HDMI, and the board's front panel (panel.h); no pointer.
+// and the display says when. A screen that is switched on or plugged in later, or another one, gets its own mode then. Keys: a keyboard, a remote over HDMI, and the board's front panel (panel.h); no pointer.
 #include "decode.h"
 #include "panel.h"
 #include "window_impl.h"
@@ -10,9 +10,11 @@
 #include <fcntl.h>
 #include <gbm.h>
 #include <linux/input.h>
+#include <linux/netlink.h>
 #include <poll.h>
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
@@ -131,11 +133,19 @@ struct Kms : Host {
   };
   EGLConfig cfg = nullptr;
   Frame on, next, ready; // on the screen; given to the display for the next refresh; for the one after
+  int plugs = -1;        // the kernel's word of a screen plugged in or out
+  bool known = false;    // the screen has said what it is
+  double look_at = 0;    // (steady_s) ask it again then
+  struct {
+    int w = 0, h = 0;
+    double hz = 0;
+  } asked;               // set_mode()'s last
   double tried = 0;      // the display refused a picture then (steady_s)
 
   Kms(Impl &impl) : p(&impl) {
     try {
       find_screen();
+      hear_of_plugs();
       gbm = gbm_create_device(fd);
       if (!gbm)
         throw std::runtime_error("the display has no graphics driver (GBM)");
@@ -148,6 +158,8 @@ struct Kms : Host {
       throw;
     }
     p->is_fs = p->active = true;
+    if (!known)
+      look_at = steady_s() + 1;
   }
   ~Kms() override { done(); }
   // (after EGL is gone, and with it the surface's buffers: their framebuffers went with them, which leaves the screen dark)
@@ -158,8 +170,49 @@ struct Kms : Host {
       gbm_bo_destroy(black);
     if (gbm)
       gbm_device_destroy(gbm);
+    if (plugs >= 0)
+      close(plugs);
     if (fd >= 0)
       close(fd);
+  }
+
+  void hear_of_plugs() {
+    plugs = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
+    sockaddr_nl a{};
+    a.nl_family = AF_NETLINK, a.nl_groups = 1;
+    if (plugs >= 0 && bind(plugs, reinterpret_cast<const sockaddr *>(&a), sizeof a) != 0)
+      close(plugs), plugs = -1;
+  }
+  // The screen's modes, asked of it anew. False: none is there
+  bool read_modes() {
+    drmModeConnector *k = drmModeGetConnector(fd, connector);
+    const bool there = k && k->connection == DRM_MODE_CONNECTED && k->count_modes > 0;
+    if (there)
+      _modes.assign(k->modes, k->modes + k->count_modes), known = k->mmWidth > 0; // (its size comes with its own data only)
+    drmModeFreeConnector(k);
+    return there;
+  }
+  // Something was plugged, or the screen has not said yet what it is (a few kinds say nothing while they wake up; the kernel then offers
+  // the modes that every screen has)
+  void look(double at, bool plugged) {
+    look_at = at + 3;
+    const bool was = known;
+    const std::vector<drmModeModeInfo> before = _modes;
+    if (!read_modes()) {
+      look_at = 0; // (out: until something is plugged in)
+      _modes = before;
+      return;
+    }
+    sort_modes();
+    if (known)
+      look_at = 0;
+    if (!plugged && known == was)
+      return;
+    drop(ready, 0);
+    settle();
+    if ((asked.w || asked.hz > 0) ? !change(asked.w, asked.h, asked.hz) && !change(0, 0, 0) : !change(0, 0, 0))
+      std::fprintf(stderr, "screen: none of its modes works: %s\n", std::strerror(errno));
+    std::fprintf(stderr, "screen: %s\n", about().c_str());
   }
 
   // The first screen that is connected, on whatever card (a board's display and its graphics chip are two)
@@ -178,7 +231,7 @@ struct Kms : Host {
               if (drmModeEncoder *enc = drmModeGetEncoder(fd, k->encoders[e])) {
                 for (int i2 = 0; i2 < res->count_crtcs && !crtc; i2++)
                   if (enc->possible_crtcs >> i2 & 1)
-                    connector = k->connector_id, crtc = res->crtcs[i2], pipe = i2, _modes.assign(k->modes, k->modes + k->count_modes);
+                    connector = k->connector_id, crtc = res->crtcs[i2], pipe = i2, _modes.assign(k->modes, k->modes + k->count_modes), known = k->mmWidth > 0;
                 drmModeFreeEncoder(enc);
               }
           drmModeFreeConnector(k);
@@ -301,6 +354,7 @@ struct Kms : Host {
     return v;
   }
   bool set_mode(int w, int h, double rate) override {
+    asked = {w, h, rate};
     // (what is on already: no dark screen for it)
     for (const drmModeModeInfo &m : _modes)
       if ((!w || (m.hdisplay == w && m.vdisplay == h)) && (rate <= 0 || std::fabs(hz(m) - rate) <= 0.02)) {
@@ -308,13 +362,18 @@ struct Kms : Host {
           return true;
         break;
       }
-    // (a picture on its way to the screen first: with it the display refuses another mode)
     drop(ready, 0);
+    settle();
+    return change(w, h, rate);
+  }
+  void settle() { // a picture on its way to the screen: with it the display refuses another mode
     for (int i = 0; i < 20 && next.bo; i++) {
       pollfd f{fd, POLLIN, 0};
       if (poll(&f, 1, 20) > 0)
         events();
     }
+  }
+  bool change(int w, int h, double rate) {
     if (!try_modes(w, h, rate))
       return false;
     drop(on, 1), drop(next, 0);
@@ -426,11 +485,21 @@ struct Kms : Host {
     f.push_back({fd, POLLIN, 0});
     f.push_back({want_field ? field_fd : -1, POLLIN, 0});
     f.push_back({panel.fd(), POLLIN, 0});
+    f.push_back({plugs, POLLIN, 0});
     keyboards.add_to(f);
     poll(f.data(), f.size(), ms);
     if (f[0].revents & POLLIN)
       events();
-    if (std::any_of(f.begin() + 3, f.end(), [](const pollfd &x) { return x.revents != 0; }))
+    bool plugged = false;
+    if (f[3].revents & POLLIN) {
+      char word[4096];
+      ssize_t n;
+      while ((n = recv(plugs, word, sizeof word, 0)) > 0) // (strings, one after the other)
+        plugged |= memmem(word, static_cast<size_t>(n), "HOTPLUG=1", 9) != nullptr;
+    }
+    if (const double at = steady_s(); plugged || (look_at > 0 && at >= look_at))
+      look(at, plugged);
+    if (std::any_of(f.begin() + 4, f.end(), [](const pollfd &x) { return x.revents != 0; }))
       keyboards.read(*p);
     if (p->menu)
       for (const unsigned k : panel.read(steady_s()))
