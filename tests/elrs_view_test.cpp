@@ -302,6 +302,28 @@ int main() {
     v.show(o, u, "Listening."), hear(as4);
     CHECK(u.elrs_link == as4 && u.stick_link == as4);
   }
+  { // for Record on arm: armed or not, of the picked link only (of none picked: the one shown can be another pilot's), and not once it is lost
+    fpv::Air air;
+    fpv::ElrsView v(uart, air);
+    fpv::Settings u;
+    u.ground_osd = false; // (nothing to do with what is shown)
+    const auto armed = [&] {
+      fpv::Overlay o;
+      v.show(o, u, "Listening.");
+      return o.armed;
+    };
+    CHECK(!armed());
+    show(v, u, 1, true);
+    CHECK(!armed());
+    u.elrs_link = 0x4321;
+    CHECK(!armed());
+    u.elrs_link = kSeed;
+    CHECK(armed() == std::optional(true));
+    show(v, u, 1, false);
+    CHECK(armed() == std::optional(false));
+    g_now += 8, v.links.add({}, g_now, 80);
+    CHECK(!armed());
+  }
   { // the receiver on a serial port moves the menu, whatever the system clock says
     const int radio = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
     grantpt(radio), unlockpt(radio);
@@ -338,6 +360,9 @@ int main() {
     };
     CHECK(hold(false, 1) + hold(true, 1) + hold(false, 6) == 0); // (the throttle has to be low for five seconds)
     CHECK(hold(true, 0.3) == 1 && hold(false, 0.3) == 0);
+    fpv::Overlay seen;
+    v.show(seen, u, "");
+    CHECK(seen.armed == std::optional(false)); // (one receiver: no link to pick)
     for (const double by : {5.0, -900.0}) { // (set: nothing starts anew)
       g_now += by, g_boot -= by;
       CHECK(hold(true, 0.3) == 1 && hold(false, 0.3) == 0);

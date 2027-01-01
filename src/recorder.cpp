@@ -35,6 +35,9 @@ constexpr double kBehindS = 0.2;    // no sound for this long: silence, as the f
 constexpr double kPacketS = 0.02;    // digital sound: a packet
 constexpr double kMarkS = 2;        // the places to start from (seeking) marked here: this far apart (h265parse marks a stream's own)
 
+constexpr int64_t kLeast = 200'000'000; // free on the disk: with less a recording ends, its file whole, and the system still has some
+constexpr double kRateS = 10, kLowS = 300; // how large it gets is known after so long; room for less than this: said all the time
+
 std::string folder() {
   const char *videos = g_get_user_special_dir(G_USER_DIRECTORY_VIDEOS), *home = std::getenv("HOME");
   return (videos ? std::string(videos) : std::string(home ? home : ".") + "/Videos") + "/fpvNOW";
@@ -53,6 +56,18 @@ std::string new_file() {
   for (int i = 2; std::filesystem::exists(path, ec); i++)
     path = dir + name + " " + std::to_string(i) + ".mkv";
   return path;
+}
+
+int64_t disk_room() {
+  std::error_code ec;
+  std::filesystem::create_directories(folder(), ec);
+  const auto s = std::filesystem::space(folder(), ec);
+  return ec ? -1 : static_cast<int64_t>(s.available);
+}
+
+std::string span(double s) {
+  const int min = static_cast<int>(s / 60);
+  return min < 1 ? "under 1 min" : min < 100 ? std::to_string(min) + " min" : std::to_string(min / 60) + " h";
 }
 
 GstBuffer *buffer(std::vector<uint8_t> data, double at) { // (kept, not copied)
@@ -79,7 +94,7 @@ void Recorder::toggle(bool wide) {
   if (on())
     return end();
   std::lock_guard l(_m);
-  _on = true, _wide = wide, _began = 0, _said.clear();
+  _on = true, _wide = wide, _began = 0, _left = -1, _said.clear();
 }
 
 void Recorder::end() {
@@ -102,7 +117,8 @@ Recorder::State Recorder::state() const {
   const int s = _began > 0 ? std::max(0, static_cast<int>(now - _began)) : 0;
   char clock[16];
   std::snprintf(clock, sizeof clock, "%d:%02d", s / 60, s % 60);
-  return {_on ? clock : "", steady_s() - _said_at < 6 ? _said : ""};
+  const bool low = _on && _left >= 0 && _left < kLowS;
+  return {_on ? clock : "", low || (_on && _left >= 0 && steady_s() - _left_at < 6) ? span(_left) + " left" : "", low, steady_s() - _said_at < 6 ? _said : ""};
 }
 
 void Recorder::say(const std::string &what) {
@@ -163,7 +179,7 @@ void Recorder::run() {
           close();
         else
           say("Nothing recorded: no picture came");
-        _had_sound = false;
+        _had_sound = false, _rate = 0;
       }
     }
     l.lock();
@@ -186,6 +202,8 @@ void Recorder::write(Item &i) {
   }
   if (!_pipe)
     return;
+  if (!look_for_room(i.t))
+    return give_up("the disk is full. What there is so far is saved");
   // What the disk or the encoder has not taken yet stays here (then in the queue: kRoom)
   while ((why = bus_error(_pipe)).empty() && gst_app_src_get_current_level_bytes(GST_APP_SRC(_video)) > (32 << 20) && !stopping())
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -217,6 +235,29 @@ bool Recorder::full() const {
   return !ec && size > _most;
 }
 
+// Every 2 s: false: there is too little to go on. Else how long it will last, by how large the file has got
+bool Recorder::look_for_room(double t) {
+  if (std::abs(t - _looked) < 2)
+    return true;
+  _looked = t;
+  const int64_t free = room ? room() : disk_room();
+  if (free < 0)
+    return true;
+  if (free < kLeast)
+    return false;
+  std::error_code ec;
+  if (const auto size = std::filesystem::file_size(_path, ec); !ec && size > 0 && _last - _t0 >= kRateS)
+    _rate = static_cast<double>(size) / (_last - _t0);
+  if (_rate <= 0)
+    return true;
+  const double left = static_cast<double>(free - kLeast) / _rate;
+  std::lock_guard l(_m);
+  if (_left < 0)
+    _left_at = steady_s();
+  _left = left;
+  return true;
+}
+
 void Recorder::silence(double until) {
   while (_sound_next + _piece <= until)
     push_sound(_silence);
@@ -243,6 +284,8 @@ bool Recorder::open(const Item &first, std::string &why) {
   } catch (const std::exception &e) {
     return why = e.what(), false;
   }
+  if (const int64_t free = room ? room() : disk_room(); free >= 0 && free < kLeast)
+    return why = "the disk is full", false;
   std::string p = "appsrc name=video format=time block=false max-bytes=0 caps=";
   if (raw) {
     const int fps = first.height > 500 ? 50 : 60, aw = wide ? 16 : 4, ah = wide ? 9 : 3; // (PAL: 576 lines; NTSC: 484)
@@ -280,6 +323,7 @@ bool Recorder::open(const Item &first, std::string &why) {
     _pipe = nullptr;
     return false;
   }
+  _looked = first.t;
   _video = gst_bin_get_by_name(GST_BIN(_pipe), "video");
   _sound = sound ? gst_bin_get_by_name(GST_BIN(_pipe), "sound") : nullptr;
   _had_sound = sound;
@@ -350,7 +394,7 @@ void Recorder::give_up(const std::string &why) {
   }
   if (_pipe)
     close();
-  _had_sound = false;
+  _had_sound = false, _rate = 0;
   say("Recording stopped: " + why); // (over what close() said)
 }
 
@@ -361,6 +405,10 @@ bool Recorder::stopping() const {
 
 void show_recording(Overlay &o, const Recorder::State &r) {
   o.recording = o.menu.recording = r.clock;
+  if (!r.left.empty())
+    o.recording += " \xc2\xb7 " + r.left;
+  if (r.low)
+    o.menu.detail = "The disk is nearly full: " + r.left;
   if (!r.said.empty())
     o.status = o.menu.detail = r.said;
 }

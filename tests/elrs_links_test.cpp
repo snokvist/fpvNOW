@@ -94,6 +94,45 @@ static void battery() {
   CHECK(b.link().battery && b.link().amps == 0 && b.link().mah == 0 && !b.link().metered && !b.link().gauged);
 }
 
+// Its receiver silent while the radio goes on, as with the quad's battery out: what it said is not shown as if it were of now, and after a battery swap
+// nothing of the old one is. A pause as at the slowest telemetry (2.6 s), and the clock set back: nothing goes
+static void silent() {
+  Air a(250);
+  const auto frame = [&](const std::string &f) {
+    for (size_t at = 0, k = 1; at < f.size(); at += 5, k++)
+      a.send(at + 5 >= f.size() ? 0 : static_cast<int>(k), f.substr(at, 5));
+  };
+  const auto volts = [&](int dv) { frame(crsf_frame('\x08', std::string{0, static_cast<char>(dv), 0, 50, 0, 1, 0, 60})); };
+  const auto sticks = [&](double seconds) {
+    for (const double end = a.t + seconds; a.t < end;) {
+      studio::elrs::Packet p{};
+      p.t = p.t_utc = a.t += 0.02, p.rate_hz = 250, p.seed = 0x1234, p.type = kSticks, p.ota = 3;
+      fpv::g_now = a.t, a.links.add({p}, a.t, 80);
+    }
+  };
+  fpv::g_now = a.t;
+  volts(164), frame(mode_frame("ACRO")), a.send(0, "", true);
+  for (int i = 0; i < 20; i++)
+    sticks(2.6), a.send(0, "", true);
+  CHECK(a.link().heard && a.link().battery && a.link().metered && a.link().mode == "ACRO" && !a.link().mode_old);
+  sticks(14);
+  CHECK(a.link().heard && a.link().battery);
+  sticks(2);
+  fpv::ElrsLink l = a.link();
+  CHECK(!l.lost && l.seen > 0 && !l.heard && !l.battery && !l.gauged && !l.metered && l.mode_old);
+  CHECK(l.mode == "ACRO"); // (the sticks stay off the menu of a quad that flew when it was last heard: stick_nav.h)
+  a.send(0, "", true); // it answers again: nothing of before comes back with it
+  l = a.link();
+  CHECK(l.heard && l.lq == 99 && !l.battery && l.mode_old);
+  volts(120), frame(mode_frame("OK"));
+  l = a.link();
+  CHECK(l.battery && std::abs(l.volts - 12) < 0.01 && std::abs(l.most_volts - 12) < 0.01 && l.mode == "OK" && !l.mode_old);
+  a.t -= 3600, sticks(5);
+  CHECK(a.link().heard && a.link().battery);
+  sticks(12);
+  CHECK(!a.link().heard && !a.link().battery);
+}
+
 // The clock set back by an hour while a link is heard: its share of packets stays right, and it is lost when it goes, not an hour later
 static void clock_back() {
   fpv::ElrsLinks links;
@@ -390,6 +429,7 @@ int main() {
   named();
   channels();
   battery();
+  silent();
   clock_back();
   turns();
   fpv::g_now = 1000;

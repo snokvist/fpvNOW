@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -35,9 +36,12 @@ public:
   void picture(std::vector<uint8_t> rgbx, int width, int height, double t); // analog: a whole field
   struct State {
     std::string clock; // "0:12": the file so far; "": not recording
+    std::string left; // "42 min left": what the disk has room for, for some seconds once that is known, and as it gets
+    bool low = false; // ... little
     std::string said; // where it was saved, or what went wrong: for a few seconds
   };
   State state() const;
+  std::function<int64_t()> room; // (a test's) bytes free on its disk, -1: not known; none: as it is
 
 private:
   struct Item {
@@ -56,6 +60,7 @@ private:
   void give_up(const std::string &why); // (the recording ended, by itself)
   bool jumped(double t) const { return t < _last - 1 || t > _last + 60; }
   bool full() const;
+  bool look_for_room(double t);
   void silence(double until);
   void push_sound(std::vector<uint8_t> piece, double later = 0);
   bool stopping() const;
@@ -70,11 +75,14 @@ private:
   std::string _said;
   double _said_at = 0;
   bool _gaps = false; // no room for some of it
+  double _left = -1;  // the disk has room for so many seconds more; -1: not known yet
+  double _left_at = 0; // since when this recording knows it (steady_s)
   // _thread's: the file
   GstElement *_pipe = nullptr, *_video = nullptr, *_sound = nullptr;
   std::string _path, _format;
   const uint64_t _given;               // (the constructor's)
   uint64_t _most = 0;                  // this file's (0: no limit)
+  double _looked = 0, _rate = 0;       // for room, last (a picture's time); bytes a second, once there is enough to tell
   double _t0 = 0, _last = 0;           // its first picture, its last
   bool _had_sound = false;             // this recording's file before had sound: so has the next, which can begin before the sound is back
   std::vector<uint8_t> _silence;       // a piece of its sound without any

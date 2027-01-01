@@ -702,6 +702,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     const double t = steady_s();
     held += static_cast<float>(1 - std::exp((held_at - t) / 2)) * (std::max(lock, 0.f) - held), held_at = t;
     seen = seen || held >= 0.35f;
+    if (air.recording.step(s.rec_on_arm && !o_sim, o.armed, recorder.on(), boot_s()))
+      actions.record();
     show_recording(o, recorder.state());
     return o;
   };
@@ -797,6 +799,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   adapters.clear();
   sound.set(Sound::Of::Off);
   recorder.end();
+  air.recording.cut();
   return why;
 }
 
