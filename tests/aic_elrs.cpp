@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // By hand, on a board with an AIC8800D80 that waybeam-sdr's sdr-up.sh has switched: ExpressLRS by it. Receives only. Root; fpvNOW must not have the chip.
 //   aic_elrs hops [N]         how evenly it is tuned at 2.4 GHz: N tunes (200), 20 ms apart, between 2411 and 2461 MHz. No radio is needed
-//   aic_elrs follow [S] [LOG] [LINK] a radio's packets for S seconds (20), as src/elrs_hopper.h follows it; LOG: each packet; LINK: the one to follow, as the text names it (28d4), none: the one heard most
+//   aic_elrs follow [S] [LOG] [LINK] a radio's packets for S seconds (20), as src/elrs_hopper.h follows it; LOG: each packet; LINK: the one to follow, as the text names it (28d4), none: the one heard most.
+//     CHANNELS=FILE: what fpvNOW would fly by (src/elrs_links.h): the system clock (s), the version, "armed" as the packet has it, and the 16 channels (172 .. 1811), one line for each time they are handed on
 #include <pthread.h>
 #include <time.h>
 
@@ -20,20 +21,17 @@
 
 #include "../src/aic_tuner.h"
 #include "../src/elrs_hopper.h"
-
-namespace studio {
-std::mutex &fftw_plan_mutex() { // (in fpvnow: src/elrs_links.cpp)
-  static std::mutex m;
-  return m;
-}
-} // namespace studio
+#include "../src/elrs_links.h"
 
 using fpv::ElrsHopper;
 using fpv::ElrsSlots;
 using Rx = wsdr::Aic8800Rx;
 constexpr double kFs = ElrsHopper::kFs;
 
-static double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+namespace fpv {
+double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); } // (in fpvnow: src/decode.cpp)
+} // namespace fpv
+using fpv::now_s;
 static double cpu_s() {
   timespec t;
   clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
@@ -81,6 +79,17 @@ int main(int argc, char **argv) try {
       }
     } else {
       ElrsHopper h;
+      fpv::ElrsLinks links;
+      FILE *flown = std::getenv("CHANNELS") ? std::fopen(std::getenv("CHANNELS"), "w") : nullptr;
+      const double clock = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count() - now_s();
+      const studio::elrs::Packet *its = nullptr;
+      links.wanted = link;
+      links.channels_to = [&](const fpv::RcChannels &c) {
+        std::fprintf(flown, "%.4f %d %d", clock + its->t_utc, its->ota, (its->bytes[6] & 0x80) != 0);
+        for (const int v : c.ch)
+          std::fprintf(flown, " %d", v);
+        std::fputc('\n', flown);
+      };
       std::vector<studio::elrs::Packet> pk;
       std::vector<int8_t> iq(2 * Rx::kPacket);
       uint64_t sticks = 0, tunes = 0;
@@ -101,7 +110,10 @@ int main(int argc, char **argv) try {
         for (ElrsHopper::Tune to; h.tune(to);)
           tuner.add(to), tunes++;
         work[state] += cpu_s() - c, span[state] += b.samples / kFs, worst = std::max(worst, now_s() - t);
+        links.followed = h.slots().follows();
         for (const auto &p : pk) {
+          if (flown)
+            its = &p, links.add({p}, t, 80);
           if (p.type == studio::elrs::kSticks && p.nonce >= 0) {
             longest = last > 0 ? std::max(longest, p.t - last) : 0, last = p.t, sticks++, lastn = p.nonce;
           }
@@ -117,6 +129,8 @@ int main(int argc, char **argv) try {
           std::fflush(stdout);
         }
       }
+      if (flown)
+        std::fclose(flown);
       const auto n = h.slots().counts();
       const auto share = [](uint64_t a, uint64_t b) { return b ? 100. * static_cast<double>(a) / static_cast<double>(b) : 0.; };
       std::printf("packets: %llu of %llu read (%.1f %%); first half %.1f %%, second %.1f %%; %llu of them sticks, the longest time without %.0f ms\n", static_cast<unsigned long long>(n.read), static_cast<unsigned long long>(n.slots), share(n.read, n.slots), share(half.read, half.slots),
