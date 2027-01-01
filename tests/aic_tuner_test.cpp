@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <deque>
 #include <random>
+#include <utility>
 
 #include "../src/aic_tuner.h"
 
@@ -20,6 +21,7 @@ struct Chip {
   double refuses = 0, waits = 0; // shares: not told whole, or in somebody's frame
   uint64_t sample = 0;
   int mhz = 2442, at_once = 0;
+  bool deaf = false; // the next hop_now() is lost, and what waits is done all the same: its digits came while the chip tuned
   bool share(double of) { return std::uniform_real_distribution<>(0, 1)(rng) < of; }
   bool hop_at(uint64_t by, double m) {
     if (later.size() >= 8)
@@ -29,7 +31,10 @@ struct Chip {
     return true;
   }
   bool hop_now(double m) {
-    later.clear(), at_once++;
+    at_once++;
+    if (std::exchange(deaf, false))
+      return true;
+    later.clear();
     if (!share(refuses))
       later.push_back({sample + 90000, static_cast<int>(m)});
     return true;
@@ -90,6 +95,22 @@ int main() {
     for (int i = 0; i < 100; i++)
       tuner.block(chip.next());
     CHECK(chip.mhz == 2462 && chip.at_once == n);
+  }
+  // The link is lost while a tune away waits, and the word to go home is: there in the end, and told no more then
+  {
+    Chip chip;
+    fpv::AicTunerOf<Chip> tuner(chip);
+    for (int i = 0; i < 20; i++)
+      tuner.block(chip.next());
+    tuner.add({chip.sample + 200000, 2462});
+    chip.deaf = true, tuner.add({0, 2442});
+    bool away = false;
+    for (int i = 0; i < 60; i++)
+      tuner.block(chip.next()), away = away || chip.mhz == 2462;
+    const int n = chip.at_once;
+    for (int i = 0; i < 100; i++)
+      tuner.block(chip.next());
+    CHECK(away && chip.mhz == 2442 && n == 2 && chip.at_once == n);
   }
   // By the numbers of a stream before this one: not done
   Chip chip;

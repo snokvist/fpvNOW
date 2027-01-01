@@ -127,7 +127,7 @@ int main(int argc, char **argv) try {
       std::printf("a block takes at most %.1f ms (it lasts %.2f); %.1f ms of samples lost in all, tunes and all; the last block came %.2f s before the end\n", 1e3 * worst, 1e3 * Rx::kPacket / kFs, 1e3 * static_cast<double>(lost) / kFs, now_s() - came);
     }
     say("the hole at a tune", tuner.holes), say("its end, later than asked for (earlier: -)", tuner.lates);
-    std::printf("%u tunes not done, %u not told\n", tuner.missed, tuner.untold);
+    std::printf("%u tunes late or not done, %u not told\n", tuner.missed, tuner.untold);
   }
   const auto s = rx.stop();
   std::printf("in place: %u tunes, %u waited for a frame, %u stretches, the recorder %d to %d from the count at their ends\n", s.placed, s.waited, s.stretches, s.off_min, s.off_max);
