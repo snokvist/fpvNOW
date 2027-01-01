@@ -173,6 +173,7 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
       if (v.cut && k % 50 == 7) CHECK(!s.ok);
       if (s.telemetry) CHECK(k % 8 == 0 || v.early > 0 || (v.slip && static_cast<double>(s.at) > 2.5 * fs)); // (one that has slipped: until it is found again)
       if (s.telemetry && v.slip && static_cast<double>(s.at) > (secs - 1.5) * fs) CHECK((k + v.slip) % 8 == 0);
+      if (v.slip && &s == &slots.back() && f.status().locks == 2) CHECK(s.nonce == static_cast<uint8_t>(k + v.slip)); // (from the slot of that sync packet on)
       if (first < 0) {
         first = k;
         if (v.soon) CHECK(s.ok || s.telemetry); // (none that it could not hear)
@@ -182,7 +183,7 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
         CHECK(!s.ok);
         continue;
       }
-      if (v.alternate && s.ok && s.type == kSticks) longest = low > 0 ? std::max(longest, static_cast<double>(s.at) - low) : 0, low = static_cast<double>(s.at);
+      if ((v.alternate || v.slip) && s.ok && s.type == kSticks) longest = low > 0 ? std::max(longest, static_cast<double>(s.at) - low) : 0, low = static_cast<double>(s.at);
       late_sticks += s.ok && s.type == kSticks && static_cast<double>(s.at) > (secs - 1) * fs;
       if (s.ok) { // said right after its end, not when its time is over
         CHECK(static_cast<double>(t + x.size()) - (1000 + (static_cast<double>(k) + (k % 3 - 1) * jitter / (m.slot_us * 1e-6)) * period + m.burst_s() * fs) < static_cast<double>(x.size()) + 0.1e-3 * fs);
@@ -211,6 +212,7 @@ static void follow(int rate, float weak, double ppm, bool away, const char *phra
   if (v.early > 0) CHECK(answered > 20);
   if (v.first == 4 && !v.next) CHECK(late_sticks > (v.alternate ? 0.3 : 0.4) * rate); // (every second slot at the least)
   if (v.alternate) CHECK(longest < 9 * period);
+  if (v.slip) CHECK(longest < 0.2 * fs); // (no search for its next sync packet)
   CHECK(sent > (v.early > 0 || v.restart || v.slip ? 0.2 : 0.4) * rate && read + (v.ratio == 2) + (v.cut ? sent / 40 : 0) >= (rate >= 333 || m.bytes == kFullBytes ? 0.97 * sent : sent)); // (packets before its first hop do not count. 333 and 500 Hz are at their limit in
   // this noise; and at 100 and 333 Hz some are not this link's)
   CHECK(jitter > 0 || std::abs(st.clock_ppm - ppm) < 8);
@@ -311,7 +313,8 @@ int main() {
         run([=] { follow(rate, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .early = early, .ratio = ratio}); });
   for (const int rate : {250, 333, 500}) run([=] { follow(rate, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .restart = true}); });
   // ... and 3.x, whose sync packets say the counter and the place too: begun anew, or one slot on (at 333 Hz nothing else shows it: no place in the CRC)
-  for (const int rate : {250, 333}) run([=] { follow(rate, 1, 0, false, "test phrase", 0, 8192, {}, {.restart = true}); }), run([=] { follow(rate, 1, 0, false, "test phrase", 0, 8192, {}, {.slip = 1}); });
+  for (const int rate : {250, 333}) run([=] { follow(rate, 1, 0, false, "test phrase", 0, 8192, {}, {.restart = true}); }), run([=] { follow(rate, 1, 0, false, "test phrase", 0, 8192, {}, {.slip = 1}); }),
+    run([=] { follow(rate, 1, 0, false, "test phrase", 0, 8192, {}, {.slip = 1, .soon = true}); }); // (that sync packet lies in a slot taken for its receiver's)
   run([] { follow(250, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .slip = 1}); });
   for (const int ota : {3, 4}) run([=] { follow(250, 1, 0, false, "test phrase", 0, 8192, {}, {.first = ota, .then = ota, .cut = true}); });
   run([] { follow(500, 1, 0, false, "test phrase", 0, 8192, {}, {.first = 4, .then = 4, .early = 0.02e-3, .ratio = -2}); });

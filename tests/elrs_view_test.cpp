@@ -268,6 +268,40 @@ int main() {
     u.set_mode(0), u.elrs_link = kSeed, type("other"), shown();
     CHECK(u.elrs_link == kSeed);
   }
+  { // a link that was picked, and its radio goes from ExpressLRS 3 to 4: by the same phrase it has another number then
+    fpv::Air air;
+    fpv::ElrsView v(uart, air);
+    fpv::Settings u;
+    const auto uid = studio::elrs::uid_of_phrase("mine");
+    const int as3 = ((uid[4] << 8 | uid[5]) ^ 3) & 0x3FFF, as4 = ((uid[4] << 8 | uid[5]) ^ 4 << 8) & 0x3FFF;
+    const auto hear = [&](int id) { show(v, u, 3, false, static_cast<uint16_t>(id)); };
+    u.elrs_link = u.stick_link = as3;
+    hear(as3), hear(kSeed);
+    CHECK(u.elrs_link == as3 && u.stick_link == as3); // (somebody else's: no)
+    for (int i = 0; i < 15; i++) { // (both at once: two radios, and the one that was picked stays)
+      show(v, u, 0.1, false, static_cast<uint16_t>(as3)), show(v, u, 0.1, false, static_cast<uint16_t>(as4));
+      CHECK(u.elrs_link == as3);
+    }
+    hear(as4);
+    CHECK(u.elrs_link == as4 && u.stick_link == as4 && v.links.wanted == as4);
+    hear(as3); // (and back)
+    CHECK(u.elrs_link == as3);
+    u.stick_link = kSeed, hear(as4); // (the menu is another one's)
+    CHECK(u.elrs_link == as4 && u.stick_link == kSeed);
+    // with the phrase typed the same, the menu too, and not by turns while the old number is still in the list
+    u.stick_link = as4, u.phrase = "mine", u.phrase_edits++;
+    for (const int id : {as3, as4, as3}) {
+      hear(id);
+      for (int i = 0; i < 40; i++) {
+        show(v, u, 0.025, false, static_cast<uint16_t>(id));
+        CHECK(u.elrs_link == id && u.stick_link == id);
+      }
+    }
+    g_now += 3, v.links.add({}, g_now, 80); // (both silent)
+    fpv::Overlay o;
+    v.show(o, u, "Listening."), hear(as4);
+    CHECK(u.elrs_link == as4 && u.stick_link == as4);
+  }
   { // the receiver on a serial port moves the menu, whatever the system clock says
     const int radio = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
     grantpt(radio), unlockpt(radio);

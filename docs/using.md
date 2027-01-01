@@ -97,7 +97,8 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
   An adapter shows the ExpressLRS 2.4 GHz links it hears (wsdr-studio's ELRS decoder):
   all of them hear the whole band, a MediaTek card as it is, the others folded into a sixteenth of the samples. **Of one link they read every packet at the moment it is due**: the one
   you picked, or the one heard most (when that one goes silent it is waited for, and another one is taken only after some 5 to 15 seconds: pick yours, and it stays yours). They need no binding phrase, but have to hear one of the link's sync packets and some of its hops first (some seconds). Its quad's answers are read the same way. The other links
-  are read when they are strong enough to be seen by themselves. Folded, everything on the band lies under the link, so a strong 2.4 GHz Wi-Fi nearby costs packets. A
+  are read when they are strong enough to be seen by themselves, and with the Radxa's own chip a part of the time, unless this tab is open: so the list says how strong they are, not how much of them is heard, and "Not heard for a while" after 7 s. When
+  your radio goes from ExpressLRS 3 to 4 or back, its link has another number: the one you picked goes along, once the old number is not heard any more. Folded, everything on the band lies under the link, so a strong 2.4 GHz Wi-Fi nearby costs packets. A
   click puts a link on the picture, with the **Ground OSD** on (its default; an analog quad's own OSD is in the video) (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
   about a fifth of a core with both antennas (a third on an MT7921, or on an MT7922 with an SDR driver from before 2026-12-29); more with several links on the air. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link

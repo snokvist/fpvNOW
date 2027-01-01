@@ -410,6 +410,12 @@ int main() {
     Bench e(false, 4);
     e.s.phrase = "abc", e.s.elrs_link = e.s.stick_link = 7, e.st.elrs_tab = true, e.st.elrs = {{7, "mine", "", true}, {8, "another", "", false}};
     e.m.show(4), e.draw();
+    CHECK(e.s.elrs_page); // (the others are listened to all of the time while the list is on the screen)
+    e.m.show(3), e.draw();
+    CHECK(!e.s.elrs_page);
+    e.m.show(4), e.draw(), e.m.not_drawn();
+    CHECK(!e.s.elrs_page);
+    e.m.show(4), e.draw();
     e.go("SDDDDDSU", true);
     CHECK(e.s.phrase == "abc" && e.s.elrs_link == 7);
     CHECK(e.s.stick_link == -1); // (the last they get to: their own switch)

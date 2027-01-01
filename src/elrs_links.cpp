@@ -193,8 +193,8 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
       continue;
     else // (set anew at the transmitter: nothing said before counts)
       l.other = 0, l.out.rate = p.rate_hz, l.out.mode.clear(), l.out.battery = l.out.gauged = l.out.metered = l.out.heard = false, l.out.most_volts = 0, l.frame.clear(), l.want = 1, l.gaps.clear(), l.unpacker.forget(), l.told = false, l.halves = 0, l.twelve = false;
-    if (p.t_utc > l.last + kLost)
-      l.unpacker.forget();
+    if (p.t_utc > l.last + kLost) // (nothing was heard: that there was no second set says nothing either)
+      l.unpacker.forget(), l.more = p.t_utc + kMore;
     const bool late = p.t_utc < l.last; // (the Scanner had it after the slot reader had the next one)
     l.last = std::max(l.last, p.t_utc);
     const int type = p.type;
@@ -241,7 +241,7 @@ std::vector<ElrsLink> ElrsLinks::list() {
   std::lock_guard<std::mutex> g(_m);
   // the links' clock: how far the scanning has got, or with none for half a second (stopped), the system's
   const double wall = now_s(), now = std::abs(wall - _fed_at) > 0.5 ? wall : _scanned;
-  const double lost = _channels >= 10 ? kLost : kLostFew; // (a 50 Hz link can be on unheard channels for seconds)
+  const int f = followed;
   std::vector<ElrsLink> v;
   for (auto o = _order.begin(); o != _order.end();) {
     State &l = _links[*o];
@@ -263,7 +263,7 @@ std::vector<ElrsLink> ElrsLinks::list() {
     l.out.ratio = l.told ? l.ratio : 0;
     const double own = l.out.ratio > 1 ? 1 - 1.0 / l.out.ratio : 1;
     l.out.seen = std::min(100, static_cast<int>(std::lround(100.0 * (own < 1 ? sent : static_cast<int>(l.recent.size())) / (2.0 * own * l.out.rate))));
-    l.out.lost = now - l.last > lost;
+    l.out.lost = now - l.last > (_channels >= 10 && (f < 0 || f == *(o - 1)) ? kLost : kLostFew); // (a 50 Hz link can be on unheard channels for seconds, and beside the one that is followed they are heard a part of the time)
     v.push_back(l.out);
   }
   return v;

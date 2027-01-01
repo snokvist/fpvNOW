@@ -329,10 +329,17 @@ static void channels() {
   CHECK(got.size() == 4 && links.list().at(0).sticks[0] == -1);
   sync4(333, 0), sync4(333, 0), sync4(333, 0), full4();
   CHECK(got.size() == 4);
-  t += 30;
+  t += 30; // (lost: the 11 s begin when it is back)
   for (int k = 0; k < 30; k++)
     full4();
   CHECK(got.size() == 4 && links.list().at(0).arm == -1);
+  sync4(333, 0);
+  for (int k = 0; k < 8; k++)
+    full4();
+  CHECK(got.size() == 4 && links.list().at(0).sticks[0] == -1);
+  for (int k = 0; k < 12; k++)
+    t += 1, full4();
+  CHECK(got.size() == 4);
   sync4(333, 0);
   for (int k = 0; k < 8; k++)
     full4();

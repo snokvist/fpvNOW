@@ -14,6 +14,7 @@ namespace {
 constexpr double kReach = 8.9;     // MHz to each side: as far as the receiver's own filter leaves it whole
 constexpr double kMargin = 0.2e-3; // s: before a packet begins it is there
 constexpr double kEvery = 10, kFor = 0.1; // s: so often, and so long, the Scanner hears a link that is followed without it
+constexpr double kOften = 0.25;            // s: ... with `scans`, for the others (made ones that were known already, at 50 Hz, were up to 3.3 s without a packet so, faster ones 1.5). All of the time took 39 % of a core on the board
 constexpr double kAlone = 1;               // s without a packet of the link: then the middle alone
 constexpr int kLowest = 2407, kHighest = 2472, kStep = 5;
 
@@ -70,7 +71,7 @@ void ElrsHopper::feed(const int8_t *iq, size_t n, uint64_t sample, double utc_en
   pk.clear();
   // (ExpressLRS 4: the Scanner knows a packet by the link's counter, which it goes on counting by its own clock: unchecked for two minutes that can be wrong, and a
   // link lost then is never found again if it sends no sync packets, as an armed radio with its telemetry at "Disarmed")
-  if (_slots.follows() < 0 || (!late && (scans || _t > _last + kMissed || std::fmod(_t, kEvery) < kFor)))
+  if (_slots.follows() < 0 || (!late && ((scans && all) || _t > _last + kMissed || std::fmod(_t, scans ? kOften : kEvery) < kFor)))
   {
     // (one that was followed a moment ago comes back anywhere: for that the fold is the better one, so by turns)
     const bool calm = _slots.follows() < 0 && _t > _heard + kAlone && (_t > _followed + 10 || std::fmod(_t, 1) < 0.5);
