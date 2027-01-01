@@ -11,7 +11,10 @@
 // On a small core decode() does not fit one thread (a Cortex-A55 at 1.8 GHz: 1.3 s of it for a second of PAL), and its
 // two halves are about as large as each other.
 //
-// With the thread: the sink and the keeper are called on it. No more than kAhead lines are in flight; the tracking
+// With the thread: the last of it, the fields into the frame with the sink and the keeper, has one of its own again (FieldFrames): on that
+// core the drawing with them was still a little more than one thread's.
+//
+// With the thread: the sink and the keeper are called on the last one. No more than kAhead lines are in flight; the tracking
 // waits for the drawing when they are, so the ring adds a millisecond to a picture's delay at the most (16 lines of
 // 64 us), and that only while the drawing is behind. What changes all the lines at once (a new standard, the lines
 // forgotten, a restart) waits until the drawing has caught up and is done by the caller itself.
@@ -23,6 +26,10 @@
 #include <optional>
 #include <thread>
 #include <utility>
+
+#ifdef __linux__
+#include <pthread.h>
+#endif
 
 #include "deinterlace.h"
 #include "filter_colour.h"
@@ -36,7 +43,7 @@ public:
   // sits. The rest: FieldFrames'.
   DrawStage(bool thread, bool half, double fs, int width, bool fields, FrameSink sink, PictureKeeper keep)
       : _filter(fs), _sep(LineSeparator::make(_filter, half, thread ? kAhead : 0)),
-        _out(width, fields, std::move(sink), std::move(keep)) {
+        _out(width, fields, std::move(sink), std::move(keep), thread) {
     if (thread) _worker = std::thread([this] { run(); });
   }
   ~DrawStage() {
@@ -163,6 +170,9 @@ private:
 
   // ---- the drawing's thread ----
   void run() {
+#ifdef __linux__
+    pthread_setname_np(pthread_self(), "draw");  // (for top and a profiler)
+#endif
     for (uint32_t at = 0;;) {
       const uint32_t to_do = _to_do.load(std::memory_order_acquire);
       if (to_do == at) {

@@ -87,11 +87,13 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     return v;
   };
   // Without Vsync the picture goes up in strips, as it is decoded (and merged: kp::FieldMerge::strip)
-  const auto strips_now = [&] { return !s.vsync; };
+  const auto layer_now = [&] { return s.fine_lines && s.smooth_lines ? nullptr : win.layer(); }; // (Fine lines: the graphics chip's work on the picture)
+  const auto strips_now = [&] { return layer_now() || (!s.vsync && win.strips()); };
   const auto picture_opts = [&] {
     return kp::PictureOpts{.comb = s.comb, .smooth_lines = s.smooth_lines, .hold_frames = static_cast<uint8_t>(s.hold_frames), .auto_levels = s.auto_levels,
                            .noise_filter = s.noise_filter, .follow_carrier = s.weak_recovery}; // (strips: the Picture's)
   };
+  pic.set_strips(strips_now()), pic.set_layer(layer_now());
   double base = 0; // (replays: the latest first bank of them, so that all play from one moment)
   double end = 1e300;
   for (const std::string &r : replay) {
@@ -385,10 +387,11 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
       return {};
     });
   };
-  const auto of_decoders = [&] { return std::array<int, 7>{s.comb, s.smooth_lines, s.hold_frames, s.auto_levels, s.noise_filter, s.weak_recovery, s.vsync}; };
+  const auto of_decoders = [&] { return std::array<int, 7>{s.comb, s.smooth_lines, s.hold_frames, s.auto_levels, s.noise_filter, s.weak_recovery, strips_now()}; };
   auto decoders_have = of_decoders();
   actions.picture = [&] {
     pic.set_sound_trap(s.sound_trap);
+    pic.set_layer(layer_now());
     if (of_decoders() == decoders_have) // (Sound filter, Fine lines: the decoders go on, and keep their lock)
       return;
     decoders_have = of_decoders();
@@ -747,8 +750,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
             next_status = now + 5;
             const auto line = [&](const std::string &name, Adapter &a) {
               const kp::DecoderStats st = a.stats();
-              std::fprintf(stderr, "%5.1f s %s: %s; %s, sync S/N %.1f, %.0f %% of lines locked\n", now - t0, name.c_str(), a.status().c_str(),
-                           a.lost() ? "gone" : st.acquiring ? "searching" : "locked", st.sync_snr, 100 * st.lock_recent);
+              std::fprintf(stderr, "%5.1f s %s: %s; %s, sync S/N %.1f, %.0f %% of lines locked; %llu banks dropped, at most behind: %s\n", now - t0, name.c_str(), a.status().c_str(),
+                           a.lost() ? "gone" : st.acquiring ? "searching" : "locked", st.sync_snr, 100 * st.lock_recent, static_cast<unsigned long long>(a.lost_banks()), a.behind().c_str());
             };
             for (size_t i = 0; i < adapters.size(); i++)
               line("adapter " + std::to_string(i), *adapters[i]);

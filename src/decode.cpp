@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "decode.h"
+#include "picture_layer.h"
 #include "aic_samples.h"
 
 #include <fcntl.h>
@@ -53,9 +54,25 @@ double boot_s() {
 #endif
 #endif
 static constexpr bool kDrawThread = FPVNOW_DRAW_THREAD;
-static constexpr size_t kThin = 4; // an AIC8800D80's samples: one of so many for the line quality and the level (its processor has little time)
+static constexpr size_t kThin = 16; // an AIC8800D80's samples: one of so many for the line quality and the level (its processor has little time)
 
 double steady_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+// How far behind an AIC8800D80's decoder may be: then all that waits goes, one hole in place of a picture that stays late. (Its processor is
+// not much faster than the picture comes: it would not catch up)
+static constexpr double kBehindS = 0.04;
+
+static void note_late(std::atomic<float> &most, double taken) {
+  const auto late = static_cast<float>(now_s() - taken);
+  for (float was = most; late > was && !most.compare_exchange_weak(was, late);) {
+  }
+}
+
+std::string Adapter::behind() {
+  char s[64];
+  std::snprintf(s, sizeof s, "%.0f ms, %.0f ms", 1e3 * static_cast<double>(_late_demod.exchange(0)), 1e3 * static_cast<double>(_late_decode.exchange(0)));
+  return s;
+}
 
 const char *raise_priority() {
   sched_param sp{};
@@ -73,55 +90,100 @@ Picture::Picture(int adapters, bool strips, Recorder &rec, Sound &sound)
 // The merge, its pictures into _newest: a whole field, or a strip's rows (with the rows not taken yet since the last
 // take, when strips)
 kp::FieldMerge Picture::merge() {
-  return kp::FieldMerge(_adapters, [this](const kp::Frame &f) { // (under _m: on the thread of the decoder that completed it)
-    const size_t size = static_cast<size_t>(f.width) * f.height * 4;
-    const bool resized = _newest.px.size() != size || _newest.width != f.width;
-    if (resized) { // (a new size, or taken by a swap: the whole picture is new)
-      _newest.px.assign(size, 0);
-      _newest.width = f.width, _newest.height = f.height;
-      _newest.y0 = 0, _newest.y1 = f.height;
-      _newest.q.assign(f.height, kp::LineQuality::kNone);
-    }
-    f.copy_rows(_newest.px.data(), f.y0, f.y1);
-    std::copy(_merge.rows().begin() + f.y0, _merge.rows().begin() + f.y1, _newest.q.begin() + f.y0);
-    if (!_new || (f.y0 == 0 && f.finished())) // (the first since the last take; a whole field, all of it)
-      _newest.t_first = f.times.t_first;
-    if (!_new && !resized)
-      _newest.y0 = f.y0, _newest.y1 = f.y1;
-    _newest.y0 = std::min(_newest.y0, f.y0), _newest.y1 = std::max(_newest.y1, f.y1);
-    _newest.t_last = f.times.t_last;
-    _newest.t_decoded = now_s();
-    _newest.seq = ++_seq;
-    if (f.y0 == 0) { // (a moment's time is that of the first adapter's field of it: one of _sides, to the bit)
-      _field++;
-      _upper = std::find_if(_sides.begin(), _sides.end() - 1, [&](const Side &s) { return s.t == f.times.t_first; })->upper;
-    }
-    _newest.field = _field, _newest.done = f.y1, _newest.upper = _upper;
-    _new = true;
-    if (f.finished()) { // each adapter's share: a moving mean, about the last half second's fields (a 0.25 s time constant)
-      const auto s = _merge.shares();
-      _shares.resize(s.size(), 1.f / static_cast<float>(s.size()));
-      for (size_t i = 0; i < s.size(); i++)
-        _shares[i] += 0.08f * (s[i] - _shares[i]);
-      const auto best = static_cast<size_t>(std::max_element(_shares.begin(), _shares.end()) - _shares.begin());
-      if (_shares[best] > _shares[_best] + 0.3f) // (clearly: each change is heard)
-        _best = static_cast<int>(best);
-    }
+  return kp::FieldMerge(_adapters, [this](const kp::Frame &f) { out(f, _merge.rows(), -1); });
+}
+
+void Picture::set_layer(PictureLayer *l) {
+  std::lock_guard<std::mutex> l2(_m);
+  _layer = l, _rows = nullptr, _in_layer = -1;
+}
+
+// Each adapter's share: a moving mean, about the last half second's fields (a 0.25 s time constant)
+void Picture::share(int only) {
+  std::vector<float> s(static_cast<size_t>(_adapters), 0.f);
+  if (only >= 0)
+    s[static_cast<size_t>(only)] = 1;
+  else
+    std::copy_n(_merge.shares().begin(), s.size(), s.begin());
+  _shares.resize(s.size(), 1.f / static_cast<float>(s.size()));
+  for (size_t i = 0; i < s.size(); i++)
+    _shares[i] += 0.08f * (s[i] - _shares[i]);
+  const auto best = static_cast<size_t>(std::max_element(_shares.begin(), _shares.end()) - _shares.begin());
+  if (_shares[best] > _shares[_best] + 0.3f) // (clearly: each change is heard)
+    _best = static_cast<int>(best);
+}
+
+// The frame's new rows into the display's layer. False: they go the other way
+bool Picture::into_layer(const kp::Frame &f, int only) {
+  if (f.y0 == 0) {
+    _rows = _layer && only >= 0 && !_rec.on() ? _layer->back(f.width, f.height) : nullptr;
+    _in_layer = 0, _began = f.times.t_first;
+  }
+  if (!_rows)
+    return false;
+  if (f.y0 != _in_layer) // (rows missing: not this one)
+    return _in_layer = -1, true;
+  f.copy_rows(_rows, f.y0, f.y1);
+  _in_layer = f.y1;
+  if (f.finished())
+    _layer->done(_seq + 1, _began, f.times.t_last, now_s()), _rows = nullptr;
+  return true;
+}
+
+void Picture::out(const kp::Frame &f, std::span<const float> rows, int only) { // (on the thread of the decoder that completed it)
+  const size_t size = static_cast<size_t>(f.width) * f.height * 4;
+  if (into_layer(f, only)) {
+    if (!f.finished() || _in_layer != f.height)
+      return;
+    _newest.q.assign(rows.begin(), rows.end());
+    _newest.width = f.width, _newest.height = f.height, _newest.y0 = 0, _newest.y1 = f.height;
+    _newest.t_first = _began, _newest.t_last = f.times.t_last, _newest.t_decoded = now_s();
+    _newest.seq = ++_seq, _newest.layered = _new = true;
+    share(only);
     const uint64_t one = 1;
     [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
-    // Recorded: a copy, strip by strip. (Whoever takes the new lines waits for it: all of it after the last ones held those up)
-    if (!_rec.on()) {
-      _rec_px.clear();
-      return;
-    }
-    const size_t stride = static_cast<size_t>(f.width) * 4;
-    if (f.y0 == 0)
-      _rec_px.clear(), _rec_px.reserve(size);
-    if (_rec_px.size() == f.y0 * stride) // (else it was switched on within this field: from the next one)
-      _rec_px.insert(_rec_px.end(), _newest.px.begin() + static_cast<ptrdiff_t>(f.y0 * stride), _newest.px.begin() + static_cast<ptrdiff_t>(f.y1 * stride));
-    if (f.finished() && _rec_px.size() == size)
-      _rec.picture(std::move(_rec_px), _newest.width, _newest.height, f.times.t_last), _rec_px = {};
-  });
+    return;
+  }
+  _newest.layered = false;
+  const bool resized = _newest.px.size() != size || _newest.width != f.width;
+  if (resized) { // (a new size, or taken by a swap: the whole picture is new)
+    _newest.px.assign(size, 0);
+    _newest.width = f.width, _newest.height = f.height;
+    _newest.y0 = 0, _newest.y1 = f.height;
+    _newest.q.assign(f.height, kp::LineQuality::kNone);
+  }
+  f.copy_rows(_newest.px.data(), f.y0, f.y1);
+  std::copy(rows.begin() + f.y0, rows.begin() + f.y1, _newest.q.begin() + f.y0);
+  if (!_new || (f.y0 == 0 && f.finished())) // (the first since the last take; a whole field, all of it)
+    _newest.t_first = f.times.t_first;
+  if (!_new && !resized)
+    _newest.y0 = f.y0, _newest.y1 = f.y1;
+  _newest.y0 = std::min(_newest.y0, f.y0), _newest.y1 = std::max(_newest.y1, f.y1);
+  _newest.t_last = f.times.t_last;
+  _newest.t_decoded = now_s();
+  _newest.seq = ++_seq;
+  if (f.y0 == 0) { // (a moment's time is that of the first adapter's field of it: one of _sides, to the bit)
+    _field++;
+    _upper = std::find_if(_sides.begin(), _sides.end() - 1, [&](const Side &s) { return s.t == f.times.t_first; })->upper;
+  }
+  _newest.field = _field, _newest.done = f.y1, _newest.upper = _upper;
+  _new = true;
+  if (f.finished())
+    share(only);
+  const uint64_t one = 1;
+  [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
+  // Recorded: a copy, strip by strip. (Whoever takes the new lines waits for it: all of it after the last ones held those up)
+  if (!_rec.on()) {
+    _rec_px.clear();
+    return;
+  }
+  const size_t stride = static_cast<size_t>(f.width) * 4;
+  if (f.y0 == 0)
+    _rec_px.clear(), _rec_px.reserve(size);
+  if (_rec_px.size() == f.y0 * stride) // (else it was switched on within this field: from the next one)
+    _rec_px.insert(_rec_px.end(), _newest.px.begin() + static_cast<ptrdiff_t>(f.y0 * stride), _newest.px.begin() + static_cast<ptrdiff_t>(f.y1 * stride));
+  if (f.finished() && _rec_px.size() == size)
+    _rec.picture(std::move(_rec_px), _newest.width, _newest.height, f.times.t_last), _rec_px = {};
 }
 
 Picture::~Picture() { close(_efd); }
@@ -135,8 +197,14 @@ void Picture::sound(const int16_t *s, size_t n, bool silent, double t, double ca
 
 void Picture::field(int i, const kp::Frame &f, std::span<const float> q, bool upper) {
   std::lock_guard<std::mutex> l(_m);
-  if (!_strips) // (a whole field that crossed a switch to strips: left out)
-    note_side(f, upper), _merge.field(i, f, q);
+  if (_strips) // (a whole field that crossed a switch to strips: left out)
+    return;
+  note_side(f, upper);
+  _gave |= 1u << i;
+  if (_layer && _gave == 1u << i && f.finished() && f.times.t_first > 0 && q.size() == static_cast<size_t>(f.height)) // (a small board, and no other has given one yet: without the merge's two copies)
+    out(f, q, i);
+  else
+    _merge.field(i, f, q);
 }
 
 void Picture::none(int i, double t) {
@@ -163,8 +231,14 @@ std::vector<float> Picture::shares() {
 
 void Picture::strip(int i, const kp::Frame &f, std::span<const float> q, bool upper) {
   std::lock_guard<std::mutex> l(_m);
-  if (_strips)
-    note_side(f, upper), _merge.strip(i, f, q);
+  if (!_strips)
+    return;
+  note_side(f, upper);
+  _gave |= 1u << i;
+  if (_layer && _gave == 1u << i && q.size() == static_cast<size_t>(f.height)) // (as in field(); without a layer the merge's own way is as short)
+    out(f, q, i);
+  else
+    _merge.strip(i, f, q);
 }
 
 bool Picture::take(Field &into) {
@@ -173,6 +247,12 @@ bool Picture::take(Field &into) {
   std::lock_guard<std::mutex> l(_m);
   if (!_new)
     return false;
+  if (_newest.layered) {
+    into.width = _newest.width, into.height = _newest.height, into.y0 = 0, into.y1 = _newest.y1, into.q = _newest.q, into.layered = true;
+    into.t_first = _newest.t_first, into.t_last = _newest.t_last, into.t_decoded = _newest.t_decoded, into.seq = _newest.seq;
+    return _new = false, true;
+  }
+  into.layered = false;
   if (_strips) { // (the picture stays here: its new rows are copied)
     const size_t stride = static_cast<size_t>(_newest.width) * 4;
     into.px.resize(_newest.px.size());
@@ -386,7 +466,11 @@ void Adapter::read_feed() {
 
 std::unique_ptr<Adapter::Bank> Adapter::spare() {
   std::lock_guard<std::mutex> l(_m);
-  if (_queue.size() >= 1024) { // (200 ms behind at 40 MS/s: the oldest goes, the decoder is told)
+  if (_aic && !_queue.empty() && static_cast<double>(_queue.size() * _queue.front()->bytes) > kBehindS * 20e6) { // (a byte a sample, 20 MS/s)
+    _lost += _queue.size();
+    while (!_queue.empty())
+      _spare.push_back(std::move(_queue.front())), _queue.pop_front();
+  } else if (_queue.size() >= 1024) { // (200 ms behind at 40 MS/s: the oldest goes, the decoder is told)
     _spare.push_back(std::move(_queue.front()));
     _queue.pop_front();
     _lost++;
@@ -748,6 +832,7 @@ void Adapter::scan_bank(const Bank &b) {
 
 void Adapter::run() {
   raise_priority();
+  pthread_setname_np(pthread_self(), "demod");
   if (_bind)
     bind_to_core(false);
   for (;;) {
@@ -795,10 +880,12 @@ void Adapter::run() {
 
 void Adapter::decode(const Bank &b) {
   const wsdr::BankMeta &m = b.meta;
+  note_late(_late_demod, m.t_utc);
   const size_t n = samples(b);
   {
     std::lock_guard<std::mutex> l(_jm);
-    if (_jobs.size() > 512) { // (_decoder 100 ms behind: this bank goes, and the next one finds it missing)
+    _skips = _aic && (_skips ? !_jobs.empty() : static_cast<double>(_jobs.size() * n) > kBehindS * m.fs);
+    if (_skips || _jobs.size() > 512) { // (_decoder 100 ms behind: this bank goes, and the next one finds it missing)
       _lost++;
       return;
     }
@@ -829,7 +916,7 @@ void Adapter::decode(const Bank &b) {
         _fs, _freq - m.centre_hz,
         [this](const kp::Frame &f) { // (to the merge: in strips, also with one adapter, or whole fields)
           if constexpr (kDrawThread)
-            [[maybe_unused]] static thread_local const char *const raised = raise_priority();
+            [[maybe_unused]] static thread_local const char *const raised = (pthread_setname_np(pthread_self(), "weave"), raise_priority());
           const bool strips = _pic.strips();
           if (f.times.t_first <= 0 || f.y1 <= f.y0 || (kDrawThread ? _acquiring.load() : _fe->stats().acquiring) || (!strips && !f.finished()))
             return;
@@ -868,7 +955,7 @@ void Adapter::decode(const Bank &b) {
   }
   std::vector<kp::cf> &a = _aic ? _a : _in.iq; // (an AIC8800D80's: the few)
   {
-    const size_t each = _aic ? 4 : 16, count = (a.size() + each - 1) / each;
+    const size_t each = _aic ? 1 : 16, count = (a.size() + each - 1) / each;
     const double full = _aic ? kAicFull : 2048;
     double pa = 0, pb = 0;
     for (size_t k = 0; k < a.size(); k += each)
@@ -922,6 +1009,7 @@ void Adapter::drain() {
 
 void Adapter::decoder() {
   raise_priority();
+  pthread_setname_np(pthread_self(), "decode");
   if (_bind)
     bind_to_core(false);
   for (;;) {
@@ -936,6 +1024,7 @@ void Adapter::decoder() {
       _jbusy = true;
     }
     {
+      note_late(_late_decode, j->d.t_end);
       std::lock_guard<std::mutex> l(_fe_m);
       {
         std::lock_guard<std::mutex> q(_lq_m);

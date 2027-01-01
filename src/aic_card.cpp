@@ -21,8 +21,8 @@ namespace {
 
 using Rx = wsdr::Aic8800Rx;
 constexpr double kFs = 20e6;
-constexpr size_t kBank = Rx::kPacket / 4; // as long as the other adapters' banks, about: the decoder's queues are made for those
-static_assert(Rx::kPacket % 4 == 0 && kBank % 16 == 0);
+constexpr size_t kBank = Rx::kPacket; // (1.5 ms. In quarters each of the three threads was woken four times as often: this processor has no time for it)
+static_assert(Rx::kPacket % kBank == 0 && kBank % 16 == 0);
 
 // sdr-up.sh has begun, and sdr-down.sh has not been (its chip.sh)
 bool switched() { return access("/run/modprobe.d/aic8800-sdr.conf", F_OK) == 0; }
@@ -120,6 +120,7 @@ std::unique_ptr<Adapter> AicCard::open(int slot, double gain_db, const kp::Pictu
 
 void AicCard::run() {
   raise_priority();
+  pthread_setname_np(pthread_self(), "chip");
   Rx rx;
   SampleClock clock;
   bool streams = false;
@@ -174,7 +175,7 @@ void AicCard::run() {
         m.seq = seq++, m.t_utc = from + static_cast<double>(k) / kFs;
         _sink->to->bank(p + k, kBank, m, [] { return true; });
       }
-      _feed->put.fetch_add(4, std::memory_order_relaxed);
+      _feed->put.fetch_add(Rx::kPacket / kBank, std::memory_order_relaxed);
     } catch (const std::exception &e) {
       std::fprintf(stderr, "%s: %s\n", name.c_str(), e.what());
       try {

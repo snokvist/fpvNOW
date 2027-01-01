@@ -59,8 +59,11 @@ struct Field {
   uint64_t field = 0;
   int done = 0;
   bool upper = false;
+  bool layered = false;           // it is in the display's layer, in place of px (picture_layer.h)
   std::shared_ptr<GpuFrame> gpu;  // digital video: the picture, in place of px (h265.h)
 };
+
+class PictureLayer;
 
 class Picture {
 public:
@@ -80,6 +83,7 @@ public:
   void sound(const int16_t *s, size_t n, bool silent, double t, double carrier);
   bool has_sound() const { return now_s() - _heard < 1; } // (there is one now)
   bool strips() const { return _strips; }
+  void set_layer(PictureLayer *l); // null: none. One adapter's pictures go there (while nothing is recorded)
   void set_strips(bool on); // (then the decoders anew: Adapter::set_picture)
   // The transmitter's sound carrier taken out of the picture (sound_trap.h); at once
   bool sound_trap() const { return _trap; }
@@ -93,10 +97,18 @@ public:
 
 private:
   kp::FieldMerge merge(); // (with its sink: into _newest)
+  void share(int only);
+  void out(const kp::Frame &f, std::span<const float> rows, int only); // (under _m; only: the one adapter it is from, -1: the merge's) a whole field, or a strip's rows, into _newest; rows: each row's noise over carrier
   std::mutex _m;
   int _adapters;
   kp::FieldMerge _merge;
   Field _newest;
+  PictureLayer *_layer = nullptr;
+  uint8_t *_rows = nullptr; // the picture in hand goes there, its rows [0, _in_layer) have
+  int _in_layer = 0;
+  double _began = 0;        // (its first row's capture time)
+  bool into_layer(const kp::Frame &f, int only); // (under _m)
+  uint32_t _gave = 0;        // the adapters that have given whole fields, a bit each
   bool _new = false;
   std::atomic<bool> _strips;
   std::atomic<bool> _trap{false};
@@ -169,6 +181,8 @@ public:
   uint64_t lost_banks() const; // the receiver's (the computer collected them too late) and ours
   kp::DecoderStats stats() const; // (never waits for the decoder)
   std::string status() const; // the receiver's state, banks so far, the level of path A (dBFS), the hardware centre
+  // How old the samples were at the most when demod() and decode() took them, ms, since this was last asked
+  std::string behind();
   bool lost() const;          // the adapter is gone or has given up (for good), or is being opened again
   void let_go();              // a lost one's old connection closed: it holds its USB port's lock, whichever adapter is there next
   void reopen(const Plugged &at); // a lost one on USB, back (or another of its chip()): opened again as it was set; throws (then still lost)
@@ -295,6 +309,8 @@ private:
   std::deque<std::unique_ptr<Bank>> _queue, _spare;
   std::atomic<bool> _stop{false};
   std::atomic<uint64_t> _lost{0};
+  std::atomic<float> _late_demod{0}, _late_decode{0}; // the most since behind() was last asked, s
+  bool _skips = false; // (_thread) _decoder is too far behind: no more for it until it is through with what it has
   std::thread _thread;
   // the decoder (its halves on _thread and _decoder_thread), made afresh on each stream run (gen)
   uint32_t _gen = ~0u;

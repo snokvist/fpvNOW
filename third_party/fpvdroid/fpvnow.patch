@@ -1,3 +1,5 @@
+diff --git a/third_party/fpvdroid/dsp/adapter_lines.h b/third_party/fpvdroid/dsp/adapter_lines.h
+index 3135da6..6334dba 100644
 --- a/third_party/fpvdroid/dsp/adapter_lines.h
 +++ b/third_party/fpvdroid/dsp/adapter_lines.h
 @@ -28,6 +28,7 @@
@@ -23,6 +25,8 @@
      Places p;
      for (size_t j = 0; j < 2; j++) {
        store4(p.re + 4 * j, __builtin_shufflevector(s[2 * j], s[2 * j + 1], 0, 2, 4, 6));
+diff --git a/third_party/fpvdroid/dsp/carrier_strength.cpp b/third_party/fpvdroid/dsp/carrier_strength.cpp
+index 28ea2e2..92dcbe1 100644
 --- a/third_party/fpvdroid/dsp/carrier_strength.cpp
 +++ b/third_party/fpvdroid/dsp/carrier_strength.cpp
 @@ -5,6 +5,7 @@
@@ -84,6 +88,8 @@
    };
    const double in = middle([](const Power &p) { return p.in / p.n; });
    const double off = middle([](const Power &p) { return p.out / p.n; });
+diff --git a/third_party/fpvdroid/dsp/carrier_track.cpp b/third_party/fpvdroid/dsp/carrier_track.cpp
+index 155dd29..2a9719a 100644
 --- a/third_party/fpvdroid/dsp/carrier_track.cpp
 +++ b/third_party/fpvdroid/dsp/carrier_track.cpp
 @@ -53,8 +53,54 @@ template <class N> void CarrierTrack<N>::tuned(double by, const float taps[kFirT
@@ -164,6 +170,8 @@
      Four by;
      std::memcpy(&by, back + i, sizeof by);
      return __builtin_convertvector(by, v4f) * all4(mhz) + all4(centre);
+diff --git a/third_party/fpvdroid/dsp/combine.cpp b/third_party/fpvdroid/dsp/combine.cpp
+index 573837b..45dfd6d 100644
 --- a/third_party/fpvdroid/dsp/combine.cpp
 +++ b/third_party/fpvdroid/dsp/combine.cpp
 @@ -14,6 +14,7 @@
@@ -202,6 +210,8 @@
      for (; i + 4 <= end; i += 4) {  // (written out: the compilers made less of the samples one by one)
        const v4f kr = krs[i / 4 % 2], ki = kis[i / 4 % 2];
        const v4f x0 = load4(x + 2 * i), x1 = load4(x + 2 * i + 4), y0 = load4(y + 2 * i), y1 = load4(y + 2 * i + 4);
+diff --git a/third_party/fpvdroid/dsp/deinterlace.cpp b/third_party/fpvdroid/dsp/deinterlace.cpp
+index 768ff24..26a0130 100644
 --- a/third_party/fpvdroid/dsp/deinterlace.cpp
 +++ b/third_party/fpvdroid/dsp/deinterlace.cpp
 @@ -35,6 +35,8 @@ inline v16b all16(uint8_t x) { return v16b{} + x; }
@@ -231,7 +241,110 @@
  inline v16b apart(v16b a, v16b b) { return most(a, b) - least(a, b); }
  inline bool none(v16b a) {
    const v2q h = reinterpret_cast<v2q>(a);
-@@ -325,11 +336,11 @@ void FieldFrames::emit(int y0, int y1, const LineTimes &t) {
+@@ -227,10 +238,39 @@ void Deinterlacer::smooth(const uint8_t *f, const uint8_t *drawn, bool upper, in
+   }
+ }
+ 
+-FieldFrames::FieldFrames(int width, bool fields, FrameSink sink, PictureKeeper keep)
+-    : _w(width), _fields(fields), _sink(std::move(sink)), _keep(std::move(keep)), _spare(width) {}
++FieldFrames::FieldFrames(int width, bool fields, FrameSink sink, PictureKeeper keep, bool thread)
++    : _w(width), _fields(fields), _sink(std::move(sink)), _keep(std::move(keep)), _spare(width) {
++  if (thread && fields) _worker = std::thread([this] { work(); });
++}
++
++FieldFrames::~FieldFrames() {
++  if (!_worker.joinable()) return;
++  idle();
++  _quit = true;
++  _put.fetch_add(1, std::memory_order_release);
++  _put.notify_one();
++  _worker.join();
++}
++
++// All parts are in and out
++void FieldFrames::idle() {
++  if (!_worker.joinable()) return;
++  const uint32_t put = _put.load(std::memory_order_relaxed);
++  for (uint32_t d; (d = _done.load(std::memory_order_acquire)) != put;) _done.wait(d, std::memory_order_acquire);
++}
++
++void FieldFrames::work() {
++  for (uint32_t at = 0;; at++) {
++    _put.wait(at, std::memory_order_acquire);
++    if (_quit) return;
++    put(_ring[at % kParts]);
++    _done.store(at + 1, std::memory_order_release);
++    _done.notify_one();
++  }
++}
+ 
+ void FieldFrames::set_std(const VideoStd &s) {
++  idle();
+   _std = &s;
+   const auto black = [&](int lines) {
+     std::vector<uint8_t> px(static_cast<size_t>(_w) * lines * 4, 0);
+@@ -247,6 +287,7 @@ void FieldFrames::set_std(const VideoStd &s) {
+ }
+ 
+ void FieldFrames::restart() {
++  idle();
+   _field = -1;
+   _strips = false;
+   _have_a = _have_b = false;
+@@ -258,6 +299,7 @@ void FieldFrames::begin(int field, PictureOpts pic) {
+   if (_field == 0) _have_a = true;
+   if (_field == 1) _have_b = true;
+   if (_fields && _field >= 0) put_part(H, pic);
++  idle();
+   if (!_fields && _have_a && _have_b) {
+     weave(_a.data(), _b.data(), _w, _std->window.lines, _frame.now->data());
+     emit(0, H, {});
+@@ -289,26 +331,33 @@ void FieldFrames::drawn(int64_t k, double t, PictureOpts pic) {
+ // Frame lines [_part_y, y1) of the field in hand into the frame, interpolated (smooth lines) or each of the field's
+ // lines twice, over the picture before, and the frame to the sink with those lines new.
+ void FieldFrames::put_part(int y1, PictureOpts pic) {
+-  const int A = _std->window.lines;
+-  y1 = std::min(y1, _std->window.frame_lines());
+-  if (y1 <= _part_y) return;
+-  const bool upper = _field == 1;
++  const Part p{_part_y, std::min(y1, _std->window.frame_lines()), _field, pic.smooth_lines};
++  if (p.y1 <= p.y0) return;
++  _part_y = p.y1;
++  if (!_worker.joinable()) return put(p);
++  const uint32_t n = _put.load(std::memory_order_relaxed);
++  _ring[n % kParts] = p;
++  _put.store(n + 1, std::memory_order_release);
++  _put.notify_one();
++}
++
++void FieldFrames::put(const Part &p) {
++  const int A = _std->window.lines, y1 = p.y1;
++  const bool upper = p.field == 1;
+   const uint8_t *f = (upper ? _b : _a).data();
+   uint8_t *frame = _frame.now->data();
+-  for (int y = _part_y; y < y1; y++)
++  for (int y = p.y0; y < y1; y++)
+     if (!_drawn[y >> 1]) _frame.keep(y, y + 1, static_cast<size_t>(_w) * 4);
+-  if (pic.smooth_lines) {
++  if (p.smooth) {
+     // (of the rows that are not black: the picture's first and last are its edges)
+     const int top = _std->window.lit_from, rows = _std->window.lit_to - top;
+     const size_t skip = static_cast<size_t>(_w) * top * 4;
+-    _deint.smooth(f + skip, _drawn.data() + top, upper, _w, rows, frame + 2 * skip, _part_y - 2 * top, y1 - 2 * top);
++    _deint.smooth(f + skip, _drawn.data() + top, upper, _w, rows, frame + 2 * skip, p.y0 - 2 * top, y1 - 2 * top);
+   } else {
+     _deint.forget();
+-    double_lines(f, _drawn.data(), _w, A, frame, _part_y, y1);
++    double_lines(f, _drawn.data(), _w, A, frame, p.y0, y1);
+   }
+-  const int y0 = _part_y;
+-  _part_y = y1;
+-  emit(y0, y1, times_of(y0, y1));
++  emit(p.y0, y1, times_of(p.y0, y1));
+ }
+ 
+ // When the field rows in frame lines [y0, y1) were taken (LineTimes: of the first and the last of them drawn)
+@@ -325,11 +374,11 @@ void FieldFrames::emit(int y0, int y1, const LineTimes &t) {
    const int H = _std->window.frame_lines();
    const bool done = y1 >= H;
    if (done) {
@@ -245,17 +358,39 @@
    _sink(f);
    if (done && _keep) _frame.offer(_keep, f);  // kept: the next picture's lines below come from it
  }
+diff --git a/third_party/fpvdroid/dsp/deinterlace.h b/third_party/fpvdroid/dsp/deinterlace.h
+index 0562e83..65afb34 100644
 --- a/third_party/fpvdroid/dsp/deinterlace.h
 +++ b/third_party/fpvdroid/dsp/deinterlace.h
-@@ -1,6 +1,7 @@
+@@ -1,7 +1,9 @@
  // fpvDROID decoder: fields into frames. A field is every other line of the picture: W x A pixels (RGBX), into a
  // frame of W x 2A.
  #pragma once
 +#include <atomic>
  #include <cstdint>
++#include <thread>
  #include <vector>
  
-@@ -83,7 +84,8 @@ public:
+ #include "video.h"
+@@ -65,12 +67,15 @@ private:
+ class FieldFrames {
+ public:
+   // fields: DecoderOpts::fields
+-  FieldFrames(int width, bool fields, FrameSink sink, PictureKeeper keep);
++  // thread: the fields into the frame, the sink and the keeper on a thread of its own, a part at a time in the same order (the same
++  // pictures to the bit). The next field waits at its beginning until the one before is out.
++  FieldFrames(int width, bool fields, FrameSink sink, PictureKeeper keep, bool thread = false);
++  ~FieldFrames();
+   void set_std(const VideoStd &s);
+   // No field in hand, and none kept towards a woven frame or for smooth lines: the lock is lost.
+   void restart();
+   // The field in hand has had no row yet, and will have none: it is no picture, and nothing of it goes out.
+-  void discard() { _field = -1; }
++  void discard() { idle(), _field = -1; }
+   // A field begins (0: A, the lower one; 1: B, whose row k is drawn above A's row k): the one in hand is done, and
+   // what is not out yet of its frame, its last rows never drawn, goes out. pic: the switches as they stand (strips or
+   // not is the field's from its beginning to its end).
+@@ -83,10 +88,18 @@ public:
    // once there are a strip's worth of them. Final: with smooth lines the frame line below an upper field's row is made
    // with the row after it too.
    void drawn(int64_t k, double t, PictureOpts pic);
@@ -264,16 +399,34 @@
 +  uint64_t frames() const { return _frames.load(std::memory_order_relaxed); }
  
  private:
++  struct Part {
++    int y0 = 0, y1 = 0, field = 0;
++    bool smooth = false;
++  };
    void put_part(int y1, PictureOpts pic);
-@@ -106,7 +108,7 @@ private:
++  void put(const Part &p);
++  void idle();
++  void work();
+   LineTimes times_of(int y0, int y1) const;
+   void emit(int y0, int y1, const LineTimes &t);
+ 
+@@ -106,7 +119,13 @@ private:
    std::vector<double> _row_t;  // when the samples each of the field's rows was drawn from were taken (LineTimes)
    PictureInHand _frame;        // the picture being drawn, and the one before while the keeper has it (emit)
    Deinterlacer _deint;
 -  uint64_t _frames = 0;
 +  std::atomic<uint64_t> _frames{0};
++  // The thread's: parts put, and those done
++  static constexpr uint32_t kParts = 64;  // (a field has fewer)
++  Part _ring[kParts];
++  std::atomic<uint32_t> _put{0}, _done{0};
++  std::atomic<bool> _quit{false};
++  std::thread _worker;  // (none: each part at once)
  };
  
  }  // namespace kp
+diff --git a/third_party/fpvdroid/dsp/demodulator.cpp b/third_party/fpvdroid/dsp/demodulator.cpp
+index 591db83..5abad79 100644
 --- a/third_party/fpvdroid/dsp/demodulator.cpp
 +++ b/third_party/fpvdroid/dsp/demodulator.cpp
 @@ -4,6 +4,7 @@
@@ -324,6 +477,8 @@
    int _at = 0;          // the next sample's place in it
    float _zero_mhz = 0;  // the frequency that it brings to 0, MHz over the carrier
    AdapterLines _lines;  // in one antenna's samples as they came ...
+diff --git a/third_party/fpvdroid/dsp/discriminator.h b/third_party/fpvdroid/dsp/discriminator.h
+index caeea26..b8ae3f0 100644
 --- a/third_party/fpvdroid/dsp/discriminator.h
 +++ b/third_party/fpvdroid/dsp/discriminator.h
 @@ -5,6 +5,7 @@
@@ -402,9 +557,11 @@
    using V = typename N::V;
    constexpr int kN = N::kN, kSide = 4, kPass = kSide * kN;
    static_assert(kPass <= kDiscriminatorOver);
+diff --git a/third_party/fpvdroid/dsp/draw_stage.h b/third_party/fpvdroid/dsp/draw_stage.h
+index e69de29..7b42f72 100644
 --- a/third_party/fpvdroid/dsp/draw_stage.h
 +++ b/third_party/fpvdroid/dsp/draw_stage.h
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,214 @@
 +// fpvDROID decoder: the drawing half of decode(), which may have a thread of its own (DecoderOpts::draw_thread).
 +//
 +// decode() is two kinds of work. Tracking: the sync path, the line grid, the levels, and as each line ends that line
@@ -418,7 +575,10 @@
 +// On a small core decode() does not fit one thread (a Cortex-A55 at 1.8 GHz: 1.3 s of it for a second of PAL), and its
 +// two halves are about as large as each other.
 +//
-+// With the thread: the sink and the keeper are called on it. No more than kAhead lines are in flight; the tracking
++// With the thread: the last of it, the fields into the frame with the sink and the keeper, has one of its own again (FieldFrames): on that
++// core the drawing with them was still a little more than one thread's.
++//
++// With the thread: the sink and the keeper are called on the last one. No more than kAhead lines are in flight; the tracking
 +// waits for the drawing when they are, so the ring adds a millisecond to a picture's delay at the most (16 lines of
 +// 64 us), and that only while the drawing is behind. What changes all the lines at once (a new standard, the lines
 +// forgotten, a restart) waits until the drawing has caught up and is done by the caller itself.
@@ -430,6 +590,10 @@
 +#include <optional>
 +#include <thread>
 +#include <utility>
++
++#ifdef __linux__
++#include <pthread.h>
++#endif
 +
 +#include "deinterlace.h"
 +#include "filter_colour.h"
@@ -443,7 +607,7 @@
 +  // sits. The rest: FieldFrames'.
 +  DrawStage(bool thread, bool half, double fs, int width, bool fields, FrameSink sink, PictureKeeper keep)
 +      : _filter(fs), _sep(LineSeparator::make(_filter, half, thread ? kAhead : 0)),
-+        _out(width, fields, std::move(sink), std::move(keep)) {
++        _out(width, fields, std::move(sink), std::move(keep), thread) {
 +    if (thread) _worker = std::thread([this] { run(); });
 +  }
 +  ~DrawStage() {
@@ -570,6 +734,9 @@
 +
 +  // ---- the drawing's thread ----
 +  void run() {
++#ifdef __linux__
++    pthread_setname_np(pthread_self(), "draw");  // (for top and a profiler)
++#endif
 +    for (uint32_t at = 0;;) {
 +      const uint32_t to_do = _to_do.load(std::memory_order_acquire);
 +      if (to_do == at) {
@@ -609,6 +776,8 @@
 +};
 +
 +}  // namespace kp
+diff --git a/third_party/fpvdroid/dsp/even_fir.cpp b/third_party/fpvdroid/dsp/even_fir.cpp
+index f93840b..72a1e90 100644
 --- a/third_party/fpvdroid/dsp/even_fir.cpp
 +++ b/third_party/fpvdroid/dsp/even_fir.cpp
 @@ -1,11 +1,36 @@
@@ -659,6 +828,8 @@
        const typename N::template Windows<kFront / kN + kVectors> w(s + j - kFront);
        V a[kVectors];
        for (int v = 0; v < kVectors; v++)
+diff --git a/third_party/fpvdroid/dsp/even_fir.h b/third_party/fpvdroid/dsp/even_fir.h
+index 01b1f82..8fe7f54 100644
 --- a/third_party/fpvdroid/dsp/even_fir.h
 +++ b/third_party/fpvdroid/dsp/even_fir.h
 @@ -11,8 +11,13 @@ constexpr int kFirTaps = 23, kFirHistory = kFirTaps - 1;  // (kFirHistory: the s
@@ -677,6 +848,8 @@
    static constexpr int kFront = 24;                 // samples in front of a chunk it reads: the history, in whole vectors
    static_assert(kFront >= kFirHistory && kFront % N::kN == 0);
  
+diff --git a/third_party/fpvdroid/dsp/frame_comb.cpp b/third_party/fpvdroid/dsp/frame_comb.cpp
+index 21ec7ba..bd96514 100644
 --- a/third_party/fpvdroid/dsp/frame_comb.cpp
 +++ b/third_party/fpvdroid/dsp/frame_comb.cpp
 @@ -30,7 +30,7 @@ template <typename N> void FrameComb<N>::line(int at, T *qr, T *qi, const T *yl,
@@ -688,6 +861,8 @@
          const V sr = r + r0, si = i + i0, sum = (sr * sr + si * si) * N::over(vmax(d2, least));
          const V same = vmin(vmax(y_top - vabs(y - N::load(by + x)) * y_slope, zero), one);
          // how much of what is between the two is taken out: up to half
+diff --git a/third_party/fpvdroid/dsp/half.h b/third_party/fpvdroid/dsp/half.h
+index ec3e210..15f3c3e 100644
 --- a/third_party/fpvdroid/dsp/half.h
 +++ b/third_party/fpvdroid/dsp/half.h
 @@ -16,8 +16,14 @@
@@ -707,6 +882,8 @@
  #define KP_HALF_CODE __attribute__((target("arch=armv8.2-a+fp16")))
  #define KP_HALF_INLINE KP_HALF_CODE inline __attribute__((always_inline))  // (into such a function, or no build)
  #else
+diff --git a/third_party/fpvdroid/dsp/lanes.h b/third_party/fpvdroid/dsp/lanes.h
+index 4a3ce48..21e4e7a 100644
 --- a/third_party/fpvdroid/dsp/lanes.h
 +++ b/third_party/fpvdroid/dsp/lanes.h
 @@ -91,6 +91,9 @@ struct Lanes32 {
@@ -761,6 +938,8 @@
    }
    // (Read as whole vectors, and a window put together from two of those: from memory three windows in four would cross
    // an 8-byte boundary. MEASURED (LG G7, the front end's filters): a Cortex-A55 takes 1.9 times as long over them read
+diff --git a/third_party/fpvdroid/dsp/line_separator.cpp b/third_party/fpvdroid/dsp/line_separator.cpp
+index cb63db4..3f3399f 100644
 --- a/third_party/fpvdroid/dsp/line_separator.cpp
 +++ b/third_party/fpvdroid/dsp/line_separator.cpp
 @@ -15,6 +15,7 @@
@@ -930,6 +1109,8 @@
      for (; x + kN * kMost <= n; x += kN * kMost) pass.template operator()<kMost>(hv, x);
      for (; x < n; x += kN) pass.template operator()<1>(hv, x);
    });
+diff --git a/third_party/fpvdroid/dsp/line_separator.h b/third_party/fpvdroid/dsp/line_separator.h
+index eda3882..3cff39f 100644
 --- a/third_party/fpvdroid/dsp/line_separator.h
 +++ b/third_party/fpvdroid/dsp/line_separator.h
 @@ -60,7 +60,9 @@ public:
@@ -955,6 +1136,8 @@
    // The line lag() lines before the one that ended last, into a row of kPictureWidth RGBX pixels: combed with the line
    // that far before it and with the one that ended last, each if it is in colour as that line is and that many rows
    // from it (Place). False, and nothing drawn: it is not lag() rows above the one that ended last. The brightness
+diff --git a/third_party/fpvdroid/dsp/pixels.h b/third_party/fpvdroid/dsp/pixels.h
+index e551668..1563390 100644
 --- a/third_party/fpvdroid/dsp/pixels.h
 +++ b/third_party/fpvdroid/dsp/pixels.h
 @@ -16,7 +16,8 @@ inline v4u byte_of(v4f z) {
@@ -967,6 +1150,8 @@
  }
  inline v4u rgb_px(v4f r, v4f g, v4f b) { return 0xff000000u | byte_of(b) << 16 | byte_of(g) << 8 | byte_of(r); }
  inline v4u grey_px(v4f y) {
+diff --git a/third_party/fpvdroid/dsp/vec8.h b/third_party/fpvdroid/dsp/vec8.h
+index e69de29..6183108 100644
 --- a/third_party/fpvdroid/dsp/vec8.h
 +++ b/third_party/fpvdroid/dsp/vec8.h
 @@ -0,0 +1,28 @@
@@ -998,6 +1183,8 @@
 +
 +}  // namespace kp
 +#endif
+diff --git a/third_party/fpvdroid/dsp/video.cpp b/third_party/fpvdroid/dsp/video.cpp
+index 84b51e2..1ad95ca 100644
 --- a/third_party/fpvdroid/dsp/video.cpp
 +++ b/third_party/fpvdroid/dsp/video.cpp
 @@ -14,6 +14,7 @@
@@ -1161,6 +1348,8 @@
      cur_field = s.kind;
      field_line0 = s.line;
      fields_seen++;
+diff --git a/third_party/fpvdroid/dsp/video.h b/third_party/fpvdroid/dsp/video.h
+index 59718f9..081fe89 100644
 --- a/third_party/fpvdroid/dsp/video.h
 +++ b/third_party/fpvdroid/dsp/video.h
 @@ -45,6 +45,8 @@ struct Frame {

@@ -419,7 +419,7 @@ void Painter::draw(int w, int h) {
     return;
   glViewport(0, 0, w, h);
   glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA); // (over nothing it is premultiplied: a hole with the picture's layer behind it)
   glUseProgram(_prog);
   glUniform2f(_u_size, static_cast<float>(w), static_cast<float>(h));
   glActiveTexture(GL_TEXTURE0);

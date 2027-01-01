@@ -13,7 +13,7 @@ And where the build has AVX2 and FMA (`fpvnow-v3`), the passes that take the mos
 
 For arm64, the same picture to the bit (`radxa/README.md` has what each brings): NEON's own instructions where g++ makes scalar code of
 the vectors, builds with `-mcpu`, samples that the mixer need not turn, its table asked for ahead, and the drawing on a thread
-of its own (`draw_stage.h`, `DecoderOpts::draw_thread`, off by default, for any processor). A frame says which field it is of (`Frame::field`).
+of its own (`draw_stage.h`, `DecoderOpts::draw_thread`, off by default, for any processor; the fields into the frame on a third, `deinterlace.h`). A frame says which field it is of (`Frame::field`).
 
 To update, in a clone of fpvDROID, REV being the new commit, and then the commit above:
 
