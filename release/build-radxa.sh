@@ -79,7 +79,7 @@ P=$C/pack/$NAME; L=$R/usr/lib/aarch64-linux-gnu
 for f in fpvnow now_link; do in_root --bind "$C" /c -- aarch64-linux-gnu-strip -o "/c/pack/$NAME/$f" "/c/build/$f"; done
 for l in $LIBS; do cp -L "$L/$l" "$P/lib/"; done; for p in $LIBS_OF; do cp "$R/usr/share/doc/$p/copyright" "$P/licenses/$p.txt"; done
 for w in Regular Bold; do cp "$R/usr/share/fonts/truetype/noto/NotoSans-$w.ttf" "$P/font/${w,}.ttf"; done; cp "$R/usr/share/doc/fonts-noto-core/copyright" "$P/licenses/NotoSans-OFL.txt"
-cp "$SRC/release/fpvnow-board.sh" "$P/fpvnow.sh"; cp "$SRC/VERSION" "$P/"; D=$SRC/external/waybeam-sdr
+cp "$SRC/release/fpvnow-board.sh" "$P/fpvnow.sh"; cp "$SRC"/release/{install-board,fpvnow-init}.sh "$P/"; cp "$SRC/VERSION" "$P/"; D=$SRC/external/waybeam-sdr
 cp "$SRC/LICENSE" "$P/licenses/fpvNOW-GPL-2.0.txt"; cp "$SRC/third_party/fpvdroid/LICENSE" "$P/licenses/fpvDROID.txt"; cp "$SRC/third_party/fpvdroid-osd/README.md" "$P/licenses/HDZero-font.md"
 cp "$SRC/third_party/chakra-petch/OFL.txt" "$P/licenses/ChakraPetch-OFL.txt"; cp "$D/mediatek/LICENSES/BSD-3-Clause-Clear" "$P/licenses/BSD-3-Clause-Clear.txt"
 cp "$D/external/devourer/src/mt7921/LICENSE-mt76" "$P/licenses/mt76.txt"; cp "$D/external/devourer/src/mt7921u/LICENSE-birriasdr" "$P/licenses/BirriaSDR.txt"; cp "$D/external/devourer/LICENSE" "$P/licenses/devourer.txt"
@@ -100,7 +100,7 @@ authors to hand over radio samples (2026-12-31 and 2027-01-01). Their whole sour
 The chip's firmware is AICSemi's and not in this package: `aic8800/fetch-firmware.sh` gets it from Radxa.
 EOF
 fi
-chmod 755 "$P"/{fpvnow,now_link,fpvnow.sh}
+chmod 755 "$P"/{fpvnow,now_link,fpvnow.sh,install-board.sh,fpvnow-init.sh}
 
 # What each needs is in lib/ or on the board
 HAS=" ld-linux-aarch64.so.1 libc.so.6 libm.so.6 libmvec.so.1 libdrm.so.2 libgbm.so.1 libEGL.so.1 libGLESv2.so.2 libusb-1.0.so.0 libglib-2.0.so.0 libgobject-2.0.so.0 libgstreamer-1.0.so.0 libgstapp-1.0.so.0 libgstbase-1.0.so.0 libgstvideo-1.0.so.0 libgstallocators-1.0.so.0 "

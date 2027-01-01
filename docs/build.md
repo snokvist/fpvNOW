@@ -66,7 +66,12 @@ On a PC: `release/build-radxa.sh VERSION` makes its build folder (Ubuntu 24.04 w
 `aic8800/fetch-firmware.sh` once (it needs the internet, for some 600 kB from Radxa), and `fpvnow.sh` starts it;
 what it has to say is in `fpvnow.log` beside it.
 
-Settings, the camera's key and the simulator's laps are in the unpacked folder (`cfg/`, `.local/`): copy both to the new one at an update, and never hand on a folder that was used.
+**To have it start with the board:** `./install-board.sh` in the unpacked folder, as root. It goes to `/opt/fpvnow`, fetches the firmware itself, and starts now and at each
+power-on, and again when it ends; `/etc/init.d/S99fpvnow stop` ends it. A newer package's `install-board.sh` updates it and keeps settings and laps; `--uninstall` takes it away. waybeam-hub,
+where it is there, no longer starts then: both want the screen and the radio. With the built-in receiver the board's own Wi-Fi is off while fpvNOW runs. What fpvNOW has to say is then in `/tmp/fpvnow/fpvnow.log`. After three starts in a row that did not last
+30 s it is left out once, so that the board can be reached.
+
+Without installing: settings, the camera's key and the simulator's laps are in the unpacked folder (`cfg/`, `.local/`): copy both to the new one at an update, and never hand on a folder that was used.
 
 The modules fit one kernel image only. The board they were tried on runs 6.1.84 from github.com/radxa/kernel at 8b0634cfd2bc with sbc-groundstations' `configs/eachine_vrx_defconfig`,
 with `CONFIG_MODVERSIONS`: its `Module.symvers` has to be that image's own.
