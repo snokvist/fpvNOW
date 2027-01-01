@@ -50,7 +50,7 @@ GstPadProbeReturn block_out(GstPad *, GstPadProbeInfo *info, gpointer p) {
   Follow &f = *static_cast<Follow *>(p);
   GstBuffer *b = GST_PAD_PROBE_INFO_BUFFER(info);
   GstMapInfo m;
-  if (!gst_buffer_map(b, &m, GST_MAP_READ))
+  if (gst_buffer_get_size(b) < 2 || !gst_buffer_map(b, &m, GST_MAP_READ))
     return GST_PAD_PROBE_OK;
   const size_t n = m.size / 2;
   double at = f.at;
@@ -60,6 +60,8 @@ GstPadProbeReturn block_out(GstPad *, GstPadProbeInfo *info, gpointer p) {
   gst_buffer_unref(b);
   b = gst_buffer_new_wrapped_full(GST_MEMORY_FLAG_READONLY, v->data(), 2 * v->size(), 0, 2 * v->size(), v, [](gpointer o) { delete static_cast<std::vector<int16_t> *>(o); });
   GST_BUFFER_PTS(b) = static_cast<GstClockTime>(std::max(0., at) * GST_SECOND), GST_BUFFER_DURATION(b) = v->size() * GST_SECOND / 48000;
+  if (f.pace.anew()) // (as the decoder had it; PulseAudio comes back as soon without it, MEASURED)
+    GST_BUFFER_FLAG_SET(b, GST_BUFFER_FLAG_DISCONT);
   info->data = b;
   return GST_PAD_PROBE_OK;
 }

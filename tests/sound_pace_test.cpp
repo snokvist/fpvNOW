@@ -36,8 +36,11 @@ int main() {
   // A real gap: it begins again at its time
   fpv::SoundPace pace;
   const std::vector<int16_t> in(960);
-  double a = 1, b = 1.5;
-  pace.run(in.data(), in.size(), a), pace.run(in.data(), in.size(), b);
-  std::printf("%s after a gap it begins at its time\n", b == 1.5 ? "ok  " : "FAIL");
-  return fail + (b != 1.5) > 0;
+  double a = 1, a2 = 1.021, b = 1.5;
+  pace.run(in.data(), in.size(), a);
+  bool ok = pace.anew();
+  pace.run(in.data(), in.size(), a2), ok &= !pace.anew();
+  pace.run(in.data(), in.size(), b), ok &= pace.anew() && b == 1.5;
+  std::printf("%s after a gap it begins at its time, and says so\n", ok ? "ok  " : "FAIL");
+  return fail + !ok > 0;
 }
