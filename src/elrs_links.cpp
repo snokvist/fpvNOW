@@ -238,12 +238,15 @@ std::vector<ElrsLink> ElrsLinks::list() {
     while (!l.recent.empty() && l.recent.front().t < now - 2)
       l.recent.pop_front();
     float db = 0;
-    int n = 0;
+    int n = 0, sent = 0; // (sent: its own of these 2 s)
     for (const Recent &r : l.recent)
-      if (r.type != studio::elrs::kTelemetry && r.t >= now - 1)
+      if (r.type != studio::elrs::kTelemetry && ++sent && r.t >= now - 1)
         db += r.db, n++;
     l.out.db = n ? db / static_cast<float>(n) : NAN;
-    l.out.seen = std::min(100, static_cast<int>(std::lround(100.0 * static_cast<double>(l.recent.size()) / (2.0 * l.out.rate))));
+    // (where the receiver answers nothing comes from the radio; not known: every packet that came, of all there is room for)
+    l.out.ratio = l.told ? l.ratio : 0;
+    const double own = l.out.ratio > 1 ? 1 - 1.0 / l.out.ratio : 1;
+    l.out.seen = std::min(100, static_cast<int>(std::lround(100.0 * (own < 1 ? sent : static_cast<int>(l.recent.size())) / (2.0 * own * l.out.rate))));
     l.out.lost = now - l.last > lost;
     v.push_back(l.out);
   }

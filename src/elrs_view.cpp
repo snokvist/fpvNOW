@@ -213,9 +213,9 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
 void ElrsView::log(double t) {
   std::fprintf(stderr, "%5.1f s ELRS: %d channels in the span\n", t, links.channels());
   for (const ElrsLink &l : links.list())
-    std::fprintf(stderr, "  link %04X %d Hz: seen %d%%, %.0f dB%s; sticks %d %d %d %d, arm %d; receiver %s %d dBm LQ %d; %.1f V; mode '%s'\n", l.id,
+    std::fprintf(stderr, "  link %04X %d Hz: seen %d%%, %.0f dB%s; sticks %d %d %d %d, arm %d; receiver %s %d dBm LQ %d; %.1f V; mode '%s'; leaves out 1 in %d\n", l.id,
                  l.rate, l.seen, l.db, l.lost ? ", LOST" : "", l.sticks[0], l.sticks[1], l.sticks[2], l.sticks[3], l.arm,
-                 l.heard ? "heard" : "-", l.dbm, l.lq, l.volts, l.mode.c_str());
+                 l.heard ? "heard" : "-", l.dbm, l.lq, l.volts, l.mode.c_str(), l.ratio);
 }
 
 } // namespace fpv

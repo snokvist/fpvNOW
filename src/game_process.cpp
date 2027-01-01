@@ -41,8 +41,8 @@ bool GameProcess::wait(double s) {
 
 int GameProcess::start(std::string program, bool plain) {
   char size[] = "--resolution", least[] = "1x1", own[] = "--", by[] = "--by-fpvnow"; // (its window stays out of the way: Godot's words, then its own)
-  char display[] = "--display-driver", offscreen[] = "offscreen", driver[] = "--rendering-driver", es[] = "opengl3_es", pictures[] = "--plain"; // (the first: of the game's own Godot for such a board)
-  char *const windowed[] = {program.data(), size, least, own, by, nullptr}, *const bare[] = {program.data(), display, offscreen, driver, es, own, by, pictures, nullptr};
+  char display[] = "--display-driver", offscreen[] = "offscreen", driver[] = "--rendering-driver", es[] = "opengl3_es", pictures[] = "--plain", sound[] = "--audio-output-latency", ms[] = "30"; // (the first: of the game's own Godot for such a board; the last: of 15 ms its sound ran out now and then, beside ExpressLRS)
+  char *const windowed[] = {program.data(), size, least, own, by, nullptr}, *const bare[] = {program.data(), display, offscreen, driver, es, sound, ms, own, by, pictures, nullptr};
   char *const *const argv = plain ? bare : windowed;
   const int in = open("/dev/null", O_RDONLY | O_CLOEXEC);
   sigset_t all, was; // (a SIGTERM before the child has its own handling would only set a flag of this program's, and be lost)
