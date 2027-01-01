@@ -24,7 +24,8 @@ int main(int argc, char **argv) {
       continue;
     drm_mode_map_dumb m{};
     m.handle = f->handles[0];
-    const size_t size = static_cast<size_t>(f->offsets[0]) + static_cast<size_t>(f->pitches[0]) * f->height;
+    const bool nv12 = f->pixel_format == 0x3231564e; // (a video decoder's: the grey, then the colours at half the size, in one buffer)
+    const size_t size = static_cast<size_t>(f->offsets[nv12]) + static_cast<size_t>(f->pitches[nv12]) * f->height / (nv12 ? 2 : 1);
     void *a = ioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &m) ? MAP_FAILED : mmap(nullptr, size, PROT_READ, MAP_SHARED, fd, static_cast<off_t>(m.offset));
     if (int prime = -1; a == MAP_FAILED && drmPrimeHandleToFD(fd, f->handles[0], DRM_CLOEXEC | DRM_RDWR, &prime) == 0) // (one that another device made)
       a = mmap(nullptr, size, PROT_READ, MAP_SHARED, prime, 0);
@@ -35,7 +36,15 @@ int main(int argc, char **argv) {
     std::vector<uint8_t> o;
     for (uint32_t y = 0; y < f->height; y++)
       for (uint32_t x = 0; x < f->width; x++) {
-        const uint8_t *q = static_cast<const uint8_t *>(a) + f->offsets[0] + y * f->pitches[0] + 4 * x;
+        const uint8_t *all = static_cast<const uint8_t *>(a);
+        if (nv12) { // (BT.709, 16 to 235)
+          const uint8_t *c = all + f->offsets[1] + y / 2 * f->pitches[1] + x / 2 * 2;
+          const double l = 1.164 * (all[f->offsets[0] + y * f->pitches[0] + x] - 16), u = c[0] - 128, v = c[1] - 128;
+          for (const double k : {l + 1.793 * v, l - .213 * u - .533 * v, l + 2.112 * u, 255.0})
+            o.push_back(static_cast<uint8_t>(k < 0 ? 0 : k > 255 ? 255 : k));
+          continue;
+        }
+        const uint8_t *q = all + f->offsets[0] + y * f->pitches[0] + 4 * x;
         o.push_back(q[bgr ? 2 : 0]), o.push_back(q[1]), o.push_back(q[bgr ? 0 : 2]), o.push_back(clear ? q[3] : 255);
       }
     FILE *w = std::fopen((std::string(argv[1]) + "." + std::to_string(n++) + ".pam").c_str(), "wb");
