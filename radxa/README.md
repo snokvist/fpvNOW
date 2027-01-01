@@ -115,6 +115,9 @@ filters for it (demod() -90 ms, 0.2 dB worse at 1 dB, 0.1 better at 5 and 3), 10
   Tried for that wait, and not possible with this kernel: a refresh that follows the pictures. vop2 has the properties ("variable refresh rate" and its
   range) and the screen takes 48 to 100 Hz, but the driver acts on them on an RK3588 only (`vop2_crtc_atomic_begin`): MEASURED 10.00 ms at every rate asked
   for. What helps is a screen with a higher rate.
+- **Digital live** (2027-01-01, 8812EU, a camera at 720p50, receives only, so nothing lost is asked for again): 118 s, 5887 frames, 124 with a loss, 5865
+  pictures; newest packet to decoded 1.8 ms, to the screen 7.8 (90 % 12.0, most 57.9). The kernel's "mpp_rkvdec2 ... resetting" comes with damaged
+  pictures and the picture goes on: a recording with nothing lost 0 times in 13 s, with 0.5 % of its packets lost 9 times, live 55 times.
 - **Digital, for later**: the board has Rockchip's `librockchip_mpp` and no GStreamer element for it. waybeam-hub shows the way: the decoder writes
   NV12 pictures straight into the display's buffers, no copy at all. `Screen` needs a second kind of buffer for that.
 
