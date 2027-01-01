@@ -61,7 +61,6 @@ void Sound::push(Of what, const void *head, size_t h, const void *data, size_t n
   gst_buffer_fill(b, 0, head, h);
   gst_buffer_fill(b, h, data, n);
   gst_app_src_push_buffer(GST_APP_SRC(_src), b);
-  _fed = steady_s();
 }
 
 bool Sound::open() {
@@ -119,9 +118,14 @@ void Sound::run() {
     if (!_alsa || now < looked + 0.3)
       return false;
     looked = now;
-    std::string state;
-    std::getline(std::ifstream("/proc/asound/card0/pcm0p/sub0/status"), state);
-    stood = state == "state: SETUP" ? stood + 1 : 0;
+    bool stopped = false; // (whichever card it is: one that nobody plays on says "closed")
+    for (int card = 0; card < 4; card++)
+      for (int pcm = 0; pcm < 4; pcm++) {
+        std::string state;
+        std::getline(std::ifstream("/proc/asound/card" + std::to_string(card) + "/pcm" + std::to_string(pcm) + "p/sub0/status"), state);
+        stopped |= state == "state: SETUP";
+      }
+    stood = stopped ? stood + 1 : 0;
     return stood >= 4;
   };
   Clock::time_point next; // (after a failure: again in 5 s)

@@ -227,6 +227,8 @@ struct Window::Impl {};
 Window::Window(Settings &, bool) : _p(nullptr) {}
 Window::~Window() = default;
 bool Window::presentation_times() const { return true; }
+bool Window::strips() const { return true; }
+PictureLayer *Window::layer() const { return nullptr; }
 std::function<bool(double, const Overlay &)> g_look; // (seconds, the figures): true ends the run
 MenuActions g_menu;                                   // what the menu can do
 Settings *g_set = nullptr;                            // ... and its settings
