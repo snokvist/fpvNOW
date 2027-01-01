@@ -133,7 +133,7 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble, bool
   uint64_t said = 0;
   std::vector<Packet> pk;
   long wrong = 0, read = 0, at0 = -1, last = -1, longest = 0, tunes = 0, others = 0;
-  double work = 0;
+  double work = 0, beside = -1, apart = 0; // (s) the other one's last packet, and the longest time without one while this one is followed
   int mhz = ElrsHopper::kHome;
   std::vector<std::pair<uint64_t, int>> told; // (when it hears there, where)
   for (uint64_t t = 0; static_cast<double>(t) < secs * fs;) {
@@ -160,6 +160,11 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble, bool
     h.feed(x.data(), n, said - n, static_cast<double>(t) / fs, pk, tx.size() > 1 ? w.seed() : -1);
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &b);
     work += static_cast<double>(b.tv_sec - a.tv_sec) + 1e-9 * static_cast<double>(b.tv_nsec - a.tv_nsec);
+    if (const double now = static_cast<double>(t) / fs; what == What::Two && h.slots().follows() >= 0) { // (beside the one that is followed the other one is still heard)
+      if (beside < 0 || std::any_of(pk.begin(), pk.end(), [&](const Packet &p) { return p.seed == tx[1].seed(); }))
+        beside = now;
+      apart = std::max(apart, now - beside);
+    }
     for (const Packet &p : pk) {
       if (p.nonce < 0 || h.slots().follows() < 0 || static_cast<double>(t) < mark) continue;
       if (p.seed != w.seed()) {
@@ -184,9 +189,11 @@ static bool follow(int rate, double ppm, const char *phrase, double wobble, bool
   const long due = at0 < 0 ? 0 : std::count_if(w.sticks.begin() + at0, w.sticks.end(), [](int s) { return s != -2; });
   const double from = (static_cast<double>(at0) * w.period + w.base - 1000 - mark) / fs;
   const double share = due ? 100.0 * static_cast<double>(read) / static_cast<double>(due) : 0, least = what == What::Faint ? 30 : what == What::Two ? 55 : w.ratio == 2 ? 60 : rate <= 100 ? 97 : rate <= 150 ? 91 : 75; // (a tune costs a packet: with every 2nd slot the receiver's, one of the radio's two a hop)
-  const bool ok = h.slots().follows() == w.seed() && !wrong && !others && share > least && at0 >= 0 && from < (what == What::Faint ? 2 : version == 4 && rate <= 100 ? 9 : 6);
+  const bool ok = h.slots().follows() == w.seed() && !wrong && !others && share > least && at0 >= 0 && from < (what == What::Faint ? 2 : version == 4 && rate <= 100 ? 9 : 6) && apart < 4;
   std::printf("%s %3d Hz %+.0f ppm, tunes out by %.1f ms%s%s: reads from %.2f s on, %ld of %ld (%.1f %%; its own count %llu of %llu), at most %ld in a row missed, %ld tunes, %ld wrong; %.1f %% of a core\n", ok ? "ok  " : "FAIL", rate, ppm, 1e3 * wobble, scans ? "" : ", no search", name,
               from, read, due, share, static_cast<unsigned long long>(c.read), static_cast<unsigned long long>(c.slots), longest, tunes, wrong, 100 * work / secs);
+  if (what == What::Two)
+    std::printf("     the other one: at most %.2f s without a packet\n", apart);
   return ok;
 }
 
