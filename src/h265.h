@@ -56,7 +56,10 @@ public:
   Stats stats() const;
 
 private:
-  struct Times { double first = 0, last = 0; };
+  struct Times {
+    double first = 0, last = 0;
+    bool hidden = false; // its picture is not shown: it is there for the next one to refer to
+  };
   void receive();
   bool open(std::string &why);
   void close();

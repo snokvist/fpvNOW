@@ -236,25 +236,25 @@ void H265Video::close() {
 
 void H265Video::receive() {
   raise_priority();
-  double first = 0; // the frame under way: its first packet
+  double first = 0, was = 0; // the frame under way: its first packet; the one before: when it was in
   SliceRepair repair;
-  now::AccessUnit ahead;          // a picture made in place of one that was lost whole: it goes before the frame that refers to it
-  const char *refused = nullptr;  // why the last frame with a loss stayed as it came
+  now::AccessUnit ahead;         // a picture made in place of one that was lost whole: it goes before the frame that refers to it
+  const char *refused = nullptr; // why the last frame with a loss stayed as it came
   now::H265Depay depay([&](now::AccessUnit &&au) {
     const double now = now_s();
     const Times t{first > 0 ? first : now, now}; // (0: one packet ended two frames)
     const SliceRepair::Done done = repair.take(au.data, au.damaged, ahead.data);
     if (done == SliceRepair::Done::Broken && refused != repair.why()) // (once for each reason: they come in runs)
       std::fprintf(stderr, "H.265: a frame with a loss goes to the decoder as it came: %s\n", refused = repair.why());
-    if (!ahead.data.empty())
-      push(ahead, t);
+    if (!ahead.data.empty()) // (for the decoder, and a recording's: not for the eye, it is an older picture once more)
+      push(ahead, {.hidden = true}), _frame(ahead, (was + now) / 2);
     push(au, t);
-    first = 0;
+    first = 0, was = now;
     _frame(au, now);
     std::lock_guard l(_m);
     _st.mended += done == SliceRepair::Done::Mended, _st.unmended += done == SliceRepair::Done::Broken;
     _st.bytes += au.data.size();
-    if (!au.sps.empty())
+    if (!au.sps.empty() && (!au.damaged || au.sps != _params.sps)) // (one with a loss may be a made one, which a new decoder cannot begin with)
       _params = std::move(au);
   }, _sound);
   std::vector<uint8_t> buf(65536);
@@ -345,11 +345,15 @@ void H265Video::picture(GstAppSink *sink) {
 void H265Video::picture(std::shared_ptr<GpuFrame> f, uint64_t n) {
   {
     std::lock_guard l(_m);
-    _newest_t = n == kNoNumber ? Times{} : _times[n % std::size(_times)];
+    const Times t = n == kNoNumber ? Times{} : _times[n % std::size(_times)];
+    _out_at = steady_s();
+    if (t.hidden)
+      return;
+    _newest_t = t;
     _newest.swap(f); // (the one before, never shown: freed below, without the lock)
     _new = true;
     _st.pictures++;
-    _st.t_picture = now_s(), _out_at = steady_s();
+    _st.t_picture = now_s();
   }
   const uint64_t one = 1;
   (void)!write(_efd, &one, sizeof one);

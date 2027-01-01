@@ -102,7 +102,9 @@ bool read(const uint8_t *nal, size_t size, Sps &s) {
     r.ue(), r.ue(), r.ue(), r.ue();
   r.ue(), r.ue(); // bit depths
   s.poc_bits = r.ue() + 4;
-  r.u(1), r.ue(), r.ue(), r.ue(); // sps_sub_layer_ordering_info_present_flag and the one layer's three
+  r.u(1), r.ue(); // sps_sub_layer_ordering_info_present_flag, and the one layer's sps_max_dec_pic_buffering_minus1
+  const bool reordered = r.ue(); // sps_max_num_reorder_pics: pictures come out in another order than they go in
+  r.ue();
   s.min_block = r.ue() + 3, s.ctb = s.min_block + r.ue();
   r.ue(), r.ue(), r.ue(), r.ue();      // the transform's sizes and depths
   const bool lists = r.u(1) && r.u(1); // scaling_list_enabled_flag, sps_scaling_list_data_present_flag: lists follow
@@ -115,7 +117,7 @@ bool read(const uint8_t *nal, size_t size, Sps &s) {
   const bool sets_lt = s.long_term && r.ue(); // num_long_term_ref_pics_sps: the same
   s.motion_before = r.u(1);
   // (a picture's sides are whole smallest blocks: block() below ends on that)
-  return !r.failed && !layers && (profile == 1 || profile == 2) && chroma == 1 && !lists && !sets && !sets_lt && s.id < 16 && s.poc_bits <= 16 &&
+  return !r.failed && !layers && (profile == 1 || profile == 2) && chroma == 1 && !reordered && !lists && !sets && !sets_lt && s.id < 16 && s.poc_bits <= 16 &&
          s.min_block >= 3 && s.ctb >= 4 && s.ctb <= 6 && s.min_block <= s.ctb && s.width && s.height && s.width <= 8192 && s.height <= 8192 &&
          s.width % (1u << s.min_block) == 0 && s.height % (1u << s.min_block) == 0;
 }
@@ -460,7 +462,7 @@ void SliceRepair::turn(const uint8_t *unit, size_t size, const Header &h, const 
   put_nal(nal, _slice, out);
 }
 
-void SliceRepair::forget() { _layout.clear(), _held.clear(), _like.reset(); }
+void SliceRepair::forget() { _layout.clear(), _held.clear(), _like.reset(), _mixed = _gone = false; }
 
 SliceRepair::Done SliceRepair::take(std::vector<uint8_t> &frame, bool damaged, std::vector<uint8_t> &before) {
   before.clear();
@@ -478,15 +480,11 @@ SliceRepair::Done SliceRepair::take(std::vector<uint8_t> &frame, bool damaged, s
     if (at + 2 > end) // (no room for its two header bytes)
       continue;
     const int unit = d[at] >> 1 & 63;
-    if (unit == 33) {
-      Sps s;
-      if (const bool ok = read(d + at, end - at, s); !(ok && _has_sps && s == _sps)) // (another one: nothing of before holds)
-        forget(), _sps = s, _has_sps = ok;
-    } else if (unit == 34) {
-      Pps p;
-      if (const bool ok = read(d + at, end - at, p); !(ok && _has_pps && p == _pps))
-        forget(), _pps = p, _has_pps = ok;
-    }
+    // (parameters other than the last ones: nothing of before holds)
+    if (unit == 33 && !std::equal(_sps_unit.begin(), _sps_unit.end(), d + at, d + end))
+      forget(), _sps_unit.assign(d + at, d + end), _has_sps = read(d + at, end - at, _sps);
+    if (unit == 34 && !std::equal(_pps_unit.begin(), _pps_unit.end(), d + at, d + end))
+      forget(), _pps_unit.assign(d + at, d + end), _has_pps = read(d + at, end - at, _pps);
     if (unit >= 32) {
       ended = !_slices.empty();
       continue;
@@ -501,8 +499,9 @@ SliceRepair::Done SliceRepair::take(std::vector<uint8_t> &frame, bool damaged, s
     if (h.pattern && !like)
       like = h;
   }
-  if (_slices.empty()) // (nothing of a picture)
-    return Done::Whole;
+  if (_slices.empty()) // (nothing of a picture: if by a loss, it is lost whole, and H265Depay does not say so of the next one)
+    return _gone |= damaged, Done::Whole;
+  damaged |= std::exchange(_gone, false);
   // what a decoder can refer to after this picture: the one it refers to, and itself unless it is of a kind that none refers to
   const bool key = type >= 16;
   size_t next = 0, made = 0; // (next: the slice of _layout that is to come)
@@ -516,17 +515,18 @@ SliceRepair::Done SliceRepair::take(std::vector<uint8_t> &frame, bool damaged, s
       _like ? void(*_like = *like) : void(_like = std::make_unique<Header>(*like));
     return done;
   };
-  if (!damaged) { // how a whole picture's slices lie
-    _layout.clear();
+  // How a whole picture's slices lie is taken as every picture's, as long as it is the same in every whole one (and from 0 upwards)
+  if (!damaged && _layout.empty() && !_mixed)
     for (const Slice &s : _slices)
       _layout.push_back(s.address);
-    if (_layout[0] != 0 || std::adjacent_find(_layout.begin(), _layout.end(), std::greater_equal<>()) != _layout.end())
-      _layout.clear();
+  const bool all = std::equal(_layout.begin(), _layout.end(), _slices.begin(), _slices.end(), [](uint32_t a, const Slice &s) { return a == s.address; });
+  if (!damaged) {
+    if (!all || _layout[0] != 0 || std::adjacent_find(_layout.begin(), _layout.end(), std::greater_equal<>()) != _layout.end())
+      _mixed = true, _layout.clear();
     return hand_on(Done::Whole);
   }
   const Other other{0, _held.empty() ? 0 : _held.back()}; // a keyframe's number, and the newest picture there is
   const Header *pattern = key ? _like.get() : like ? &*like : nullptr;
-  const bool all = std::equal(_layout.begin(), _layout.end(), _slices.begin(), _slices.end(), [](uint32_t a, const Slice &s) { return a == s.address; });
   if (all) {
     next = _layout.size();
   } else if (key && !((type == 19 || type == 20) && pattern && _sps.long_term && other.ref)) {
@@ -550,7 +550,7 @@ SliceRepair::Done SliceRepair::take(std::vector<uint8_t> &frame, bool damaged, s
       break;
     const size_t it = static_cast<size_t>(std::find(_layout.begin() + static_cast<ptrdiff_t>(next), _layout.end(), s.address) - _layout.begin());
     if (it == _layout.size()) // (or the slices are not in their order)
-      return hand_on(broken(_layout.empty() ? "no whole picture came yet" : "its slices lie otherwise than in the last whole picture"));
+      return hand_on(broken(_mixed ? "the whole pictures' slices lie now so, now otherwise" : _layout.empty() ? "no whole picture came yet" : "its slices lie otherwise than in the whole pictures"));
     missing(it), next = it + 1;
     if (Header h(d + s.at, s.end - s.at); key && h.read(_sps, _pps))
       turn(d + s.at, s.end - s.at, h, other, _out);
