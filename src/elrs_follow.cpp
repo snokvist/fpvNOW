@@ -177,7 +177,8 @@ struct Follower::Impl {
 
   bool read(Slot &s) { // what take() came to
     const bool full = m->bytes == kFullBytes;
-    if (step != Demod::Step::Read || !bytes_from_symbols(syms.data(), *m, full ? s.full : s.bytes, &s.fixed))
+    // (sharp 0: a symbol of which nothing was heard, its samples lost. What Hamming made of such a packet has passed the CRC by chance)
+    if (step != Demod::Step::Read || in.sharp <= 0 || !bytes_from_symbols(syms.data(), *m, full ? s.full : s.bytes, &s.fixed))
       return false;
     // (13 bytes: the CRC begins with all 16 bits of the seed, of which from_full says 14)
     // ExpressLRS 4: with the packet counter in it, but for a sync packet's
