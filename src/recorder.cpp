@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "recorder.h"
 
+#include <fcntl.h>
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <chrono>
@@ -317,6 +319,9 @@ void Recorder::close() {
     std::filesystem::remove(_path, ec);
     return say("Nothing recorded" + (why.empty() ? "" : ": " + why));
   }
+  for (const std::string &p : {_path, std::filesystem::path(_path).parent_path().string()}) // (on the disk before it is said: a small board is switched off by its plug)
+    if (const int fd = ::open(p.c_str(), O_RDONLY | O_CLOEXEC); fd >= 0)
+      fsync(fd), ::close(fd);
   const char *home = std::getenv("HOME");
   say("Saved " + (home && _path.rfind(home, 0) == 0 ? "~" + _path.substr(std::string(home).size()) : _path) + (why.empty() ? "" : ", not whole: " + why) + (gaps ? ", with gaps: the disk was too slow" : ""));
 }

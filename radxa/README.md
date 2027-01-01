@@ -123,6 +123,13 @@ filters for it (demod() -90 ms, 0.2 dB worse at 1 dB, 0.1 better at 5 and 3), 10
   `core/src/hevc_conceal.cpp`): only if it turns out to be needed.
   The decoder's resets cannot be set away: 720p50 with 0.5 % lost, the same packets each time, 10 s: 7 resets, 512 pictures of 526 frames, the longest hole 60 ms;
   waybeam-hub's DISABLE_ERROR 0xffff with fast play 7 resets, 511 pictures; its split_parse 9, 507, and 22 ms to decoded in place of 2.
+- **Recording Digital** (2027-01-01): works with the board's own GStreamer, nothing is encoded. The folder is the system's for videos: `XDG_VIDEOS_DIR="/media"` in
+  `$XDG_CONFIG_HOME/user-dirs.dirs` gives `/media/fpvNOW`; without it HOME's is used, which may be memory. 20 s of 720p50 at 15 Mbit/s: 1020 pictures, 1019 packets of sound, no
+  hole; to the screen 7.5 ms meanwhile, 7.3 before. 0.4 s from the key to "Saved", and then it is on the card. fpvNOW killed in the middle of one: all up to
+  then is there, without an index. The power cut in the middle: not tried. The card's FAT takes 4 GB a file: some 35 minutes at 15 Mbit/s.
+  **Its sound** goes by when it came, as the picture does, one packet after another; 60 ms off, it is put right by silence or by leaving one out. Camera 5743's sound
+  runs -77 ppm against the board's clock, its picture -24 (177 s): that is 60 ms in some 13 minutes. A camera with a clock as slow as waybeam-hub once measured (-0.75 %)
+  would get a hole every 8 s: by calculation only.
 - **Digital, for later**: the board has Rockchip's `librockchip_mpp` and no GStreamer element for it. waybeam-hub shows the way: the decoder writes
   NV12 pictures straight into the display's buffers, no copy at all. `Screen` needs a second kind of buffer for that.
 
