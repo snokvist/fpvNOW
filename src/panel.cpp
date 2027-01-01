@@ -46,13 +46,10 @@ Panel::Panel() {
             r.offsets[k] = i, found |= 1u << k;
       }
     if (found == (1u << kN) - 1) {
+      // (Not the kernel's own debouncing: Rockchip's 6.1 switches the clock of it off, and the pins are dead until a restart.)
       // Pressed is high. Pulled down: a board without the panel has nothing on these pins, and would press by itself
       r.num_lines = kN;
       r.config.flags = GPIO_V2_LINE_FLAG_INPUT | GPIO_V2_LINE_FLAG_EDGE_RISING | GPIO_V2_LINE_FLAG_EDGE_FALLING | GPIO_V2_LINE_FLAG_BIAS_PULL_DOWN;
-      r.config.num_attrs = 1;
-      r.config.attrs[0].mask = (1u << kN) - 1;
-      r.config.attrs[0].attr.id = GPIO_V2_LINE_ATTR_ID_DEBOUNCE;
-      r.config.attrs[0].attr.debounce_period_us = 10000;
       std::strcpy(r.consumer, "fpvnow");
       if (ioctl(chip, GPIO_V2_GET_LINE_IOCTL, &r) == 0)
         _fd = r.fd, fcntl(_fd, F_SETFL, O_NONBLOCK);
@@ -81,8 +78,9 @@ std::vector<unsigned> Panel::read(double now) {
     return keys;
   for (unsigned k = 0; k < kN; k++) {
     const bool on = v.bits >> k & 1;
-    if (on == (_down >> k & 1))
+    if (on == (_down >> k & 1) || now < _rest[k]) // (bouncing: looked at again the next time)
       continue;
+    _rest[k] = now + 0.02, _down ^= uint64_t{1} << k;
     if (kPins[k].pad) {
       input_event b{};
       b.type = EV_KEY, b.code = kPins[k].pad, b.value = on;
@@ -91,7 +89,6 @@ std::vector<unsigned> Panel::read(double now) {
       keys.push_back(kPins[k].key);
     }
   }
-  _down = v.bits;
   _keys.held(now, keys);
   return keys;
 }
