@@ -50,21 +50,40 @@ void Link::picture(const uint8_t *rgba, int width, int height) {
 
 void Link::picture(int width, int height, const std::function<void(uint8_t *)> &put) {
   const std::lock_guard f(_filling);
-  if (_plain) {
-    if (!_to || width != PictureFeed::kWidth || height <= 0 || height > PictureFeed::kHeight)
-      return;
-    const uint32_t n = _to->put.load(std::memory_order_relaxed), at = n % PictureFeed::kSlots;
-    put(_to->px[at]);
-    _to->meta[at] = {width, height, utc()};
-    _to->put.store(n + 1, std::memory_order_release);
-    syscall(SYS_futex, reinterpret_cast<uint32_t *>(&_to->put), FUTEX_WAKE, 1, nullptr, nullptr, 0);
+  if (_plain)
     return;
-  }
   _fill.px.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
   put(_fill.px.data());
   _fill.width = width, _fill.height = height;
   const std::lock_guard l(_m); // (only now: the transmitter does not wait for the copy)
   std::swap(_fill, _next), _new = true;
+}
+
+void Link::buffers(const Buffers &what, const std::array<int, PictureFeed::kSlots> &fds) {
+  const std::lock_guard f(_filling);
+  const uint32_t set = _buffers.set + 1;
+  _buffers = what, _buffers.kind = Buffers::kKind, _buffers.set = set, _fds = fds;
+}
+
+void Link::finished(uint32_t slot) {
+  const std::lock_guard f(_filling);
+  if (!_to || !_buffers.set || slot >= PictureFeed::kSlots)
+    return;
+  const uint32_t n = _to->put.load(std::memory_order_relaxed), on = (slot + PictureFeed::kSlots - n % PictureFeed::kSlots) % PictureFeed::kSlots; // (fpvNOW came late: to where the two agree)
+  _to->meta[slot] = {_buffers.set, 0, utc()};
+  _to->put.store(n + on + 1, std::memory_order_release);
+  syscall(SYS_futex, reinterpret_cast<uint32_t *>(&_to->put), FUTEX_WAKE, 1, nullptr, nullptr, 0);
+}
+
+bool Link::tell(int sock, const Buffers &b) { // (under _filling)
+  iovec v{const_cast<Buffers *>(&b), sizeof b};
+  alignas(cmsghdr) char c[CMSG_SPACE(sizeof _fds)]{};
+  msghdr m{};
+  m.msg_iov = &v, m.msg_iovlen = 1, m.msg_control = c, m.msg_controllen = sizeof c;
+  cmsghdr *x = CMSG_FIRSTHDR(&m);
+  x->cmsg_level = SOL_SOCKET, x->cmsg_type = SCM_RIGHTS, x->cmsg_len = CMSG_LEN(sizeof _fds);
+  std::memcpy(CMSG_DATA(x), _fds.data(), sizeof _fds);
+  return sendmsg(sock, &m, MSG_NOSIGNAL | MSG_DONTWAIT) == sizeof b;
 }
 
 uint64_t Link::wait_field(uint64_t was, Clock::time_point until) {
@@ -203,7 +222,13 @@ void Link::beat(int sock) {
   const auto field = std::chrono::nanoseconds(_standard == Transmitter::Standard::Ntsc ? 16683333 : 20000000);
   Clock::time_point next = Clock::now();
   int shape = 0;
+  uint32_t told = 0; // the set of buffers that fpvNOW knows
   while (!_stop) {
+    {
+      const std::lock_guard f(_filling);
+      if (_buffers.set != told && tell(sock, _buffers))
+        told = _buffers.set;
+    }
     if (const auto now = Clock::now(); now >= next) {
       next = now > next + 5 * field ? now + field : next + field; // (it was stopped: from now on)
       const std::lock_guard l(_m);

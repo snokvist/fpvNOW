@@ -705,7 +705,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     double next_status = t0 + 1, next_gain = t0 + 1;
     const bool presents = win.presentation_times();
     win.run(
-        actions, pic.fd(), [&](Field &f) { return pic.take(f); },
+        actions, pic.fd(), [&](Field &f) { return pic.take(f) || (card && card->take(f)); },
         [&] {
           if (!stop && s.mode() != (o.sim ? 2 : 0)) // (the menu's switch: the window goes on meanwhile)
             return listener.let_go();
