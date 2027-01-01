@@ -217,8 +217,7 @@ struct Kms : Host {
   }
 
   // The first screen that is connected, on whatever card (a board's display and its graphics chip are two)
-  void find_screen() {
-    std::string why = "no screen is connected";
+  bool any_screen(std::string &why) {
     for (int c = 0; c < 8 && !crtc; c++) {
       fd = open(("/dev/dri/card" + std::to_string(c)).c_str(), O_RDWR | O_CLOEXEC);
       drmModeRes *res = fd >= 0 ? drmModeGetResources(fd) : nullptr;
@@ -241,8 +240,19 @@ struct Kms : Host {
       if (!crtc && fd >= 0)
         close(fd), fd = -1;
     }
-    if (!crtc)
-      throw std::runtime_error(why);
+    return crtc != 0;
+  }
+  void find_screen() {
+    std::string why;
+    for (bool told = false; !any_screen(why); told = true) {
+      if (!why.empty())
+        throw std::runtime_error(why);
+      // (one that is off, or just losing another program's picture: some take 20 s to come back)
+      if (!told)
+        std::fprintf(stderr, "no screen is connected: waiting for one\n");
+      if (poll(nullptr, 0, 500) < 0) // (Ctrl-C, or the system's stop)
+        throw std::runtime_error("stopped while it waited for a screen");
+    }
     if (drmSetMaster(fd) != 0 && !drmIsMaster(fd))
       throw std::runtime_error("another program has the screen");
     drmModePlaneRes *all = drmModeGetPlaneResources(fd);
