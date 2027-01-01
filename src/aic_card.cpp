@@ -143,7 +143,7 @@ void AicCard::run() {
     try {
       if (!streams) {
         streams = true; // (a start that failed is stopped too)
-        rx.start({.mhz = static_cast<double>(mhz), .gain = gain, .in_place = true});
+        rx.start({.mhz = static_cast<double>(mhz), .gain = gain, .in_place = true, .renew = kAicRenew});
         began = came = right = asked = steady_s(), at = 0, clock = {};
       }
       Rx::Block b;

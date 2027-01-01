@@ -10,6 +10,9 @@
 
 namespace fpv {
 
+// Aic8800Config::renew: after so many tunes the chip counts its samples anew. MEASURED at 500 Hz: with 256 the count was up to 210 of them off by then (10 us)
+constexpr unsigned kAicRenew = 128;
+
 // The chip itself waits for the sample (Aic8800Rx::hop_at). Here it is seen whether it did: one it refused, or was not told whole, is asked for again, if no
 // other is due after it. All on the thread that reads the blocks
 template <class Rx> // (a test has a stand-in)
