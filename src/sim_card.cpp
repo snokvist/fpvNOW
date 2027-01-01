@@ -105,10 +105,11 @@ SimCard::~SimCard() {
 }
 
 std::unique_ptr<Adapter> SimCard::open(int slot, double gain_db, const kp::PictureOpts &opts, Picture &pic) {
-  auto a = std::make_unique<Adapter>(slot, *_feed, _sink, gain_db, opts, pic);
-  const std::lock_guard l(_sink->m);
-  _pic = &pic, _slot = slot;
-  return a;
+  {
+    const std::lock_guard l(_sink->m); // (first: once there is an Adapter, plain pictures go where these say)
+    _pic = &pic, _slot = slot;
+  }
+  return std::make_unique<Adapter>(slot, *_feed, _sink, gain_db, opts, pic);
 }
 
 double SimCard::plain() const { return steady_s() - _plain_at < 0.5 ? 1 / _plain_s : 0; }
