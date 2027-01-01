@@ -64,7 +64,7 @@ public:
   void block(const Rx::Block &b, double t) { // each, as it comes
     const std::lock_guard l(_m);
     const uint64_t end = b.sample + Rx::kPacket;
-    _off = std::min(_off + 50e-6 * (t - _last), t - static_cast<double>(end) / kFs), _last = t;
+    _off = std::min(_off + 2e-3 * (t - _last), t - static_cast<double>(end) / kFs), _last = t; // (2 ms a second: its sample numbers fall behind by up to 0.5)
     // (a tune that was refused, or overtaken by the next, never shows: what was told before the one that is here is over)
     const auto here = b.tuned != _tuned ? std::find_if(_waits.begin(), _waits.end(), [&](const ElrsHopper::Tune &w) { return w.mhz == static_cast<int>(b.mhz); }) : _waits.end();
     _tuned = b.tuned;
