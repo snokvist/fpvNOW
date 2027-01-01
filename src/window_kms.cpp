@@ -413,7 +413,11 @@ struct Kms : Host, PictureLayer {
     if (!try_modes(w, h, rate))
       return false;
     drop(on, 1), drop(next, 0);
-    busy = false, l_on = l_next = -1, at_new = true; // (the layer is off in the new mode: on again with the next picture)
+    busy = false, at_new = true; // (the layer is off in the new mode: on again with the next picture)
+    {
+      const std::lock_guard g(lm);
+      l_on = l_next = -1;
+    }
     if (cfg) { // the pictures in the new size
       eglMakeCurrent(p->ed, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
       eglDestroySurface(p->ed, p->es);
@@ -488,6 +492,7 @@ struct Kms : Host, PictureLayer {
       l = std::exchange(l_ready, -1);
       if (l >= 0 && !at.w) // (not to be seen)
         l = -1;
+      l_next = l; // (at once: in none of the three it would be free, and the decoder could begin to draw into it meanwhile)
     }
     const bool layer = under && (l >= 0 || at_new), hide = layer && !at.w;
     if (!ready.bo && !layer)
@@ -502,10 +507,13 @@ struct Kms : Host, PictureLayer {
     if (drmModeAtomicCommit(fd, r, DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT, this) == 0) {
       next = std::exchange(ready, {}), busy = true, at_new = false;
       const std::lock_guard g(lm);
-      l_next = l;
       if (hide)
         l_on = -1;
     } else { // (the next picture tries again)
+      {
+        const std::lock_guard g(lm);
+        l_next = -1;
+      }
       if (const double now = steady_s(); now - tried > 10)
         tried = now, std::fprintf(stderr, "the display refuses a picture: %s\n", std::strerror(errno));
       drop(ready, 0);
