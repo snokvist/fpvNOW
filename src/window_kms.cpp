@@ -146,6 +146,7 @@ struct Kms : Host, PictureLayer {
     double hz = 0;
   } asked;               // set_mode()'s last
   bool busy = false;     // a change is on its way to the next refresh
+  bool still = false;    // nothing new is given to the display: its mode is being changed
   // The picture's layer: the decoder draws into one buffer, one is done, one is on its way, one on the screen. After those four the places
   // for pictures that come in buffers of their own (layer_put): one done, one on its way, one on the screen, one just leaving it
   struct Buffer {
@@ -158,7 +159,7 @@ struct Kms : Host, PictureLayer {
   };
   static constexpr int kW = 720, kH = 576, kDrawn = 4;
   Buffer buf[kDrawn + 4];
-  std::mutex lm; // l_draw and l_ready, and the buffers' s: the decoder's thread and the window's
+  std::mutex lm; // l_draw and l_ready, the buffers' s, and refused: the decoder's thread and the window's
   uint32_t under = 0; // the layer's plane, 0: none
   uint32_t z_under = 0, z_window = 0; // the two planes' places in the stack: the properties
   std::map<std::string, uint32_t> under_props;
@@ -182,7 +183,7 @@ struct Kms : Host, PictureLayer {
   uint64_t puts = 0;
   struct {
     int w = 0, h = 0, to_w = 0, to_h = 0;
-  } refused; // the display does not scale that picture to that size
+  } refused; // the display does not scale that picture to that size, in this mode
   struct {
     int x = 0, y = 0, w = 0, h = 0;
   } at;                // in the window; w 0: hidden
@@ -257,11 +258,10 @@ struct Kms : Host, PictureLayer {
       look_at = 0;
     if (!plugged && known == was)
       return;
-    drop(ready, 0);
     settle();
     if ((asked.w || asked.hz > 0) ? !change(asked.w, asked.h, asked.hz) && !change(0, 0, 0) : !change(0, 0, 0))
       std::fprintf(stderr, "screen: none of its modes works: %s\n", std::strerror(errno));
-    modes_new = true;
+    modes_new = true, still = false;
     std::fprintf(stderr, "screen: %s\n", about().c_str());
   }
 
@@ -422,11 +422,13 @@ struct Kms : Host, PictureLayer {
           return true;
         break;
       }
-    drop(ready, 0);
     settle();
-    return change(w, h, rate);
+    const bool ok = change(w, h, rate);
+    return still = false, ok;
   }
-  void settle() { // a picture on its way to the screen: with it the display refuses another mode
+  void settle() { // a picture on its way to the screen: with it the display refuses another mode. None after it until the mode is there
+    still = true;
+    drop(ready, 0);
     for (int i = 0; i < 20 && busy; i++) {
       pollfd f{fd, POLLIN, 0};
       if (poll(&f, 1, 20) > 0)
@@ -437,12 +439,11 @@ struct Kms : Host, PictureLayer {
     if (!try_modes(w, h, rate))
       return false;
     drop(on, 1), drop(next, 0);
-    busy = false, at_new = true; // (the layer is off in the new mode: on again with the next picture)
+    busy = false, at = {}, at_new = false; // (the layer is off in the new mode: on again once the window says where)
     {
       const std::lock_guard g(lm);
-      l_on = l_next = l_off = -1;
+      l_on = l_next = l_off = -1, refused = {};
     }
-    refused = {};
     let_go();
     if (cfg) { // the pictures in the new size
       eglMakeCurrent(p->ed, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -512,13 +513,12 @@ struct Kms : Host, PictureLayer {
     return t;
   }
   void flip() { // what is ready, the window's and the picture's: at the next refresh, once the graphics chip is done with it
+    if (still)
+      return;
     int l = -1;
-    {
+    if (at.w) { // (else it waits: the window says where with its next drawing, and both go up together)
       const std::lock_guard g(lm);
-      l = std::exchange(l_ready, -1);
-      if (l >= 0 && !at.w) // (not to be seen)
-        l = -1;
-      l_next = l; // (at once: in none of the three it would be free, and the decoder could begin to draw into it meanwhile)
+      l_next = l = std::exchange(l_ready, -1); // (at once: in none of the three it would be free, and the decoder could begin to draw into it meanwhile)
     }
     const bool layer = under && (l >= 0 || at_new), hide = layer && !at.w;
     if (!ready.bo && !layer)
@@ -555,8 +555,11 @@ struct Kms : Host, PictureLayer {
         std::fprintf(stderr, " (%dx%d in its layer, at %d,%d as %dx%d)", buf[b].w, buf[b].h, at.x, at.y, at.w, at.h);
       std::fprintf(stderr, "\n");
     }
-    if (layer && !hide && b >= kDrawn && (err == EINVAL || err == ERANGE || err == ENOSPC)) { // (not in this size, and the window without it: the menu stays usable)
-      refused = {buf[b].w, buf[b].h, at.w, at.h};
+    if (layer) { // (the window without it: the menu stays usable)
+      if (!hide && b >= 0 && (err == EINVAL || err == ERANGE || err == ENOSPC)) { // (not in this size)
+        const std::lock_guard g(lm);
+        refused = {buf[b].w, buf[b].h, at.w, at.h};
+      }
       let_go();
       if (ready.bo && give(false)) {
         next = std::exchange(ready, {}), busy = true;
@@ -752,6 +755,13 @@ struct Kms : Host, PictureLayer {
   }
   void layer_at(int x, int y, int w, int h) override {
     x &= ~1, y &= ~1, w &= ~1, h &= ~1;
+    if (!w) { // (nor one that still waits)
+      {
+        const std::lock_guard g(lm);
+        l_ready = -1;
+      }
+      let_go();
+    }
     if (x == at.x && y == at.y && w == at.w && h == at.h)
       return;
     at = {x, y, w, h}, at_new = true;
@@ -760,7 +770,7 @@ struct Kms : Host, PictureLayer {
   }
   uint8_t *back(int w, int h) override { // (the decoder's thread)
     const std::lock_guard g(lm);
-    if (w != kW || h > kH)
+    if (w != kW || h > kH || (w == refused.w && h == refused.h)) // (refused: the graphics chip draws them, until there is another mode)
       return nullptr;
     buf[l_draw].w = w, buf[l_draw].h = h;
     return buf[l_draw].map;
