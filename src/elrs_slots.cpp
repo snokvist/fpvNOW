@@ -112,7 +112,7 @@ struct ElrsSlots::Impl {
   std::vector<Order> orders; // (Follows, Checks: the one)
   std::vector<int> score;
   // ExpressLRS 4, whose sync packet leaves 15 bits of the order's seed open: the orders are made over half a second of samples, once kFirst hops were
-  // heard, and only those are kept that fit all hops so far but one (some 200 of them, at most about 1000)
+  // heard, and only those are kept that fit 7 in 10 of the hops so far, as the vote asks (of five all but one: some 200 of them, at most about 1000)
   static constexpr int kOrders4 = 1 << 15;
   static constexpr size_t kFirst = 5;
   int made = kOrders4;                        // of them, so far
@@ -716,7 +716,7 @@ struct ElrsSlots::Impl {
     utc = utc_end - (static_cast<double>(fed) - at) / kFoldFs;
     if (!known)
       period = m->slot_us * 5.0, level = floor_ = 0, theirs = {};
-    if (!known && own) { // (should it be another's after all, with the same two bytes: its hops do not fit, and Checks leaves it)
+    if (!known && own) { // (another's with the same two bytes: its hops do not fit, Checks leaves it, and each of its sync packets begins this anew)
       orders = {hop_sequence(mine, v)}, state = State::Checks, right = wrong = 0, voted = 0;
     } else if (!known) {
       orders.resize(v == 4 ? 0 : 128); // (the generator drops the top bit: the other 128 are the same ones)
@@ -787,14 +787,16 @@ struct ElrsSlots::Impl {
     }
   }
 
-  // ExpressLRS 4's orders, 66 to each millisecond of samples: all at once would hold a small processor up for longer than its samples wait
+  // ExpressLRS 4's orders, 66 to each millisecond of samples and 256 at a time: all at once would hold a small processor up for longer than its samples
+  // wait. (The Scanner can name a wrong channel for a packet: an order that misses some hops stays, as in the vote)
   void make() {
-    for (const auto to = std::min<uint64_t>(kOrders4, (fed - made_from) / 76); first.size() >= kFirst && static_cast<uint64_t>(made) < to; made++) {
+    const auto to = std::min<uint64_t>({kOrders4, static_cast<uint64_t>(made) + 256, (fed - made_from) / 76});
+    for (const long all = static_cast<long>(first.size()); first.size() >= kFirst && static_cast<uint64_t>(made) < to; made++) {
       Uid w = uid;
       w[2] = static_cast<uint8_t>(made >> 8), w[3] = static_cast<uint8_t>(made);
       const Order o = hop_sequence(w, 4);
       const auto n = std::count_if(first.begin(), first.end(), [&](const auto &e) { return fits(o, e.first, e.second); });
-      if (n + 1 >= static_cast<long>(first.size()))
+      if (n >= all - std::max(1L, all * 3 / 10))
         orders.push_back(o), score.push_back(static_cast<int>(n));
     }
   }

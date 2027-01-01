@@ -38,7 +38,9 @@ public:
   static double offset(int channel) { return (channel % 5 - 2.1) * 1e6; }
   static constexpr double kShift = -0.5e6, kCentre = kFoldHz - kShift; // (for Scanner::reset)
 
-  // The samples begin anew (a retune): folded into 5 MS/s, or 80 or 20 MS/s around centre_hz. A link that was followed is found again by its clock, without a sync packet
+  // The samples begin anew (a retune): folded into 5 MS/s, or 80 or 20 MS/s around centre_hz. A link that was followed is found again by its clock, from the
+  // packets the Scanner sees of it: one of ExpressLRS 3 without a sync packet, one of 4 from its next one on (the Scanner does not name its packets before).
+  // Until a sync packet has come its packets have no counter (Packet::nonce): the clock of the new samples is the computer's
   void reset(double fs = kFoldFs, double centre_hz = kCentre);
   // Contiguous samples of both antennas, shifted; t_end, utc_end: just after the last one. pk: what the Scanner found in them; comes
   // back with this link's packets, each once. link: the one to follow (Packet::seed), -1: the one heard most. b: null with one antenna

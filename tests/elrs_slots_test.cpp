@@ -59,6 +59,9 @@ struct Case {
   bool alike = false;     // its receiver answers at the radio's own time and carrier: nothing but the packet counter tells them apart (ExpressLRS 4)
   const char *typed = nullptr; // the binding phrase typed in (ElrsSlots::yours): the link's own, or another's
   int strays = 0;         // so many packets may come out with another's packet counter
+  double astray = 0;      // this share of the Scanner's packets is said to be on a channel 7 MHz away
+  double by = 0;          // s: known by then at the latest
+  int says = 0;           // ExpressLRS 4: its sync packets name this rate, as before it goes there: not to be followed
   // out
   int found = 0; // answers the Scanner saw by itself
   int asked = 0, answers = 0;
@@ -138,7 +141,7 @@ static void run(Case &c) {
           p[i] = static_cast<uint8_t>(next * 13 + i);
       } else if (hop % 40 == 0 && in == 1 + (ratio == 2 && next % 2 == 0)) {
         const uint8_t how = static_cast<uint8_t>((8 - std::countr_zero(static_cast<unsigned>(ratio))) << 1 | 1);
-        const uint8_t y[7] = {kSync, static_cast<uint8_t>(hop % kHopLength), static_cast<uint8_t>(next), v == 4 ? static_cast<uint8_t>(number4(c.rate)) : how, v == 4 ? how : uid[3], uid[4], uid[5]};
+        const uint8_t y[7] = {kSync, static_cast<uint8_t>(hop % kHopLength), static_cast<uint8_t>(next), v == 4 ? static_cast<uint8_t>(number4(c.says ? c.says : c.rate)) : how, v == 4 ? how : uid[3], uid[4], uid[5]};
         std::copy(y, y + 7, p), synced = begin + static_cast<double>(next) * T;
         odd -= c.after > 0 ? 9e-6 : 0;
       } else {
@@ -211,11 +214,17 @@ static void run(Case &c) {
         few[i] = a[each * i] * 60.F, few_b[i] = b[each * i] * 60.F;
       sc.feed(few.data(), few.size(), e - away, utc, pk, c.both ? few_b.data() : nullptr);
       c.found += static_cast<int>(std::count_if(pk.begin(), pk.end(), [](const Packet &p) { return p.type == kTelemetry; }));
+      for (Packet &p : pk)
+        if (c.astray > 0 && wobble(rng) < c.astray)
+          p.mhz += p.mhz > 2440 ? -7 : 7;
       besides(e);
       sl.feed(w.data(), c.both, n, e - away, utc, pk, -1);
     } else {
       sc.feed(a.data(), n, e - away, utc, pk, b.data());
       c.found += static_cast<int>(std::count_if(pk.begin(), pk.end(), [](const Packet &p) { return p.type == kTelemetry; }));
+      for (Packet &p : pk)
+        if (c.astray > 0 && wobble(rng) < c.astray)
+          p.mhz += p.mhz > 2440 ? -7 : 7;
       besides(e);
       sl.feed(a.data(), b.data(), n, e - away, utc, pk, -1);
     }
@@ -347,6 +356,13 @@ int main(int argc, char **argv) { // [a part of the names of the cases to run]
   cases.push_back({.name = "wide switches, all a hop later", .rate = 500, .phrase = odd, .seconds = 8, .wide = true, .jump = 4, .strays = 8});
   cases.push_back({.name = "all a slot later", .rate = 250, .phrase = even, .seconds = 8, .jump = 1, .strays = 2});
   four({.name = "ExpressLRS 4, all a slot later", .rate = 500, .phrase = odd, .seconds = 8, .jump = 1});
+  // ExpressLRS 4, its order among the last of the 32768 that are made, and the Scanner wrong about the channel of some packets: as soon as 3
+  const char *late = "made up 1"; // (order 31710)
+  four({.name = "ExpressLRS 4, one of the last orders", .rate = 500, .phrase = late, .by = 1.2});
+  four({.name = "ExpressLRS 4, one of the last orders, 5 % said on another channel", .rate = 500, .phrase = late, .seconds = 6, .astray = 0.05, .by = 1.6});
+  cases.push_back({.name = "5 % said on another channel", .rate = 500, .phrase = odd, .astray = 0.05, .by = 1});
+  cases.push_back({.name = "wide switches, 5 % said on another channel", .rate = 250, .phrase = odd, .wide = true, .astray = 0.05});
+  four({.name = "ExpressLRS 4, its sync packets name another rate", .rate = 500, .phrase = odd, .says = 250});
   if (argc > 1)
     std::erase_if(cases, [&](const Case &c) { return !std::strstr(c.name, argv[1]); });
   {
@@ -366,7 +382,7 @@ int main(int argc, char **argv) { // [a part of the names of the cases to run]
   }
   int failed = 0;
   for (const Case &c : cases) {
-    const bool ok = c.from > 0 && c.sent > 50 && c.read >= c.least * c.sent && c.wrong == 0 && c.twice == 0 && c.miscounted <= c.strays && (c.after <= 0 || c.slots >= c.least) && c.answers >= c.answers_least * c.asked && std::abs(c.db_last - c.db_first - 20 * std::log10(c.louder)) < (c.later > 0 ? 99 : 2) && (!c.retune || (c.back > 0 && c.back < 1)) && (!c.other || (c.back > 0 && c.back < 7));
+    const bool ok = c.says ? c.from == 0 && c.wrong == 0 : (c.by <= 0 || c.from <= c.by) && c.from > 0 && c.sent > 50 && c.read >= c.least * c.sent && c.wrong == 0 && c.twice == 0 && c.miscounted <= c.strays && (c.after <= 0 || c.slots >= c.least) && c.answers >= c.answers_least * c.asked && std::abs(c.db_last - c.db_first - 20 * std::log10(c.louder)) < (c.later > 0 ? 99 : 2) && (!c.retune || (c.back > 0 && c.back < 1)) && (!c.other || (c.back > 0 && c.back < 7));
     failed += !ok;
     std::printf("%s %3d Hz, %s: %d of %d read (%.1f %%), %d wrong, %d twice, %.0f dB; known from %.2f s", ok ? "ok  " : "FAIL", c.rate, c.name, c.read, c.sent, 100. * c.read / std::max(c.sent, 1), c.wrong, c.twice, c.db, c.from);
     std::printf("; answers %d of %d (the Scanner alone %d); by slots %.1f %%", c.answers, c.asked, c.found, 100 * c.slots);
