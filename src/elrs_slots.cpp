@@ -102,6 +102,7 @@ struct ElrsSlots::Impl {
   double at = 0, period = 0;     // samples, from the first one fed
   double utc = 0;                // `at` on the computer's clock, over a reset
   int nonce = 0, index = 0, ratio = 0;
+  bool counted = false;          // `nonce` is as a sync packet said it, and the samples went on since: else packets come out without a counter (Packet::nonce)
   double heard = 0;              // the last packet (samples)
   float level = 0, floor_ = 0;   // its power a chip, and the noise's there, both antennas
   std::array<uint8_t, 128> given{}; // of the slots before: their packets went out (by packet counter)
@@ -496,8 +497,10 @@ struct ElrsSlots::Impl {
   bool ours(const Read &r, long s, Packet &p, bool answers = false) const {
     if (r.good < 0.5F || !passes(r.raw, s, p))
       return false;
-    if (p.type == kSync) // (ExpressLRS 4 does not say byte 3; the low 6 bits of byte 5 are changed by the model match)
-      return !answers && (ota == 4 ? !((p.bytes[6] ^ uid[5]) & 0xC0) : p.bytes[4] == uid[3]) && p.bytes[5] == uid[4];
+    // (ExpressLRS 4 does not say byte 3; the low 6 bits of byte 5 are changed by the model match. Its CRC does not take in the counter, so it has to say the
+    // slot's: a reader whose count has slipped would go on taking them, and the Scanner's copy, which shows that it has, would be dropped as given already)
+    if (p.type == kSync)
+      return !answers && p.bytes[2] == p.nonce && (ota == 4 ? !((p.bytes[6] ^ uid[5]) & 0xC0) : p.bytes[4] == uid[3]) && p.bytes[5] == uid[4];
     return (p.type == kTelemetry) == answers; // (its receiver's: only in its slots)
   }
   void mix_both(uint64_t s0, size_t len, double hz) {
@@ -708,7 +711,7 @@ struct ElrsSlots::Impl {
     rate(*mode);
     if (u != uid)
       lag = kLag, waited = false;
-    uid = u, ota = v, mirror = !(u[5] & 1), told(p);
+    uid = u, ota = v, mirror = !(u[5] & 1), told(p), counted = true;
     at = x, cfo = p.cfo_hz, nonce = p.bytes[2], index = p.bytes[1], heard = x;
     utc = utc_end - (static_cast<double>(fed) - at) / kFoldFs;
     if (!known)
@@ -865,6 +868,10 @@ struct ElrsSlots::Impl {
         const bool ok = answers ? answer(1, p) : slot(1, p);
         counts.slots += !answers, counts.read += ok && !answers, counts.asked += answers, counts.answers += ok && answers;
         move_to(1, begin + late_);
+        if (ok && (p.type == kSync || ota == 4)) // (it says the counter, or has it in its CRC)
+          counted = true;
+        else if (!counted)
+          p.nonce = -1;
         if (ok && !was_given(no, begin))
           own.push_back(p);
         if (ok)
@@ -889,7 +896,12 @@ struct ElrsSlots::Impl {
           }
           if (radios(p))
             compare(k, x);
-          give(no, x), told(p), p.nonce = no;
+          // One that was not read here is a witness: is it where the count says, and what? ExpressLRS 4 has the counter in its CRC, 3 with "wide"
+          // switches its place in the hop. If not, the count has slipped (a hole that was not counted), and says nothing until the next sync packet
+          const int q = seed_of(p.bytes) ^ link;
+          if (p.type != kSync && !(fits(orders[0], hop_of(k), p.mhz) && (ota == 4 ? q == no : q == 0 || q >> 8 == no % m->hop_every + 1)))
+            counted = false;
+          give(no, x), told(p), p.nonce = p.type == kSync ? p.bytes[2] : counted ? no : -1;
         }
         // (a transmitter that began anew says so)
         if (p.type == kSync && (static_cast<uint8_t>(nonce + k) != p.bytes[2] || (index + hop_of(k) + kHopLength) % kHopLength != p.bytes[1]))
@@ -930,7 +942,7 @@ struct ElrsSlots::Impl {
       state = State::Checks;
     else if (state == State::Learns)
       leave();
-    right = wrong = 0, voted = -1, again = true;
+    right = wrong = 0, voted = -1, again = true, counted = false;
     given.fill(0);
     fed = faded = 0;
   }
