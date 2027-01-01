@@ -6,7 +6,8 @@
 #
 # Built on a PC in an Ubuntu 24.04 folder, with Ubuntu's compiler and libraries for arm64. No root and no Docker: bwrap.
 # The folder is made once in ~/.cache/fpvnow-release-radxa (about 2 GB). The checkout's committed state is what is built.
-# SHADERS=/folder: a .cache/ from the board, with Mesa's shaders of the simulator: without it Sim's first start takes twice as long (12 s, not 6).
+# SHADERS=/folder: a .cache/ from the board, with Mesa's shaders of the simulator: without it Sim's first start takes 12 s, not 4.4 (MEASURED).
+#   Take it after a first start of a freshly unpacked package (else the game's own cache has a part of them), and anew when the game's shaders change.
 #   They are for that Mesa and that chip; any other makes its own.
 set -euo pipefail
 V=${1:?usage: release/build-radxa.sh VERSION [OUTDIR]}; TOP=$(git -C "$(dirname "$0")" rev-parse --show-toplevel); OUT=$(realpath -m "${2:-$TOP/build/release-radxa}")
