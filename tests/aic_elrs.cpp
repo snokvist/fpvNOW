@@ -62,7 +62,7 @@ int main(int argc, char **argv) try {
   FILE *log = argc > 3 ? std::fopen(argv[3], "w") : nullptr;
   const int link = argc > 4 ? static_cast<int>(std::strtol(argv[4], nullptr, 16)) : -1;
   Rx rx;
-  rx.start({.mhz = ElrsHopper::kHome});
+  rx.start({.mhz = ElrsHopper::kHome, .in_place = !std::getenv("AGAIN")}); // (AGAIN=1: each tune by a new start of the recorder)
   ahead();
   {
     fpv::AicTuner tuner(rx, true);
@@ -75,7 +75,7 @@ int main(int argc, char **argv) try {
       for (int asked = 0; now_s() < t0 + 0.02 * n + 1;) {
         if (!rx.next(b))
           continue;
-        tuner.block(b, now_s());
+        tuner.block(b);
         if (++blocks > 100 && asked < n && b.sample + Rx::kPacket > next) // (each for a time 15 ms from now)
           next = b.sample + Rx::kPacket + static_cast<uint64_t>(0.02 * kFs), tuner.add({b.sample + Rx::kPacket + static_cast<uint64_t>(0.015 * kFs), asked++ % 2 ? 2461 : 2411});
       }
@@ -94,13 +94,13 @@ int main(int argc, char **argv) try {
         h.scans = t < t0 + much / 2; // (the second half: without the Scanner while packets come)
         if (h.scans)
           half = h.slots().counts();
-        tuner.block(b, t);
-        lost += next && b.sample > next ? b.sample - next : 0, next = b.sample + Rx::kPacket, blocks++;
+        tuner.block(b);
+        lost += next && b.sample > next ? b.sample - next : 0, next = b.sample + b.samples, blocks++;
         const size_t state = h.slots().follows() < 0 ? 0 : h.scans ? 1 : 2;
-        h.feed(iq.data(), Rx::kPacket, b.sample, t, pk, link);
+        h.feed(iq.data(), b.samples, b.sample, t, pk, link);
         for (ElrsHopper::Tune to; h.tune(to);)
           tuner.add(to), tunes++;
-        work[state] += cpu_s() - c, span[state] += Rx::kPacket / kFs, worst = std::max(worst, now_s() - t);
+        work[state] += cpu_s() - c, span[state] += b.samples / kFs, worst = std::max(worst, now_s() - t);
         for (const auto &p : pk) {
           if (p.type == studio::elrs::kSticks && p.nonce >= 0) {
             longest = last > 0 ? std::max(longest, p.t - last) : 0, last = p.t, sticks++, lastn = p.nonce;
@@ -126,10 +126,11 @@ int main(int argc, char **argv) try {
           std::printf("processor while it %s: %.0f %% of a core (%.1f s)\n", i == 0 ? "looks for a link" : i == 1 ? "follows" : "follows without scanning", 100 * work[i] / span[i], span[i]);
       std::printf("a block takes at most %.1f ms (it lasts %.2f); %.1f ms of samples lost in all, tunes and all; the last block came %.2f s before the end\n", 1e3 * worst, 1e3 * Rx::kPacket / kFs, 1e3 * static_cast<double>(lost) / kFs, now_s() - came);
     }
-    say("the hole at a tune", tuner.holes), say("its end, later than asked for (earlier: -)", tuner.lates), say("the call", tuner.calls);
-    std::printf("asked %.2f ms ahead in the end; %u refused, %u overtaken\n", 1e3 * tuner.lead(), tuner.refused, tuner.overtaken);
+    say("the hole at a tune", tuner.holes), say("its end, later than asked for (earlier: -)", tuner.lates);
+    std::printf("%u tunes not done, %u not told\n", tuner.missed, tuner.untold);
   }
   const auto s = rx.stop();
+  std::printf("in place: %u tunes, %u waited for a frame, %u stretches, the recorder %d to %d from the count at their ends\n", s.placed, s.waited, s.stretches, s.off_min, s.off_max);
   std::printf("the chip: %u packets, %u dropped, %u late, %u tuned, %u refused; the last tune: idle after %.0f us, tuned after %.0f, back after %.0f; end %u\n", s.packets, s.dropped, s.late, s.tuned, s.refused, s.idle_us, s.tuned_us, s.tune_us, s.end);
   if (log)
     std::fclose(log);
