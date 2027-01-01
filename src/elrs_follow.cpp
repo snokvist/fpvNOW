@@ -26,19 +26,6 @@ std::array<uint8_t, kHopLength> hop_sequence(const Uid &u, int ota) {
   return q;
 }
 
-// ExpressLRS 4's numbers of the rates, in a sync packet
-static int number4(int rate_hz) {
-  switch (rate_hz) {
-  case 50: return 21;
-  case 100: return 23;
-  case 150: return 24;
-  case 250: return 27;
-  case 333: return 28;
-  case 500: return 29;
-  default: return -1;
-  }
-}
-
 struct Follower::Impl {
   Uid uid;
   double fs, off;

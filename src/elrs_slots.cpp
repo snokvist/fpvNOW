@@ -74,7 +74,7 @@ constexpr uint8_t kWhiten[kFullBytes] = {0xFF, 0xFE, 0xFC, 0xF8, 0xF0, 0xE1, 0xC
 struct ElrsSlots::Impl {
   enum class State {
     Waits,   // for a sync packet
-    Learns,  // which of the 128 orders
+    Learns,  // which of the 128 orders (ExpressLRS 4: of 32768)
     Follows, // reads each slot
     Checks   // it was lost, or the samples began anew: are the Scanner's packets where its clock and its order say?
   } state = State::Waits;
@@ -90,11 +90,13 @@ struct ElrsSlots::Impl {
   double t_end = 0, utc_end = 0;
 
   int link = -1;
+  uint64_t yours = 0; // (ElrsSlots::yours)
   std::array<int, 1 << 14> count{}; // of each link's packets, fading (to follow the one heard most)
 
   // The link: slot 0 (moved along with each packet) begins at `at`
   const Mode *m = nullptr;
-  Uid uid{};
+  int ota = 3; // its version, 3 or 4
+  Uid uid{};   // (bytes 4 and 5, and of ExpressLRS 3 byte 3: what a sync packet says of it)
   bool mirror = false;
   double cfo = 0;                // Hz
   double at = 0, period = 0;     // samples, from the first one fed
@@ -108,6 +110,13 @@ struct ElrsSlots::Impl {
 
   std::vector<Order> orders; // (Follows, Checks: the one)
   std::vector<int> score;
+  // ExpressLRS 4, whose sync packet leaves 15 bits of the order's seed open: the orders are made over half a second of samples, once kFirst hops were
+  // heard, and only those are kept that fit all hops so far but one (some 200 of them, at most about 1000)
+  static constexpr int kOrders4 = 1 << 15;
+  static constexpr size_t kFirst = 5;
+  int made = kOrders4;                        // of them, so far
+  std::vector<std::pair<long, double>> first; // the hops heard until all are made: which, and where (MHz)
+  uint64_t made_from = 0;                     // `fed` when the fifth was heard
   long voted = 0;
   int votes = 0, right = 0, wrong = 0;
 
@@ -462,25 +471,33 @@ struct ElrsSlots::Impl {
 
   // Is it this link's packet by its CRC, sent in slot s? (Packet's bytes, full, type and seed)
   bool passes(const uint8_t *raw, long s, Packet &p) const {
+    const int no = static_cast<int>((nonce + s) & 255), counter = ota == 4 && packet_type(raw) != kSync ? no : 0; // (ExpressLRS 4: the CRC takes it in, but for a sync packet's)
     if (m->bytes == kFullBytes) {
       std::memcpy(p.full, raw, kFullBytes);
-      if (from_full(raw, p.bytes) != link || crc16(raw, 11, static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ 3)) != (raw[11] | raw[12] << 8))
+      if (from_full(raw, p.bytes) != (link ^ counter) || crc16(raw, 11, static_cast<uint16_t>((uid[4] << 8 | uid[5]) ^ (ota == 4 ? 4 << 8 : 3) ^ counter)) != (raw[11] | raw[12] << 8))
         return false;
     } else {
       std::memcpy(p.bytes, raw, kBytes);
-      const int q = seed_of(raw) ^ link, place = static_cast<int>((nonce + s) % m->hop_every) + 1; // ("wide" switches: Scanner)
-      if (q != 0 && (q != place << 8 || packet_type(raw) != kSticks))
+      const int q = seed_of(raw) ^ link ^ counter, place = static_cast<int>((nonce + s) % m->hop_every) + 1; // ("wide" switches: Scanner)
+      if (q != 0 && (ota == 4 || q != place << 8 || packet_type(raw) != kSticks))
         return false;
     }
-    p.type = packet_type(p.bytes), p.seed = static_cast<uint16_t>(link), p.ota = 3, p.nonce = static_cast<int>((nonce + s) & 255);
+    p.type = packet_type(p.bytes), p.seed = static_cast<uint16_t>(link), p.ota = ota, p.nonce = no;
+    // ExpressLRS 4: its receiver's answers have no type of their own, and look like packets with sticks. But an answer has an even packet counter, which the
+    // CRC has just shown: sticks are only what has an odd one. (The rule and its measurements: elrs-pocket, src/radio/packet.h, surely_the_radio.) The others
+    // as the Scanner names them
+    if (ota == 4 && p.type != kSync)
+      p.type = ratio && no % ratio == 0 && m->bytes == kBytes ? kTelemetry : no % 2 && p.type == kSticks ? kSticks : kData;
     return true;
   }
+  // Can it set the clock and say where the link is? Not its receiver's, which keeps a time of its own: of ExpressLRS 4 any that is not sticks or a sync packet
+  static bool radios(const Packet &p) { return p.type != kTelemetry && !(p.ota == 4 && p.type == kData); }
   // (a wrong one passes the CRC once in 16384 times: it is a guess then, and few symbols agree. MEASURED: 0.78 and more of 5000 right ones)
   bool ours(const Read &r, long s, Packet &p, bool answers = false) const {
     if (r.good < 0.5F || !passes(r.raw, s, p))
       return false;
-    if (p.type == kSync)
-      return !answers && p.bytes[4] == uid[3] && p.bytes[5] == uid[4];
+    if (p.type == kSync) // (ExpressLRS 4 does not say byte 3; the low 6 bits of byte 5 are changed by the model match)
+      return !answers && (ota == 4 ? !((p.bytes[6] ^ uid[5]) & 0xC0) : p.bytes[4] == uid[3]) && p.bytes[5] == uid[4];
     return (p.type == kTelemetry) == answers; // (its receiver's: only in its slots)
   }
   void mix_both(uint64_t s0, size_t len, double hz) {
@@ -666,19 +683,24 @@ struct ElrsSlots::Impl {
   void leave() { state = State::Waits, orders.clear(); }
 
   // Its UID: bytes 3 and 4 as they are, 5 from the seed (the packet's own is changed by the model match); byte 2 is not in it
+  // ExpressLRS 4: the rate's number where byte 3 was, so neither is that; a radio that is about to go to another rate names that one, and is not begun with
   // How often its receiver answers: changed at will while it flies (arming does)
   void told(const Packet &p) {
-    if (const int code = p.bytes[3] >> 1 & 7; p.type == kSync)
+    if (const int code = p.bytes[ota == 4 ? 4 : 3] >> 1 & 7; p.type == kSync)
       ratio = code ? 256 >> code : 0;
   }
   void sync(const Packet &p, double x) {
-    const int s = p.seed ^ 3;
-    if (p.ota == 4 || ((s >> 8) ^ p.bytes[5]) & 0x3F || p.bytes[1] >= kHopLength)
+    const int v = p.ota == 4 ? 4 : 3, s = p.seed ^ (v == 4 ? 4 << 8 : 3);
+    if (((s >> 8) ^ p.bytes[5]) & 0x3F || p.bytes[1] >= kHopLength || (v == 4 && p.bytes[3] != number4(p.rate_hz)))
       return;
-    const Uid u{0, 0, 0, p.bytes[4], p.bytes[5], static_cast<uint8_t>(s)};
+    const Uid u{0, 0, 0, v == 4 ? uint8_t{0} : p.bytes[4], p.bytes[5], static_cast<uint8_t>(s)};
     const Mode *mode = mode_for(p.rate_hz);
-    const bool known = !orders.empty() && u == uid && mode == m && state != State::Learns; // (then: the same order)
-    if (state == State::Learns && u == uid && mode == m) {
+    Uid mine; // the binding phrase's, if one is typed in: is it this link's? Then the order is known as well, without a hop heard
+    for (size_t i = 0; i < 6; i++)
+      mine[i] = static_cast<uint8_t>(yours >> 8 * (5 - i));
+    const bool own = yours && u[4] == mine[4] && u[5] == mine[5] && (v == 4 || u[3] == mine[3]);
+    const bool known = !orders.empty() && u == uid && v == ota && mode == m && state != State::Learns; // (then: the same order)
+    if (state == State::Learns && !own && u == uid && v == ota && mode == m) {
       const long k = std::lround((x - at) / period);
       if (static_cast<uint8_t>(nonce + k) == p.bytes[2] && (index + hop_of(k)) % kHopLength == p.bytes[1])
         return; // as known
@@ -686,17 +708,21 @@ struct ElrsSlots::Impl {
     rate(*mode);
     if (u != uid)
       lag = kLag, waited = false;
-    uid = u, mirror = !(u[5] & 1), told(p);
+    uid = u, ota = v, mirror = !(u[5] & 1), told(p);
     at = x, cfo = p.cfo_hz, nonce = p.bytes[2], index = p.bytes[1], heard = x;
     utc = utc_end - (static_cast<double>(fed) - at) / kFoldFs;
-    if (!known) {
+    if (!known)
       period = m->slot_us * 5.0, level = floor_ = 0, theirs = {};
-      orders.resize(128); // (the generator drops the top bit: the other 128 are the same ones)
-      for (int i = 0; i < 128; i++) {
+    if (!known && own) { // (should it be another's after all, with the same two bytes: its hops do not fit, and Checks leaves it)
+      orders = {hop_sequence(mine, v)}, state = State::Checks, right = wrong = 0, voted = 0;
+    } else if (!known) {
+      orders.resize(v == 4 ? 0 : 128); // (the generator drops the top bit: the other 128 are the same ones)
+      for (int i = 0; i < 128 && v == 3; i++) {
         Uid w = u;
         w[2] = static_cast<uint8_t>(i), orders[static_cast<size_t>(i)] = hop_sequence(w);
       }
-      score.assign(128, 0), votes = 0, voted = 0, state = State::Learns;
+      score.assign(orders.size(), 0), votes = 0, voted = 0, state = State::Learns;
+      made = v == 4 ? 0 : kOrders4, first.clear();
       return;
     }
     begin_reading(p, x);
@@ -742,17 +768,31 @@ struct ElrsSlots::Impl {
     votes++;
     for (size_t i = 0; i < orders.size(); i++)
       score[i] += fits(orders[i], hop, p.mhz);
+    if (made < kOrders4 && (first.push_back({hop, p.mhz}), first.size() == kFirst))
+      made_from = fed;
     const auto best = std::max_element(score.begin(), score.end());
-    const int top = *best;
+    const int top = orders.empty() ? 0 : *best;
     // (another order fits one hop in five, or in ten or twenty)
     const int enough = wide > 1 ? 6 : 8, more = 4;
-    if (top >= enough && top * 10 >= votes * 7 && std::count_if(score.begin(), score.end(), [&](int o) { return o > top - more; }) == 1) {
+    if (made == kOrders4 && top >= enough && top * 10 >= votes * 7 && std::count_if(score.begin(), score.end(), [&](int o) { return o > top - more; }) == 1) {
       const Order o = orders[static_cast<size_t>(best - score.begin())];
       orders = {o}, cfo = p.cfo_hz, move_to(k, x), voted = 0;
       state = State::Checks, right = 3, wrong = 0;
       begin_reading(p, x);
-    } else if (votes > 60) {
+    } else if (votes > 60 + static_cast<int>(first.size())) {
       leave(); // (none of them: the next sync packet begins it anew)
+    }
+  }
+
+  // ExpressLRS 4's orders, 66 to each millisecond of samples: all at once would hold a small processor up for longer than its samples wait
+  void make() {
+    for (const auto to = std::min<uint64_t>(kOrders4, (fed - made_from) / 76); first.size() >= kFirst && static_cast<uint64_t>(made) < to; made++) {
+      Uid w = uid;
+      w[2] = static_cast<uint8_t>(made >> 8), w[3] = static_cast<uint8_t>(made);
+      const Order o = hop_sequence(w, 4);
+      const auto n = std::count_if(first.begin(), first.end(), [&](const auto &e) { return fits(o, e.first, e.second); });
+      if (n + 1 >= static_cast<long>(first.size()))
+        orders.push_back(o), score.push_back(static_cast<int>(n));
     }
   }
 
@@ -763,7 +803,7 @@ struct ElrsSlots::Impl {
       return; // (most banks: the table is long)
     chose = wanted;
     for (const Packet &p : pk)
-      if (p.type == kSticks && p.ota != 4)
+      if (p.type == kSticks)
         count[p.seed & 0x3FFF]++;
     if (static_cast<double>(fed - std::min(fed, faded)) > kFade * kFoldFs) {
       faded = fed;
@@ -847,7 +887,7 @@ struct ElrsSlots::Impl {
             pk.erase(pk.begin() + static_cast<long>(i--));
             continue;
           }
-          if (p.type != kTelemetry)
+          if (radios(p))
             compare(k, x);
           give(no, x), told(p), p.nonce = no;
         }
@@ -856,14 +896,16 @@ struct ElrsSlots::Impl {
           sync(p, x);
       } else if (p.type == kSync) {
         sync(p, x);
-      } else if (state != State::Waits && state != State::Follows && p.type != kTelemetry && p.rate_hz == m->rate_hz) {
+      } else if (state != State::Waits && state != State::Follows && radios(p) && p.rate_hz == m->rate_hz) {
         learn(p, x);
-      } else if (state == State::Follows && p.type != kTelemetry && p.rate_hz != m->rate_hz) {
+      } else if (state == State::Follows && radios(p) && p.rate_hz != m->rate_hz) {
         if (at - heard > 0.2 * kFoldFs)
           leave(); // (at another rate now: its next sync packet)
       }
     }
     read_slots();
+    if (state == State::Learns)
+      make();
     if ((state == State::Learns && static_cast<double>(fed) - heard > 5 * kFoldFs) || (state == State::Checks && static_cast<double>(fed) - heard > kForget * kFoldFs))
       leave();
     pk.insert(pk.end(), own.begin(), own.end());
@@ -908,6 +950,7 @@ ElrsSlots::ElrsSlots() : _d(new Impl) {}
 ElrsSlots::~ElrsSlots() = default;
 void ElrsSlots::reset(double fs, double centre_hz) { _d->reset(fs, centre_hz); }
 void ElrsSlots::gap(uint64_t lost, bool about) { _d->gap(lost, about); }
+void ElrsSlots::yours(uint64_t uid) { _d->yours = uid; }
 int ElrsSlots::follows() const { return _d->state == Impl::State::Follows ? _d->link : -1; }
 ElrsSlots::Counts ElrsSlots::counts() const { return _d->counts; }
 ElrsSlots::Hop ElrsSlots::hop(int later) const {

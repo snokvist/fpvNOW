@@ -55,7 +55,7 @@ bool AicCard::there() {
   return false;
 }
 
-AicCard::AicCard() : Card("AIC8800D80", "AIC", "the whole band, 20 MHz at a time: it follows ExpressLRS 3, not 4"), _feed(new PciFeed), _sink(std::make_shared<BankSink>()) { // (not cleared: its room for banks is never touched)
+AicCard::AicCard() : Card("AIC8800D80", "AIC", "the whole band, 20 MHz at a time: it follows one link, of ExpressLRS 3 or 4"), _feed(new PciFeed), _sink(std::make_shared<BankSink>()) { // (not cleared: its room for banks is never touched)
   _feed->want_hz = 5805e6, _feed->want_igi = -1, _feed->put = 0;
 }
 

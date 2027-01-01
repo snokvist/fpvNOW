@@ -105,6 +105,10 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
                                : s.simulator ? " Click yours to fly with it" : " Click the one to show";
   // the binding phrase: its link is "yours", and the one picked (saved once it is found), until another is clicked
   const bool by_phrase = !s.phrase.empty() && s.phrase_over != s.phrase_edits;
+  uint64_t uid = 0;
+  for (const uint8_t b : studio::elrs::uid_of_phrase(s.phrase))
+    uid = uid << 8 | b;
+  links.yours = s.phrase.empty() ? 0 : uid;
   const ElrsLink *mine = nullptr;
   if (!s.phrase.empty())
     for (const ElrsLink &l : ls)

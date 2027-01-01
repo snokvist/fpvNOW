@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// A stick packet's channels, all that ExpressLRS 3 sends: which one is where in the packet. (From elrs-pocket, src/radio/packet.h, where it is tried against
-// what ExpressLRS's own code sends; the packet's own coding is wsdr-studio's elrs.h)
+// A stick packet's channels, all that ExpressLRS 3 and 4 send: which one is where in the packet. (From elrs-pocket, src/radio/packet.h, where it is tried against
+// what ExpressLRS's own code sends, and 4 against a real radio of 4.1.0; the packet's own coding is wsdr-studio's elrs.h)
 #pragma once
 #include <array>
 #include <cstdint>
@@ -22,11 +22,14 @@ uint16_t stick_channel(int v); // of a packet's 0 .. 1023
 // Four sticks and AUX1 are in every packet, AUX2 to AUX8 come in turns.
 class Unpacker {
 public:
+  int ota = 3; // the link's version, 3 or 4. In 4 channel 5 is "armed", as a radio with no other arm switch sends it, and so is channel 14, where its receivers put it
   // nonce: the link's packet counter (it says which of the "wide" switches is in it; -1: not known, that one is left out); ratio: 1 packet in so many is telemetry (0: none); seed: the link's.
   // True: every channel is known, and out holds them. Until each switch has been heard once it says false: a switch must not be guessed.
-  bool packet(const uint8_t *b, int nonce, int ratio, uint16_t seed, Channels &out);
+  // hybrid: ExpressLRS 4's switch mode, which only its sync packet says (3's shows in the packet)
+  bool packet(const uint8_t *b, int nonce, int ratio, uint16_t seed, Channels &out, bool hybrid = false);
   // The same for one of 13 bytes. sixteen: the link sends 16 channels in turns ("hybrid" in its sync packets), not 8 or 12. Only a sync packet
   // says which it is, and a radio can be set to another while it sends: what does not look like the last one's is not handed on before the next one.
+  // ExpressLRS 4: only a link with 8 channels, and AUX1 has all its steps; with 12 or 16 the sticks or AUX1 are in every other packet only, and it says false
   bool full(const uint8_t *b, bool sixteen, Channels &out);
   void sync(bool sixteen); // a sync packet has come, and says this: call it before full()'s next
   void forget() { _known = _heard = _row = _told = 0, _both = _doubt = false, _ch = at_rest(); } // the link is lost, or has another rate. (That can be one that does not send them all)

@@ -96,16 +96,20 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
   installer sees to it ([install.md](install.md)). An adapter that cannot do 420000 baud is named (an older CP2102).
   An adapter shows the ExpressLRS 2.4 GHz links it hears (wsdr-studio's ELRS decoder):
   all of them hear the whole band, a MediaTek card as it is, the others folded into a sixteenth of the samples. **Of one link they read every packet at the moment it is due**: the one
-  you picked, or the one heard most. They need no binding phrase, but have to hear one of the link's sync packets and some of its hops first (some seconds). Its quad's answers are read the same way. The other links and
-  ExpressLRS 4 are read when they are strong enough to be seen by themselves. Folded, everything on the band lies under the link, so a strong 2.4 GHz Wi-Fi nearby costs packets. A
+  you picked, or the one heard most. They need no binding phrase, but have to hear one of the link's sync packets and some of its hops first (some seconds). Its quad's answers are read the same way. The other links
+  are read when they are strong enough to be seen by themselves. Folded, everything on the band lies under the link, so a strong 2.4 GHz Wi-Fi nearby costs packets. A
   click puts a link on the picture, with the **Ground OSD** on (its default; an analog quad's own OSD is in the video) (none chosen: the one heard best): its rate, its receiver's LQ and dBm, battery,
   flight mode, arm switch down the top right, and its sticks as two gimbals at the picture's foot (mode 2). About
   about a fifth of a core with both antennas (a third on an MT7921, or on an MT7922 with an SDR driver from before 2026-12-29); more with several links on the air. Your binding phrase (a click on its field, then type: ASCII, no spaces; Enter ends it) marks your link
-  "yours" and picks it for the Ground OSD once it is found; it is kept until fpvNOW ends, never saved.
-  It reads ExpressLRS 3 at 50, 100, 150, 250, 333 and 500 Hz (not F500, F1000, D250 and D500: the tab says so when it hears one; nor the dual-band ones), with any switch mode. A link has to be heard
-  well once (about 9 dB over the noise). From then on it is followed further down: to about 0 dB at 250 Hz, -6 at 50 Hz, for up to a minute without a packet (some seconds only, if it was heard for less than about 10 s before). An RTL8812BU and an RTL8822CE listen with both antennas. ExpressLRS 4
-  at the same rates shows after some seconds, without battery and flight mode; at 100 and 333 Hz also without LQ and dBm, and with 12 or 16 channels its
-  sticks can be missing (written from its source, not tried on a real link).
+  "yours" and picks it for the Ground OSD once it is found; it is kept until fpvNOW ends, never saved. With it that link is also followed sooner: the phrase says the
+  order of its hops, so its first sync packet is enough, and no hops have to be heard first (that saves half a second with ExpressLRS 4, and with the Radxa's own chip one to three seconds at 150 and 50 Hz).
+  It reads ExpressLRS 3 and 4 at 50, 100, 150, 250, 333 and 500 Hz (not F500, F1000, D250 and D500: the tab says so when it hears one; nor the dual-band ones), with any switch mode. A link has to be heard
+  well once (about 9 dB over the noise). From then on it is followed further down: to about 0 dB at 250 Hz, -6 at 50 Hz, for up to a minute without a packet (some seconds only, if it was heard for less than about 10 s before). An RTL8812BU and an RTL8822CE listen with both antennas. **ExpressLRS 4**
+  is followed the same way, a few hops later (its sync packets say less about the order of its hops), and differs in this: its sticks and switches come
+  from every other packet (its receiver's answers look like packets with sticks, and only a packet with an odd number is surely the radio's: so 250 Hz gives
+  new sticks 125 times a second); channel 5 is its "armed", and channel 14 too; no battery and no flight mode; at 100 and 333 Hz no LQ and dBm either, and
+  channels only of a link with 8 of them (with 12 or 16: the sticks in the list, nothing to fly or steer with). The packets' layout and the rule for the
+  answers are elrs-pocket's, measured there with a radio on ExpressLRS 4.1.0; fpvNOW's own following of such a link is tried on made packets only so far.
 - **Stick control** (ELRS tab, off by default): your radio's sticks move the menu, in Digital too. Pick your link (with UART there is only one), then switch it
   on: it is for that link, also when you look at another one later.
 

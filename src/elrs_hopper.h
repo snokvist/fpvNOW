@@ -28,6 +28,7 @@ public:
   bool tune(Tune &t);
   static constexpr double kAhead = 0.03; // s
   const ElrsSlots &slots() const { return _slots; }
+  void yours(uint64_t uid) { _slots.yours(uid); } // (ElrsSlots::yours)
   bool unread() const { return _scan.unread(); }
   bool scans = true; // also while a link is followed (for the others); else only when nothing of it was read for kMissed
   static constexpr double kMissed = 0.1; // s
