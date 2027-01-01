@@ -58,6 +58,17 @@ The board's own Wi-Fi as a receiver for analog video, in progress ([radxa/](../r
 switches it: `sdr-up.sh`, `sdr-down.sh`, `chip.sh`, `fetch-firmware.sh` and `firmware.sha256` from waybeam-sdr's `aic8800/tools`, the two modules, built for exactly the
 kernel that runs (`aic8800/driver/build.sh`), and `firmware/`, which `fetch-firmware.sh` gets. fpvNOW has to run as root. There is no Wi-Fi while it receives; the end of fpvNOW gives it back.
 
+### The package for the Radxa
+
+On a PC: `release/build-radxa.sh VERSION` makes its build folder (Ubuntu 24.04 with its compiler and libraries for arm64) and the package. With the simulator: fpvnow-sim's
+`release/radxa/build.sh OUTDIR` after that, and the package again with `GAME=OUTDIR`. With the built-in receiver: `AIC=/folder` with the two modules. On the board: unpack it, and `fpvnow.sh` starts it;
+what it has to say is in `fpvnow.log` beside it.
+
+Settings, the camera's key and the simulator's laps are in the unpacked folder (`cfg/`, `.local/`): copy both to the new one at an update, and never hand on a folder that was used.
+
+The modules fit one kernel image only. The board they were tried on runs 6.1.84 from github.com/radxa/kernel at 8b0634cfd2bc with sbc-groundstations' `configs/eachine_vrx_defconfig`,
+with `CONFIG_MODVERSIONS`: its `Module.symvers` has to be that image's own.
+
 ### After an update
 
 The MediaTek driver: again after each kernel update, and after each pull that moves `external/waybeam-sdr` (an older one goes on
