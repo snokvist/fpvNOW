@@ -165,6 +165,7 @@ double SimCard::plain() const { return steady_s() - _plain_at < 0.5 ? 1 / _plain
 void SimCard::plain(std::shared_ptr<GpuFrame> f, double t) {
   const double now = steady_s(), since = now - _plain_at.exchange(now);
   _plain_s = since < 0.5 ? _plain_s + 0.05 * (since - _plain_s) : 0.02;
+  _plain_lines = f->height;
   const std::lock_guard l(_sink->m);
   if (!_sink->to) // (Sim is closing)
     return;

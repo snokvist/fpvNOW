@@ -92,7 +92,7 @@ int main() {
       const double took = fpv::steady_s() - began;
       CHECK(there == 50);
       CHECK(took > 50 * (lines == 576 ? 0.02 : 0.0166) * 0.9 && took < 1.6); // (the fields' time)
-      CHECK(card.plain() > 30 && card.plain() < 90);
+      CHECK(card.plain() > 30 && card.plain() < 90 && card.plain_lines() == lines);
       game->wide(true);
       fpv::RcChannels c{};
       c.heard = true;

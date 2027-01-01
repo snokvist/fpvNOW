@@ -32,6 +32,7 @@ public:
   std::string game() const override;  // its name; "": none
   void waits(std::string words);      // what words() says while there is none
   double plain() const override;
+  int plain_lines() const override { return _plain_lines; }
   bool take(Field &into) override;
   bool wide() const override { return _wide; }
   void sticks(const RcChannels &c);   // to the simulator, if there is one (any thread; never waits)
@@ -44,6 +45,7 @@ private:
   std::atomic<double> _plain_at{-1e9}, _plain_s{0.02}; // the last one (steady_s), and how long from one to the next
   std::shared_ptr<GpuFrame> _newest;                   // (under _sink->m, with _newest_t) a plain picture that take() has not had
   double _newest_t = 0;
+  std::atomic<int> _plain_lines{0};
   uint64_t _plain_seq = 0;
   void plain(std::shared_ptr<GpuFrame> f, double t);
   std::unique_ptr<PciFeed> _feed; // the decoder's: what it wants, and the count of its banks (none of them in there)
