@@ -54,8 +54,9 @@ int main() {
   model(0x0bda, 0xc812, "RTL8812CU");
   model(0x0e8d, 0x7612, "MT7612U");
   model(0x2357, 0x0115, "RTL8812BU"); // (waybeam-sdr's list has it, waybeam-now's not)
-  model(0x0411, 0x03d0, "RTL8812BU"); // (as that one: Buffalo's, ASUS's)
+  model(0x0411, 0x03d0, "RTL8812BU"); // (as that one: Buffalo's, ASUS's, Linksys's)
   model(0x0b05, 0x19aa, "RTL8812BU");
+  model(0x13b1, 0x0045, "RTL8812BU");
   model(0x0bda, 0xf72b, "");           // (an RTL8733BU: for the camera only)
   model(0x0e8d, 0x7961, "");           // (an MT7921AU: analog only)
   model(0x0bda, 0x8153, "");           // (a Realtek network adapter, no radio)
