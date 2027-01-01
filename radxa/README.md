@@ -120,7 +120,9 @@ filters for it (demod() -90 ms, 0.2 dB worse at 1 dB, 0.1 better at 5 and 3), 10
   pictures and the picture goes on: a recording with nothing lost 0 times in 13 s, with 0.5 % of its packets lost 9 times, live 55 times.
   With retransmission, at the lowest power (`--tx-qdb -127`), on the bench: 105 s, 5131 frames, none with a loss, the camera at 15 Mbit/s in place of 3.3;
   decoded 2.0 ms, to the screen 7.1 (90 % 12.0, most 28.6). Range and full power are not tried. A lost slice was not made up for then; it is now (`src/slice_repair.h`, after
-  waybeam-link's `core/src/hevc_conceal.cpp`), and whether the resets go with that is NOT measured on the board yet.
+  waybeam-link's `core/src/hevc_conceal.cpp`), and the resets go with that. MEASURED, before against after: the same camera, receives only, 47 resets in 60 s
+  (2921 pictures of 2941 frames) against none in 120 s (5939 of 5940, 117 mended); recordings with 0.5 % of their packets lost, 10 s, the same ones each time:
+  720p50 3 resets and 478 pictures of 500 against none and 492, 1080p60 no reset and 590 of 600 against 600; decoded as soon as before.
   The decoder's resets cannot be set away: 720p50 with 0.5 % lost, the same packets each time, 10 s: 7 resets, 512 pictures of 526 frames, the longest hole 60 ms;
   waybeam-hub's DISABLE_ERROR 0xffff with fast play 7 resets, 511 pictures; its split_parse 9, 507, and 22 ms to decoded in place of 2.
 - **Recording Digital** (2027-01-01): works with the board's own GStreamer, nothing is encoded. The folder is the system's for videos: `XDG_VIDEOS_DIR="/media"` in
