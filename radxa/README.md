@@ -110,6 +110,11 @@ filters for it (demod() -90 ms, 0.2 dB worse at 1 dB, 0.1 better at 5 and 3), 10
   decode 89, draw 81, weave 45, sound 32; 50 pictures a second, 99 % within 31 ms. All of it together is no less work, and decode is the limit now.
   The clocks, tried at 5 dB (`devfreq`, `cpufreq`): the memory is at its highest by itself; held there, or the graphics chip or the processor at theirs,
   nothing changes that can be seen. Tried and dropped: the sound's mixer in two steps (as many multiplications, 206 ms in place of 212).
+- **Digital's delay** (2027-01-01, a 1080p60 recording through MPP, newest packet to decoded, median and 90 %): 5.6 to 5.9 (8) ms with the clocks left alone;
+  processor at 1800 MHz 4.0 (4.1); processor, memory and video decoder held 3.1 (3.1). After that it waits for the refresh, 5 ms on average at 100 Hz.
+  Tried for that wait, and not possible with this kernel: a refresh that follows the pictures. vop2 has the properties ("variable refresh rate" and its
+  range) and the screen takes 48 to 100 Hz, but the driver acts on them on an RK3588 only (`vop2_crtc_atomic_begin`): MEASURED 10.00 ms at every rate asked
+  for. What helps is a screen with a higher rate.
 - **Digital, for later**: the board has Rockchip's `librockchip_mpp` and no GStreamer element for it. waybeam-hub shows the way: the decoder writes
   NV12 pictures straight into the display's buffers, no copy at all. `Screen` needs a second kind of buffer for that.
 
