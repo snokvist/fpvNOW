@@ -115,11 +115,16 @@ bool Window::Impl::import(std::shared_ptr<GpuFrame> f) {
 }
 
 // Wayland where there is one (the desktop, the Deck's Desktop Mode), else X11 (the Deck's Game Mode: its gamescope
-// takes X11 windows only, and Steam starts games there without WAYLAND_DISPLAY). CMakeLists.txt: which are built in
+// takes X11 windows only, and Steam starts games there without WAYLAND_DISPLAY), else the screen itself (a small board with no
+// desktop). CMakeLists.txt: which are built in
 static std::unique_ptr<Host> display_server([[maybe_unused]] Window::Impl &p, [[maybe_unused]] bool fullscreen) {
 #ifdef FPVNOW_WAYLAND
   if (const char *wl = std::getenv("WAYLAND_DISPLAY"); wl && *wl)
     return wayland_host(p, fullscreen);
+#endif
+#ifdef FPVNOW_KMS
+  if (const char *x = std::getenv("DISPLAY"); !x || !*x)
+    return kms_host(p);
 #endif
 #ifdef FPVNOW_X11
   return x11_host(p, fullscreen);
@@ -139,10 +144,17 @@ Window::Window(Settings &s, bool fullscreen) : _p(new Impl) {
     throw std::runtime_error("EGL: no display");
   const EGLint cfg_attr[] = {EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
                              EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE};
-  EGLConfig cfg;
+  EGLConfig cfgs[64];
   EGLint n = 0;
-  if (!eglChooseConfig(p.ed, cfg_attr, &cfg, 1, &n) || n < 1)
+  if (!eglChooseConfig(p.ed, cfg_attr, cfgs, 64, &n))
+    n = 0;
+  const EGLConfig *const pick = std::find_if(cfgs, cfgs + n, [&](EGLConfig c) {
+    EGLint v = 0;
+    return !p.host->visual() || (eglGetConfigAttrib(p.ed, c, EGL_NATIVE_VISUAL_ID, &v) && v == p.host->visual());
+  });
+  if (pick == cfgs + n)
     throw std::runtime_error("EGL: no OpenGL ES 3 config");
+  const EGLConfig cfg = *pick;
   const EGLint ctx_attr[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE};
   p.ctx = eglCreateContext(p.ed, cfg, EGL_NO_CONTEXT, ctx_attr);
   p.es = p.host->egl_surface(p.ed, cfg);
@@ -197,6 +209,17 @@ Window::Window(Settings &s, bool fullscreen) : _p(new Impl) {
   p.paint = std::make_unique<Painter>();
   const char *ext = eglQueryString(p.ed, EGL_EXTENSIONS);
   p.ages = ext && std::strstr(ext, "EGL_EXT_buffer_age");
+  // The screen's size and rate, where the host sets them: as chosen, for the menu to choose another
+  p.screen = std::make_unique<ScreenModes>(
+      ScreenMode{s.screen_w, s.screen_h, s.screen_hz}, [&p] { return p.host->modes(); },
+      [&p](const ScreenMode &m) {
+        const bool ok = p.host->set_mode(m.w, m.h, m.hz);
+        p.changed.fill({}), p.dirty = true; // (all of it drawn anew)
+        return ok;
+      },
+      [&s](const ScreenMode &m) { s.screen_w = m.w, s.screen_h = m.h, s.screen_hz = m.hz, s.save(); });
+  p.screen->begin();
+  p.menu->screen = p.screen.get();
 }
 
 Window::~Window() {
@@ -526,6 +549,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       if (!(o == ov))
         ov = std::move(o), dirty = true;
       p.menu->tick(ov.menu, now);
+      if (p.screen->tick(now) || p.screen->trial()) // (its seconds are counted down in the menu)
+        dirty = true;
       const hdz::Osd g = osd::grid(ov, now);
       if (std::memcmp(g.cell, p.osd_grid.cell, sizeof g.cell) != 0) // (blinking too)
         p.osd_grid = g, p.osd_boxes = osd::boxes(g), dirty = true;

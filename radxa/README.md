@@ -8,7 +8,7 @@ adapter, the board's own Wi-Fi chip** (AIC8800D80) as the receiver. That part is
 |---|---|
 | 1. Reception | done, in waybeam-sdr #139 |
 | 2. fpvDROID's analog decoder in real time | a strong PAL signal: yes. A weak one: not yet |
-| 3. The picture on the screen | works live, by a program of its own (`live/`); in fpvNOW itself: next |
+| 3. The picture on the screen | works live, by a program of its own (`live/`); fpvNOW's window and menu are on it too, the receiver in it is next |
 | 4. The light drawing work on the graphics chip, for weak signals in real time | after that |
 | 4. The `Card` for this adapter, menu, sound; then ExpressLRS and HDZero | open |
 
@@ -20,7 +20,7 @@ In `third_party/fpvdroid` (all in its `fpvnow.patch`), the pictures the same to 
 |---|---|
 | comparisons and conversions of 16-bit floats, and three byte operations, by NEON's own instructions where g++ makes scalar code | any arm64 processor with 16-bit floats, built with g++ |
 | `-mcpu` builds take the 16-bit floats (`half.h`) | any arm64 build with such a flag |
-| the mixer lets samples pass that need no turning | a receiver that gives the carrier in the middle, already in the decoder's size, as `bench/aic8800_halves.h` does |
+| the mixer lets samples pass that need no turning | a receiver that gives the carrier in the middle, already in the decoder's size, as `src/aic8800_halves.h` does |
 | the mixer's table asked for ahead | processors with little cache |
 | the drawing on a thread of its own (`DecoderOpts::draw_thread`, off by default) | any processor where one core is too slow: on a PC the time for a second of strong signal goes from 218 to 135 ms, for some 13 % more work |
 
@@ -73,6 +73,9 @@ filters for it (demod() -90 ms, 0.2 dB worse at 1 dB, 0.1 better at 5 and 3), 10
 
 - **When the signal goes away** (seen once, some 4 s): the weak signal recovery takes more than a core on noise, the pictures come up to 0.18 s late
   and 0.6 s of samples were lost. It was right again 2 s after the signal was back. The same limit as a weak signal: next.
+- **fpvNOW itself** (`src/window_kms.cpp`, `-DFPVNOW_KMS=ON`): the whole menu on this screen at 144 Hz, with the drawing of the desktop windows unchanged; at
+  rest it takes next to nothing of the processor. `tools/shot.cpp` saves what the screen shows. Another mode takes 0.16 to 0.19 s; all 24 that the
+  screen has and the board can give were on offer. The front panel's stick (`src/panel.cpp`) works as a gamepad: found on the board, not yet pressed.
 - **Digital, for later**: the board has Rockchip's `librockchip_mpp` and no GStreamer element for it. waybeam-hub shows the way: the decoder writes
   NV12 pictures straight into the display's buffers, no copy at all. `Screen` needs a second kind of buffer for that.
 
@@ -85,7 +88,7 @@ and they are drawn by that chip anyway. Weak signal recovery needs the lines jus
 
 ## Next
 
-1. fpvNOW's own window on the display (KMS/GBM), over the picture's layer; the live picture itself is there (`live/`).
+1. The built-in receiver as one of fpvNOW's adapters: then the live picture in its window, with the menu.
 2. Smooth lines, noise filter and colour conversion as shaders, against the processor's pictures.
 3. Weak signal: the sync path at a quarter of its samples (about -120 ms, a guess), trial 09, clang (demod() -10 to -17 %, decode() -7 to -10 %).
 4. fpvNOW's sink asks the front end for its `stats()`: with `draw_thread` that reads the tracking's state from another thread. To be solved

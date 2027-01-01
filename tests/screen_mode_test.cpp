@@ -23,10 +23,12 @@ int main() {
       m.now = m.same(on);
     return v;
   };
-  fpv::ScreenModes s({}, set, [&](const ScreenMode &m) { saved = m, saves++; });
+  bool board = false;
+  fpv::ScreenModes s({}, [&] { return board ? modes() : std::vector<ScreenMode>{}; }, set, [&](const ScreenMode &m) { saved = m, saves++; });
   s.begin();
-  CHECK(sets == 0 && !s.any());
-  s.there(modes());
+  CHECK(sets == 0 && !s.any()); // (a PC: the system's)
+  board = true, s.begin();
+  CHECK(s.any());
   std::string all;
   for (const ScreenMode &m : s.list())
     all += m.name() + "; ";
@@ -36,9 +38,8 @@ int main() {
   s.pick(0, 100); // (it is that one)
   CHECK(sets == 0 && !s.trial());
   s.pick(2, 100); // not kept
-  s.there(modes());
   CHECK(on.same({1920, 1080, 100}) && s.trial() && s.at() == 2 && s.left(100) == 15 && !s.tick(114.9) && saves == 0);
-  CHECK(s.tick(115) && on.same({1920, 1080, 144}) && s.at() == 0 && !s.trial() && !s.tick(200) && saves == 0);
+  CHECK(s.tick(115) && on.same({1920, 1080, 144}) && s.at() == 0 && !s.trial() && !s.tick(200) && saves == 0 && s.words(200).rfind("Now 1920x1080, 144 Hz", 0) == 0);
   s.pick(2, 200), s.keep(); // kept
   CHECK(saves == 1 && saved.same({1920, 1080, 100}) && !s.tick(300) && on.same({1920, 1080, 100}) && s.at() == 2);
   s.pick(5, 300), s.pick(6, 310); // another on top of it: a trial of its own, and back to the one kept
@@ -47,8 +48,8 @@ int main() {
   s.pick(5, 400);
   CHECK(!s.trial() && s.at() == 2 && s.words(400) == "1280x720, 60 Hz did not work");
   { // another screen than the one it was chosen for
-    fpv::ScreenModes other({1280, 720, 60}, set, [](const ScreenMode &) {});
-    other.begin(), other.there(modes());
+    fpv::ScreenModes other({1280, 720, 60}, modes, set, [](const ScreenMode &) {});
+    other.begin();
     CHECK(other.at() == 0 && on.same({1920, 1080, 144}));
   }
   { // many: no longer than fits, and the one that is on is there

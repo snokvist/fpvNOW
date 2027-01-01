@@ -32,7 +32,7 @@
 #include <thread>
 #include <vector>
 
-#include "../bench/aic8800_halves.h"
+#include "../../src/aic8800_halves.h"
 #include "aic8800.h"
 #include "screen.h"
 #include "video.h"

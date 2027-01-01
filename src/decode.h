@@ -302,7 +302,7 @@ private:
   std::shared_ptr<kp::Combiner> _comb = std::make_shared<kp::Combiner>();
   std::unique_ptr<kp::LineQuality> _lq;
   std::mutex _lq_m; // (the drawing can have a thread of its own, and asks it: decode.cpp, kDrawThread)
-  std::atomic<bool> _acquiring{true}, _upper{false}; // ... and these, as the decoder last had them
+  std::atomic<bool> _acquiring{true}; // ... and this, as the decoder last had it
   std::unique_ptr<kp::FrontEnd> _fe;
   std::mutex _fe_m;
   mutable std::mutex _stats_m; // (held for a copy only: _fe_m is held for a whole bank's decoding, and the window asks)

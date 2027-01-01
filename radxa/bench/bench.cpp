@@ -59,7 +59,7 @@
 #include <utility>
 #include <vector>
 
-#include "aic8800_halves.h"
+#include "../../src/aic8800_halves.h"
 #include "video.h"
 
 namespace {

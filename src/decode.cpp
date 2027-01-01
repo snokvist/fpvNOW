@@ -840,7 +840,7 @@ void Adapter::decode(const Bank &b) {
           }
           if (f.finished())
             note_picture();
-          const bool upper = kDrawThread ? _upper.load() : _fe->stats().field == 1; // (a field's last lines go out before the next begins)
+          const bool upper = f.field == 1;
           strips ? _pic.strip(_i, f, _q, upper) : _pic.field(_i, f, _q, upper);
         },
         kp::DecoderOpts{.full_scale = _aic ? kAicFull : 2048, .clock_hz = clock_hz, .draw_thread = kDrawThread}, opts);
@@ -945,7 +945,7 @@ void Adapter::decoder() {
       }
       _fe->decode(j->d);
       const kp::DecoderStats st = _fe->stats();
-      _acquiring = st.acquiring, _upper = st.field == 1;
+      _acquiring = st.acquiring;
       note_stats(st);
       if (st.acquiring) // (searching gives no fields: the other adapter is not to wait for it)
         _pic.none(_i, j->d.t_end);

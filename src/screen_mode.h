@@ -24,15 +24,15 @@ class ScreenModes {
 public:
   static constexpr double kTrial = 15; // s
   static constexpr size_t kMost = 11;  // in the list, Auto too
-  // chosen: Settings' (kept is told when another one is); set: false: refused, and the screen is as it was
-  ScreenModes(ScreenMode chosen, std::function<bool(const ScreenMode &)> set, std::function<void(const ScreenMode &)> kept)
-      : _chosen(chosen), _set(std::move(set)), _kept(std::move(kept)) {}
+  // chosen: Settings' (kept is told when another one is); ask: what there is (none: not ours to set); set: false: refused, and the screen is as it was
+  ScreenModes(ScreenMode chosen, std::function<std::vector<ScreenMode>()> ask, std::function<bool(const ScreenMode &)> set, std::function<void(const ScreenMode &)> kept)
+      : _chosen(chosen), _ask(std::move(ask)), _set(std::move(set)), _kept(std::move(kept)) {}
   // The start: the one chosen, else (another screen) by itself
   void begin() {
     if (_chosen.w > 0 && !_set(_chosen))
       _chosen = {}, _set(_chosen);
+    look();
   }
-  void there(std::vector<ScreenMode> all) { _all = std::move(all), _list = offered(_all, now()); }
   bool any() const { return !_all.empty(); }
   const std::vector<ScreenMode> &list() const { return _list; } // Auto first
   int at() const { // the one that is on, or on trial, in the list
@@ -48,7 +48,7 @@ public:
       return;
     _refused = _set(m) ? "" : m.name() + " did not work";
     if (_refused.empty())
-      _new = m, _until = t + kTrial;
+      _new = m, _until = t + kTrial, look();
   }
   void keep() {
     if (trial())
@@ -60,6 +60,7 @@ public:
     _until = 0;
     if (!_set(_chosen))
       _chosen = {}, _set(_chosen);
+    look();
     return true;
   }
   bool trial() const { return _until > 0; }
@@ -89,11 +90,13 @@ public:
   }
 
 private:
+  void look() { _all = _ask(), _list = offered(_all, now()); }
   ScreenMode now() const {
     const auto it = std::find_if(_all.begin(), _all.end(), [](const ScreenMode &m) { return m.now; });
     return it == _all.end() ? ScreenMode{} : *it;
   }
   ScreenMode _chosen, _new;
+  std::function<std::vector<ScreenMode>()> _ask;
   std::function<bool(const ScreenMode &)> _set;
   std::function<void(const ScreenMode &)> _kept;
   std::vector<ScreenMode> _all, _list;

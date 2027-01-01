@@ -99,8 +99,8 @@ int main() {
   { // the screen's size and rate, on a board: a list in the full screen switch's place, then Keep there
     Bench b(false, 1);
     int kept = 0;
-    ScreenModes screen({}, [&](const ScreenMode &m) { return b.did += "set " + m.name() + ";", true; }, [&](const ScreenMode &) { kept++; });
-    screen.there({{1920, 1080, 60, true}, {1920, 1080, 50}, {1280, 720, 60}});
+    ScreenModes screen({}, [] { return std::vector<ScreenMode>{{1920, 1080, 60, true}, {1920, 1080, 50}, {1280, 720, 60}}; }, [&](const ScreenMode &m) { return b.did += "set " + m.name() + ";", true; }, [&](const ScreenMode &) { kept++; });
+    screen.begin();
     b.m.screen = &screen;
     b.draw();
     CHECK(b.go("SDDDDDSDDS") == "set 1920x1080, 50 Hz;" && screen.trial() && kept == 0);

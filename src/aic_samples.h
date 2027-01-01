@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // An AIC8800D80's samples as its packets have them (waybeam-sdr, src/aic8800_unpack.h: 4+4 bits, a byte a sample), for the decoder: 4 n - 30 of a
-// nibble n, a full scale of kAicFull. On a core with 16-bit floats straight into those (radxa/bench/aic8800_halves.h).
+// nibble n, a full scale of kAicFull. On a core with 16-bit floats straight into those (aic8800_halves.h).
 #pragma once
 #include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
-#include "../radxa/bench/aic8800_halves.h"
+#include "aic8800_halves.h"
 
 namespace fpv {
 
