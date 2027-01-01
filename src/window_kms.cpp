@@ -16,7 +16,9 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#include <drm_fourcc.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 
@@ -144,21 +146,44 @@ struct Kms : Host, PictureLayer {
     double hz = 0;
   } asked;               // set_mode()'s last
   bool busy = false;     // a change is on its way to the next refresh
-  // The picture's layer: the decoder draws into one buffer, one is done, one is on its way, one on the screen
+  bool still = false;    // nothing new is given to the display: its mode is being changed
+  // The picture's layer: the decoder draws into one buffer, one is done, one is on its way, one on the screen. After those four the places
+  // for pictures that come in buffers of their own (layer_put): one done, one on its way, one on the screen, one just leaving it
   struct Buffer {
     uint32_t handle = 0, fb = 0;
     uint8_t *map = nullptr;
     size_t size = 0;
     int w = 0, h = 0;
     Shown s{};
+    std::shared_ptr<GpuFrame> of; // whose picture it is: not its maker's again before the display is done with it
   };
-  static constexpr int kW = 720, kH = 576;
-  Buffer buf[4];
-  std::mutex lm; // l_draw and l_ready, and the buffers' s: the decoder's thread and the window's
+  static constexpr int kW = 720, kH = 576, kDrawn = 4;
+  Buffer buf[kDrawn + 4];
+  std::mutex lm; // l_draw and l_ready, the buffers' s, and refused: the decoder's thread and the window's
   uint32_t under = 0; // the layer's plane, 0: none
   uint32_t z_under = 0, z_window = 0; // the two planes' places in the stack: the properties
   std::map<std::string, uint32_t> under_props;
+  std::vector<uint32_t> under_formats;
   int l_on = -1, l_next = -1, l_ready = -1, l_draw = 0;
+  int l_off = -1; // (layer_put's only) hidden at the next refresh, until then on the screen
+  // A framebuffer for each of the makers' buffers, by its inode (its own for as long as it is there; an fd's number is soon another one's). They
+  // come round again and again; one that has not for kGone pictures is let go, and with it the buffer's memory
+  struct Made {
+    struct Of {
+      ino_t buffer;
+      int w, h;
+      uint32_t format, stride, offset, uv_stride, uv_offset;
+      bool operator==(const Of &) const = default;
+    } of;
+    uint32_t fb;
+    uint64_t used; // puts, then
+  };
+  static constexpr uint64_t kGone = 32;
+  std::vector<Made> made;
+  uint64_t puts = 0;
+  struct {
+    int w = 0, h = 0, to_w = 0, to_h = 0;
+  } refused; // the display does not scale that picture to that size, in this mode
   struct {
     int x = 0, y = 0, w = 0, h = 0;
   } at;                // in the window; w 0: hidden
@@ -233,11 +258,10 @@ struct Kms : Host, PictureLayer {
       look_at = 0;
     if (!plugged && known == was)
       return;
-    drop(ready, 0);
     settle();
     if ((asked.w || asked.hz > 0) ? !change(asked.w, asked.h, asked.hz) && !change(0, 0, 0) : !change(0, 0, 0))
       std::fprintf(stderr, "screen: none of its modes works: %s\n", std::strerror(errno));
-    modes_new = true;
+    modes_new = true, still = false;
     std::fprintf(stderr, "screen: %s\n", about().c_str());
   }
 
@@ -398,11 +422,13 @@ struct Kms : Host, PictureLayer {
           return true;
         break;
       }
-    drop(ready, 0);
     settle();
-    return change(w, h, rate);
+    const bool ok = change(w, h, rate);
+    return still = false, ok;
   }
-  void settle() { // a picture on its way to the screen: with it the display refuses another mode
+  void settle() { // a picture on its way to the screen: with it the display refuses another mode. None after it until the mode is there
+    still = true;
+    drop(ready, 0);
     for (int i = 0; i < 20 && busy; i++) {
       pollfd f{fd, POLLIN, 0};
       if (poll(&f, 1, 20) > 0)
@@ -413,11 +439,12 @@ struct Kms : Host, PictureLayer {
     if (!try_modes(w, h, rate))
       return false;
     drop(on, 1), drop(next, 0);
-    busy = false, at_new = true; // (the layer is off in the new mode: on again with the next picture)
+    busy = false, at = {}, at_new = false; // (the layer is off in the new mode: on again once the window says where)
     {
       const std::lock_guard g(lm);
-      l_on = l_next = -1;
+      l_on = l_next = l_off = -1, refused = {};
     }
+    let_go();
     if (cfg) { // the pictures in the new size
       eglMakeCurrent(p->ed, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
       eglDestroySurface(p->ed, p->es);
@@ -486,40 +513,61 @@ struct Kms : Host, PictureLayer {
     return t;
   }
   void flip() { // what is ready, the window's and the picture's: at the next refresh, once the graphics chip is done with it
+    if (still)
+      return;
     int l = -1;
-    {
+    if (at.w) { // (else it waits: the window says where with its next drawing, and both go up together)
       const std::lock_guard g(lm);
-      l = std::exchange(l_ready, -1);
-      if (l >= 0 && !at.w) // (not to be seen)
-        l = -1;
-      l_next = l; // (at once: in none of the three it would be free, and the decoder could begin to draw into it meanwhile)
+      l_next = l = std::exchange(l_ready, -1); // (at once: in none of the three it would be free, and the decoder could begin to draw into it meanwhile)
     }
     const bool layer = under && (l >= 0 || at_new), hide = layer && !at.w;
     if (!ready.bo && !layer)
       return;
-    drmModeAtomicReq *r = drmModeAtomicAlloc();
-    if (ready.bo)
-      drmModeAtomicAddProperty(r, plane, fb_id, framebuffer(ready.bo));
-    if (const int b = l >= 0 ? l : l_on; layer && !hide && b >= 0)
-      place(r, buf[b], at.x, at.y, at.w, at.h);
-    else if (layer)
-      drmModeAtomicAddProperty(r, under, under_props["FB_ID"], 0), drmModeAtomicAddProperty(r, under, under_props["CRTC_ID"], 0);
-    if (drmModeAtomicCommit(fd, r, DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT, this) == 0) {
+    const int b = l >= 0 ? l : l_on;
+    const auto give = [&](bool with) {
+      drmModeAtomicReq *r = drmModeAtomicAlloc();
+      if (ready.bo)
+        drmModeAtomicAddProperty(r, plane, fb_id, framebuffer(ready.bo));
+      if (with && !hide && b >= 0)
+        place(r, buf[b], at.x, at.y, at.w, at.h);
+      else if (with)
+        drmModeAtomicAddProperty(r, under, under_props["FB_ID"], 0), drmModeAtomicAddProperty(r, under, under_props["CRTC_ID"], 0);
+      const int rc = drmModeAtomicCommit(fd, r, DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT, this), err = errno;
+      drmModeAtomicFree(r);
+      errno = err;
+      return rc == 0;
+    };
+    if (give(layer)) {
       next = std::exchange(ready, {}), busy = true, at_new = false;
       const std::lock_guard g(lm);
       if (hide)
-        l_on = -1;
-    } else { // (the next picture tries again)
-      {
-        const std::lock_guard g(lm);
-        l_next = -1;
-      }
-      if (const double now = steady_s(); now - tried > 10)
-        tried = now, std::fprintf(stderr, "the display refuses a picture: %s\n", std::strerror(errno));
-      drop(ready, 0);
-      p->waiting = false;
+        l_off = std::exchange(l_on, -1);
+      return;
     }
-    drmModeAtomicFree(r);
+    const int err = errno;
+    {
+      const std::lock_guard g(lm);
+      l_next = -1;
+    }
+    if (const double now = steady_s(); now - tried > 10) {
+      tried = now, std::fprintf(stderr, "the display refuses a picture: %s", std::strerror(err));
+      if (layer && !hide && b >= 0)
+        std::fprintf(stderr, " (%dx%d in its layer, at %d,%d as %dx%d)", buf[b].w, buf[b].h, at.x, at.y, at.w, at.h);
+      std::fprintf(stderr, "\n");
+    }
+    if (layer) { // (the window without it: the menu stays usable)
+      if (!hide && b >= 0 && (err == EINVAL || err == ERANGE || err == ENOSPC)) { // (not in this size)
+        const std::lock_guard g(lm);
+        refused = {buf[b].w, buf[b].h, at.w, at.h};
+      }
+      let_go();
+      if (ready.bo && give(false)) {
+        next = std::exchange(ready, {}), busy = true;
+        return;
+      }
+    }
+    drop(ready, 0); // (the next picture tries again)
+    p->waiting = false;
   }
   void flipped(double when) { // when: on the display's clock (CLOCK_MONOTONIC)
     if (!busy)
@@ -546,7 +594,11 @@ struct Kms : Host, PictureLayer {
       const std::lock_guard g(lm);
       if (l_next >= 0)
         l_on = std::exchange(l_next, -1), s = buf[l_on].s, pic = true;
+      l_off = -1;
     }
+    let_go();
+    if (!at.w && l_on < 0)
+      forget(0);
     if (pic)
       report(s);
     flip();
@@ -571,19 +623,22 @@ struct Kms : Host, PictureLayer {
         b.map = static_cast<uint8_t *>(m), b.size = size, b.w = kW, b.h = kH;
         std::memset(b.map, 0, size);
       }
+      // (one that takes a video decoder's pictures too, where there is one: some of an RK3566's are for R G B only)
       drmModePlaneRes *all = drmModeGetPlaneResources(fd);
-      for (uint32_t i = 0; all && i < all->count_planes && !under; i++) {
-        drmModePlane *l = drmModeGetPlane(fd, all->planes[i]);
-        uint64_t type = ~0ull;
-        if (l)
-          prop(l->plane_id, DRM_MODE_OBJECT_PLANE, "type", &type);
-        if (l && (l->possible_crtcs >> pipe & 1) && type != DRM_PLANE_TYPE_PRIMARY && !l->fb_id && takes(l->plane_id)) // (an overlay, or what the driver calls the cursor's: an RK3566's is a whole one)
-          under = l->plane_id;
-        drmModeFreePlane(l);
-      }
+      for (const bool video : {true, false})
+        for (uint32_t i = 0; all && i < all->count_planes && !under; i++) {
+          drmModePlane *l = drmModeGetPlane(fd, all->planes[i]);
+          uint64_t type = ~0ull;
+          if (l)
+            prop(l->plane_id, DRM_MODE_OBJECT_PLANE, "type", &type), under_formats.assign(l->formats, l->formats + l->count_formats);
+          if (l && (l->possible_crtcs >> pipe & 1) && type != DRM_PLANE_TYPE_PRIMARY && !l->fb_id && (!video || lists(kNv12)) && takes(l->plane_id)) // (an overlay, or what the driver calls the cursor's: an RK3566's is a whole one)
+            under = l->plane_id;
+          drmModeFreePlane(l);
+        }
       drmModeFreePlaneResources(all);
       if (!under)
         throw std::runtime_error("no plane that scales it");
+      std::fprintf(stderr, "a layer for the picture: plane %u%s\n", under, lists(kNv12) ? ", for a video decoder's too (NV12)" : ", but not for a video decoder's (no NV12)");
     } catch (const std::exception &e) {
       std::fprintf(stderr, "no layer for the picture (%s): the graphics chip draws it\n", e.what());
       free_layer();
@@ -591,7 +646,7 @@ struct Kms : Host, PictureLayer {
   }
   bool takes(uint32_t l) { // (with the window above it: both planes' places in the stack)
     under_props.clear();
-    for (const char *n : {"FB_ID", "CRTC_ID", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H"})
+    for (const char *n : {"FB_ID", "CRTC_ID", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H", "COLOR_ENCODING", "COLOR_RANGE"})
       under_props[n] = prop(l, DRM_MODE_OBJECT_PLANE, n);
     z_under = prop(l, DRM_MODE_OBJECT_PLANE, "zpos"), z_window = prop(plane, DRM_MODE_OBJECT_PLANE, "zpos");
     if (!z_under || !z_window)
@@ -605,6 +660,9 @@ struct Kms : Host, PictureLayer {
     return ok;
   }
   void free_layer() {
+    for (int i = kDrawn; i < kDrawn + 4; i++)
+      buf[i] = {};
+    forget(0);
     for (Buffer &b : buf) {
       if (b.map)
         munmap(b.map, b.size);
@@ -621,6 +679,8 @@ struct Kms : Host, PictureLayer {
     add("FB_ID", b.fb), add("CRTC_ID", crtc);
     // (each time: a driver can turn them about when a screen or a size changes)
     drmModeAtomicAddProperty(r, under, z_under, 0), drmModeAtomicAddProperty(r, plane, z_window, 1);
+    if (b.of && b.of->uv_stride && under_props["COLOR_ENCODING"] && under_props["COLOR_RANGE"]) // (0: BT.601, 1: BT.709; 0: 16 to 235, 1: all)
+      add("COLOR_ENCODING", !b.of->bt601), add("COLOR_RANGE", b.of->full_range);
     add("SRC_X", 0), add("SRC_Y", 0), add("SRC_W", static_cast<uint64_t>(b.w) << 16), add("SRC_H", static_cast<uint64_t>(b.h) << 16);
     add("CRTC_X", static_cast<uint64_t>(x)), add("CRTC_Y", static_cast<uint64_t>(y)), add("CRTC_W", static_cast<uint64_t>(w)), add("CRTC_H", static_cast<uint64_t>(h));
   }
@@ -629,16 +689,88 @@ struct Kms : Host, PictureLayer {
     if (!busy)
       flip();
   }
+  bool lists(uint32_t format) const { return std::find(under_formats.begin(), under_formats.end(), format) != under_formats.end(); }
+  bool layer_put(const std::shared_ptr<GpuFrame> &f, const Shown &s) override {
+    if (!under || !lists(f->format))
+      return false;
+    // (not in this size. Hidden: the graphics chip draws those it can, and goes on so)
+    if (refused.w == f->width && refused.h == f->height && (at.w ? refused.to_w == at.w && refused.to_h == at.h : !f->uv_stride))
+      return false;
+    puts++;
+    const uint32_t fb = framebuffer(*f);
+    if (!fb)
+      return false;
+    {
+      const std::lock_guard g(lm);
+      l_ready = -1; // (one that was: a newer one is here before its refresh, it is never seen)
+    }
+    let_go();
+    const auto b = std::find_if(buf + kDrawn, buf + kDrawn + 4, [](const Buffer &x) { return !x.of; }); // (three are in use at the most)
+    b->of = f, b->fb = fb, b->w = f->width, b->h = f->height, b->s = s;
+    {
+      const std::lock_guard g(lm);
+      l_ready = static_cast<int>(b - buf);
+    }
+    forget(kGone);
+    if (!busy)
+      flip();
+    return true;
+  }
+  // The places of pictures that the display is done with, or that it never showed: their buffers are their makers' again
+  void let_go() {
+    const std::lock_guard g(lm);
+    for (int i = kDrawn; i < kDrawn + 4; i++)
+      if (i != l_on && i != l_next && i != l_ready && i != l_off)
+        buf[i].of.reset();
+  }
+  uint32_t framebuffer(const GpuFrame &f) { // 0: the display does not take it
+    struct stat st{};
+    if ((f.modifier && f.modifier != DRM_FORMAT_MOD_INVALID) || fstat(f.fd, &st) != 0) // (not row by row)
+      return 0;
+    const Made::Of of{st.st_ino, f.width, f.height, f.format, f.stride, f.offset, f.uv_stride, f.uv_offset};
+    for (Made &m : made)
+      if (m.of == of)
+        return m.used = puts, m.fb;
+    uint32_t handle = 0, fb = 0;
+    if (drmPrimeFDToHandle(fd, f.fd, &handle) == 0) {
+      const uint32_t handles[4] = {handle, f.uv_stride ? handle : 0}, pitches[4] = {f.stride, f.uv_stride}, offsets[4] = {f.offset, f.uv_offset};
+      if (drmModeAddFB2(fd, static_cast<uint32_t>(f.width), static_cast<uint32_t>(f.height), f.format, handles, pitches, offsets, &fb, 0) != 0)
+        fb = 0;
+    }
+    if (const int err = errno; !fb && steady_s() - tried > 10)
+      tried = steady_s(), std::fprintf(stderr, "the display takes no such buffer (%.4s, %dx%d, lines of %u bytes): %s\n", reinterpret_cast<const char *>(&f.format), f.width, f.height, f.stride, std::strerror(err));
+    if (handle)
+      drmCloseBufferHandle(fd, handle); // (the framebuffer keeps the buffer)
+    if (fb)
+      made.push_back({of, fb, puts});
+    return fb;
+  }
+  void forget(uint64_t after) { // those not used for so many pictures
+    std::erase_if(made, [&](const Made &m) {
+      if (m.used + after > puts || std::any_of(buf + kDrawn, buf + kDrawn + 4, [&](const Buffer &b) { return b.of && b.fb == m.fb; }))
+        return false;
+      drmModeRmFB(fd, m.fb);
+      return true;
+    });
+  }
   void layer_at(int x, int y, int w, int h) override {
+    x &= ~1, y &= ~1, w &= ~1, h &= ~1;
+    if (!w) { // (nor one that still waits)
+      {
+        const std::lock_guard g(lm);
+        l_ready = -1;
+      }
+      let_go();
+    }
     if (x == at.x && y == at.y && w == at.w && h == at.h)
       return;
-    at = {x & ~1, y & ~1, w & ~1, h & ~1}, at_new = true;
+    at = {x, y, w, h}, at_new = true;
     if (!w && !busy)
       flip();
   }
   uint8_t *back(int w, int h) override { // (the decoder's thread)
     const std::lock_guard g(lm);
-    if (w != kW || h > kH)
+    if (w != kW || h > kH || (w == refused.w && h == refused.h)) // (refused: the graphics chip draws them, until there is another mode)
       return nullptr;
     buf[l_draw].w = w, buf[l_draw].h = h;
     return buf[l_draw].map;
@@ -647,7 +779,7 @@ struct Kms : Host, PictureLayer {
     const std::lock_guard g(lm);
     buf[l_draw].s = {seq, t_first, t_last, t_decoded, now_s(), 0, false, false};
     l_ready = l_draw; // (one that was: a newer one is here before its refresh, it is never seen)
-    for (int i = 0; i < 4; i++) // (three are in use at the most)
+    for (int i = 0; i < kDrawn; i++) // (three are in use at the most)
       if (i != l_on && i != l_next && i != l_ready) {
         l_draw = i;
         break;

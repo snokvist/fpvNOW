@@ -2,13 +2,16 @@
 #include "link.h"
 
 #include <fcntl.h>
+#include <linux/futex.h>
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -33,8 +36,8 @@ double steady() { return std::chrono::duration<double>(Clock::now().time_since_e
 
 } // namespace
 
-Link::Link(std::string name, Transmitter::Standard s, double hz, std::string socket, Air air)
-    : _name(std::move(name)), _socket(std::move(socket)), _standard(s), _hz(hz), _air(std::move(air)), _thread([this] { run(); }) {}
+Link::Link(std::string name, Transmitter::Standard s, double hz, std::string socket, Air air, bool plain)
+    : _name(std::move(name)), _socket(std::move(socket)), _standard(s), _plain(plain), _hz(hz), _air(std::move(air)), _thread([this] { run(); }) {}
 
 Link::~Link() {
   _stop = true;
@@ -47,11 +50,40 @@ void Link::picture(const uint8_t *rgba, int width, int height) {
 
 void Link::picture(int width, int height, const std::function<void(uint8_t *)> &put) {
   const std::lock_guard f(_filling);
+  if (_plain)
+    return;
   _fill.px.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
   put(_fill.px.data());
   _fill.width = width, _fill.height = height;
   const std::lock_guard l(_m); // (only now: the transmitter does not wait for the copy)
   std::swap(_fill, _next), _new = true;
+}
+
+void Link::buffers(const Buffers &what, const std::array<int, PictureFeed::kSlots> &fds) {
+  const std::lock_guard f(_filling);
+  const uint32_t set = _buffers.set + 1;
+  _buffers = what, _buffers.kind = Buffers::kKind, _buffers.set = set, _fds = fds;
+}
+
+void Link::finished(uint32_t slot) {
+  const std::lock_guard f(_filling);
+  if (!_to || !_buffers.set || slot >= PictureFeed::kSlots)
+    return;
+  const uint32_t n = _to->put.load(std::memory_order_relaxed), on = (slot + PictureFeed::kSlots - n % PictureFeed::kSlots) % PictureFeed::kSlots; // (fpvNOW came late: to where the two agree)
+  _to->meta[slot] = {_buffers.set, 0, utc()};
+  _to->put.store(n + on + 1, std::memory_order_release);
+  syscall(SYS_futex, reinterpret_cast<uint32_t *>(&_to->put), FUTEX_WAKE, 1, nullptr, nullptr, 0);
+}
+
+bool Link::tell(int sock, const Buffers &b) { // (under _filling)
+  iovec v{const_cast<Buffers *>(&b), sizeof b};
+  alignas(cmsghdr) char c[CMSG_SPACE(sizeof _fds)]{};
+  msghdr m{};
+  m.msg_iov = &v, m.msg_iovlen = 1, m.msg_control = c, m.msg_controllen = sizeof c;
+  cmsghdr *x = CMSG_FIRSTHDR(&m);
+  x->cmsg_level = SOL_SOCKET, x->cmsg_type = SCM_RIGHTS, x->cmsg_len = CMSG_LEN(sizeof _fds);
+  std::memcpy(CMSG_DATA(x), _fds.data(), sizeof _fds);
+  return sendmsg(sock, &m, MSG_NOSIGNAL | MSG_DONTWAIT) == sizeof b;
 }
 
 uint64_t Link::wait_field(uint64_t was, Clock::time_point until) {
@@ -103,7 +135,7 @@ bool Link::listen(int sock) {
   }
 }
 
-bool Link::connect(int &sock, fpv::PciFeed *&feed) {
+bool Link::connect(int &sock, void *&feed, size_t size) {
   sock = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
   sockaddr_un a{};
   a.sun_family = AF_UNIX;
@@ -119,7 +151,7 @@ bool Link::connect(int &sock, fpv::PciFeed *&feed) {
   if (sock >= 0 && ::connect(sock, reinterpret_cast<sockaddr *>(&a), static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + n)) == 0 && getsockopt(sock, SOL_SOCKET, SO_PEERCRED, &who, &len) == 0 && who.uid == geteuid()) { // (another user's is not ours)
     Hello h{};
     std::memcpy(h.magic, kMagic, 4);
-    h.version = kVersion, h.video = Video::Analog;
+    h.version = kVersion, h.video = _plain ? Video::Picture : Video::Analog;
     _name.copy(h.name, sizeof h.name - 1);
     Welcome w{};
     iovec v{&w, sizeof w};
@@ -138,7 +170,7 @@ bool Link::connect(int &sock, fpv::PciFeed *&feed) {
     }
   }
   struct stat st{};
-  void *p = fd >= 0 && (fcntl(fd, F_GET_SEALS) & F_SEAL_SHRINK) && fstat(fd, &st) == 0 && st.st_size == sizeof(fpv::PciFeed) ? mmap(nullptr, sizeof(fpv::PciFeed), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+  void *p = fd >= 0 && (fcntl(fd, F_GET_SEALS) & F_SEAL_SHRINK) && fstat(fd, &st) == 0 && st.st_size == static_cast<off_t>(size) ? mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
   if (fd >= 0)
     ::close(fd);
   {
@@ -146,7 +178,7 @@ bool Link::connect(int &sock, fpv::PciFeed *&feed) {
     _problem = why;
   }
   if (p != MAP_FAILED) {
-    feed = static_cast<fpv::PciFeed *>(p);
+    feed = p;
     return true;
   }
   if (sock >= 0)
@@ -157,21 +189,56 @@ bool Link::connect(int &sock, fpv::PciFeed *&feed) {
 void Link::run() {
   while (!_stop) {
     int sock = -1;
-    fpv::PciFeed *feed = nullptr;
-    if (!connect(sock, feed)) {
+    void *feed = nullptr;
+    const size_t size = _plain ? sizeof(PictureFeed) : sizeof(fpv::PciFeed);
+    if (!connect(sock, feed, size)) {
       for (int i = 0; i < 10 && !_stop; i++)
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
       continue;
     }
     _connected = true;
-    send(sock, *feed);
+    if (_plain) {
+      {
+        const std::lock_guard f(_filling);
+        _to = static_cast<PictureFeed *>(feed);
+      }
+      beat(sock);
+      const std::lock_guard f(_filling); // (none is being written any more)
+      _to = nullptr;
+    } else {
+      send(sock, *static_cast<fpv::PciFeed *>(feed));
+    }
     _connected = false;
     {
       const std::lock_guard l(_m);
       _heard.clear();
     }
-    munmap(feed, sizeof *feed);
+    munmap(feed, size);
     ::close(sock);
+  }
+}
+
+void Link::beat(int sock) {
+  const auto field = std::chrono::nanoseconds(_standard == Transmitter::Standard::Ntsc ? 16683333 : 20000000);
+  Clock::time_point next = Clock::now();
+  int shape = 0;
+  uint32_t told = 0; // the set of buffers that fpvNOW knows
+  while (!_stop) {
+    {
+      const std::lock_guard f(_filling);
+      if (_buffers.set != told && tell(sock, _buffers))
+        told = _buffers.set;
+    }
+    if (const auto now = Clock::now(); now >= next) {
+      next = now > next + 5 * field ? now + field : next + field; // (it was stopped: from now on)
+      const std::lock_guard l(_m);
+      _fields++, _begun.notify_all();
+    }
+    if (!listen(sock))
+      return;
+    if (const Shape s{Shape::kKind, _wide}; s.wide != shape && ::send(sock, &s, sizeof s, MSG_NOSIGNAL | MSG_DONTWAIT) == sizeof s)
+      shape = s.wide;
+    std::this_thread::sleep_until(std::min(next, Clock::now() + std::chrono::milliseconds(1)));
   }
 }
 

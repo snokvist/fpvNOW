@@ -21,6 +21,10 @@ rest of GStreamer but not that plugin: there its package's `libgstva.so` (`gst-p
 Deck's GStreamer) goes into `gst/` beside `fpvnow`. The build also makes `now_link`, waybeam-now's link program: it
 goes beside `fpvnow` too.
 
+On a Rockchip board (RK3566: a Radxa Zero 3W) the board's own video decoder does it instead, where `/dev/mpp_service` and Rockchip's library `librockchip_mpp.so.1`
+are there (`src/mpp.h`; `-DFPVNOW_MPP=ON`, which `-DFPVNOW_KMS=ON` brings along). Nothing of it is needed to build, and without it fpvNOW starts all the same. Its
+pictures go to a layer of the display, which only the window straight on the screen has (`-DFPVNOW_KMS=ON`). A recording needs GStreamer's `h265parse` there.
+
 For a processor with AVX2 and FMA (x86-64-v3, since about 2015; the Steam Deck has them), `-DCMAKE_CXX_FLAGS=-march=x86-64-v3` makes a program that needs about
 a fifth less of it to decode analog video (an eighth less in all), and ends with an illegal instruction on an older one. The package has both, `fpvnow` and `fpvnow-v3`, and `fpvnow.sh` takes the right one.
 

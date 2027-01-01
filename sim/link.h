@@ -31,10 +31,15 @@ public:
   // air: signal()'s two, asked for from the link's own thread each 0.4 ms of the stream (kBank); none: as signal() has them
   using Air = std::function<std::array<float, 2>()>;
   static constexpr double kBank = fpv::PciFeed::kBytes / 8 / fpv::PciFeed::kFs; // s
-  Link(std::string name, Transmitter::Standard s, double hz, std::string socket = kSocket, Air air = {}); // hz: the transmitter's channel, 5806e6
+  // hz: the transmitter's channel, 5806e6. plain: no signal is made, the pictures go as they are (Video::Picture): buffers(), then finished() for each
+  Link(std::string name, Transmitter::Standard s, double hz, std::string socket = kSocket, Air air = {}, bool plain = false);
   ~Link();
   void picture(const uint8_t *rgba, int width, int height); // copied; goes out from the next field on
   void picture(int width, int height, const std::function<void(uint8_t *)> &put); // the same, put there by the caller: a copy less
+  // plain: the buffers that they come in, the graphics chip's (the fds stay the caller's: what is sent are copies of them), and each picture once it is in one
+  // of them: the next one after the last, round and round. Any thread
+  void buffers(const Buffers &what, const std::array<int, PictureFeed::kSlots> &fds);
+  void finished(uint32_t slot);
   void signal(float cn_a_db, float cn_b_db) { _cn[0] = cn_a_db, _cn[1] = cn_b_db; } // at the receiver's two antennas (Transmitter::make)
   void channel(double hz) { _hz = hz; }
   void wide(bool w) { _wide = w; } // the pictures are of a 16:9 camera, not of a 4:3 one: fpvNOW shows them so
@@ -48,12 +53,18 @@ public:
   std::string problem() const;                // why fpvNOW did not take it; "": nothing, or it is not there
 
 private:
-  bool connect(int &sock, fpv::PciFeed *&feed);
+  bool connect(int &sock, void *&feed, size_t size);
   void run();
   bool listen(int sock); // takes in what came; false: the other end is gone
   void send(int sock, fpv::PciFeed &feed); // until the other end is gone
+  bool tell(int sock, const Buffers &b);
+  void beat(int sock); // the same, with plain pictures: only the fields' time, and what comes back
   const std::string _name, _socket;
   const Transmitter::Standard _standard;
+  const bool _plain;
+  PictureFeed *_to = nullptr; // (under _filling) plain: where they are counted, while fpvNOW is there
+  Buffers _buffers{};         // (under _filling) ... and what they come in; set 0: nothing yet
+  std::array<int, PictureFeed::kSlots> _fds{};
   std::atomic<double> _hz;
   std::array<std::atomic<float>, 2> _cn{40.f, 40.f};
   std::atomic<bool> _stop{false}, _connected{false}, _wide{false};

@@ -546,7 +546,10 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         words = !card_error.empty() ? "It did not open: " + card_error
                 : !card_rx               ? card->idle_words()
                 : card_job == Job::Elrs ? card_rx->lost() ? stopped() : elrs.adapter_words(card_rx->lost_banks())
+                : card->plain() > 0    ? std::string("Its picture as it is")
                                       : video(*card_rx, card->tag, static_cast<size_t>(card_slot));
+      if (card_rx && card->plain() > 0)
+        lock = 1, pal = card->plain_lines() > 480;
       if (!o_sim)
         m.adapters.push_back({Kind::Card, card->title(), words, false, card->elrs()});
     }
@@ -702,7 +705,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     double next_status = t0 + 1, next_gain = t0 + 1;
     const bool presents = win.presentation_times();
     win.run(
-        actions, pic.fd(), [&](Field &f) { return pic.take(f); },
+        actions, pic.fd(), [&](Field &f) { return pic.take(f) || (card && card->take(f)); },
         [&] {
           if (!stop && s.mode() != (o.sim ? 2 : 0)) // (the menu's switch: the window goes on meanwhile)
             return listener.let_go();

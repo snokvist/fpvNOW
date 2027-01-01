@@ -14,6 +14,7 @@
 
 #include "fine_lines.h"
 #include "gamepad.h"
+#include "gpu_frame.h"
 #include "hud.h"
 #include "menu.h"
 #include "osd.h"
@@ -52,13 +53,14 @@ struct Host {
   virtual PictureLayer *layer() { return nullptr; }
   virtual void layer_show() {}                   // what done() gave last: at the next refresh, where layer_at() says
   virtual void layer_at(int, int, int, int) {}   // x, y, w, h in the window; w 0: nothing of it is to be seen
+  // ... and a finished picture in its own buffer into the same layer (gpu_frame.h), of whatever format that takes: at the next refresh, its hold
+  // kept until the display is done with it. The window's thread. False: not this one; s: for the report
+  virtual bool layer_put(const std::shared_ptr<GpuFrame> &, const Shown &) { return false; }
 };
 
 std::unique_ptr<Host> wayland_host(Window::Impl &p, bool fullscreen); // throws with no compositor
 std::unique_ptr<Host> x11_host(Window::Impl &p, bool fullscreen);     // ... with no X server
 std::unique_ptr<Host> kms_host(Window::Impl &p);                      // ... with no screen, or another program on it
-
-struct GpuFrame;
 
 struct Window::Impl {
   bool vsync, fullscreen; // fullscreen: as asked; is_fs: as the server has it
@@ -84,6 +86,8 @@ struct Window::Impl {
   // The figures as OSD characters (osd.h): their grid, its layer, and the layer's texture (as far as it was taken)
   GLuint osd_prog = 0, osd_tex = 0;
   bool under = false; // the picture is in the display's layer (Host::layer): the window has a hole there
+  bool unseen = false; // pictures come that neither the display nor the graphics chip takes (NV12 with no layer for it)
+  int shape_w = 0, shape_h = 0; // a GpuFrame's own (0: 4:3 or 16:9)
   hdz::Osd osd_grid;
   std::vector<osd::Box> osd_boxes; // (where it has characters)
   kp::OsdLayer osd_layer;
