@@ -118,6 +118,14 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
     s.elrs_link = mine->id;
     s.save();
   }
+  // Its radio went from ExpressLRS 3 to 4, or back: the same phrase gives its link another number then (uid ^ 3, uid ^ 4 << 8)
+  const auto heard = [&](int id) { return std::any_of(ls.begin(), ls.end(), [&](const ElrsLink &l) { return l.id == id && !l.lost; }); };
+  if (const int was = s.elrs_link, now_is = was ^ (3 ^ 4 << 8); was >= 0 && !heard(was) && heard(now_is)) {
+    s.elrs_link = now_is;
+    if (s.stick_link == was)
+      s.stick_link = now_is;
+    s.save();
+  }
   // (Sim, and it was not heard yet: a link picked before does not fly meanwhile. It stays picked, for when the phrase is gone)
   const bool waits = s.simulator && by_phrase && !(s.elrs_link >= 0 && studio::elrs::seed_matches(static_cast<uint16_t>(s.elrs_link), s.phrase));
   links.wanted = waits ? ElrsLinks::kNobody : s.elrs_link, m.link_waits = waits;
@@ -156,7 +164,9 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
       if (l.lost) {
         d = "Not heard for a while";
       } else {
-        d = "Heard " + std::to_string(l.seen) + "% of its packets";
+        // (beside the one that is followed the others are heard a part of the time: how much of them says nothing)
+        const int f = links.followed;
+        d = f < 0 || f == l.id ? "Heard " + std::to_string(l.seen) + "% of its packets" : "Heard";
         if (!std::isnan(l.db))
           d += ", " + std::to_string(static_cast<int>(std::lround(l.db))) + " dB";
         if (l.heard)
