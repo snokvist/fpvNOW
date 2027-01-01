@@ -88,7 +88,8 @@ public:
   static constexpr int waits_on(int only = 0) { return only == 4 ? kSyncChannel4 : kSyncChannel; }
   // Begin on waits_on(only). Contiguous samples, in order. The slots that ended in them are added to slots, and to hops where to be
   // next: in order, some 0.3 s ahead, never twice; a time already past means at once. After kLostS without a packet the link
-  // is lost: one hop (at 0) back to it. Hops given before it and not yet done are then void.
+  // is lost: one hop (at 0) back to it. And when a sync packet says another place than was known: one (at 0) to the channel it came on, and on from there as a
+  // new lock. Hops given before such a one and not yet done are then void.
   void feed(const std::complex<float> *x, size_t n, std::vector<Slot> &slots, std::vector<Hop> &hops);
   Status status() const;
 
