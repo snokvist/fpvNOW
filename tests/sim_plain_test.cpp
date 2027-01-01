@@ -30,7 +30,7 @@ static bool within(double s, const std::function<bool()> &f) {
   return true;
 }
 
-constexpr uint32_t kSlots = sim::PictureFeed::kSlots;
+constexpr uint32_t kSlots = sim::Buffers::kSlots;
 constexpr size_t kSize = 720 * 4 * 576;
 struct Memory { // the buffers
   std::array<int, kSlots> fds;

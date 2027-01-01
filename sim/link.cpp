@@ -2,13 +2,11 @@
 #include "link.h"
 
 #include <fcntl.h>
-#include <linux/futex.h>
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -59,7 +57,7 @@ void Link::picture(int width, int height, const std::function<void(uint8_t *)> &
   std::swap(_fill, _next), _new = true;
 }
 
-void Link::buffers(const Buffers &what, const std::array<int, PictureFeed::kSlots> &fds) {
+void Link::buffers(const Buffers &what, const std::array<int, Buffers::kSlots> &fds) {
   const std::lock_guard f(_filling);
   const uint32_t set = _buffers.set + 1;
   _buffers = what, _buffers.kind = Buffers::kKind, _buffers.set = set, _fds = fds;
@@ -67,12 +65,9 @@ void Link::buffers(const Buffers &what, const std::array<int, PictureFeed::kSlot
 
 void Link::finished(uint32_t slot) {
   const std::lock_guard f(_filling);
-  if (!_to || !_buffers.set || slot >= PictureFeed::kSlots)
-    return;
-  const uint32_t n = _to->put.load(std::memory_order_relaxed), on = (slot + PictureFeed::kSlots - n % PictureFeed::kSlots) % PictureFeed::kSlots; // (fpvNOW came late: to where the two agree)
-  _to->meta[slot] = {_buffers.set, 0, utc()};
-  _to->put.store(n + on + 1, std::memory_order_release);
-  syscall(SYS_futex, reinterpret_cast<uint32_t *>(&_to->put), FUTEX_WAKE, 1, nullptr, nullptr, 0);
+  const Finished p{Finished::kKind, static_cast<uint16_t>(slot), _buffers.set, utc()};
+  if (_to >= 0 && _buffers.set)
+    ::send(_to, &p, sizeof p, MSG_NOSIGNAL | MSG_DONTWAIT); // (one that does not read: left out)
 }
 
 bool Link::tell(int sock, const Buffers &b) { // (under _filling)
@@ -148,6 +143,7 @@ bool Link::connect(int &sock, void *&feed, size_t size) {
   socklen_t len = sizeof who;
   std::string why;
   int fd = -1;
+  bool welcome = false;
   if (sock >= 0 && ::connect(sock, reinterpret_cast<sockaddr *>(&a), static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + n)) == 0 && getsockopt(sock, SOL_SOCKET, SO_PEERCRED, &who, &len) == 0 && who.uid == geteuid()) { // (another user's is not ours)
     Hello h{};
     std::memcpy(h.magic, kMagic, 4);
@@ -161,6 +157,7 @@ bool Link::connect(int &sock, void *&feed, size_t size) {
     if (::send(sock, &h, sizeof h, MSG_NOSIGNAL) == sizeof h && recvmsg(sock, &m, MSG_CMSG_CLOEXEC) == sizeof w && std::memcmp(w.magic, kMagic, 4) == 0) {
       if (const cmsghdr *x = CMSG_FIRSTHDR(&m); x && x->cmsg_level == SOL_SOCKET && x->cmsg_type == SCM_RIGHTS)
         std::memcpy(&fd, CMSG_DATA(x), sizeof fd);
+      welcome = w.answer == Welcome::Yes;
       why = w.answer == Welcome::Version        ? "fpvNOW is of another version (" + std::to_string(w.version) + ", this is " + std::to_string(kVersion) + ")"
             : w.answer == Welcome::NotThisVideo ? "fpvNOW does not take this kind of video"
             : w.answer == Welcome::Busy         ? "fpvNOW has another simulator"
@@ -177,6 +174,8 @@ bool Link::connect(int &sock, void *&feed, size_t size) {
     const std::lock_guard l(_m);
     _problem = why;
   }
+  if (_plain && welcome) // (nothing is shared)
+    return true;
   if (p != MAP_FAILED) {
     feed = p;
     return true;
@@ -190,7 +189,7 @@ void Link::run() {
   while (!_stop) {
     int sock = -1;
     void *feed = nullptr;
-    const size_t size = _plain ? sizeof(PictureFeed) : sizeof(fpv::PciFeed);
+    constexpr size_t size = sizeof(fpv::PciFeed);
     if (!connect(sock, feed, size)) {
       for (int i = 0; i < 10 && !_stop; i++)
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -200,11 +199,11 @@ void Link::run() {
     if (_plain) {
       {
         const std::lock_guard f(_filling);
-        _to = static_cast<PictureFeed *>(feed);
+        _to = sock;
       }
       beat(sock);
-      const std::lock_guard f(_filling); // (none is being written any more)
-      _to = nullptr;
+      const std::lock_guard f(_filling);
+      _to = -1;
     } else {
       send(sock, *static_cast<fpv::PciFeed *>(feed));
     }
@@ -213,7 +212,8 @@ void Link::run() {
       const std::lock_guard l(_m);
       _heard.clear();
     }
-    munmap(feed, size);
+    if (feed)
+      munmap(feed, size);
     ::close(sock);
   }
 }

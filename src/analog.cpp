@@ -159,7 +159,12 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   };
   MenuActions actions;
   actions.quit = [&] { stop = true; };
-  actions.record = [&] { recorder.toggle(s.wide); };
+  actions.record = [&] {
+    if (!recorder.on() && card && card->plain() > 0) // (a small board: the picture never comes by here)
+      recorder.say("Sim's picture is not recorded here");
+    else
+      recorder.toggle(s.wide);
+  };
   actions.sound = sound_on;
   actions.tune = tune;
   // The one that scans: the first on the picture, the computer's own card where there is none on USB
@@ -547,6 +552,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
                 : !card_rx               ? card->idle_words()
                 : card_job == Job::Elrs ? card_rx->lost() ? stopped() : elrs.adapter_words(card_rx->lost_banks())
                 : card->plain() > 0    ? std::string("Its picture as it is")
+                : !card->game().empty() && !card->words().empty() ? card->words()
                                       : video(*card_rx, card->tag, static_cast<size_t>(card_slot));
       if (card_rx && card->plain() > 0)
         lock = 1, pal = card->plain_lines() > 480;
@@ -606,7 +612,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
         m.tone = MenuState::Tone::Idle;
       } else if (o_sim && !card->words().empty()) {
         o.status = card->words();
-        m.headline = "No game";
+        m.headline = card->game().empty() ? "No game" : "No picture";
         m.tone = MenuState::Tone::Idle;
       } else if (o_sim) {
         o.status = "No picture from the game";

@@ -50,7 +50,7 @@ private:
   void plain(std::shared_ptr<GpuFrame> f, double t);
   std::unique_ptr<PciFeed> _feed; // the decoder's: what it wants, and the count of its banks (none of them in there)
   std::shared_ptr<BankSink> _sink; // ... which go straight to it
-  std::atomic<bool> _stop{false}, _wide{false};
+  std::atomic<bool> _stop{false}, _wide{false}, _mute{false}; // (_mute: it is there, and no plain picture comes)
   mutable std::mutex _m;
   int _to = -1; // the simulator's socket, for sticks()
   std::string _game, _said, _waits = "Waiting for the game"; // (_said: why the last one was not taken)

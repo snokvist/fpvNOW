@@ -50,6 +50,7 @@ struct Host {
   virtual bool presents() const = 0;     // swap()'s records come back
   virtual bool strips() const { return true; } // a picture in parts is of use without vsync: a drawing of each costs little
   // The picture in a layer under the window, which is transparent there; null: none, the window draws it
+  virtual bool desktop() const { return true; }
   virtual PictureLayer *layer() { return nullptr; }
   virtual void layer_show() {}                   // what done() gave last: at the next refresh, where layer_at() says
   virtual void layer_at(int, int, int, int) {}   // x, y, w, h in the window; w 0: nothing of it is to be seen
@@ -87,6 +88,7 @@ struct Window::Impl {
   GLuint osd_prog = 0, osd_tex = 0;
   bool under = false; // the picture is in the display's layer (Host::layer): the window has a hole there
   bool unseen = false; // pictures come that neither the display nor the graphics chip takes (NV12 with no layer for it)
+  bool game_told = false; // ... or a game's, said once
   int shape_w = 0, shape_h = 0; // a GpuFrame's own (0: 4:3 or 16:9)
   hdz::Osd osd_grid;
   std::vector<osd::Box> osd_boxes; // (where it has characters)
