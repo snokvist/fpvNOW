@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "../external/waybeam-now/include/now/h265_depay.h"
+#include "gpu_frame.h"
 
 typedef struct _GstElement GstElement;
 typedef struct _GstAppSink GstAppSink;
@@ -20,14 +21,6 @@ typedef struct _GstAppSink GstAppSink;
 namespace fpv {
 
 struct Field;
-
-struct GpuFrame { // a decoded picture in the graphics chip's memory: one BGRX plane in a dmabuf
-  int fd = -1;    // (the buffer's: not closed here)
-  int width = 0, height = 0;
-  uint32_t stride = 0, offset = 0;
-  uint64_t modifier = 0;
-  std::shared_ptr<void> hold; // the decoder's buffer, its own again once this is gone
-};
 
 // A socket for datagrams from this PC: "@name" (an abstract Unix one). Throws when taken
 int bind_datagrams(const std::string &name);

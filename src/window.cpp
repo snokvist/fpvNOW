@@ -98,8 +98,7 @@ bool Window::Impl::import(std::shared_ptr<GpuFrame> f) {
   static const auto create = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
   static const auto destroy = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
   static const auto target = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
-  constexpr EGLint kXrgb = 'X' | 'R' << 8 | '2' << 16 | '4' << 24; // (DRM_FORMAT_XRGB8888: B, G, R, X in memory)
-  const EGLint attr[] = {EGL_WIDTH, f->width, EGL_HEIGHT, f->height, EGL_LINUX_DRM_FOURCC_EXT, kXrgb,
+  const EGLint attr[] = {EGL_WIDTH, f->width, EGL_HEIGHT, f->height, EGL_LINUX_DRM_FOURCC_EXT, static_cast<EGLint>(f->format),
                          EGL_DMA_BUF_PLANE0_FD_EXT, f->fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, static_cast<EGLint>(f->offset),
                          EGL_DMA_BUF_PLANE0_PITCH_EXT, static_cast<EGLint>(f->stride),
                          EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, static_cast<EGLint>(f->modifier & 0xffffffff),
@@ -326,7 +325,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     p.pad.read(steady_s(), false); // (what was pressed during the switch: for a menu that has changed)
   p.shown = &shown;
   p.gpu.reset(), p.gpu_before.reset(), p.fine.reset(); // (the last run's picture)
-  p.under = false, p.host->layer_at(0, 0, 0, 0);
+  p.under = p.unseen = false, p.shape_w = p.shape_h = 0, p.host->layer_at(0, 0, 0, 0);
   Field f;
   Overlay ov;
   bool have_field = false, card = false, full_upload = true, dirty = true;
@@ -356,7 +355,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     }
     // the camera's shape (4:3 or 16:9), as large as fits, black beside it
     // (a digital picture's own)
-    const int aw = p.gpu ? p.gpu->width : p.s->wide ? 16 : 4, ah = p.gpu ? p.gpu->height : p.s->wide ? 9 : 3;
+    const int aw = p.shape_w ? p.shape_w : p.s->wide ? 16 : 4, ah = p.shape_w ? p.shape_h : p.s->wide ? 9 : 3;
     int pw = p.w, ph = p.h;
     if (pw * ah > ph * aw)
       pw = ph * aw / ah;
@@ -522,6 +521,25 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       shown_by = steady_s() + 0.5;
     return (dirty || p.menu->moving()) && steady_s() < shown_by;
   };
+  // The newest picture; one in a buffer of its own straight to the display where that takes it (put)
+  bool put = false;
+  const auto take_one = [&] {
+    put = false;
+    if (!take(f))
+      return false;
+    if (!f.gpu)
+      return true;
+    if (const int w = f.gpu->square ? f.gpu->width : 0, h = f.gpu->square ? f.gpu->height : 0; w != p.shape_w || h != p.shape_h)
+      p.shape_w = w, p.shape_h = h, dirty = true;
+    put = p.host->layer_put(f.gpu, {f.seq, f.t_first, f.t_last, f.t_decoded, now_s(), 0, false, false});
+    const bool nobody = !put && f.gpu->uv_stride; // (the window's texture is of one plane)
+    if (nobody && !p.unseen)
+      std::fprintf(stderr, "no layer of this display takes the decoder's pictures (%.4s, %dx%d): they are not shown\n", reinterpret_cast<const char *>(&f.gpu->format), f.gpu->width, f.gpu->height);
+    p.unseen = nobody;
+    if (put || p.unseen)
+      f.gpu.reset();
+    return !p.unseen;
+  };
   while (!p.closed && (shows_switch() || !stop())) { // (asked each time: it forgets a switch taken back)
     // the server's events, or the decoders' fd (vsync: only once the server has taken the last present; their newest
     // field waits)
@@ -566,6 +584,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         dirty = true, p.host->update_pointer();
       if (have_field && now - last_field > kFrozenS)
         o.status = "PICTURE FROZEN " + std::to_string(static_cast<int>(now - last_field)) + " s" + (o.status.empty() ? "" : ": " + o.status);
+      if (p.unseen)
+        o.status = "No layer of this display takes the decoder's pictures" + (o.status.empty() ? "" : ": " + o.status);
       if (now < next_figures - 0.005) { // (the figures: 10 a second, as a flight controller's OSD; in between only the sticks)
         const auto sticks = o.sticks, lean = o.lean;
         o = ov, o.sticks = sticks, o.lean = lean;
@@ -587,9 +607,10 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     }
     if (p.pend_w > 0 && (p.pend_w != p.w || p.pend_h != p.h))
       dirty = true;
-    if (can_draw && field_in && take(f)) {
-      if (f.layered) { // (on its way already: the window is drawn with it only when that has changed)
-        p.host->layer_show();
+    if (can_draw && field_in && take_one()) {
+      if (f.layered || put) { // (on its way already: the window is drawn with it only when that has changed)
+        if (!put)
+          p.host->layer_show();
         const double swapped = now_s();
         shown(Shown{f.seq, f.t_first, f.t_last, f.t_decoded, swapped, -1, false, false});
         if (!p.under)
@@ -642,7 +663,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       glBindTexture(GL_TEXTURE_2D, p.tex);
       p.tex_w = 720, p.tex_h = 576;
       glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 720, 576, 0, GL_RGBA, GL_UNSIGNED_BYTE, card_px.data());
-      p.gpu.reset(), p.gpu_before.reset();
+      p.gpu.reset(), p.gpu_before.reset(), p.shape_w = p.shape_h = 0;
       p.under = false, p.host->layer_at(0, 0, 0, 0);
       card = true, have_field = false, full_upload = true, dirty = true;
     }
