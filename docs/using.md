@@ -48,8 +48,8 @@ count. A radio plugged in as a USB joystick is not taken for one, unless it is s
 **Recording:** REC (or the R key) starts and ends one; a red dot with its time is on the picture meanwhile. It goes to
 `Videos/fpvNOW`, one MKV file with H.265 video and without fpvNOW's own figures. Digital video and its sound are saved as
 they came (the camera's own OSD is in its picture); analog video is encoded on the graphics chip (`vah265enc`, about
-8 Mbit/s). It has sound if sound was coming when it began. A file that was cut off still plays.
-Sim's picture is recorded too, without sound, but not on the Radxa.
+8 Mbit/s), on the Radxa by the board's own encoder. It has sound if sound was coming when it began. A file that was cut off still plays.
+Sim's picture is recorded too, with the game's sound (an older game sends none), as loud as the game makes it, whatever its volume is set to. On the Radxa all three go to `/media/fpvNOW`, the memory card.
 On a card with FAT, which takes no larger file, a recording goes on in a new one at 4 GB.
 Some 10 s after its start it says beside its time how long the disk has room for, and again all the time once that is under 5 minutes. With less than 200 MB free
 it ends by itself, its file whole, or does not begin.

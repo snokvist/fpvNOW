@@ -7,6 +7,8 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <cstring>
+#include <initializer_list>
 #include <string>
 #include <utility>
 
@@ -31,8 +33,9 @@ using namespace mpp; // (for MPP_FUNCTIONS)
 struct Library {
 #define X(result, name, arguments) result(*name) arguments = nullptr;
   MPP_FUNCTIONS(X)
+  MPP_ENCODER_FUNCTIONS(X)
 #undef X
-  std::string why; // not usable
+  std::string why, why_no_encoder; // not usable
   Library() {
     void *so = dlopen(FPVNOW_MPP_LIBRARY, RTLD_NOW | RTLD_LOCAL);
     if (!so) {
@@ -45,6 +48,11 @@ struct Library {
     why = FPVNOW_MPP_LIBRARY " has no " #name;
     MPP_FUNCTIONS(X)
 #undef X
+#define X(result, name, arguments)                                                          \
+  if (!(name = reinterpret_cast<decltype(name)>(dlsym(so, #name))))                         \
+    why_no_encoder = FPVNOW_MPP_LIBRARY " has no " #name;
+    MPP_ENCODER_FUNCTIONS(X)
+#undef X
     if (auto *level = reinterpret_cast<void (*)(int)>(dlsym(so, "mpp_set_log_level"))) // (else a line for each frame with a loss)
       level(mpp::kLogFatal);
   }
@@ -56,6 +64,8 @@ const Library &lib() {
 
 constexpr int64_t kOutMs = 50; // (the thread looks at _stop this often)
 constexpr int64_t kInMs = 20;  // (so long a frame waits for room: there is some for four)
+constexpr int64_t kEncodeMs = 500; // (the encoder: a picture takes a few)
+constexpr int kBitrate = 8'000'000; // as recorder.cpp has it elsewhere
 
 } // namespace
 
@@ -164,6 +174,117 @@ void MppDecoder::picture(void *frame) {
   f->full_range = lib().mpp_frame_get_color_range(frame) == mpp::kRangeFull;
   f->hold = hold;
   _sink(std::move(f), static_cast<uint64_t>(lib().mpp_frame_get_pts(frame)));
+}
+
+bool MppEncoder::there() { return MppDecoder::there() && lib().why_no_encoder.empty(); }
+
+std::unique_ptr<MppEncoder> MppEncoder::open(const Shape &s, std::string &why) {
+  if (why = !lib().why.empty() ? lib().why : lib().why_no_encoder; !why.empty())
+    return nullptr;
+  std::unique_ptr<MppEncoder> e(new MppEncoder);
+  e->_shape = s;
+  mpp::Api *api = nullptr;
+  if (lib().mpp_create(&e->_ctx, &api) != mpp::kOk || !api)
+    return why = "MPP gives no encoder", nullptr;
+  e->_call = static_cast<MppDecoder::Calls *>(api);
+  int64_t ms = kEncodeMs;
+  api->control(e->_ctx, mpp::kSetInputTimeout, &ms), api->control(e->_ctx, mpp::kSetOutputTimeout, &ms);
+  if (const int rc = lib().mpp_init(e->_ctx, mpp::kEncoder, mpp::kHevc); rc != mpp::kOk)
+    return why = "the board's encoder does not start (" + std::to_string(rc) + ")", nullptr;
+  mpp::EncCfg cfg = nullptr;
+  if (lib().mpp_enc_cfg_init(&cfg) != mpp::kOk)
+    return why = "MPP gives no encoder's settings", nullptr;
+  const int w = s.width, h = s.height;
+  for (const auto &[name, value] : std::initializer_list<std::pair<const char *, int>>{
+           {"codec:type", mpp::kHevc},
+           {"prep:width", w},
+           {"prep:height", h},
+           {"prep:hor_stride", static_cast<int>(s.stride)},
+           {"prep:ver_stride", h},
+           {"prep:format", s.format == kXrgb ? mpp::kBgra : mpp::kRgba},
+           {"prep:colorspace", h == 576 ? mpp::kSpcBt470bg : mpp::kSpcSmpte170m}, // (BT.601, both: it makes them so, and the stream says it)
+           {"prep:range", mpp::kRangeLimited},
+           {"rc:mode", mpp::kRcVbr},
+           {"rc:bps_target", kBitrate},
+           {"rc:bps_max", kBitrate / 16 * 17},
+           {"rc:bps_min", kBitrate / 16},
+           {"rc:fps_in_num", s.fps},
+           {"rc:fps_in_denom", 1},
+           {"rc:fps_out_num", s.fps},
+           {"rc:fps_out_denom", 1},
+           {"rc:gop", 2 * s.fps},
+           {"rc:qp_init", -1}, // (without these it takes what it likes: five times the rate)
+           {"rc:qp_min", 10},
+           {"rc:qp_max", 51},
+           {"rc:qp_min_i", 10},
+           {"rc:qp_max_i", 51},
+           {"rc:qp_ip", 2},
+       })
+    if (const int rc = lib().mpp_enc_cfg_set_s32(cfg, name, value); rc != mpp::kOk && why.empty())
+      why = std::string("MPP refuses ") + name + " (" + std::to_string(rc) + ")";
+  if (const int rc = api->control(e->_ctx, mpp::kSetEncCfg, cfg); rc != mpp::kOk && why.empty())
+    why = "the board's encoder does not take " + std::to_string(w) + "x" + std::to_string(h) + " (" + std::to_string(rc) + ")";
+  lib().mpp_enc_cfg_deinit(cfg);
+  int each = mpp::kHeaderEachIdr;
+  if (const int rc = api->control(e->_ctx, mpp::kSetHeaderMode, &each); rc != mpp::kOk && why.empty())
+    why = "MPP refuses the stream's parameters in each keyframe (" + std::to_string(rc) + ")";
+  return why.empty() ? std::move(e) : nullptr;
+}
+
+MppEncoder::~MppEncoder() {
+  if (_ctx)
+    lib().mpp_destroy(_ctx);
+  if (_buffer)
+    lib().mpp_buffer_put_with_caller(_buffer, __func__);
+  if (_buffers)
+    lib().mpp_buffer_group_put(_buffers);
+}
+
+bool MppEncoder::encode(const uint8_t *rows, std::vector<uint8_t> &out, std::string &why) {
+  const size_t size = static_cast<size_t>(_shape.stride) * _shape.height;
+  if (!_buffer && (lib().mpp_buffer_group_get(&_buffers, mpp::kDrm, mpp::kInternal, "fpvnow", __func__) != mpp::kOk ||
+                   lib().mpp_buffer_get_with_tag(_buffers, &_buffer, size, "fpvnow", __func__) != mpp::kOk))
+    return why = "no buffer from MPP", false;
+  void *to = lib().mpp_buffer_get_ptr_with_caller(_buffer, __func__);
+  if (!to)
+    return why = "no buffer from MPP", false;
+  std::memcpy(to, rows, size); // (not in the processor's cache: nothing to be looked after)
+  return encode(_buffer, out, why);
+}
+
+bool MppEncoder::encode(const GpuFrame &f, std::vector<uint8_t> &out, std::string &why) {
+  if (f.modifier != 0 || f.offset != 0)
+    return why = "the encoder does not take such a picture", false;
+  mpp::BufferInfo info{};
+  info.type = mpp::kExtDma, info.size = static_cast<size_t>(f.stride) * f.height, info.fd = f.fd;
+  mpp::Buffer b = nullptr;
+  if (lib().mpp_buffer_import_with_tag(nullptr, &info, &b, "fpvnow", __func__) != mpp::kOk || !b)
+    return why = "MPP does not take the picture's buffer", false;
+  const bool ok = encode(b, out, why);
+  lib().mpp_buffer_put_with_caller(b, __func__);
+  return ok;
+}
+
+bool MppEncoder::encode(void *buffer, std::vector<uint8_t> &out, std::string &why) {
+  out.clear();
+  mpp::Frame f = nullptr;
+  if (lib().mpp_frame_init(&f) != mpp::kOk)
+    return why = "MPP has no memory left", false;
+  lib().mpp_frame_set_width(f, static_cast<uint32_t>(_shape.width)), lib().mpp_frame_set_height(f, static_cast<uint32_t>(_shape.height));
+  lib().mpp_frame_set_hor_stride(f, _shape.stride), lib().mpp_frame_set_ver_stride(f, static_cast<uint32_t>(_shape.height));
+  lib().mpp_frame_set_fmt(f, _shape.format == kXrgb ? mpp::kBgra : mpp::kRgba);
+  lib().mpp_frame_set_buffer(f, buffer);
+  int rc = _call->encode_put_frame(_ctx, f);
+  lib().mpp_frame_deinit(&f);
+  mpp::Packet p = nullptr;
+  if (rc == mpp::kOk)
+    rc = _call->encode_get_packet(_ctx, &p);
+  if (rc != mpp::kOk || !p)
+    return why = "the board's encoder gave nothing (" + std::to_string(rc) + ")", false;
+  const auto *data = static_cast<const uint8_t *>(lib().mpp_packet_get_pos(p));
+  out.assign(data, data + lib().mpp_packet_get_length(p));
+  lib().mpp_packet_deinit(&p);
+  return true;
 }
 
 } // namespace fpv

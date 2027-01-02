@@ -159,12 +159,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   };
   MenuActions actions;
   actions.quit = [&] { stop = true; };
-  actions.record = [&] {
-    if (!recorder.on() && card && card->plain() > 0) // (a small board: the picture never comes by here)
-      recorder.say("Sim's picture is not recorded here");
-    else
-      recorder.toggle(s.wide);
-  };
+  actions.record = [&] { recorder.toggle(s.wide); };
   actions.sound = sound_on;
   actions.tune = tune;
   // The one that scans: the first on the picture, the computer's own card where there is none on USB

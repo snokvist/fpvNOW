@@ -5,6 +5,7 @@
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
 #include <linux/magic.h>
+#include <pthread.h>
 #include <sys/vfs.h>
 #include <unistd.h>
 
@@ -18,7 +19,9 @@
 
 #include "decode.h"
 #include "fm_sound.h"
+#include "gpu_frame.h"
 #include "h265.h"
+#include "mpp.h"
 #include "window.h"
 
 namespace fpv {
@@ -32,6 +35,7 @@ constexpr double kJitterS = 0.06;   // sound this far from its place: a gap (or 
 constexpr double kFollow = 0.01, kFollowMost = 0.0004;
 constexpr double kBehindS = 0.2;    // no sound for this long: silence, as the file's writer waits for both (analog's pictures
                                     // meanwhile: 17 MB, well under what write() waits at)
+constexpr double kOldS = 0.1;        // Sim's own picture, this old: the game soon draws into it again (it has eight)
 constexpr double kPacketS = 0.02;    // digital sound: a packet
 constexpr double kMarkS = 2;        // the places to start from (seeking) marked here: this far apart (h265parse marks a stream's own)
 
@@ -130,7 +134,7 @@ void Recorder::say(const std::string &what) {
 void Recorder::add(Item i) {
   std::lock_guard l(_m);
   if (i.kind == Item::Kind::Sound)
-    _sound_at = i.t;
+    _sound_at = i.t, _sound_rate = i.rate, _sound_size = i.data.size();
   if (!_on)
     return;
   if (_bytes + i.data.size() > kRoom) { // (a disk that does not keep up)
@@ -151,9 +155,9 @@ void Recorder::sound(const uint8_t *opus, size_t n, double t) {
   add({.kind = Item::Kind::Sound, .data = {opus, opus + n}, .t = t, .format = {}});
 }
 
-void Recorder::samples(const int16_t *s, size_t n, double t) {
+void Recorder::samples(const int16_t *s, size_t n, double t, int rate) {
   const auto *p = reinterpret_cast<const uint8_t *>(s);
-  add({.kind = Item::Kind::Sound, .data = {p, p + 2 * n}, .t = t, .format = {}});
+  add({.kind = Item::Kind::Sound, .data = {p, p + 2 * n}, .t = t, .format = {}, .rate = rate ? rate : FmSound::kRate});
 }
 
 void Recorder::picture(std::vector<uint8_t> rgbx, int width, int height, double t) {
@@ -161,7 +165,29 @@ void Recorder::picture(std::vector<uint8_t> rgbx, int width, int height, double 
        .width = width, .height = height});
 }
 
+void Recorder::picture(std::shared_ptr<GpuFrame> f, double t) {
+  if (!on())
+    return;
+  if (!f) {
+    std::lock_guard l(_m);
+    _gaps = true;
+    return;
+  }
+  const int w = f->width, h = f->height;
+  add({.kind = Item::Kind::Picture, .data = {}, .t = t, .format = std::to_string(w) + "x" + std::to_string(h) + ", " + std::to_string(f->stride) + ", " + std::to_string(f->format),
+       .width = w, .height = h, .gpu = std::move(f)});
+}
+
+bool Recorder::takes_buffers() {
+#ifdef FPVNOW_MPP
+  return MppEncoder::there();
+#else
+  return false;
+#endif
+}
+
 void Recorder::run() {
+  pthread_setname_np(pthread_self(), "recorder");
   std::unique_lock l(_m);
   for (;;) {
     _cv.wait(l, [&] { return _stop || !_queue.empty(); });
@@ -211,6 +237,8 @@ void Recorder::write(Item &i) {
     return give_up(why);
   const double at = i.t - _t0;
   if (i.kind == Item::Kind::Sound) {
+    if (_sound && i.rate != _rate_in) // (the game's, on another loudspeaker: the next picture begins another file)
+      return close();
     if (!_sound || jumped(i.t) || at < _sound_next - kJitterS) // (jumped: the next picture begins another file)
       return;
     if (at > _sound_next + kJitterS)
@@ -223,6 +251,19 @@ void Recorder::write(Item &i) {
   _last = i.t;
   if (_sound)
     silence(at - kBehindS);
+#ifdef FPVNOW_MPP
+  if (_encoder) {
+    if (i.gpu && i.gpu->reused && now_s() - i.t > kOldS) { // (before the first there is no gap: the encoder takes a moment to start)
+      if (_some)
+        picture(nullptr, 0);
+      return;
+    }
+    std::vector<uint8_t> coded;
+    if (!(i.gpu ? _encoder->encode(*i.gpu, coded, why) : _encoder->encode(i.data.data(), coded, why)))
+      return give_up(why);
+    i.data = std::move(coded), i.gpu.reset(), _some = true;
+  }
+#endif
   GstBuffer *b = buffer(std::move(i.data), at);
   if (i.kind == Item::Kind::Frame && !i.format.empty() && !i.damaged && i.t >= _marked + kMarkS)
     _marked = i.t, _mark = GST_BUFFER_PTS(b);
@@ -274,31 +315,43 @@ void Recorder::push_sound(std::vector<uint8_t> piece, double later) {
 bool Recorder::open(const Item &first, std::string &why) {
   const bool raw = first.kind == Item::Kind::Picture;
   bool sound, wide;
+  int rate;
+  size_t block;
   {
     std::lock_guard l(_m);
-    sound = _had_sound || first.t - _sound_at < 1, wide = _wide;
+    sound = _had_sound || first.t - _sound_at < 1, wide = _wide, rate = _sound_rate, block = _sound_size;
   }
+  const int fps = first.height > 500 ? 50 : 60, aw = wide ? 16 : 4, ah = wide ? 9 : 3; // (analog, and Sim. PAL: 576 lines; NTSC: 484)
+#ifdef FPVNOW_MPP
+  if (raw && MppEncoder::there()) {
+    const MppEncoder::Shape s{first.width, first.height, first.gpu ? first.gpu->stride : static_cast<uint32_t>(first.width) * 4, first.gpu ? first.gpu->format : kXbgr, fps};
+    if (_encoder = MppEncoder::open(s, why); !_encoder)
+      return false;
+  }
+#endif
+  if (first.gpu && !_encoder)
+    return why = "Sim's picture is not recorded here", false;
+  const bool encodes = raw && !_encoder; // (the pipeline does)
   try {
-    if (!find_element(raw ? "vah265enc" : "h265parse")) // (GStreamer started: what decodes need not have done it)
-      return why = raw ? "this graphics chip has no H.265 encoder" : "GStreamer's h265parse is missing", false;
+    if (!find_element(encodes ? "vah265enc" : "h265parse")) // (GStreamer started: what decodes need not have done it)
+      return why = encodes ? "this graphics chip has no H.265 encoder" : "GStreamer's h265parse is missing", false;
   } catch (const std::exception &e) {
     return why = e.what(), false;
   }
   if (const int64_t free = room ? room() : disk_room(); free >= 0 && free < kLeast)
     return why = "the disk is full", false;
   std::string p = "appsrc name=video format=time block=false max-bytes=0 caps=";
-  if (raw) {
-    const int fps = first.height > 500 ? 50 : 60, aw = wide ? 16 : 4, ah = wide ? 9 : 3; // (PAL: 576 lines; NTSC: 484)
-    p += "video/x-raw,format=RGBx,width=" + std::to_string(first.width) + ",height=" + std::to_string(first.height) + ",framerate=" + std::to_string(fps) +
-         "/1,pixel-aspect-ratio=" + std::to_string(aw * first.height) + "/" + std::to_string(ah * first.width) +
-         " ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah265enc rate-control=vbr bitrate=8000 b-frames=0 key-int-max=" + std::to_string(2 * fps) + " ! h265parse";
+  const std::string shape = ",width=" + std::to_string(first.width) + ",height=" + std::to_string(first.height) + ",framerate=" + std::to_string(fps) +
+                            "/1,pixel-aspect-ratio=" + std::to_string(aw * first.height) + "/" + std::to_string(ah * first.width);
+  if (encodes) {
+    p += "video/x-raw,format=RGBx" + shape + " ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah265enc rate-control=vbr bitrate=8000 b-frames=0 key-int-max=" + std::to_string(2 * fps) + " ! h265parse";
   } else {
-    p += "video/x-h265,stream-format=byte-stream,alignment=au ! h265parse name=parse";
+    p += "video/x-h265,stream-format=byte-stream,alignment=au" + (raw ? shape : "") + " ! h265parse name=parse";
   }
   p += " ! matroskamux name=mux writing-app=fpvNOW ! filesink name=file";
   if (sound)
     p += "  appsrc name=sound format=time block=false max-bytes=0 caps=" +
-         (raw ? "audio/x-raw,format=S16LE,layout=interleaved,channels=1,rate=" + std::to_string(FmSound::kRate) + " ! audioresample ! audio/x-raw,rate=48000 ! opusenc"
+         (raw ? "audio/x-raw,format=S16LE,layout=interleaved,channels=1,rate=" + std::to_string(rate) + " ! audioresample ! audio/x-raw,rate=48000 ! opusenc complexity=" + std::string(_encoder ? "3" : "10") // (a small board: a tenth of a core less)
               : std::string("audio/x-opus,rate=48000,channels=1,channel-mapping-family=0")) +
          " ! mux.audio_0";
   GError *e = nullptr;
@@ -346,9 +399,9 @@ bool Recorder::open(const Item &first, std::string &why) {
   }
   struct statfs disk {};
   _most = _given ? _given : statfs(_path.c_str(), &disk) == 0 && disk.f_type == MSDOS_SUPER_MAGIC ? kFatMost : 0;
-  _piece = raw ? double(FmSound::kBlock) / FmSound::kRate : kPacketS;
-  _silence = raw ? std::vector<uint8_t>(2 * FmSound::kBlock) : std::vector<uint8_t>{0xf8, 0xff, 0xfe}; // (Opus: 20 ms of nothing)
-  _format = first.format, _t0 = first.t, _last = 0, _marked = 0, _sound_next = 0;
+  _piece = raw && sound ? static_cast<double>(block / 2) / rate : kPacketS, _rate_in = raw ? rate : 0;
+  _silence = raw ? std::vector<uint8_t>(block) : std::vector<uint8_t>{0xf8, 0xff, 0xfe}; // (Opus: 20 ms of nothing)
+  _format = first.format, _t0 = first.t, _last = 0, _some = false, _marked = 0, _sound_next = 0;
   std::lock_guard l(_m);
   _began = first.t;
   return true;
@@ -368,13 +421,14 @@ void Recorder::close() {
   if (_sound)
     gst_object_unref(_sound);
   gst_object_unref(_pipe);
-  _pipe = _video = _sound = nullptr;
+  const bool none = _encoder && !_some;
+  _pipe = _video = _sound = nullptr, _encoder.reset();
   bool gaps;
   {
     std::lock_guard l(_m);
     gaps = std::exchange(_gaps, false), _began = 0;
   }
-  if (std::error_code ec; std::filesystem::file_size(_path, ec) == 0 || ec) { // (it never got going)
+  if (std::error_code ec; std::filesystem::file_size(_path, ec) == 0 || ec || none) { // (it never got going)
     std::filesystem::remove(_path, ec);
     return say("Nothing recorded" + (why.empty() ? "" : ": " + why));
   }
@@ -382,7 +436,7 @@ void Recorder::close() {
     if (const int fd = ::open(p.c_str(), O_RDONLY | O_CLOEXEC); fd >= 0)
       fsync(fd), ::close(fd);
   const char *home = std::getenv("HOME");
-  say("Saved " + (home && _path.rfind(home, 0) == 0 ? "~" + _path.substr(std::string(home).size()) : _path) + (why.empty() ? "" : ", not whole: " + why) + (gaps ? ", with gaps: the disk was too slow" : ""));
+  say("Saved " + (home && _path.rfind(home, 0) == 0 ? "~" + _path.substr(std::string(home).size()) : _path) + (why.empty() ? "" : ", not whole: " + why) + (gaps ? ", with gaps: it did not keep up" : ""));
 }
 
 void Recorder::give_up(const std::string &why) {
@@ -394,6 +448,7 @@ void Recorder::give_up(const std::string &why) {
   }
   if (_pipe)
     close();
+  _encoder.reset(); // (one that was there, and no file)
   _had_sound = false, _rate = 0;
   say("Recording stopped: " + why); // (over what close() said)
 }
