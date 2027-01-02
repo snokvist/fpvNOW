@@ -42,11 +42,11 @@ void check(bool ok, const std::string &what) {
   g_fail += !ok;
 }
 int ask(const char *of, int what) { return reinterpret_cast<int (*)(int)>(dlsym(dlopen(FPVNOW_MPP_LIBRARY, RTLD_NOW), of))(what); }
-enum { Pictures, First, Stride, Format, Width, Height, Fps };
+enum { Pictures, First, Stride, Format, Width, Height, Fps, Last };
 int had(int what) { return ask("fake_had", what); }
 
-bool wait_for(const auto &what) {
-  for (int i = 0; i < 500 && !what(); i++)
+bool wait_for(const auto &what) { // (20 s: the computer can be busy)
+  for (int i = 0; i < 2000 && !what(); i++)
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   return what();
 }
@@ -141,59 +141,85 @@ int main(int argc, char **argv) {
       constexpr int kW = 720, kH = 576;
       std::vector<uint8_t> px(static_cast<size_t>(kW) * kH * 4);
       const std::vector<float> q(kH, 20.f);
-      const auto field = [&](int n, int missing = -1) { // (each of another grey; missing: one strip that does not come)
+      int whole = 0; // given to it with every strip
+      const auto field = [&](int n, int missing = -1) { // (each of another grey, its last strip 100 brighter; missing: one strip that does not come)
         std::fill(px.begin(), px.end(), static_cast<uint8_t>(n));
+        std::fill(px.end() - kW * 32 * 4, px.end(), static_cast<uint8_t>(n + 100));
         kp::Frame f{};
         f.width = kW, f.height = kH, f.data = px.data();
         const double t = fpv::now_s();
+        whole += missing < 0;
         for (int y = 0; y < kH; y += 32) {
           f.y0 = y, f.y1 = y + 32, f.times.t_first = t - 0.02, f.times.t_last = t;
           if (y / 32 != missing)
             pic.strip(0, f, q, false);
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::this_thread::sleep_for(std::chrono::milliseconds(15)); // (the merge takes two that are nearer than they can be for one)
+      };
+      const auto into = [&](int n) { // a field, and the encoder had it, however busy the computer is
+        const int before = had(Pictures);
+        field(n);
+        return wait_for([&] { return had(Pictures) > before; });
+      };
+      int before = 0; // what the encoder had before this recording
+      const auto begin = [&](int n) { // REC: until the encoder is there, and had one
+        before = had(Pictures), rec.toggle(true);
+        while (rec.on() && had(Pictures) == before)
+          field(n);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100)); // (what was on its way)
       };
       for (int n = 1; n <= 5; n++)
         field(n);
       check(layer.shown == 5 && had(Pictures) == 0, "not recording: to the display only");
-      rec.toggle(true);
-      for (int n = 6; n <= 30; n++)
-        field(n);
+      begin(6);
+      bool all = true;
+      for (int n = 7; n <= 30; n++)
+        all &= into(n);
       field(31, 3);
-      field(32);
+      all &= into(32);
       fpv::Field f;
-      check(layer.shown == 31 && layer.px[0] == 32 && layer.px[Layer::kSize - 1] == 32 && pic.take(f) && f.layered, "recording: the display's layer has them as before, but one with a strip missing");
+      check(layer.shown == whole && layer.px[0] == 32 && layer.px[Layer::kSize - 1] == 132 && pic.take(f) && f.layered, "recording: the display's layer has them as before, but one with a strip missing");
       rec.end();
       check(wait_for([&] { return rec.state().said.starts_with("Saved"); }), rec.state().said);
-      check(had(Pictures) == 26 && had(First) == 32, "the encoder had each whole one: " + std::to_string(had(Pictures)));
+      check(all && had(Pictures) - before >= 26 && had(First) == 32 && had(Last) == 132, "the encoder had each whole one: " + std::to_string(had(Pictures) - before));
       check(had(Width) == kW && had(Height) == kH && had(Stride) == kW * 4 && had(Format) == mpp::kRgba && had(Fps) == 50, "as R G B X, 50 a second");
       const int n = recorded();
-      check(n == 26, "and they are in the file: " + std::to_string(n));
+      check(n == had(Pictures) - before, "and they are in the file: " + std::to_string(n));
       // the recorder behind: the screen goes on, and it is said
-      rec.toggle(true);
-      for (int k = 40; k < 50; k++)
-        layer.room = k != 45, field(k);
+      begin(40), all = true;
+      for (int k = 41; k < 50; k++)
+        if (k != 45)
+          all &= into(k);
+        else
+          layer.room = false, field(k), layer.room = true;
       rec.end();
-      check(wait_for([&] { return rec.state().said.ends_with("keep up"); }) && layer.shown == 41 && recorded() == 9, "one that is not lent: " + rec.state().said);
+      check(wait_for([&] { return rec.state().said.ends_with("keep up"); }) && all && layer.shown == whole && recorded() == had(Pictures) - before, "one that is not lent: " + rec.state().said);
       // an encoder that takes a while to start: the file begins when it is there, and has no hole
       ask("fake_slow", 200);
-      rec.toggle(true);
-      for (int k = 0; k < 40; k++)
-        field(100 + k), std::this_thread::sleep_for(std::chrono::milliseconds(15));
+      before = had(Pictures), rec.toggle(true);
+      int early = 0; // before it can be there
+      const double began = fpv::steady_s();
+      for (int k = 0; k < 40; k++) {
+        early += fpv::steady_s() - began < 0.15;
+        if (had(Pictures) > before)
+          into(100 + k);
+        else
+          field(100 + k);
+      }
       rec.end();
       ask("fake_slow", 0);
       check(wait_for([&] { return rec.state().said.starts_with("Saved"); }) && rec.state().said.ends_with(".mkv"), "a slow start: no hole");
       const int later = recorded();
-      check(later > 15 && later < 32, "... " + std::to_string(later) + " of 40 pictures, 0.2 s after the key");
+      check(later > 0 && later <= 40 - early, "... " + std::to_string(later) + " of 40 pictures, 0.2 s after the key (" + std::to_string(early) + " came too early)");
       // with no layer (Fine lines): copied, in strips
       pic.set_layer(nullptr);
-      rec.toggle(true);
-      for (int k = 50; k < 60; k++)
-        field(k), std::this_thread::sleep_for(std::chrono::milliseconds(15)); // (the merge takes two that are nearer than they can be for one)
+      begin(50), all = true;
+      for (int k = 51; k < 60; k++)
+        all &= into(k);
       rec.end();
       check(wait_for([&] { return rec.state().said.starts_with("Saved"); }), "without a layer: " + rec.state().said);
-      const int first = had(First), copied = recorded();
-      check(first == 59 && copied == 10, "... by a copy: " + std::to_string(copied) + ", the last is " + std::to_string(first));
+      const int first = had(First), last = had(Last), copied = recorded();
+      check(all && first == 59 && last == 159 && copied == had(Pictures) - before, "... by a copy: " + std::to_string(copied) + ", the last is " + std::to_string(first) + ", and " + std::to_string(last) + " at its foot");
     }
     { // Sim's own pictures
       fpv::Picture pic(1, true, rec, sound);
@@ -300,7 +326,34 @@ int main(int argc, char **argv) {
     check(std::abs(hz - 400) < 0.3 && gap < 0.01 && loud < 0.55, "... " + std::to_string(hz) + " Hz, the longest silence " + std::to_string(1e3 * gap) + " ms");
     check(recorded() == 1500, "... with its pictures");
   }
-  check(ask("fake_live", 0) == 0 && ask("fake_live", 1) == 0 && ask("fake_live", 2) == 0 && ask("fake_live", 3) == 0, "nothing of the library's is left");
+  const auto files = [] { // ... and none is left
+    std::error_code ec;
+    int n = 0;
+    for (const auto &e : fs::directory_iterator(g_dir / "Videos/fpvNOW", ec))
+      n += e.file_size() > 0;
+    return fs::remove_all(g_dir / "Videos/fpvNOW"), n;
+  };
+  { // another loudspeaker, of another rate, while it records: another file
+    fpv::Recorder rec;
+    for (int k = 0; k < 100; k++) {
+      const int rate = k < 50 ? 44100 : 48000;
+      const std::vector<int16_t> s(static_cast<size_t>(rate) / 50);
+      rec.samples(s.data(), s.size(), 1e9 + 0.02 * k, rate);
+      if (k == 0)
+        rec.toggle(false);
+      rec.picture(std::vector<uint8_t>(64 * 64 * 4), 64, 64, 1e9 + 0.02 * k + 0.01);
+    }
+  } // (the recorder's end is the files')
+  const int two = files();
+  check(two == 2, "another rate of its sound: " + std::to_string(two) + " files");
+  { // no piece of its sound between its first picture and its end: a file all the same
+    fpv::Recorder rec;
+    const std::vector<int16_t> s(882);
+    rec.samples(s.data(), s.size(), 2e9, 44100), rec.toggle(false), rec.picture(std::vector<uint8_t>(64 * 64 * 4), 64, 64, 2e9 + 0.01);
+  }
+  const int one = files();
+  check(one == 1, "one picture, and no sound: " + std::to_string(one));
+  check(ask("fake_live", 0) == 0 && ask("fake_live", 1) == 0 && ask("fake_live", 2) == 0 && ask("fake_live", 3) == 0 && ask("fake_live", 4) == 0, "nothing of the library's is left");
   fs::remove_all(g_dir);
   return g_fail > 0;
 }

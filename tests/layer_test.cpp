@@ -5,6 +5,7 @@
 // not linked and no file of /dev is opened: nothing here can get to the real screen.
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 #include <cstdio>
 #include <functional>
@@ -166,7 +167,7 @@ int drmModeMapDumbBuffer(int, uint32_t, uint64_t *off) {
   static uint64_t next = 0;
   return *off = next, next = (next + (4 << 20)) % (48 << 20), 0;
 }
-int drmPrimeHandleToFD(int, uint32_t, uint32_t, int *out) { return (*out = memfd_create("out", MFD_CLOEXEC)) < 0 ? -1 : 0; }
+int drmPrimeHandleToFD(int, uint32_t handle, uint32_t, int *out) { return (*out = memfd_create("out", MFD_CLOEXEC)) < 0 || ftruncate(*out, handle) ? -1 : 0; } // (its size: which one it is)
 int drmPrimeFDToHandle(int, int fd, uint32_t *handle) {
   struct stat s{};
   fstat(fd, &s);
@@ -386,16 +387,17 @@ int main() {
     {
       std::vector<std::shared_ptr<GpuFrame>> held;
       std::set<uint8_t *> theirs;
+      std::set<off_t> of;
       bool all = true, apart = true;
       for (uint64_t n = 410; n < 430; n++) {
         uint8_t *to = k.back(720, 576);
         apart &= to && !theirs.contains(to);
         k.done(n, 1, 2, 3);
         if (auto f = k.lend())
-          held.push_back(f), theirs.insert(to), all &= f->fd >= 0 && f->width == 720 && f->height == 576 && f->stride == 2880 && f->format == kXbgr;
+          of.insert(lseek(f->fd, 0, SEEK_END)), held.push_back(f), theirs.insert(to), all &= f->fd >= 0 && f->width == 720 && f->height == 576 && f->stride == 2880 && f->format == kXbgr;
         k.layer_show(), refresh(k), all &= shown.back() == n;
       }
-      check(held.size() == 4 && theirs.size() == 4 && all && apart, "recorded: four lent, none of them drawn into, and the screen has every picture");
+      check(held.size() == 4 && theirs.size() == 4 && of.size() == 4 && all && apart, "recorded: four lent, none of them drawn into, and the screen has every picture");
       held.erase(held.begin());
       k.back(720, 576), k.done(430, 1, 2, 3);
       check(k.lend() != nullptr, "one given back: the next is lent");

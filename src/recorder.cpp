@@ -139,6 +139,8 @@ void Recorder::add(Item i) {
   std::lock_guard l(_m);
   if (i.kind == Item::Kind::Sound)
     _sound_at = i.t, _sound_rate = i.rate, _sound_size = i.data.size();
+  else
+    i.sound_at = _sound_at, i.rate = _sound_rate, i.sound_size = _sound_size;
   if (!_on)
     return;
   if (_bytes + i.data.size() > kRoom) { // (a disk that does not keep up)
@@ -337,13 +339,14 @@ void Recorder::push_sound(std::vector<uint8_t> piece, double later) {
 
 bool Recorder::open(const Item &first, std::string &why) {
   const bool raw = first.kind == Item::Kind::Picture;
-  bool sound, wide;
-  int rate;
-  size_t block;
+  const int rate = first.rate;
+  const size_t block = first.sound_size;
+  // (digital's, just before Analog or Sim: not this picture's, and it has no rate)
+  const bool sound = (_had_sound || first.t - first.sound_at < 1) && (!raw || rate > 0);
+  bool wide;
   {
     std::lock_guard l(_m);
-    sound = _had_sound || first.t - _sound_at < 1, wide = _wide, rate = _sound_rate, block = _sound_size;
-    sound = sound && (!raw || rate > 0); // (digital's, just before Analog or Sim: not this picture's, and it has no rate)
+    wide = _wide;
   }
   const int fps = first.height > 500 ? 50 : 60, aw = wide ? 16 : 4, ah = wide ? 9 : 3; // (analog, and Sim. PAL: 576 lines; NTSC: 484)
 #ifdef FPVNOW_MPP
@@ -435,6 +438,8 @@ bool Recorder::open(const Item &first, std::string &why) {
 void Recorder::close() {
   std::string why = bus_error(_pipe);
   if (why.empty()) {
+    if (_sound && _sound_next <= 0) // (its writer never ends where a track has nothing)
+      push_sound(_silence);
     gst_app_src_end_of_stream(GST_APP_SRC(_video));
     if (_sound)
       gst_app_src_end_of_stream(GST_APP_SRC(_sound));

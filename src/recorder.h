@@ -58,7 +58,9 @@ private:
     double t = 0;
     std::string format; // a frame with the stream's parameters: those; a picture: its size. Another: a new file
     bool damaged = false;
-    int width = 0, height = 0, rate = 0; // (rate: samples a second, of sound that is not encoded yet)
+    int width = 0, height = 0, rate = 0; // (rate: samples a second, of sound that is not encoded yet; a picture's: of the last before it)
+    double sound_at = 0; // a picture: when that came
+    size_t sound_size = 0; // ... and its bytes
     std::shared_ptr<GpuFrame> gpu = {}; // in place of data
     bool game = false; // sound by a clock of its own, the sound card's
   };

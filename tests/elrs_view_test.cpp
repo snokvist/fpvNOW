@@ -151,23 +151,20 @@ int main() {
     CHECK(o.quad.empty() && o.sticks[0] < 0 && o.lean[0] >= 0);
     CHECK(look(true, false, true).lean[0] < 0 && look(false, true, true).lean[0] < 0);
     // the battery's warning stays as it runs empty; a flight controller that never knew the percentage shows none
-    const auto battery = [&](int percent, int dv = 140) {
-      uint8_t f[12] = {0xc8, 10, 0x08, 0, static_cast<uint8_t>(dv), 0, 0, 0, 0, 0, static_cast<uint8_t>(percent), 0};
-      for (int i = 2; i < 11; i++) {
-        f[11] ^= f[i];
-        for (int n = 0; n < 8; n++)
-          f[11] = static_cast<uint8_t>(f[11] & 0x80 ? (f[11] << 1) ^ 0xd5 : f[11] << 1);
-      }
-      for (int c = 0; c < 3; c++) { // (in chunks of 5 bytes; the last one is chunk 0)
+    const auto says = [&](std::vector<uint8_t> f) { // (a CRSF frame without its checksum)
+      f.push_back(fpv::crsf_crc(f.data() + 2, f.size() - 2));
+      const int chunks = static_cast<int>(f.size() + 4) / 5;
+      for (int c = 0; c < chunks; c++) { // (in chunks of 5 bytes; the last one is chunk 0)
         studio::elrs::Packet p{};
         p.t = p.t_utc = g_now += 0.03, p.rate_hz = 250, p.seed = kSeed, p.type = studio::elrs::kTelemetry, p.ota = 3;
-        p.bytes[0] = studio::elrs::kTelemetry, p.bytes[1] = static_cast<uint8_t>((c + 1) % 3 << 2 | 2);
-        for (int i = 0; i < 5 && c * 5 + i < 12; i++)
-          p.bytes[2 + i] = f[c * 5 + i];
+        p.bytes[0] = studio::elrs::kTelemetry, p.bytes[1] = static_cast<uint8_t>((c + 1) % chunks << 2 | 2);
+        for (size_t i = 0; i < 5 && static_cast<size_t>(c) * 5 + i < f.size(); i++)
+          p.bytes[2 + i] = f[static_cast<size_t>(c) * 5 + i];
         v.links.add({p}, g_now, 80);
       }
       return look(true, true, true).quad;
     };
+    const auto battery = [&](int percent, int dv = 140) { return says({0xc8, 10, 0x08, 0, static_cast<uint8_t>(dv), 0, 0, 0, 0, 0, static_cast<uint8_t>(percent)}); };
     fpv::HudPanel q = battery(0);
     CHECK(q.big == (fpv::Figure{"14.0"}) && q.beside.text.empty() && q.bars[0].full < 0);
     q = battery(5);
@@ -175,6 +172,19 @@ int main() {
     q = battery(0);
     CHECK(q.big.level == 2 && q.beside == (fpv::Figure{"0%", 2}) && q.bars[0].full == 0 && q.bars[0].level == 2);
     CHECK(battery(0, 99).big.text == fpv::hud_number("9.9", 4) && fpv::hud_number("9.9", 4) == "\xc2\xa0" "9.9"); // (the V stays where it was at 14.0)
+    // the flight mode, and no more of it once it is old
+    const auto flies = [](const fpv::HudPanel &h) {
+      for (const auto &r : h.rows)
+        for (const fpv::Figure &x : r)
+          if (x.text == "ACRO")
+            return true;
+      return false;
+    };
+    CHECK(flies(says({0xc8, 7, 0x21, 'A', 'C', 'R', 'O', 0})));
+    show(v, s, 10, true);
+    CHECK(flies(look(true, true, true).quad));
+    show(v, s, 10, true);
+    CHECK(!flies(look(true, true, true).quad));
     s.elrs_link = kSeed, g_now += 5; // (nothing more comes from the one chosen)
     v.links.add({}, g_now, 80);
     o = look(true, true, true);

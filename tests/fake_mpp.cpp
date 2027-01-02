@@ -66,11 +66,11 @@ struct Dec {
 
 // What the encoder had last
 struct {
-  int pictures = 0, first = -1, stride = 0, format = 0, width = 0, height = 0, fps = 0;
+  int pictures = 0, first = -1, stride = 0, format = 0, width = 0, height = 0, fps = 0, last = -1;
 } had;
 // What the test asks about
 struct {
-  int decoders = 0, frames = 0, buffers = 0, groups = 0;
+  int decoders = 0, frames = 0, buffers = 0, groups = 0, packets = 0;
 } live;
 
 std::vector<uint8_t> black() { // (x265's: VPS, SPS, PPS, a picture to start from)
@@ -89,10 +89,10 @@ int encode(mpp::Ctx c, mpp::Frame p) {
   if (!d->encoder || !d->each || !f->b || f->w != d->cfg["prep:width"] || f->h != d->cfg["prep:height"] || f->stride != d->cfg["prep:hor_stride"] || f->lines != d->cfg["prep:ver_stride"] ||
       f->format != d->cfg["prep:format"] || f->b->size < static_cast<size_t>(f->stride) * f->h)
     return -3;
-  uint8_t first = 0;
-  if (pread(f->b->fd, &first, 1, 0) != 1 || first == 0xee)
+  uint8_t first = 0, last = 0;
+  if (pread(f->b->fd, &first, 1, 0) != 1 || pread(f->b->fd, &last, 1, static_cast<off_t>(f->stride) * f->h - 1) != 1 || first == 0xee)
     return -4;
-  had = {had.pictures + 1, first, f->stride, f->format, f->w, f->h, d->cfg["rc:fps_in_num"]};
+  had = {had.pictures + 1, first, f->stride, f->format, f->w, f->h, d->cfg["rc:fps_in_num"], last};
   return d->coded++, 0;
 }
 int coded(mpp::Ctx c, mpp::Packet *out) {
@@ -100,7 +100,7 @@ int coded(mpp::Ctx c, mpp::Packet *out) {
   auto *d = static_cast<Dec *>(c);
   if (d->coded == 0)
     return -8;
-  return d->coded--, *out = new Pkt{nullptr, 0, -1, had.first == 0xef ? std::vector<uint8_t>{} : black()}, 0;
+  return d->coded--, live.packets++, *out = new Pkt{nullptr, 0, -1, had.first == 0xef ? std::vector<uint8_t>{} : black()}, 0;
 }
 
 void free_unused(Grp *g) {
@@ -179,7 +179,7 @@ int control(mpp::Ctx c, int cmd, void *v) {
 extern "C" {
 int fake_live(int what) {
   std::lock_guard l(m);
-  return what == 0 ? live.decoders : what == 1 ? live.frames : what == 2 ? live.buffers : live.groups;
+  return what == 0 ? live.decoders : what == 1 ? live.frames : what == 2 ? live.buffers : what == 3 ? live.groups : live.packets;
 }
 int mpp_create(mpp::Ctx *c, mpp::Api **a) {
   std::lock_guard l(m);
@@ -190,7 +190,7 @@ int mpp_create(mpp::Ctx *c, mpp::Api **a) {
 }
 int fake_had(int what) {
   std::lock_guard l(m);
-  const int all[] = {had.pictures, had.first, had.stride, had.format, had.width, had.height, had.fps};
+  const int all[] = {had.pictures, had.first, had.stride, had.format, had.width, had.height, had.fps, had.last};
   return all[what];
 }
 int slow_ms = 0; // an encoder's start
@@ -245,8 +245,8 @@ int mpp_destroy(mpp::Ctx c) {
   delete static_cast<Dec *>(c);
   return live.decoders--, 0;
 }
-int mpp_packet_init(mpp::Packet *p, void *data, size_t size) { return *p = new Pkt{static_cast<uint8_t *>(data), size}, 0; }
-int mpp_packet_deinit(mpp::Packet *p) { return delete static_cast<Pkt *>(*p), *p = nullptr, 0; }
+int mpp_packet_init(mpp::Packet *p, void *data, size_t size) { std::lock_guard l(m); return live.packets++, *p = new Pkt{static_cast<uint8_t *>(data), size}, 0; }
+int mpp_packet_deinit(mpp::Packet *p) { std::lock_guard l(m); return live.packets--, delete static_cast<Pkt *>(*p), *p = nullptr, 0; }
 void mpp_packet_set_pts(mpp::Packet p, int64_t pts) { static_cast<Pkt *>(p)->pts = pts; }
 int mpp_frame_deinit(mpp::Frame *p) {
   std::lock_guard l(m);
