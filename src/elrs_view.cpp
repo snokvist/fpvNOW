@@ -46,7 +46,7 @@ static HudPanel hud(const ElrsLink &l, bool wired) {
   }
   if (l.heard)
     row.push_back({hud_number(l.dbm, 4) + " dBm"});
-  if (!l.mode.empty())
+  if (!l.mode.empty() && !l.mode_old)
     row.push_back({l.mode});
   if (!row.empty())
     h.rows.push_back(row);
@@ -155,6 +155,8 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   o.nav = _air.step(steers, now), m.stick_wait = _air.wait();
   if (s.uart)
     o.nav = uart.nav, m.stick_wait = uart.wait;
+  if (pick && (wired || s.elrs_link >= 0) && !pick->lost && pick->steady_arm >= 0) // (none picked: it could be another pilot's)
+    o.armed = pick->steady_arm == 1, m.arm_heard = true;
   if (wired)
     _air.flights[wired->id].note(*wired, boot_s());
   if (listening || wired) {
@@ -177,7 +179,7 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
           std::snprintf(v, sizeof v, " \xc2\xb7 %.1f V", l.volts);
           d += v;
         }
-        if (!l.mode.empty())
+        if (!l.mode.empty() && !l.mode_old)
           d += " \xc2\xb7 " + l.mode;
       }
       m.elrs.push_back({l.id, b, d, &l == pick});
@@ -206,7 +208,7 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
           std::snprintf(b, sizeof b, pick->percent > 0 ? "%4.1f%s %3d%%" : "%4.1f%s", pick->volts, osd::kVolt.c_str(), pick->percent);
           o.osd.push_back({osd::battery(pick->percent) + b});
         }
-        if (!pick->mode.empty())
+        if (!pick->mode.empty() && !pick->mode_old)
           o.osd.push_back({pick->mode});
         if (pick->arm >= 0)
           o.osd.push_back(pick->arm ? Figure{f.flies ? "Armed " + time : "Armed", 1} : Figure{"Disarmed"});

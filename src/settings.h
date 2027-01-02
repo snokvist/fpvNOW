@@ -47,6 +47,7 @@ struct Settings : OwnSettings {
   int screen_w = 0, screen_h = 0; // the screen's size and rate, where fpvNOW sets them (screen_mode.h); 0: by itself
   double screen_hz = 0;
   bool vsync = false; // each picture shown whole, paced by the compositor; off: drawn as it is decoded
+  bool rec_on_arm = false; // REC by itself while the quad is armed (record_on_arm.h)
   // signal
   bool gain_auto = true; // automatic gain (fpvNOW's for the 8812BUs: Adapter::steer_gain); else gain_db
   int gain_db = 20;       // Manual's; also where Auto starts, scans and ExpressLRS

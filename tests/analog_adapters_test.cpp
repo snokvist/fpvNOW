@@ -246,8 +246,10 @@ void Recorder::say(const std::string &) {}
 void Recorder::end() {}
 bool Recorder::on() const { return false; }
 Recorder::State Recorder::state() const { return {}; }
-void Recorder::samples(const int16_t *, size_t, double) {}
+void Recorder::samples(const int16_t *, size_t, double, int) {}
 void Recorder::picture(std::vector<uint8_t>, int, int, double) {}
+void Recorder::picture(std::shared_ptr<GpuFrame>, double) {}
+bool Recorder::takes_buffers() { return false; }
 void show_recording(Overlay &, const Recorder::State &) {}
 Sound::Sound() = default;
 Sound::~Sound() = default;

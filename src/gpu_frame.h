@@ -23,6 +23,7 @@ struct GpuFrame {
   uint32_t uv_stride = 0, uv_offset = 0;  // NV12: the colours, in the same buffer
   bool bt601 = false, full_range = false; // NV12: what they mean (else BT.709; 16 to 235)
   bool square = true;                     // its pixels are, so its shape is its size; else the picture is 4:3 or 16:9, as the settings have it
+  bool reused = false;                    // its maker draws into it again some pictures later, held or not
   std::shared_ptr<void> hold;             // the maker's buffer, its own again once this is gone
 };
 

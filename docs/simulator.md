@@ -38,7 +38,7 @@ Sim's menu has two tabs: **Sim** (its game, your radio and where it is heard, th
 and shows the game's camera's shape, and has its own **Radio**, link and **Stick control**; those of Analog and Digital come back as they were. The filters are Analog's, as set in its **Picture** tab. fpvNOW does not start with
 it again: it starts with the real one used last. No adapter is opened while it is on, but for one that listens to your radio.
 
-Not there yet: digital video from the game, a scan (it has no adapter to scan with) and the transmitter's sound. The test picture is not in the release package.
+Not there yet: digital video from the game, a scan (it has no adapter to scan with) and sound by the transmitter: the game plays its own, and fpvNOW only records it. The test picture is not in the release package.
 
 ## The race line
 
@@ -71,6 +71,7 @@ receiver, no graphics chip). Most of it is a field's own length. The screen come
 sim::Link link("My game", sim::Transmitter::Standard::Pal, 5806e6); // looks for fpvNOW by itself, and again
 link.picture(rgba, 720, 576);  // each frame: copied. 4:3, 720 wide is all PAL and NTSC carry. Its OSD drawn in
 link.wide(true);                // ... or of a 16:9 camera, squeezed into the same: fpvNOW shows it in that shape
+link.sound(left_right, n, 48000); // what the game plays, as its mixer gives it: fpvNOW records it, and does not play it
 link.signal(18, 12);           // the signal over the noise at each of the two antennas, dB
 const sim::Sticks s = link.sticks(); // the radio as of now: s.ch[0..15] from -1 to 1 (roll, pitch, throttle, yaw, ..), s.armed
 if (!s.heard) { /* not heard: motors off */ }
@@ -98,4 +99,4 @@ the camera's picture is shown as it is, without noise and without breaking up. f
 - A game opens its `sim::Link` with `plain`, says once which eight buffers of the graphics chip its pictures come in (`link.buffers()`, dmabufs), and for each picture when the
   graphics chip has finished it (`link.finished()`). They go to the display's own layer as they are. Everything else (sticks, the fields' time, the shape) is as above.
 - While Sim runs there, the board's graphics chip and processor are held at their highest clock (`src/board_clocks.h`), and put back after it, also when fpvNOW is killed.
-- Such a picture is not recorded.
+- Recorded, such a picture goes to the board's own encoder from the buffer it is in (`src/recorder.cpp`), at once: the game draws into it again seven pictures later.

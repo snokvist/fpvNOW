@@ -82,7 +82,7 @@ radio, over the air also click your link, then switch on **Stick control**.
 - **[ELRS](docs/using.md#analog):** an ExpressLRS link's figures and sticks over the video, heard over the air or from a receiver on USB.
 - **[Sim](docs/simulator.md):** a race game in the package, flown with your own ExpressLRS radio, heard over the air or by a receiver on USB. It sends its camera's picture as analog video, so it breaks up as a real one does. One of these is enough: an adapter, the Steam Deck LCD's own card, or a receiver on USB.
 - **Without a mouse:** a keyboard, a gamepad, the Steam Deck's own controls or your radio's sticks move the menu too.
-- **[Recording](docs/using.md#the-menu):** to an MKV file, with sound.
+- **[Recording](docs/using.md#the-menu):** to an MKV file, with sound; by itself while your quad is armed, if you like.
 - **[Low latency](docs/measurements.md):** measured, with how it was measured.
 
 | ELRS over the picture | When something is wrong |

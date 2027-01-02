@@ -80,6 +80,7 @@ struct Overlay {
   std::array<int, 4> lean{-1, -1, -1, -1}; // the sticks its panels lean with (as sticks; also where those are not shown)
   std::optional<Nav> nav;          // a step through the menu, from a radio's sticks
   Figure own_battery;              // this computer's own, low (own_battery.h; the window puts it here); "": nothing to say
+  std::optional<bool> armed;       // what channel 5 of the picked ExpressLRS link says; none: nothing is heard of it, or none is picked
   std::string recording;           // how long it has recorded ("0:12"): with a red dot, top middle; "": it does not
   MenuState menu;
   bool operator==(const Overlay &) const = default;

@@ -118,7 +118,7 @@ void Picture::share(int only) {
 // The frame's new rows into the display's layer. False: they go the other way
 bool Picture::into_layer(const kp::Frame &f, int only) {
   if (f.y0 == 0) {
-    _rows = _layer && only >= 0 && !_rec.on() ? _layer->back(f.width, f.height) : nullptr;
+    _rows = _layer && only >= 0 && (!_rec.on() || Recorder::takes_buffers()) ? _layer->back(f.width, f.height) : nullptr;
     _in_layer = 0, _began = f.times.t_first;
     _way = _rows ? Way::Layer : Way::Window;
   }
@@ -138,15 +138,17 @@ bool Picture::into_layer(const kp::Frame &f, int only) {
 void Picture::out(const kp::Frame &f, std::span<const float> rows, int only) { // (on the thread of the decoder that completed it)
   const size_t size = static_cast<size_t>(f.width) * f.height * 4;
   if (into_layer(f, only)) {
-    if (!f.finished() || _in_layer != f.height)
-      return;
-    _newest.q.assign(rows.begin(), rows.end());
-    _newest.width = f.width, _newest.height = f.height, _newest.y0 = 0, _newest.y1 = f.height;
-    _newest.t_first = _began, _newest.t_last = f.times.t_last, _newest.t_decoded = now_s();
-    _newest.seq = ++_seq, _newest.layered = _new = true;
-    share(only);
-    const uint64_t one = 1;
-    [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
+    if (f.finished() && _in_layer == f.height) {
+      _newest.q.assign(rows.begin(), rows.end());
+      _newest.width = f.width, _newest.height = f.height, _newest.y0 = 0, _newest.y1 = f.height;
+      _newest.t_first = _began, _newest.t_last = f.times.t_last, _newest.t_decoded = now_s();
+      _newest.seq = ++_seq, _newest.layered = _new = true;
+      share(only);
+      const uint64_t one = 1;
+      [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
+      if (_rec.on())
+        _rec.picture(_layer->lend(), f.times.t_last);
+    }
     return;
   }
   // (after one in the layer there is no picture here yet, or an old one: all its rows then, as the frame has them)
@@ -180,19 +182,27 @@ void Picture::out(const kp::Frame &f, std::span<const float> rows, int only) { /
   const uint64_t one = 1;
   if (!_layer || f.finished())
     [[maybe_unused]] auto r = write(_efd, &one, sizeof one);
-  // Recorded: a copy, strip by strip. (Whoever takes the new lines waits for it: all of it after the last ones held those up)
+  record(f);
+}
+
+// A copy, strip by strip, once they are out. (Whoever takes the new lines waits for it: all of it after the last ones held those up)
+void Picture::record(const kp::Frame &f) {
   if (!_rec.on()) {
     _rec_px.clear();
     return;
   }
   const size_t stride = static_cast<size_t>(f.width) * 4;
   if (f.y0 == 0)
-    _rec_px.clear(), _rec_px.reserve(size);
-  if (_rec_px.size() == f.y0 * stride) // (else it was switched on within this field: from the next one)
-    _rec_px.insert(_rec_px.end(), _newest.px.begin() + static_cast<ptrdiff_t>(f.y0 * stride), _newest.px.begin() + static_cast<ptrdiff_t>(f.y1 * stride));
-  if (f.finished() && _rec_px.size() == size)
-    _rec.picture(std::move(_rec_px), _newest.width, _newest.height, f.times.t_last), _rec_px = {};
+    _rec_px.clear(), _rec_px.reserve(stride * f.height);
+  if (_rec_px.size() == f.y0 * stride) // (else it was switched on within this field, or there are rows missing: from the next one)
+    _rec_px.insert(_rec_px.end(), f.data + f.y0 * stride, f.data + f.y1 * stride);
+  if (f.finished() && _rec_px.size() == stride * f.height)
+    _rec.picture(std::move(_rec_px), f.width, f.height, f.times.t_last), _rec_px = {};
 }
+
+void Picture::game_sound(const int16_t *s, size_t n, int rate, double t) { _rec.samples(s, n, t, rate); }
+
+void Picture::plain(const std::shared_ptr<GpuFrame> &f, double t) { _rec.picture(f, t); }
 
 Picture::~Picture() { close(_efd); }
 

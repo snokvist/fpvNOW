@@ -135,6 +135,10 @@ filters for it (demod() -90 ms, 0.2 dB worse at 1 dB, 0.1 better at 5 and 3), 10
   **The sound's clock**: camera 5743's runs -77 ppm against the board's, its picture -24 (177 s); waybeam-hub once measured a camera with -0.75 %. In a file the sound's times
   follow when it comes, by at most 2 % (`src/recorder.cpp`): 0.95 % off for a minute, no packet left out, no silence put in, 27 ms off at most; before, 0.58 s off. Live it is made
   longer or shorter by as little (`src/sound_pace.h`): at 0.75 %, 16 breaks in 30 s before, now at most one, of a single sample. Tried with made-up clocks on a PC, not with such a camera.
+- **Recording Analog and Sim** (2027-01-02): by the board's encoder (`src/mpp.cpp`), H.265 at 8 Mbit/s, straight from the display's or the game's buffers: a copy more, and Analog
+  lost 5 % of its pictures in the file. MEASURED: Analog, a saved strong signal with its sound, 52 s: 2609 pictures, no step over 21 ms, 49.9 a second on the screen, the board 92 % busy
+  (80 to 85 without), 75 C; a weak one: 41.6 a second in the file, 41.5 on the screen, as without. Sim at night with the racing line, 34 s: 49.6 a second on the screen, 49.7 without, the board
+  46 % busy (39), its sound without a gap. Not tried: a transmitter live, NTSC, a card that is full or taken out, 20 minutes at once.
 - **Digital, for later**: the board has Rockchip's `librockchip_mpp` and no GStreamer element for it. waybeam-hub shows the way: the decoder writes
   NV12 pictures straight into the display's buffers, no copy at all. `Screen` needs a second kind of buffer for that.
 

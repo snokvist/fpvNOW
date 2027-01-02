@@ -42,6 +42,9 @@ public:
   void finished(uint32_t slot);
   void signal(float cn_a_db, float cn_b_db) { _cn[0] = cn_a_db, _cn[1] = cn_b_db; } // at the receiver's two antennas (Transmitter::make)
   void channel(double hz) { _hz = hz; }
+  // What the game plays, as it comes out of its mixer, for fpvNOW to record: left and right, -1 .. 1, one after the other. However much at a time, but at least ten
+  // times a second. Any thread, one at a time. (Mixed to one channel; what is too loud is cut)
+  void sound(const float *left_right, size_t frames, uint32_t rate);
   void wide(bool w) { _wide = w; } // the pictures are of a 16:9 camera, not of a 4:3 one: fpvNOW shows them so
   Sticks sticks() const; // as of now, any thread
   Sticks sticks(double at) const; // as of then: a time of steady_clock's, s, of the last quarter of a second. For a world whose steps are shorter than its frames
@@ -62,7 +65,10 @@ private:
   const std::string _name, _socket;
   const Transmitter::Standard _standard;
   const bool _plain;
-  int _to = -1;               // (under _filling) plain: the socket, while fpvNOW is there
+  int _to = -1;               // (under _filling) the socket, while fpvNOW is there
+  Sound _sound{};             // (under _filling) sound()'s: the one being filled, so far with _sound_n
+  size_t _sound_n = 0;
+  double _sound_t = 0;        // ... when the last sample was
   Buffers _buffers{};         // (under _filling) ... and what they come in; set 0: nothing yet
   std::array<int, Buffers::kSlots> _fds{};
   std::atomic<double> _hz;

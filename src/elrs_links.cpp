@@ -20,6 +20,7 @@ namespace fpv {
 namespace {
 
 constexpr double kLost = 2, kLostFew = 7, kGone = 60; // s without a packet: lost (under 10 channels heard: later), gone
+constexpr double kSilent = 15;                       // s without an answer of its receiver (at the slowest it has its turn every 2.6 s): what it said is old
 constexpr double kMore = 11;                         // s: ExpressLRS sends a sync packet every 5
 
 // A CRSF frame put together from its chunks: address, length (of what follows), type, payload, checksum; whole
@@ -47,7 +48,7 @@ void crsf(const std::vector<uint8_t> &f, size_t spare, ElrsLink &into) {
     for (size_t i = 0; i < n && d[i]; i++)
       if (d[i] >= 32 && d[i] < 127)
         m += static_cast<char>(d[i]);
-    into.mode = m, into.mode_at = now_s();
+    into.mode = m, into.mode_at = now_s(), into.mode_old = false;
   }
 }
 
@@ -120,6 +121,12 @@ void ElrsLinks::telemetry(State &l, const studio::elrs::Packet &p) {
   }
 }
 
+// Its receiver is silent (the quad's battery is out, it is too far to be heard here, or its telemetry is off while armed): no figure of it stays as if it
+// were of now. But the flight mode, by which the sticks are kept off the menu
+void ElrsLinks::forget_answers(State &l) {
+  l.out.heard = l.out.battery = l.out.gauged = l.out.metered = false, l.out.most_volts = 0, l.out.mode_old = true;
+}
+
 bool ElrsLinks::channels_of(State &l, const studio::elrs::Packet &p, Channels &ch) {
   using namespace studio::elrs;
   // ExpressLRS 4 (the layout as elrs-pocket has it, src/radio/packet.cpp, where it is measured against a real radio): a sync packet has the rate's number in
@@ -160,7 +167,7 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
   std::lock_guard<std::mutex> g(_m);
   if (t_utc < _scanned - 0.1) // (the clock was set back: what was before is not to come)
     for (auto &[id, l] : _links)
-      l.recent.clear(), l.last = std::min(l.last, t_utc);
+      l.recent.clear(), l.last = std::min(l.last, t_utc), l.answered = std::min(l.answered, t_utc);
   if (tap && !pk.empty())
     tap(pk);
   if (const int f = followed; f >= 0)
@@ -207,6 +214,9 @@ void ElrsLinks::add(const std::vector<studio::elrs::Packet> &pk, double t_utc, i
       l.out.sticks_at = _fed_at;
       l.steady.add(l.out);
     } else if (type == studio::elrs::kTelemetry) {
+      if (p.t_utc - l.answered > kSilent)
+        forget_answers(l);
+      l.answered = p.t_utc;
       telemetry(l, p);
     }
     RcChannels c{true, {}, l.out.dbm, l.out.lq};
@@ -264,6 +274,8 @@ std::vector<ElrsLink> ElrsLinks::list() {
     const double own = l.out.ratio > 1 ? 1 - 1.0 / l.out.ratio : 1;
     l.out.seen = std::min(100, static_cast<int>(std::lround(100.0 * (own < 1 ? sent : static_cast<int>(l.recent.size())) / (2.0 * own * l.out.rate))));
     l.out.lost = now - l.last > (_channels >= 10 && (f < 0 || f == *(o - 1)) ? kLost : kLostFew); // (a 50 Hz link can be on unheard channels for seconds, and beside the one that is followed they are heard a part of the time)
+    if (now - l.answered > kSilent)
+      forget_answers(l);
     v.push_back(l.out);
   }
   return v;

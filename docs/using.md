@@ -18,7 +18,7 @@ with the channel's name.
 on the left (from the ExpressLRS link; none without one), the video's on the right, the sticks between them. A figure that
 is not quite right is yellow; one that is badly off is white on a red block, the battery's at 20 % and 10 %. Where the flight
 controller measures the current, the HUD also has the mAh used and the current now. After ARMED is how long the quad has been armed. It runs on while the link is lost, for up to a minute, as the quad may still fly, and after landing it says how
-long the flight was (none for a quad that was armed when fpvNOW first heard it). This computer's own battery is said at the top right, at 20 % and under and only on battery. The panels lean with your sticks
+long the flight was (none for a quad that was armed when fpvNOW first heard it). What the quad itself says (battery, LQ, dBm, flight mode) goes once it has not answered for 15 s, as when its battery is out or its telemetry is off while armed; the radio's own packets, "heard", stay. This computer's own battery is said at the top right, at 20 % and under and only on battery. The panels lean with your sticks
 (**HUD moves**), which needs an ExpressLRS link too. On an analog picture the panels cover what the quad's own OSD has in
 those corners.
 
@@ -48,8 +48,15 @@ count. A radio plugged in as a USB joystick is not taken for one, unless it is s
 **Recording:** REC (or the R key) starts and ends one; a red dot with its time is on the picture meanwhile. It goes to
 `Videos/fpvNOW`, one MKV file with H.265 video and without fpvNOW's own figures. Digital video and its sound are saved as
 they came (the camera's own OSD is in its picture); analog video is encoded on the graphics chip (`vah265enc`, about
-8 Mbit/s). It has sound if sound was coming when it began. A file that was cut off still plays.
+8 Mbit/s), on the Radxa by the board's own encoder. It has sound if sound was coming when it began. A file that was cut off still plays.
+Sim's picture is recorded too, with the game's sound (an older game sends none), as loud as the game makes it, whatever its volume is set to. On the Radxa all three go to `/media/fpvNOW`, the memory card.
 On a card with FAT, which takes no larger file, a recording goes on in a new one at 4 GB.
+Some 10 s after its start it says beside its time how long the disk has room for, and again all the time once that is under 5 minutes. With less than 200 MB free
+it ends by itself, its file whole, or does not begin.
+
+**Record on arm** (**View**, off by default) does it by itself: REC when your quad arms, until 3 s after it disarms. It needs an ExpressLRS link, yours picked in the
+**ELRS** tab (or a receiver on UART), and channel 5 as your arm switch (ExpressLRS 4 at 100 or 333 Hz: with 8 channels only). While your arm switch is not heard, its row in **View** says so. If the radio is not heard any more it goes on for a minute. A recording you began yourself goes on after
+you disarm, and one you end stays ended until you arm again. Not in Sim.
 
 ## Analog
 
@@ -62,7 +69,7 @@ The switch over the tabs: **Analog** or **Digital**, kept for the next start, or
   watches it). A strong VTX's copy beside it is left out. The chart shows video only, not Wi-Fi or other noise.
   With no picture this page scans by itself, once each time the menu is opened; digital's does the same. It waits
   5 s for a picture first, and where there was one from the channel or camera chosen it does not: then press Update.
-- **View:** aspect ratio (4:3, 16:9), the full-screen picture's figures (None, Minimal, Full) and their style (the HUD, or characters), full screen.
+- **View:** aspect ratio (4:3, 16:9), the full-screen picture's figures (None, Minimal, Full) and their style (the HUD, or characters), full screen, **Record on arm** (above).
   **Sound** (on by default): the video transmitter's, from its carrier at 6.5 or 6.0 MHz (found by itself); short bursts of interference are bridged; silent where it has none or the signal is
   too weak for it. With two adapters, from the one that gives most of the picture.
 - **Picture:** comb filter, smooth lines, fine lines (off by default: cleaner edges in motion, by the graphics chip,
@@ -140,7 +147,7 @@ Digital's tabs (the link is waybeam-now's `now_link`, which fpvNOW starts and en
   free channel moves your camera there (once a scan has run to its end: until then these are dim and do nothing), under the same conditions as Camera settings: a move takes both ends along and goes back by itself where the link does not
   hold. On the ground, not in flight.
 - **View:** the figures, the camera's **sound** (on by default; played about 40 ms after it comes, a lost or late piece made
-  up for by the decoder), full screen.
+  up for by the decoder), **Record on arm** (above), full screen.
 - **Signal:** **Retransmission** (on by default): the camera sends lost video again and adapts its bitrate. For that
   **the adapter transmits**, and a camera serves one such viewer. Off, nothing is sent and any number can watch.
   **Adapter power**, in dB under its full power. **TX adapter** (two or more, a built-in RTL8822CE too): which one transmits

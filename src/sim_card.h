@@ -51,6 +51,7 @@ private:
   std::atomic<int> _plain_lines{0};
   uint64_t _plain_seq = 0;
   void plain(std::shared_ptr<GpuFrame> f, double t);
+  void game_sound(const int16_t *s, size_t n, int rate, double t); // the game's sound
   std::unique_ptr<PciFeed> _feed; // the decoder's: what it wants, and the count of its banks (none of them in there)
   std::shared_ptr<BankSink> _sink; // ... which go straight to it
   std::atomic<bool> _stop{false}, _wide{false}, _mute{false}; // (_mute: it is there, and no plain picture comes)

@@ -282,7 +282,7 @@ void lay_out(Painter &pt, const Overlay &ov, bool hud, int w, int h, int px, int
   float free = hud || ov.osd.empty() ? static_cast<float>(w) * 0.75f : (static_cast<float>(w) - osd_w) / 2 + osd_w * 0.6f;
   if (!ov.recording.empty()) {
     const float dot = std::round(em * 0.8f), tw = pt.width(ov.recording, em_px), all = dot + em * 0.5f + tw, x = std::round((static_cast<float>(w) - all) / 2), y = m + em;
-    free = std::min(free, (static_cast<float>(w) - pt.width("00:00", em_px)) / 2 - em * 1.9f); // (as it grows, the lines stay)
+    free = std::min(free, (static_cast<float>(w) - std::max(pt.width("00:00", em_px), tw)) / 2 - em * 1.9f); // (as it grows, the lines stay)
     pt.rect(x - em * 0.6f, y - em * 1.1f, all + em * 1.2f, em * 1.55f, shade, em * 0.75f);
     pt.rect(x, y - em * 0.33f - dot / 2, dot, dot, skin::kRecord, dot / 2);
     pt.text(x + dot + em * 0.5f, y, ov.recording, em_px, skin::kText);

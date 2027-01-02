@@ -67,6 +67,7 @@ struct MenuState {
   std::string elrs_note;      // ... its words over the links
   std::string phrase_note;    // ... and under the binding phrase
   std::string stick_note;     // ... and under Stick control
+  bool arm_heard = false;     // for Record on arm: the picked link says whether the quad is armed
   bool link_waits = false;    // Sim: the binding phrase's link was not heard yet, and the one picked before does not count meanwhile
   int stick_hold = 1;         // seconds the opening is held
   int stick_wait = 0;         // seconds until the sticks count; 0: not waiting

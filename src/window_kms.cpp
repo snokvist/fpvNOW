@@ -149,17 +149,19 @@ struct Kms : Host, PictureLayer {
   } asked;               // set_mode()'s last
   bool busy = false;     // a change is on its way to the next refresh
   bool still = false;    // nothing new is given to the display: its mode is being changed
-  // The picture's layer: the decoder draws into one buffer, one is done, one is on its way, one on the screen. After those four the places
-  // for pictures that come in buffers of their own (layer_put): one done, one on its way, one on the screen, one just leaving it
+  // The picture's layer: the decoder draws into one buffer, one is done, one is on its way, one on the screen, and up to kLent are being
+  // recorded (lend()). After those the places for pictures that come in buffers of their own (layer_put): one done, one on its way, one on the screen, one just leaving it
   struct Buffer {
     uint32_t handle = 0, fb = 0;
     uint8_t *map = nullptr;
     size_t size = 0;
     int w = 0, h = 0;
     Shown s{};
+    std::shared_ptr<int> out;      // (ours) the same buffer for others to read, closed after the last of them
+    std::weak_ptr<GpuFrame> lent; // ... who has it
     std::shared_ptr<GpuFrame> of; // whose picture it is: not its maker's again before the display is done with it
   };
-  static constexpr int kW = 720, kH = 576, kDrawn = 4;
+  static constexpr int kW = 720, kH = 576, kLent = 4, kDrawn = 4 + kLent;
   Buffer buf[kDrawn + 4];
   std::mutex lm; // l_draw and l_ready, the buffers' s, and refused: the decoder's thread and the window's
   uint32_t under = 0; // the layer's plane, 0: none
@@ -167,6 +169,7 @@ struct Kms : Host, PictureLayer {
   std::map<std::string, uint32_t> under_props;
   std::vector<uint32_t> under_formats;
   int l_on = -1, l_next = -1, l_ready = -1, l_draw = 0;
+  int l_done = -1; // the last one that was done (the decoder's thread)
   int l_off = -1; // (layer_put's only) hidden at the next refresh, until then on the screen
   // A framebuffer for each of the makers' buffers, by its inode (its own for as long as it is there; an fd's number is soon another one's). They
   // come round again and again; one that has not for kGone pictures is let go, and with it the buffer's memory
@@ -626,6 +629,8 @@ struct Kms : Host, PictureLayer {
         if (m == MAP_FAILED)
           throw std::runtime_error("no memory");
         b.map = static_cast<uint8_t *>(m), b.size = size, b.w = kW, b.h = kH;
+        if (int out = -1; drmPrimeHandleToFD(fd, b.handle, DRM_CLOEXEC, &out) == 0)
+          b.out = std::shared_ptr<int>(new int(out), [](int *p) { close(*p), delete p; });
         std::memset(b.map, 0, size);
       }
       // (one that takes a video decoder's pictures too, where there is one: some of an RK3566's are for R G B only)
@@ -781,12 +786,23 @@ struct Kms : Host, PictureLayer {
   void done(uint64_t seq, double t_first, double t_last, double t_decoded) override { // (the same)
     const std::lock_guard g(lm);
     buf[l_draw].s = {seq, t_first, t_last, t_decoded, now_s(), 0, false, false};
-    l_ready = l_draw; // (one that was: a newer one is here before its refresh, it is never seen)
-    for (int i = 0; i < kDrawn; i++) // (three are in use at the most)
-      if (i != l_on && i != l_next && i != l_ready) {
+    l_ready = l_done = l_draw; // (one that was: a newer one is here before its refresh, it is never seen)
+    for (int i = 0; i < kDrawn; i++) // (three are in use at the most, and kLent)
+      if (i != l_on && i != l_next && i != l_ready && buf[i].lent.expired()) {
         l_draw = i;
         break;
       }
+  }
+
+  std::shared_ptr<GpuFrame> lend() override { // (the same)
+    const std::lock_guard g(lm);
+    if (l_done < 0 || !buf[l_done].out || std::count_if(buf, buf + kDrawn, [](const Buffer &b) { return !b.lent.expired(); }) >= kLent)
+      return nullptr;
+    Buffer &b = buf[l_done];
+    auto f = std::make_shared<GpuFrame>();
+    f->fd = *b.out, f->width = b.w, f->height = b.h, f->stride = kW * 4, f->format = kXbgr, f->square = false, f->hold = b.out;
+    b.lent = f;
+    return f;
   }
 
   void events() {

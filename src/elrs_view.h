@@ -7,6 +7,7 @@
 
 #include "card.h"
 #include "elrs_links.h"
+#include "record_on_arm.h"
 #include "settings.h"
 #include "stick_nav.h"
 #include "uart_sticks.h"
@@ -25,6 +26,7 @@ struct Flight {
 };
 struct Air : StickNav { // what was heard over the air, longer there than an ElrsView
   std::map<int, Flight> flights; // by the link's id
+  RecordOnArm recording;
 };
 
 class ElrsView {

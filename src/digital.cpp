@@ -390,6 +390,8 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
           if (f.text == "One-way" || f.text.rfind("Signal", 0) == 0 || f.text.rfind("Lost", 0) == 0)
             o.right.push_back(f);
       }
+      if (air.recording.step(s.rec_on_arm, o.armed, recorder.on(), boot_s()))
+        actions.record();
       show_recording(o, recorder.state());
       return o;
     };
@@ -433,6 +435,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
   }
   sound.set(Sound::Of::Off);
   recorder.end();
+  air.recording.cut();
   return why;
 }
 
