@@ -310,6 +310,7 @@ int main() {
     const auto armed = [&] {
       fpv::Overlay o;
       v.show(o, u, "Listening.");
+      CHECK(o.menu.arm_heard == o.armed.has_value()); // (the setting's words)
       return o.armed;
     };
     CHECK(!armed());

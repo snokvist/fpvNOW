@@ -13,7 +13,7 @@ public:
 
   // Often. wanted: the setting; armed: what the picked link says, none: nothing is heard of it; on: it records. True: REC is to be pressed
   bool step(bool wanted, std::optional<bool> armed, bool on, double now) {
-    if (!on)
+    if (_on = on; !on)
       _ours = false; // (ended by hand, or it failed: not again before the quad is armed anew)
     if (!wanted) {
       *this = {};
@@ -27,7 +27,7 @@ public:
         return false;
       return _ours = true;
     }
-    if (!_armed)
+    if (!_armed || (!armed && !_ours && _off < 0)) // (nothing of ours to end: as it was last, until the link says that it is disarmed)
       return false;
     if (_off < 0)
       _off = armed ? now : now - kAfterS;
@@ -36,14 +36,15 @@ public:
     _armed = false, _off = -1;
     return std::exchange(_ours, false);
   }
-  // What gave the pictures ended, and the recording with it (Analog/Digital, an adapter gone): another one begins if the quad is still armed then
+  // What gave the pictures ended, and the recording with it, whoever began it (Analog/Digital, an adapter gone): another one begins if the quad is still
+  // armed then
   void cut() {
-    if (_ours)
+    if (_on)
       *this = {};
   }
 
 private:
-  bool _armed = false, _ours = false; // (the recording was begun here)
+  bool _armed = false, _on = false, _ours = false; // (it recorded, last; the recording was begun here)
   double _heard = 0, _off = -1;       // the link's word, last; disarmed since (-1: it is not)
 };
 

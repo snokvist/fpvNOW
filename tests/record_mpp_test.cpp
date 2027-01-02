@@ -230,6 +230,13 @@ int main(int argc, char **argv) {
       rec.toggle(false), give(1, 0);
       check(wait_for([&] { return !rec.on(); }) && wait_for([&] { return rec.state().said.find("full") != std::string::npos; }) && ask("fake_live", 0) == 0, "a full disk: it does not begin, and no encoder stays behind");
       rec.room = nullptr;
+      const uint8_t opus[3] = {0xf8, 0xff, 0xfe};
+      const int had_before = had(Pictures);
+      rec.sound(opus, sizeof opus, fpv::now_s()), rec.toggle(false);
+      for (int k = 0; k < 10; k++)
+        give(static_cast<uint8_t>(30 + k), 0), wait_for([&] { return had(Pictures) == had_before + 1 + k; });
+      rec.end();
+      check(wait_for([&] { return rec.state().said.starts_with("Saved"); }) && recorded() == 10, "begun just after digital's sound: " + rec.state().said);
       close(fd);
     }
   }

@@ -331,6 +331,7 @@ bool Recorder::open(const Item &first, std::string &why) {
   {
     std::lock_guard l(_m);
     sound = _had_sound || first.t - _sound_at < 1, wide = _wide, rate = _sound_rate, block = _sound_size;
+    sound = sound && (!raw || rate > 0); // (digital's, just before Analog or Sim: not this picture's, and it has no rate)
   }
   const int fps = first.height > 500 ? 50 : 60, aw = wide ? 16 : 4, ah = wide ? 9 : 3; // (analog, and Sim. PAL: 576 lines; NTSC: 484)
 #ifdef FPVNOW_MPP

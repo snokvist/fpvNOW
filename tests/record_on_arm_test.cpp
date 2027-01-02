@@ -83,6 +83,13 @@ int main() {
     b.run(false, 2);
     CHECK(!b.on);
   }
+  { // ended by hand in flight, and the link lost for long: still none when it is heard again, armed; the next flight: one
+    Bench b;
+    b.run(true, 10), b.on = false, b.run(true, 1), b.run(kNothing, 300), b.run(true, 10);
+    CHECK(!b.on && b.pressed == 1);
+    b.run(false, 1), b.run(kNothing, 10), b.run(true, 1); // (the radio switched off just after the landing)
+    CHECK(b.on && b.pressed == 2);
+  }
   { // lost within the 3 s after disarming, as the radio is switched off: it ends all the same
     Bench b;
     b.run(true, 10), b.run(false, 1), b.run(kNothing, 3);
@@ -101,6 +108,13 @@ int main() {
     Bench b;
     b.run(true, 10), b.on = false, b.run(true, 1), b.r.cut(), b.run(kNothing, 4), b.run(true, 5);
     CHECK(!b.on && b.pressed == 1);
+  }
+  { // ... begun by hand before: another one all the same, which ends as any
+    Bench b;
+    b.on = true, b.run(true, 10), b.on = false, b.r.cut(), b.run(true, 1);
+    CHECK(b.on && b.pressed == 1);
+    b.run(false, 4);
+    CHECK(!b.on && b.pressed == 2);
   }
   { // off: nothing. Switched on in flight: it begins; switched off: what runs is the pilot's to end
     Bench b;

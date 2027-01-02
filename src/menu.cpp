@@ -1086,7 +1086,7 @@ void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
   if (!_s.simulator) { // (a game's is not there yet)
     y += switch_row(p, c, y, "Sound", !st.sound ? "No sound coming in" : _s.digital ? "From the camera's microphone" : "From the video transmitter", _s.sound, [this](bool on) { _s.sound = on, _s.save(), _a.sound(); });
     divider(p, c, y);
-    y += switch_row(p, c, y, "Record on arm", _s.uart || _s.elrs_link >= 0 ? "REC when your quad arms, until 3 s after it disarms" : "REC while your quad is armed. First pick your link (ELRS)", _s.rec_on_arm, [this](bool on) { _s.rec_on_arm = on, _s.save(); });
+    y += switch_row(p, c, y, "Record on arm", st.arm_heard ? "REC when your quad arms, until 3 s after it disarms" : _s.uart || _s.elrs_link >= 0 ? "REC while your quad is armed. Now your link is not heard" : "REC while your quad is armed. First pick your link (ELRS)", _s.rec_on_arm, [this](bool on) { _s.rec_on_arm = on, _s.save(); });
     divider(p, c, y);
   }
   if (!screen || !screen->any()) {

@@ -156,7 +156,7 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   if (s.uart)
     o.nav = uart.nav, m.stick_wait = uart.wait;
   if (pick && (wired || s.elrs_link >= 0) && !pick->lost && pick->steady_arm >= 0) // (none picked: it could be another pilot's)
-    o.armed = pick->steady_arm == 1;
+    o.armed = pick->steady_arm == 1, m.arm_heard = true;
   if (wired)
     _air.flights[wired->id].note(*wired, boot_s());
   if (listening || wired) {
