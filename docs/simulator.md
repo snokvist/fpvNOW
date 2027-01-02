@@ -40,6 +40,15 @@ it again: it starts with the real one used last. No adapter is opened while it i
 
 Not there yet: digital video from the game, a scan (it has no adapter to scan with) and the transmitter's sound. The test picture is not in the release package.
 
+## The race line
+
+**View > Race line** draws a few arrowheads over Sim's picture, along the way your sticks take you, as the lines of a car's reversing camera. None at zero throttle, more with more, up to
+2.4 s ahead at 80 %; fainter while the sticks rest, gone in flips. **Camera** and **Rates** (degrees a second with a full stick, roll and pitch; yaw: three quarters of it) have to be the
+game's own: 25 and 670 are what it starts with.
+
+It is made from the sticks alone (`src/race_line.h`), so it does not know how the quad slides. Against what the game's demo pilot then flew, in the middle of all moments, 0.7 and 1 s ahead:
+3 degrees off at 54 km/h, 7 at 80, 14 at 108. It shows what your sticks ask for, not where you will be. In Sim only: a real quad's sticks do not go there yet.
+
 ## The delay
 
 Measured from a stick's packet to the middle of the picture decoded: some 35 to 39 ms with PAL, 31 to 34 with NTSC, with a game that takes 8 ms for a frame (cloud machine, no real

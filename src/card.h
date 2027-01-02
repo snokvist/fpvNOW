@@ -15,6 +15,7 @@ namespace fpv {
 class Adapter;
 class Picture;
 struct Field;
+class RaceLine;
 
 class Card {
 public:
@@ -40,6 +41,7 @@ public:
   virtual int plain_lines() const { return 0; }            // ... of so many lines
   virtual bool take(Field &) { return false; }             // ... the newest of them, as Picture::take; the window's thread. What is waited on is Picture::fd all the same
   virtual bool wide() const { return false; }              // ... whose camera is a 16:9 one
+  virtual const RaceLine *race_line() const { return nullptr; } // ... and its quad's sticks, for that
   virtual std::string words() const = 0; // why it has no job done now; "": it is on
   virtual std::string idle_words() const { return "Taken from Wi-Fi, not used here"; }
 };

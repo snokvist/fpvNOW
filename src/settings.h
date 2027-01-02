@@ -35,6 +35,8 @@ struct Settings : OwnSettings {
   Info info = Info::Full; // (the receiver's figures)
   bool hud = true;        // the figures' style: the HUD's panels (hud.h), or OSD characters (osd.h)
   bool hud_moves = true;  // ... which lean with the sticks (an ExpressLRS link's)
+  bool race_line = false; // in Sim, over its picture: where the sticks take the quad (race_line.h)
+  int race_tilt = 25, race_rate = 670; // ... its camera's angle, degrees, and how fast a full stick turns it, degrees a second
   bool ground_osd = true; // the flight figures fpvNOW draws itself, from the ExpressLRS link (an analog OSD is in the picture)
   // picture
   bool comb = true, smooth_lines = true;

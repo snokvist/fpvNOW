@@ -201,6 +201,7 @@ std::string SimCard::game() const {
 }
 
 void SimCard::sticks(const RcChannels &c) {
+  _line.put(c, steady_s());
   sim::Rc r{sim::Rc::kKind, c.heard, {}, static_cast<int16_t>(c.dbm), static_cast<uint16_t>(c.lq)};
   std::copy(c.ch.begin(), c.ch.end(), r.ch);
   const std::lock_guard l(_m);

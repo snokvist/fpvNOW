@@ -511,6 +511,10 @@ int main() {
     const bool moves = b.s.hud_moves;
     b.m.show(1), b.m.not_drawn(), b.draw(), b.go("SDDS"); // (Figures, Figure style, HUD moves)
     CHECK(b.s.hud_moves != moves && b.did.empty() && b.s.uart && b.s.mode() == 2);
+    b.m.show(1), b.m.not_drawn(), b.draw(), b.go("SDDDS"); // (Race line, and what comes with it: its camera and rates)
+    CHECK(b.s.race_line);
+    b.m.show(1), b.m.not_drawn(), b.draw(), b.go("SDDDDSUUBDSDB");
+    CHECK(b.s.race_tilt == 27 && b.s.race_rate == 660 && Settings::load().race_tilt == 27 && Settings::load().race_rate == 660);
     // Radio: an adapter on USB in place of the receiver; the real one's jobs stay
     b.st.adapters = {{AdapterRow::Kind::Elrs, "", ""}};
     b.m.show(0), b.m.not_drawn(), b.draw(), b.go("SSUS"); // (Off, USB, UART: one back)

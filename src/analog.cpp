@@ -776,7 +776,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
           return stop.load() || !why.empty() || (seconds > 0 && now > t0 + seconds);
         },
         [&](const Shown &f) { timing.shown(f, presents, t0 + 2 + now_s() - steady_s()); }, // (the first 2 s, by the capture times' clock as it is now: the decoders find the picture)
-        overlay);
+        overlay, o.sim && card ? card->race_line() : nullptr);
   } catch (const std::exception &e) {
     why = e.what();
   }
