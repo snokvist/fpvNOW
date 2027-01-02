@@ -55,7 +55,7 @@ Some 10 s after its start it says beside its time how long the disk has room for
 it ends by itself, its file whole, or does not begin.
 
 **Record on arm** (**View**, off by default) does it by itself: REC when your quad arms, until 3 s after it disarms. It needs an ExpressLRS link, yours picked in the
-**ELRS** tab (or a receiver on UART), and channel 5 as your arm switch (ExpressLRS 4 at 100 or 333 Hz: with 8 channels only). While your link is not heard, its row in **View** says so. If the radio is not heard any more it goes on for a minute. A recording you began yourself goes on after
+**ELRS** tab (or a receiver on UART), and channel 5 as your arm switch (ExpressLRS 4 at 100 or 333 Hz: with 8 channels only). While your arm switch is not heard, its row in **View** says so. If the radio is not heard any more it goes on for a minute. A recording you began yourself goes on after
 you disarm, and one you end stays ended until you arm again. Not in Sim.
 
 ## Analog

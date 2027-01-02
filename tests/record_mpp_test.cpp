@@ -210,7 +210,7 @@ int main(int argc, char **argv) {
       ask("fake_slow", 0);
       check(wait_for([&] { return rec.state().said.starts_with("Saved"); }) && rec.state().said.ends_with(".mkv"), "a slow start: no hole");
       const int later = recorded();
-      check(later > 0 && later <= 40 - early, "... " + std::to_string(later) + " of 40 pictures, 0.2 s after the key (" + std::to_string(early) + " came too early)");
+      check(later > 0 && later == had(Pictures) - before && later <= 40 - early, "... " + std::to_string(later) + " of 40 pictures, 0.2 s after the key (" + std::to_string(early) + " came too early)");
       // with no layer (Fine lines): copied, in strips
       pic.set_layer(nullptr);
       begin(50), all = true;

@@ -109,6 +109,13 @@ int main() {
     b.run(true, 10), b.on = false, b.run(true, 1), b.r.cut(), b.run(kNothing, 4), b.run(true, 5);
     CHECK(!b.on && b.pressed == 1);
   }
+  { // ... at once after it began
+    Bench b;
+    b.run(false, 1);
+    CHECK(b.r.step(true, true, false, b.t));
+    b.r.cut(), b.run(true, 1);
+    CHECK(b.on && b.pressed == 1);
+  }
   { // ... begun by hand before: another one all the same, which ends as any
     Bench b;
     b.on = true, b.run(true, 10), b.on = false, b.r.cut(), b.run(true, 1);

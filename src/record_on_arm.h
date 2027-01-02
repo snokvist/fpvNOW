@@ -39,7 +39,7 @@ public:
   // What gave the pictures ended, and the recording with it, whoever began it (Analog/Digital, an adapter gone): another one begins if the quad is still
   // armed then
   void cut() {
-    if (_on)
+    if (_on || _ours) // (ours: also one begun just now)
       *this = {};
   }
 
