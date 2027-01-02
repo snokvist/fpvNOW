@@ -26,6 +26,7 @@ runs the adapters without the kernel.
 |---|---|
 | **Steam Deck** | In Desktop Mode, download [`fpvnow_installer.desktop`](https://github.com/snokvist/fpvNOW/releases/latest/download/fpvnow_installer.desktop), and double-click it on the desktop |
 | **PC**, Ubuntu 24.04 or newer | Unpack [`fpvnow-linux-x86_64.tar.gz`](https://github.com/snokvist/fpvNOW/releases/latest/download/fpvnow-linux-x86_64.tar.gz), and run `./install.sh`, then `./install.sh --system` |
+| **Radxa Zero 3W**, also inside the Eachine VRX | Write the [ready-made image](https://github.com/snokvist/waybeam-sbc/releases/latest) (the `.img.xz`) to an SD card, which erases it, and start the board with it: fpvNOW is on its HDMI screen |
 | **With an AI agent** | Give it the [deploy guide](docs/deploy-ai.md) for a Steam Deck |
 | **From source** | [Building from source](docs/build.md) |
 
