@@ -25,6 +25,7 @@
 namespace fpv {
 
 struct Field;
+class StickLine;
 class PictureLayer;
 
 struct Shown { // one field on the screen
@@ -101,7 +102,8 @@ public:
   // menu tells of): draws each new field from take(); shown() for each one the
   // compositor reports on; overlay() for the figures, 10 times a second (40 for the sticks, while there are some)
   void run(MenuActions actions, int field_fd, const std::function<bool(Field &)> &take, const std::function<bool()> &stop,
-           const std::function<void(const Shown &)> &shown, const std::function<Overlay()> &overlay);
+           const std::function<void(const Shown &)> &shown, const std::function<Overlay()> &overlay,
+           const StickLine *line = nullptr); // (Settings::line: drawn over the picture)
 
   struct Impl;
 

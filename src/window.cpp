@@ -224,7 +224,7 @@ Window::Window(Settings &s, bool fullscreen) : _p(new Impl) {
 Window::~Window() {
   Impl &p = *_p;
   p.paint.reset();
-  p.hud.reset();
+  p.hud.reset(), p.line.reset();
   p.fine.reset();
   eglMakeCurrent(p.ed, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   eglDestroySurface(p.ed, p.es);
@@ -318,7 +318,7 @@ void lay_out(Painter &pt, const Overlay &ov, bool hud, int w, int h, int px, int
 } // namespace
 
 void Window::run(MenuActions actions, int field_fd, const std::function<bool(Field &)> &take, const std::function<bool()> &stop,
-                 const std::function<void(const Shown &)> &shown, const std::function<Overlay()> &overlay) {
+                 const std::function<void(const Shown &)> &shown, const std::function<Overlay()> &overlay, const StickLine *line) {
   Impl &p = *_p;
   const std::function<void()> picture_set = actions.picture;
   actions.fullscreen = [&p] { p.set_fullscreen(!p.is_fs); };
@@ -347,6 +347,20 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   bool held = false; // (one is waiting so)
   Window::Impl::Rows fresh{1 << 30, 0}; // the picture's rows that came since the last draw
   std::array<int, 7> laid{};            // where things were in it
+  // The stick line: it goes on with each new picture, and stays through the strips of one
+  std::vector<StickLine::Head> heads;
+  uint64_t line_of = 0;
+  const auto lined = [&] { return line && p.s->line && !p.menu->open; };
+  const auto follow = [&](double at) { // (true: it is another now)
+    const bool had = !heads.empty();
+    if (!lined() || !have_field || card || at - last_field > kFrozenS)
+      return heads.clear(), had;
+    const uint64_t of = f.field ? f.field : f.seq;
+    if (of == line_of)
+      return false;
+    heads = line->heads(at, {static_cast<float>(p.s->line_tilt), static_cast<float>(p.s->line_rate), static_cast<float>(p.s->line_hover) / 100}), line_of = of;
+    return had || !heads.empty();
+  };
 
   // One frame: the picture (the field, or the card) and the figures; with the field's record for shown()
   const auto draw = [&](bool field) {
@@ -381,9 +395,11 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     };
     // Only what has changed since the buffer in hand was shown is drawn again: the rows that came, and the HUD's when it leans.
     // Anything else that is new: all of it
-    std::array<Window::Impl::Rows, 2 * Window::Impl::kAges> band; // (from the top, apart from each other)
+    std::array<Window::Impl::Rows, 3 * Window::Impl::kAges> band; // (from the top, apart from each other)
     int bands = 1;
     bool whole = true;
+    const auto line_was = StickLinePainter::rows(heads, py, pw, ph);
+    const bool line_new = follow(at);
     {
       using Rows = Window::Impl::Rows;
       const bool hud = p.s->hud && p.hud && !p.menu->open;
@@ -397,6 +413,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         const int near = ph / f.height + 3;
         p.changed[0].picture = {std::max(0, py + fresh.from * ph / f.height - near), std::min(p.h, py + (fresh.to * ph + f.height - 1) / f.height + near)};
         p.changed[0].hud = leans ? Rows{p.h - p.hud->rows(p.w, p.h), p.h} : Rows{0, 0};
+        if (const auto is = StickLinePainter::rows(heads, py, pw, ph); line_new) // (where it was, and where it is)
+          p.changed[0].line = is.second == 0 ? Rows{line_was.first, line_was.second} : line_was.second == 0 ? Rows{is.first, is.second} : Rows{std::min(is.first, line_was.first), std::max(is.second, line_was.second)};
       }
       fresh = {1 << 30, 0};
       EGLint age = 0;
@@ -415,7 +433,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
           band[bands++] = r;
         };
         for (int i = 0; i < age; i++)
-          add(p.changed[static_cast<size_t>(i)].picture), add(p.changed[static_cast<size_t>(i)].hud);
+          add(p.changed[static_cast<size_t>(i)].picture), add(p.changed[static_cast<size_t>(i)].hud), add(p.changed[static_cast<size_t>(i)].line);
         whole = band[0].from <= 0 && band[0].to >= p.h;
       }
     }
@@ -467,6 +485,12 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         p.menu->not_drawn();
         if (have_field || card)
           picture(static_cast<float>(px), static_cast<float>(py), static_cast<float>(pw), static_cast<float>(ph), 0);
+        if (!heads.empty()) { // (under the figures)
+          if (!p.line)
+            p.line = std::make_unique<StickLinePainter>();
+          p.line->draw(heads, px, py, pw, ph, p.h);
+          glViewport(0, 0, p.w, p.h);
+        }
         // fpvDROID's sizes by a dp that fits its 470 dp menu to the window
         const float dp = std::clamp(static_cast<float>(p.h) / 560.f, 0.8f, 3.f);
         lay_out(*p.paint, ov, p.s->hud, p.w, p.h, px, py, pw, ph, dp, at);
@@ -575,7 +599,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
       p.dirty = false, dirty = true;
     if (now >= next_overlay) {
       // On a steady grid: the sticks 40 a second (packets come at up to 250 Hz), the figures every fourth tick
-      const double step = ov.sticks[0] >= 0 || ov.lean[0] >= 0 || p.s->stick_link >= 0 ? 0.025 : 0.1;
+      const double step = ov.sticks[0] >= 0 || ov.lean[0] >= 0 || p.s->stick_link >= 0 || lined() ? 0.025 : 0.1;
       next_overlay = next_overlay + step > now ? next_overlay + step : now + step;
       Overlay o = overlay();
       o.own_battery = p.battery.low(now);
@@ -618,7 +642,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         if (!p.under)
           p.under = dirty = true;
         have_field = true, card = false, full_upload = true, last_field = now;
-        if (dirty || p.menu->moving() || (p.s->hud && !p.menu->open && p.hud && p.hud->moving()))
+        const bool line_new = follow(now);
+        if (dirty || line_new || p.menu->moving() || (p.s->hud && !p.menu->open && p.hud && p.hud->moving()))
           draw(false);
         continue;
       }

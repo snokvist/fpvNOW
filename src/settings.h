@@ -21,6 +21,10 @@ struct OwnSettings { // what a simulator has of its own: these are those of the 
   int stick_link = -1; // (0: the receiver on a serial port) the one whose sticks move through the menu while it is disarmed (stick_nav.h); -1: none
   // ExpressLRS: the link whose figures are on the picture (the simulator's: that flies): its id (ElrsLink::id); -1: none chosen, the one heard best
   int elrs_link = -1;
+  // the stick line (stick_line.h): on, and for its quad: the camera's angle up, degrees; how fast a full stick turns it, degrees a second; the throttle it hovers
+  // at, %. As the game has them to begin with
+  bool line = false;
+  int line_tilt = 25, line_rate = 670, line_hover = 30;
   int phrase_over = -1; // Settings::phrase_edits when a link was clicked last: with no edit since, that one goes, not the phrase's. Not saved, as the phrase
 };
 
@@ -68,7 +72,7 @@ struct Settings : OwnSettings {
   void save() const;
 
 private:
-  OwnSettings _away{false, kSimMhz, 'R', false, true, Job::Picture, Job::Off, -1, -1, -1}; // the simulator's while a real one is on, and the other way round
+  OwnSettings _away{false, kSimMhz, 'R', false, true, Job::Picture, Job::Off, -1, -1, false, 25, 670, 30, -1}; // the simulator's while a real one is on, and the other way round
 };
 
 std::string config_dir(); // where the settings are

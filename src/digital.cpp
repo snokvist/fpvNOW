@@ -419,7 +419,7 @@ std::string run_digital(Window &win, Settings &s, Sound &sound, Recorder &record
           }
           return stop.load() || (seconds > 0 && now > t0 + seconds);
         },
-        [&](const Shown &f) { timing.shown(f, presents, t0 + 2 + now_s() - steady_s()); }, overlay);
+        [&](const Shown &f) { timing.shown(f, presents, t0 + 2 + now_s() - steady_s()); }, overlay, &elrs.line);
     link.reset();
     const H265Video::Stats st = video.stats();
     timing.report("pictures " + std::to_string(st.pictures), "packet in");

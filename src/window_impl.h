@@ -19,6 +19,7 @@
 #include "menu.h"
 #include "osd.h"
 #include "own_battery.h"
+#include "stick_line_painter.h"
 #include "painter.h"
 #include "picture_layer.h"
 #include "screen_mode.h"
@@ -101,11 +102,12 @@ struct Window::Impl {
     int from = 0, to = 1 << 30;
   };
   struct Changed {
-    Rows picture, hud{0, 0}; // (all of it to begin with)
+    Rows picture, hud{0, 0}, line{0, 0}; // (all of it to begin with)
   };
   static constexpr int kAges = 6;
   std::array<Changed, kAges> changed;
   bool ages = false; // the driver says how old a buffer is
+  std::unique_ptr<StickLinePainter> line; // (made when first asked for)
   std::unique_ptr<Hud> hud; // the figures as the HUD's panels instead (made when first asked for)
   std::unique_ptr<Painter> paint;
   const std::function<void(const Shown &)> *shown = nullptr;

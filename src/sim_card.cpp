@@ -194,7 +194,7 @@ bool SimCard::take(Field &into) {
     return false;
   into.gpu = std::move(_newest), into.layered = false;
   into.width = into.gpu->width, into.height = into.gpu->height, into.y0 = 0, into.y1 = into.height;
-  into.t_first = into.t_last = into.t_decoded = _newest_t, into.seq = ++_plain_seq;
+  into.t_first = into.t_last = into.t_decoded = _newest_t, into.seq = ++_plain_seq, into.field = 0;
   return true;
 }
 
@@ -214,6 +214,7 @@ std::string SimCard::game() const {
 }
 
 void SimCard::sticks(const RcChannels &c) {
+  _line.put(c, steady_s());
   sim::Rc r{sim::Rc::kKind, c.heard, {}, static_cast<int16_t>(c.dbm), static_cast<uint16_t>(c.lq)};
   std::copy(c.ch.begin(), c.ch.end(), r.ch);
   const std::lock_guard l(_m);

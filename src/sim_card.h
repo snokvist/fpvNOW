@@ -12,6 +12,7 @@
 
 #include "card.h"
 #include "crsf_serial.h"
+#include "stick_line.h"
 
 namespace fpv {
 
@@ -35,11 +36,13 @@ public:
   int plain_lines() const override { return _plain_lines; }
   bool take(Field &into) override;
   bool wide() const override { return _wide; }
+  const StickLine *stick_line() const override { return &_line; }
   void sticks(const RcChannels &c);   // to the simulator, if there is one (any thread; never waits)
 
 private:
   void run();
   int _listen = -1;
+  StickLine _line;
   const bool _quiet;
   Picture *_pic = nullptr; // (under _sink->m, as its decoder is) who waits for its fields is woken for plain pictures too
   std::atomic<double> _plain_at{-1e9}, _plain_s{0.02}; // the last one (steady_s), and how long from one to the next

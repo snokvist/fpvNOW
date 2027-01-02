@@ -83,6 +83,15 @@ std::string Flight::text(double now) const {
   return b;
 }
 
+std::string ElrsView::not_acro(std::string mode) { // (Betaflight's and INAV's words. Behind them *, ! or ?: disarmed)
+  if (mode != "!FS!")
+    mode.erase(mode.find_last_not_of("*!?") + 1);
+  for (const char *w : {"", "ACRO", "AIR", "MANU", "OK", "WAIT", "!ERR"}) // (the last three: how it stands on the ground, no mode)
+    if (mode == w)
+      return "";
+  return mode;
+}
+
 void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
   MenuState &m = o.menu;
   char b[96];
@@ -157,6 +166,18 @@ void ElrsView::show(Overlay &o, Settings &s, const std::string &listens) {
     o.nav = uart.nav, m.stick_wait = uart.wait;
   if (pick && (wired || s.elrs_link >= 0) && !pick->lost && pick->steady_arm >= 0) // (none picked: it could be another pilot's)
     o.armed = pick->steady_arm == 1, m.arm_heard = true;
+  if (!s.simulator && s.line) { // (only of one that is surely the pilot's own; the mode it said last counts, also when that is a while ago)
+    const bool own = pick && (wired || s.elrs_link >= 0), hides = own && !not_acro(pick->mode).empty(), told = pick && (pick->mode.rfind("ACRO", 0) == 0 || pick->mode.rfind("AIR", 0) == 0);
+    if (own && !pick->lost && pick->steady_arm >= 0 && pick->steady[0] >= 0 && pick->sticks_at != _line_at) {
+      RcChannels c;
+      c.heard = true;
+      for (size_t i = 0; i < 4; i++)
+        c.ch[i] = static_cast<uint16_t>(172 + pick->steady[i] * 1639 / 1023);
+      c.ch[4] = pick->steady_arm == 1 && !hides ? 1792 : 191;
+      line.put(c, steady_s(), true), _line_at = pick->sticks_at;
+    }
+    m.line_note = !own ? "Hidden: it needs your own link, picked on the ELRS page" : hides ? "Hidden: your quad flies in " + not_acro(pick->mode) + ", not in acro" : !told ? "For acro only. Your quad has not said its flight mode" : "";
+  }
   if (wired)
     _air.flights[wired->id].note(*wired, boot_s());
   if (listening || wired) {
