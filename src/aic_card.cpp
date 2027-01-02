@@ -72,7 +72,8 @@ AicCard::~AicCard() {
     std::fprintf(stderr, "%s did not switch back to Wi-Fi: %s\n", name.c_str(), _mode.message().c_str());
 }
 
-bool AicCard::on() const { return !_switching && !_failed && Rx::present(); }
+// (_ours: a system whose own Wi-Fi driver is this one has its devices from the start, with the chip still on Wi-Fi)
+bool AicCard::on() const { return _ours && !_switching && !_failed && Rx::present(); }
 
 void AicCard::end() {
   _stop = true;
