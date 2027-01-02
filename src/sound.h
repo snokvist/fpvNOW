@@ -21,6 +21,7 @@ public:
   ~Sound();
   enum class Of { Off, Digital, Analog };
   void set(Of what) { _want = what; } // (off at first)
+  Of wanted() const { return _want; }
   // A packet as it comes, with its RTP number and time: never waits. The output opens at the first one
   void packet(const uint8_t *opus, size_t n, uint16_t seq, uint32_t time);
   void samples(const int16_t *s, size_t n, bool silent); // ... or a block of samples (FmSound's), likewise; the output

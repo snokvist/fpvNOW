@@ -958,6 +958,7 @@ void sim_radio() {
       return true;
     longest = std::max(longest, t - std::exchange(last, t));
     CHECK(!own.ours || !held("3-1")); // (taken only once the other one is free)
+    CHECK(sound.wanted() == fpv::Sound::Of::Off); // (the output is the game's)
     const auto offers = [&](fpv::AdapterRow::Kind k) { return std::any_of(v.menu.adapters.begin(), v.menu.adapters.end(), [&](const fpv::AdapterRow &r) { return r.kind == k; }); };
     if (step == 0 && t > 2.5) { // on UART: nothing is opened, and both are offered
       CHECK(!held("2-1") && !held("3-1") && offers(fpv::AdapterRow::Kind::Elrs) && offers(fpv::AdapterRow::Kind::Card) && v.menu.adapters.size() == 2 && !own.ours);

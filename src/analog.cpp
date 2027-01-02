@@ -40,7 +40,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   // (the picture and the links before the adapters that feed them: those go first)
   Picture pic(want + (card ? 1 : 0), !s.vsync, recorder, sound);
   pic.set_sound_trap(s.sound_trap);
-  const auto sound_on = [&] { sound.set(s.sound ? Sound::Of::Analog : Sound::Of::Off); };
+  // (not in Sim: the game plays its own, and a small board's output takes one program at a time; Analog's would stay open)
+  const auto sound_on = [&] { sound.set(s.sound && !o.sim ? Sound::Of::Analog : Sound::Of::Off); };
   sound_on();
   ElrsView elrs(uart, air); // ExpressLRS: the second 8812BU's job, or the card's
   elrs.links.channels_to = o.sticks;
