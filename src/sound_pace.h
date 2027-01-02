@@ -16,7 +16,15 @@ public:
   std::vector<int16_t> run(const int16_t *s, size_t n, double &at) {
     if (_anew = !_begun || std::abs(at - _next) > 0.1; _anew) // (the first, or one after a real gap)
       _begun = true, _next = at, _at = 0;
-    const double step = 1 - std::clamp(0.05 * (at - _next) * kRate / static_cast<double>(std::max<size_t>(n, 1)), -0.02, 0.02); // (samples in for one out)
+    std::vector<int16_t> o = longer(s, n, std::clamp(0.05 * (at - _next) * kRate / static_cast<double>(std::max<size_t>(n, 1)), -0.02, 0.02));
+    at = _next, _next += static_cast<double>(o.size()) / kRate;
+    return o;
+  }
+  bool anew() const { return _anew; } // the last block: not right after the one before
+
+  // ... only this, of any rate: a block, longer by this part of it (shorter: under 0), which goes on from the one before
+  std::vector<int16_t> longer(const int16_t *s, size_t n, double by) {
+    const double step = 1 - by; // (samples in for one out)
     _in.resize(3); // the last three of the block before, and this one
     _in.insert(_in.end(), s, s + n);
     std::vector<int16_t> o;
@@ -28,10 +36,8 @@ public:
     }
     _at -= static_cast<double>(n);
     _in.erase(_in.begin(), _in.end() - 3);
-    at = _next, _next += static_cast<double>(o.size()) / kRate;
     return o;
   }
-  bool anew() const { return _anew; } // the last block: not right after the one before
 
 private:
   static constexpr double kRate = 48000;

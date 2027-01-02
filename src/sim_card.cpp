@@ -62,6 +62,7 @@ struct Client {
   PciFeed *feed = nullptr;
   bool plain = false; // its pictures come as they are, in `buffers`, and `finished` is the newest (kind 0: none since the last look)
   sim::Finished finished{};
+  sim::Sound sound{}; // what hear() had last, if that (kind 0: not)
   std::shared_ptr<PlainBuffers> buffers;
   uint64_t at = 0;
   Client() = default;
@@ -84,7 +85,10 @@ ssize_t hear(Client &c, sim::Shape &shape) {
     sim::Shape shape;
     sim::Buffers buffers;
     sim::Finished finished;
-  } u{};
+    sim::Sound sound;
+  } u;
+  u.shape = {}; // (the kind; the rest only as far as it came)
+  c.sound.kind = 0;
   iovec v{&u, sizeof u};
   constexpr size_t kFds = sizeof PlainBuffers::fds;
   alignas(cmsghdr) char control[CMSG_SPACE(kFds)];
@@ -107,6 +111,8 @@ ssize_t hear(Client &c, sim::Shape &shape) {
     else
       std::fprintf(stderr, "simulator: pictures of %dx%d, %.4s: not taken\n", b.width, b.height, reinterpret_cast<const char *>(&b.format));
   }
+  if (n > static_cast<ssize_t>(sim::Sound::size(0)) && u.sound.kind == sim::Sound::kKind && u.sound.n && u.sound.n <= sim::Sound::kMost && u.sound.rate == 100u * u.sound.n && n == static_cast<ssize_t>(sim::Sound::size(u.sound.n)))
+    std::memcpy(&c.sound, &u.sound, static_cast<size_t>(n));
   return n;
 }
 
@@ -170,9 +176,16 @@ void SimCard::plain(std::shared_ptr<GpuFrame> f, double t) {
   const std::lock_guard l(_sink->m);
   if (!_sink->to) // (Sim is closing)
     return;
+  _pic->plain(f, t);
   _newest.swap(f), _newest_t = t;
   const uint64_t one = 1;
   [[maybe_unused]] const auto r = write(_pic->fd(), &one, sizeof one);
+}
+
+void SimCard::game_sound(const int16_t *s, size_t n, int rate, double t) {
+  const std::lock_guard l(_sink->m);
+  if (_sink->to)
+    _pic->game_sound(s, n, rate, t);
 }
 
 bool SimCard::take(Field &into) {
@@ -294,6 +307,8 @@ void SimCard::run() {
     for (int k = 0; k < 16 && client.there() && poll(&p, 1, k ? 0 : ms) > 0; k++) {
       sim::Shape b{};
       const ssize_t n = p.revents & (POLLHUP | POLLERR) ? 0 : hear(client, b);
+      if (const sim::Sound &h = client.sound; n > 0 && h.kind && std::abs(h.t_utc - now_s()) < 1)
+        game_sound(h.s, h.n, static_cast<int>(h.rate), h.t_utc);
       if (b.kind == sim::Shape::kKind)
         _wide = b.wide;
       if (n == 0) {
@@ -318,7 +333,7 @@ void SimCard::run() {
         const sim::Buffers &b = client.buffers->what;
         auto g = std::make_shared<GpuFrame>();
         g->fd = client.buffers->fds[m.slot], g->width = b.width, g->height = b.height, g->stride = b.stride, g->offset = b.offset, g->modifier = b.modifier, g->format = b.format;
-        g->square = false, g->hold = client.buffers;
+        g->square = false, g->reused = true, g->hold = client.buffers;
         plain(std::move(g), m.t_utc);
       }
       due = steady_s();

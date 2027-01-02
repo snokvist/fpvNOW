@@ -7,6 +7,7 @@
 #include <gst/gst.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -199,6 +200,38 @@ int main(int argc, char **argv) {
       most = std::max(most, std::abs(at[i] - came[i])), step = std::max(step, std::abs(at[i] - at[i - 1] - 0.02));
     check(at.size() == came.size() && most < 0.035 && step < 0.002,
           "the sound's clock off by " + std::to_string(100 * off) + " %: " + std::to_string(at.size()) + " packets of " + std::to_string(came.size()) + ", at most " + std::to_string(1000 * most) + " ms off, a step by " + std::to_string(1000 * step) + " ms");
+  }
+  { // the disk: how long it has room for, said for a moment, and all the time once that is little; too little: it ends, the file whole, or does not begin
+    fs::remove_all(g_dir / "Videos");
+    g_t += 5;
+    std::atomic<int64_t> free{1'000'000'000'000};
+    fpv::Recorder r;
+    r.room = [&] { return free.load(); };
+    const auto go_on = [&](double seconds) { // (as fast as it writes them, so that the file is as large as it says)
+      for (int i = 0; i < seconds * 10; i++) {
+        video(r, 0, 5, false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    };
+    r.toggle(false), go_on(6);
+    check(r.on() && r.state().left.empty(), "no word on the room before it is known how large it gets");
+    go_on(10);
+    check(r.state().left.ends_with(" h left") && !r.state().low, "a large disk: " + r.state().left);
+    const double rate = static_cast<double>(fs::file_size(files()[0])) / 16;
+    free = 200'000'000 + static_cast<int64_t>(rate * 200), go_on(4);
+    const fpv::Recorder::State s = r.state();
+    check(s.low && (s.left == "3 min left" || s.left == "2 min left" || s.left == "4 min left"), "a nearly full one: " + s.left);
+    free = -1, go_on(4);
+    check(r.on(), "room that cannot be known ends nothing");
+    free = 199'000'000, go_on(4);
+    check(wait_for([&] { return r.state().said.find("full") != std::string::npos; }) && !r.on() && r.state().left.empty(), "a full one: " + r.state().said);
+    const size_t n = files().size() == 1 ? pictures_in(files()[0]) : 0;
+    check(n > 1000, "its file has what there was: " + std::to_string(n) + " pictures");
+    r.toggle(false), go_on(1);
+    check(wait_for([&] { return !r.on(); }) && files().size() == 1, "none is begun on it: " + r.state().said);
+    free = 1'000'000'000'000, r.toggle(false), go_on(1);
+    check(r.on() && files().size() == 2, "room again: the next one is");
   }
   fs::remove_all(g_dir);
   return g_fail > 0;

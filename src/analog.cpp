@@ -159,12 +159,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   };
   MenuActions actions;
   actions.quit = [&] { stop = true; };
-  actions.record = [&] {
-    if (!recorder.on() && card && card->plain() > 0) // (a small board: the picture never comes by here)
-      recorder.say("Sim's picture is not recorded here");
-    else
-      recorder.toggle(s.wide);
-  };
+  actions.record = [&] { recorder.toggle(s.wide); };
   actions.sound = sound_on;
   actions.tune = tune;
   // The one that scans: the first on the picture, the computer's own card where there is none on USB
@@ -702,6 +697,8 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
     const double t = steady_s();
     held += static_cast<float>(1 - std::exp((held_at - t) / 2)) * (std::max(lock, 0.f) - held), held_at = t;
     seen = seen || held >= 0.35f;
+    if (air.recording.step(s.rec_on_arm && !o_sim, o.armed, recorder.on(), boot_s()))
+      actions.record();
     show_recording(o, recorder.state());
     return o;
   };
@@ -797,6 +794,7 @@ std::string run_analog(Window &win, Settings &s, Sound &sound, Recorder &recorde
   adapters.clear();
   sound.set(Sound::Of::Off);
   recorder.end();
+  air.recording.cut();
   return why;
 }
 

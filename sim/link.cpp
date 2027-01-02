@@ -70,6 +70,27 @@ void Link::finished(uint32_t slot) {
     ::send(_to, &p, sizeof p, MSG_NOSIGNAL | MSG_DONTWAIT); // (one that does not read: left out)
 }
 
+void Link::sound(const float *left_right, size_t frames, uint32_t rate) {
+  const size_t each = rate / 100;
+  if (!frames || rate < 8000 || rate % 100 || each > Sound::kMost)
+    return;
+  const std::lock_guard f(_filling);
+  if (rate != _sound.rate)
+    _sound = {Sound::kKind, static_cast<uint16_t>(each), rate, 0, {}}, _sound_n = 0, _sound_t = 0;
+  // It comes in lumps, as the game has time. So its times go on by its own count, and follow the clock gently
+  const double now = utc(), step = 1. / rate, end = _sound_t + static_cast<double>(frames) * step;
+  _sound_t = std::abs(now - end) > 0.1 ? now : end + 0.05 * (now - end);
+  for (size_t i = 0; i < frames; i++) {
+    const float s = 0.5f * (left_right[2 * i] + left_right[2 * i + 1]);
+    _sound.s[_sound_n++] = static_cast<int16_t>(std::lround(32767 * std::clamp(std::isfinite(s) ? s : 0, -1.f, 1.f)));
+    if (_sound_n < each)
+      continue;
+    _sound_n = 0, _sound.t_utc = _sound_t - static_cast<double>(frames - 1 - i) * step;
+    if (_to >= 0)
+      ::send(_to, &_sound, Sound::size(each), MSG_NOSIGNAL | MSG_DONTWAIT);
+  }
+}
+
 bool Link::tell(int sock, const Buffers &b) { // (under _filling)
   iovec v{const_cast<Buffers *>(&b), sizeof b};
   alignas(cmsghdr) char c[CMSG_SPACE(sizeof _fds)]{};
@@ -196,16 +217,17 @@ void Link::run() {
       continue;
     }
     _connected = true;
-    if (_plain) {
-      {
-        const std::lock_guard f(_filling);
-        _to = sock;
-      }
+    {
+      const std::lock_guard f(_filling);
+      _to = sock;
+    }
+    if (_plain)
       beat(sock);
+    else
+      send(sock, *static_cast<fpv::PciFeed *>(feed));
+    {
       const std::lock_guard f(_filling);
       _to = -1;
-    } else {
-      send(sock, *static_cast<fpv::PciFeed *>(feed));
     }
     _connected = false;
     {

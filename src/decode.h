@@ -82,9 +82,11 @@ public:
   // The transmitter's sound: from the adapter that gives most of the picture. On that one's own thread; t: when its end came
   bool sound_from(int i) const { return _best == i; }
   void sound(const int16_t *s, size_t n, bool silent, double t, double carrier);
+  void game_sound(const int16_t *s, size_t n, int rate, double t); // ... and its sound, of any video: likewise
+  void plain(const std::shared_ptr<GpuFrame> &f, double t); // Sim's picture as it is (a small board), shown past this: only recorded
   bool has_sound() const { return now_s() - _heard < 1; } // (there is one now)
   bool strips() const { return _strips; }
-  void set_layer(PictureLayer *l); // null: none. One adapter's pictures go there (while nothing is recorded)
+  void set_layer(PictureLayer *l); // null: none. One adapter's pictures go there
   void set_strips(bool on); // (then the decoders anew: Adapter::set_picture)
   // The transmitter's sound carrier taken out of the picture (sound_trap.h); at once
   bool sound_trap() const { return _trap; }
@@ -110,6 +112,7 @@ private:
   enum class Way { Window, Layer, None } _way = Way::Window; // where the field in hand goes, from its first row on (None: the layer changed in its midst)
   double _began = 0;        // (its first row's capture time)
   bool into_layer(const kp::Frame &f, int only); // (under _m)
+  void record(const kp::Frame &f);               // (under _m) its new rows
   uint32_t _gave = 0;        // the adapters that have given whole fields, a bit each
   bool _new = false;
   std::atomic<bool> _strips;

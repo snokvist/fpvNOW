@@ -5,6 +5,7 @@
 // end is gone when the socket closes.
 #pragma once
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 #include "../src/pci_feed.h"
@@ -77,5 +78,18 @@ struct Shape {
   uint16_t wide; // 1: 16:9
 };
 static_assert(sizeof(Shape) == 4);
+
+// ... and its sound, with every kind of video: 10 ms after 10 ms, one channel. It plays that itself: this is for the recording
+struct Sound {
+  static constexpr uint16_t kKind = 4;
+  static constexpr uint32_t kMost = 960; // samples in one: 96000 a second
+  uint16_t kind;
+  uint16_t n;       // rate / 100
+  uint32_t rate;    // 8000 .. 96000, in hundreds
+  double t_utc;     // when the last of them is to be heard
+  int16_t s[kMost]; // only the n are sent
+  static constexpr size_t size(size_t n) { return 16 + 2 * n; }
+};
+static_assert(sizeof(Sound) == Sound::size(Sound::kMost));
 
 } // namespace sim

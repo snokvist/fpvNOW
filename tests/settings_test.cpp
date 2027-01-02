@@ -27,11 +27,12 @@ int main() {
   setenv("XDG_CONFIG_HOME", dir, 1);
   fpv::Settings s;
   CHECK(s.hud && s.hud_moves); // (the HUD, until the characters are chosen)
-  s.hud = false, s.hud_moves = false;
+  CHECK(!s.rec_on_arm); // (nothing is recorded unasked)
+  s.hud = false, s.hud_moves = false, s.rec_on_arm = true;
   s.channel_mhz = 5806, s.camera_id = 0x5742, s.stick_link = 77;
   s.save();
   CHECK(fpv::Settings::load().channel_mhz == 5806);
-  CHECK(!fpv::Settings::load().hud && !fpv::Settings::load().hud_moves);
+  CHECK(!fpv::Settings::load().hud && !fpv::Settings::load().hud_moves && fpv::Settings::load().rec_on_arm);
   // Hide static rows: for how many frames; in a file from when it was a switch, off stays off
   CHECK(fpv::Settings::load().hold_frames == 2);
   const std::string file = std::string(dir) + "/fpvnow/settings.json";

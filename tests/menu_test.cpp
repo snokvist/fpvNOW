@@ -103,7 +103,7 @@ int main() {
     screen.begin();
     b.m.screen = &screen;
     b.draw();
-    CHECK(b.go("SDDDDDSDDS") == "set 1920x1080, 50 Hz;" && screen.trial() && kept == 0);
+    CHECK(b.go("SDDDDDDSDDS") == "set 1920x1080, 50 Hz;" && screen.trial() && kept == 0);
     CHECK(b.go("S").empty() && !screen.trial() && kept == 1 && b.s.screen_w == 0); // (saving it is the window's)
     CHECK(b.go("SUUS") == "set Auto;" && b.go("B").empty() && screen.trial());
   }
@@ -511,6 +511,8 @@ int main() {
     const bool moves = b.s.hud_moves;
     b.m.show(1), b.m.not_drawn(), b.draw(), b.go("SDDS"); // (Figures, Figure style, HUD moves)
     CHECK(b.s.hud_moves != moves && b.did.empty() && b.s.uart && b.s.mode() == 2);
+    b.go("DS");
+    CHECK(!b.s.rec_on_arm); // (no Record on arm in Sim: after HUD moves comes Full screen)
     // Radio: an adapter on USB in place of the receiver; the real one's jobs stay
     b.st.adapters = {{AdapterRow::Kind::Elrs, "", ""}};
     b.m.show(0), b.m.not_drawn(), b.draw(), b.go("SSUS"); // (Off, USB, UART: one back)

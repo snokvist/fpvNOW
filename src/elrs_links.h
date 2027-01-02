@@ -54,6 +54,7 @@ struct ElrsLink {
   int mah = 0; // used
   std::string mode; // the flight controller's flight mode ("" none yet; not read in ExpressLRS 4)
   double mode_at = 0; // when it last came (now_s)
+  bool mode_old = false; // ... the receiver has not answered for a while since: not to be shown (stick_nav.h goes by it all the same)
 };
 
 // ... from its last three stick packets
@@ -95,6 +96,7 @@ private:
   struct State {
     ElrsLink out;
     double last = 0;
+    double answered = -1e9; // its receiver, last
     bool named = false; // a sync packet has come: it is the link's own ID
     std::deque<Recent> recent; // the last 2 s
     Steady steady;
@@ -116,6 +118,7 @@ private:
     std::deque<double> gaps;
   };
   void telemetry(State &l, const studio::elrs::Packet &p);
+  static void forget_answers(State &l);
   static bool channels_of(State &l, const studio::elrs::Packet &p, Channels &ch); // false: it has none, or not all are known yet
   mutable std::mutex _m;
   std::map<uint16_t, State> _links;
