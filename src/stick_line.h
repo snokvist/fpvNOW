@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The race line: a few arrowheads in the picture along the way a quad's sticks take it, as the lines of a car's reversing camera. From the sticks
+// The stick line: a few arrowheads in the picture along the way a quad's sticks take it, as the lines of a car's reversing camera. From the sticks
 // alone: how fast each axis turns, and that it goes on flying the same way through its own picture. So it knows no wind and no sliding, and the
 // faster the quad, the less it says. Longer with throttle, none at zero; fainter while the sticks rest; gone in flips. The figures are those of the
 // simulator as it comes (game/settings.gd: its lens, and Quad), and were measured with its demo pilot at 54 to 108 km/h.
@@ -15,11 +15,12 @@
 
 namespace fpv {
 
-class RaceLine {
+class StickLine {
 public:
   struct Quad { // (Settings)
     float tilt = 25;  // degrees, its camera up
     float most = 670; // degrees a second with a full stick, roll and pitch; yaw: three quarters of it
+    float hover = 0.3f; // the throttle it hovers at
   };
   struct Head {
     std::array<std::array<float, 2>, 3> at; // left end, tip, right end: from the picture's middle, right and up, 1: half of its width
@@ -28,7 +29,7 @@ public:
   };
   // Each packet of the radio that flies, as it comes (at steady time t, s), any thread: what smooths them goes by the packets' own times, not by when the
   // window asks. Two gentle filters in a row: calmer than one as slow
-  void put(const RcChannels &c, double t) {
+  void put(const RcChannels &c, double t, bool calm = false) { // (calm: each is the middle one of three already)
     const std::lock_guard l(_m);
     hush(_now, t), go(_now, t);
     _now.on = c.heard && (c.ch[4] > 300 || c.ch[13] > 992); // (armed: as the game has it, sim/link.cpp)
@@ -36,9 +37,14 @@ public:
       return;
     for (size_t i = 0; i < 4; i++) { // (the middle one of three: one read wrong moves nothing)
       auto &o = _last[i];
-      o = {o[1], o[2], std::clamp((static_cast<float>(c.ch[i]) - 992) / 819.5f, -1.f, 1.f)};
+      const float is = std::clamp((static_cast<float>(c.ch[i]) - 992) / 819.5f, -1.f, 1.f);
+      o = {calm ? is : o[1], calm ? is : o[2], is};
       _now.to[i] = std::max(std::min(o[0], o[1]), std::min(std::max(o[0], o[1]), o[2]));
     }
+  }
+  bool on() const { // heard and armed, by the last packet
+    const std::lock_guard l(_m);
+    return _now.on;
   }
   // What is seen at time t, the far ones first
   std::vector<Head> heads(double t, const Quad &q) const {
@@ -51,8 +57,9 @@ public:
     return heads(s.k, s.power, q, s.seen, s.rise);
   }
   // k: roll, pitch, throttle, yaw, -1..1; power: the throttle of the last second or so, 0..1; rise: the pitch its near end goes by, a little behind
-  static std::vector<Head> heads(const std::array<float, 4> &k, float power, const Quad &quad, float seen = 1, std::optional<float> rise = {}) {
+  static std::vector<Head> heads(std::array<float, 4> k, float power, const Quad &quad, float seen = 1, std::optional<float> rise = {}) {
     std::vector<Head> out;
+    k[2] = 2 * as_sim((k[2] + 1) / 2, quad.hover) - 1, power = as_sim(power, quad.hover);
     const float throttle = std::clamp(((k[2] + 1) / 2 - kFrom) / (kFull - kFrom), 0.f, 1.f);
     const float most = quad.most * kDeg, tilt = quad.tilt * kDeg;
     const V body{-rate(k[1], most), -rate(k[3], 0.746f * most), -rate(k[0], most)}; // (x right, y up, z back)
@@ -142,6 +149,9 @@ private:
 
   static float soft(float x) { return x = std::clamp(x, 0.f, 1.f), x * x * (3 - 2 * x); }
   static float rate(float x, float most) { const float a = std::abs(x); return std::copysign(a * kCentre + std::max(0.f, most - kCentre) * a * a, x); }
+  static float as_sim(float throttle, float hover) { // (the simulator's hovers at 0.3; the figures here are its)
+    return throttle < hover ? throttle * 0.3f / hover : 0.3f + (throttle - hover) * 0.7f / (1 - hover);
+  }
   static V of(const std::array<V, 3> &m, const V &v) {
     V o{};
     for (size_t r = 0; r < 3; r++)

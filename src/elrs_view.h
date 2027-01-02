@@ -9,6 +9,7 @@
 #include "elrs_links.h"
 #include "record_on_arm.h"
 #include "settings.h"
+#include "stick_line.h"
 #include "stick_nav.h"
 #include "uart_sticks.h"
 #include "window.h"
@@ -33,6 +34,8 @@ class ElrsView {
 public:
   ElrsView(UartSticks &uart, Air &air) : _air(air), _uart(uart) {}
   ElrsLinks links; // (an Adapter's listen_elrs() feeds it)
+  StickLine line;  // the picked link's sticks (a real quad's; the simulator has its own). None while its flight controller says that it levels itself
+  static bool levels(const std::string &mode); // (ElrsLink::mode: anything but acro)
   // Each overlay. listens: which adapter does, in the tab's words (rx2(), card()); "": none
   static std::string deaf(const Settings &s); // the one on ELRS does not listen; "Off": none is
   void show(Overlay &o, Settings &s, const std::string &listens);
@@ -42,6 +45,7 @@ public:
   void log(double t);                                // the links, to stderr
 
 private:
+  double _line_at = -1; // (ElrsLink::sticks_at of the last in `line`)
   Air &_air;
   UartSticks &_uart;
   double _looked = 0; // (steady_s) when for serial ports last

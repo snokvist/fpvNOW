@@ -67,8 +67,11 @@ Settings Settings::load() {
     get(j, "ground_osd", s.ground_osd);
     get(j, "hud", s.hud);
     get(j, "hud_moves", s.hud_moves);
-    get(j, "race_line", s.race_line), get(j, "race_tilt", s.race_tilt), get(j, "race_rate", s.race_rate);
-    s.race_tilt = std::clamp(s.race_tilt, 0, 60), s.race_rate = std::clamp(s.race_rate, 200, 1200);
+    for (OwnSettings *o : {static_cast<OwnSettings *>(&s), &s._away}) {
+      const std::string of = o == &s._away ? "sim_" : "";
+      get(j, (of + "stick_line").c_str(), o->line), get(j, (of + "line_tilt").c_str(), o->line_tilt), get(j, (of + "line_rate").c_str(), o->line_rate), get(j, (of + "line_hover").c_str(), o->line_hover);
+      o->line_tilt = std::clamp(o->line_tilt, 0, 60), o->line_rate = std::clamp(o->line_rate, 200, 1200), o->line_hover = std::clamp(o->line_hover, 10, 70);
+    }
     get(j, "comb", s.comb);
     get(j, "smooth_lines", s.smooth_lines);
     bool hold = true; // (a file from when it was a switch)
@@ -124,7 +127,9 @@ void Settings::save() const {
   const OwnSettings &real = simulator ? _away : *this, &sim = simulator ? *this : _away;
   const nlohmann::json j = {{"digital", real.digital}, {"channel_mhz", real.channel_mhz}, {"band", std::string(1, real.band)}, {"sim_sticks", sim.uart && sim.stick_link == 0 /* (for a version from before) */}, {"sim_stick_link", sim.stick_link}, {"sim_elrs_link", sim.elrs_link},
                             {"sim_elrs", sim.uart ? "uart" : sim.rx2 == Job::Elrs ? "usb" : sim.card == Job::Elrs ? "card" : "off"},
-                            {"wide", real.wide}, {"info", info_name(info)}, {"ground_osd", ground_osd}, {"hud", hud}, {"hud_moves", hud_moves}, {"race_line", race_line}, {"race_tilt", race_tilt}, {"race_rate", race_rate},
+                            {"wide", real.wide}, {"info", info_name(info)}, {"ground_osd", ground_osd}, {"hud", hud}, {"hud_moves", hud_moves}, 
+                            {"stick_line", real.line}, {"line_tilt", real.line_tilt}, {"line_rate", real.line_rate}, {"line_hover", real.line_hover},
+                            {"sim_stick_line", sim.line}, {"sim_line_tilt", sim.line_tilt}, {"sim_line_rate", sim.line_rate}, {"sim_line_hover", sim.line_hover},
                             {"comb", comb}, {"smooth_lines", smooth_lines}, {"hold_frames", hold_frames}, {"hold_torn", hold_frames > 0 /* (for a version from before) */},
                             {"weak_recovery", weak_recovery}, {"noise_filter", noise_filter}, {"fine_lines", fine_lines}, {"sound_trap", sound_trap}, {"auto_levels", auto_levels}, {"vsync", vsync}, {"screen_w", screen_w}, {"screen_h", screen_h}, {"screen_hz", screen_hz},
                             {"rec_on_arm", rec_on_arm}, {"gain_auto", gain_auto}, {"gain_db", gain_db}, {"rx2", job_name(real.rx2)}, {"mt", job_name(real.card)}, {"elrs_uart", real.uart},

@@ -40,18 +40,23 @@ it again: it starts with the real one used last. No adapter is opened while it i
 
 Not there yet: digital video from the game, a scan (it has no adapter to scan with) and sound by the transmitter: the game plays its own, and fpvNOW only records it. The test picture is not in the release package.
 
-## The race line
+## The stick line
 
-**View > Race line** (with Figure style HUD) draws a few arrowheads over Sim's picture, along the way your sticks turn you, as the lines of a car's reversing camera. It is no path to follow:
-that is the game's own fly line. None at zero throttle, more with more, up to 2.4 s ahead at 80 %; fainter while the sticks rest, gone in flips. With the stick ahead it begins higher in the
-picture and runs down. Recordings are without it.
+**Stick line** (a page of its own) draws a few arrowheads over the picture, along the way your sticks turn you, as the lines of a car's reversing camera. It is no path to follow: that is the
+game's own fly line. None at zero throttle, more with more, up to 2.4 s ahead at 80 %; fainter while the sticks rest, gone in flips. With the stick ahead it begins higher in the picture and runs
+down. Recordings are without it.
 
-**Camera** and **Rates** (degrees a second with a full stick, roll and pitch; yaw: three quarters of it) have to be the game's own: 25 and 670 are what it starts with. The game's lens, warp,
-centre rates and expo are taken as it starts with them too. With a camera that looks up steeply the line is drawn higher than you fly, as that way is below the picture.
+**Camera**, **Rates** (degrees a second with a full stick, roll and pitch; yaw: three quarters of it) and **Hover** (the throttle it hovers at) are the quad's, Sim's apart from the real one's.
+25, 670 and 30 % are what the game starts with; its lens, warp, centre rates and expo are taken as it starts with them too. With a camera that looks up steeply the line is drawn higher than you
+fly, as that way is below the picture.
 
-It is made from the sticks alone (`src/race_line.h`), so it does not know how the quad slides. Against what the game's demo pilot then flew, in the middle of all moments, 0.7 and 1 s ahead:
+It is made from the sticks alone (`src/stick_line.h`), so it does not know how the quad slides. Against what the game's demo pilot then flew, in the middle of all moments, 0.7 and 1 s ahead:
 3 degrees off at 54 km/h, 7 at 80, 14 at 108; with the stick ahead 4 to 12 at 54 km/h, mostly too low. It shows what your sticks ask for, not where you will be: nothing to hover, land or
-catch a fall by. In Sim only: a real quad's sticks do not go there yet.
+catch a fall by.
+
+In Analog and Digital (the page is there when an adapter can listen for ExpressLRS) it follows your own link's sticks: the one picked on the ELRS page, or the receiver on UART; nobody's while
+none is picked. It is for acro: when the quad's telemetry says another flight mode (Angle, Horizon, a rescue), it is hidden, and the page says so. A receiver on UART and ExpressLRS 4 do not tell
+the mode: there you have to switch it off yourself. Not flown with a real quad yet.
 
 ## The delay
 

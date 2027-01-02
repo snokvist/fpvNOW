@@ -194,6 +194,43 @@ int main() {
     v.links.add({}, g_now, 80, true);
     CHECK(look(true, true, true).menu.elrs_note.find("cannot read") != std::string::npos);
   }
+  { // the stick line: the picked link's sticks while it is armed; not one's that nobody picked, and not while the quad says that it levels itself
+    for (const char *m : {"", "ACRO", "AIR", "ACRO*", "AIR*"})
+      CHECK(!fpv::ElrsView::levels(m));
+    for (const char *m : {"STAB", "ANGL", "HOR", "HOR*", "RTH", "!FS!"})
+      CHECK(fpv::ElrsView::levels(m));
+    const auto run = [&](int link, const char *mode, bool on = true, bool armed = true, bool sim = false) {
+      fpv::Air air;
+      fpv::ElrsView v(uart, air);
+      fpv::Settings u;
+      if (sim)
+        u.set_mode(2), u.uart = false, u.rx2 = fpv::Job::Elrs;
+      u.line = on, u.elrs_link = link;
+      show(v, u, 1, armed);
+      if (*mode) { // (telemetry, as above)
+        std::vector<uint8_t> f{0xc8, static_cast<uint8_t>(std::strlen(mode) + 3), 0x21};
+        f.insert(f.end(), mode, mode + std::strlen(mode) + 1), f.push_back(fpv::crsf_crc(f.data() + 2, f.size() - 2));
+        const int chunks = static_cast<int>(f.size() + 4) / 5;
+        for (int c = 0; c < chunks; c++) {
+          studio::elrs::Packet p{};
+          p.t = p.t_utc = g_now += 0.03, p.rate_hz = 250, p.seed = kSeed, p.type = studio::elrs::kTelemetry, p.ota = 3;
+          p.bytes[0] = studio::elrs::kTelemetry, p.bytes[1] = static_cast<uint8_t>((c + 1) % chunks << 2 | 2);
+          for (size_t i = 0; i < 5 && static_cast<size_t>(c) * 5 + i < f.size(); i++)
+            p.bytes[2 + i] = f[static_cast<size_t>(c) * 5 + i];
+          v.links.add({p}, g_now, 80);
+        }
+      }
+      show(v, u, 2, armed);
+      fpv::Overlay o;
+      v.show(o, u, "Listening.");
+      return std::pair(v.line.on(), o.menu.line_note);
+    };
+    CHECK(run(kSeed, "ACRO") == std::pair(true, std::string()) && run(kSeed, "AIR").first);
+    CHECK(!run(kSeed, "HOR").first && run(kSeed, "HOR").second.find("HOR,") != std::string::npos && !run(kSeed, "STAB").first && !run(kSeed, "ANGL").first);
+    CHECK(run(kSeed, "").first && run(kSeed, "").second.find("acro only") != std::string::npos);
+    CHECK(!run(-1, "ACRO").first && run(-1, "ACRO").second.find("your own link") != std::string::npos);
+    CHECK(!run(kSeed, "ACRO", false).first && !run(kSeed, "ACRO", true, false).first && !run(kSeed, "ACRO", true, true, true).first);
+  }
   { // a binding phrase whose link is not heard: a simulator gets nobody else's sticks
     fpv::UartSticks none([] { return std::vector<std::string>{}; }, false);
     fpv::Air air;

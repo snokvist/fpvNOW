@@ -511,11 +511,15 @@ int main() {
     const bool moves = b.s.hud_moves;
     b.m.show(1), b.m.not_drawn(), b.draw(), b.go("SDDS"); // (Figures, Figure style, HUD moves)
     CHECK(b.s.hud_moves != moves && b.did.empty() && b.s.uart && b.s.mode() == 2);
-    b.m.show(1), b.m.not_drawn(), b.draw(), b.go("SDDDS"); // (Race line, and what comes with it: its camera and rates)
-    CHECK(b.s.race_line);
-    b.m.show(1), b.m.not_drawn(), b.draw(), b.go("SDDDDSUUBDSDB");
-    CHECK(b.s.race_tilt == 27 && b.s.race_rate == 660 && Settings::load().race_tilt == 27 && Settings::load().race_rate == 660);
-    CHECK(!b.s.rec_on_arm); // (no Record on arm in Sim: after HUD moves comes Race line)
+    b.go("DS");
+    CHECK(!b.s.rec_on_arm); // (no Record on arm in Sim: after HUD moves comes Full screen)
+    b.m.show(2), b.m.not_drawn(), b.draw(), b.go("SS"); // (Stick line, and what comes with it: its camera, its rates, its hover throttle)
+    CHECK(b.s.line);
+    b.go("DSUUBDSDBDSUB");
+    const Settings kept = Settings::load();
+    CHECK(b.s.line_tilt == 27 && b.s.line_rate == 660 && b.s.line_hover == 31 && !kept.line && kept.line_tilt == 25); // (the real quad's are its own)
+    b.s.set_mode(0), b.s.set_mode(2);
+    CHECK(b.s.line && b.s.line_tilt == 27 && b.s.line_rate == 660 && b.s.line_hover == 31);
     // Radio: an adapter on USB in place of the receiver; the real one's jobs stay
     b.st.adapters = {{AdapterRow::Kind::Elrs, "", ""}};
     b.m.show(0), b.m.not_drawn(), b.draw(), b.go("SSUS"); // (Off, USB, UART: one back)

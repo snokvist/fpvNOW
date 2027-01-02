@@ -67,6 +67,7 @@ struct MenuState {
   std::string elrs_note;      // ... its words over the links
   std::string phrase_note;    // ... and under the binding phrase
   std::string stick_note;     // ... and under Stick control
+  std::string line_note;      // why the stick line is hidden, or for what it is not ("": nothing to say)
   bool arm_heard = false;     // for Record on arm: the picked link says whether the quad is armed
   bool link_waits = false;    // Sim: the binding phrase's link was not heard yet, and the one picked before does not count meanwhile
   int stick_hold = 1;         // seconds the opening is held
@@ -168,6 +169,7 @@ private:
   void page_camera(Painter &p, Rect c, const MenuState &st);
   void page_camera_channel(Painter &p, Rect c, const MenuState &st);
   void page_view(Painter &p, Rect c, const MenuState &st);
+  void page_line(Painter &p, Rect c, const MenuState &st);
   void page_picture(Painter &p, Rect c);
   void page_signal(Painter &p, Rect c, const MenuState &st);
   float adapter_rows(Painter &p, Rect c, float y, const MenuState &st); // a line, then each with its figures and its job; returns where they end
@@ -238,7 +240,8 @@ private:
   Settings &_s;
   MenuActions _a;
   bool starting() const { return _s.mode() != _mode; }
-  int elrs_tab() const { return _s.simulator ? 2 : 4; } // (Sim has none)
+  int elrs_tab() const { return _s.simulator ? -1 : 4; } // (Sim has none)
+  int line_tab() const { return _s.simulator ? 2 : 5; }
   int _tab = 0, _tabs = 4; // (_tabs: as last drawn)
   size_t _rows_from = 0;   // the first of the links shown, when there is no room for all
   std::string *_typing = nullptr; // the text field that takes the keys: the binding phrase's or the key's

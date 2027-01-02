@@ -233,7 +233,7 @@ std::function<bool(double, const Overlay &)> g_look; // (seconds, the figures): 
 MenuActions g_menu;                                   // what the menu can do
 Settings *g_set = nullptr;                            // ... and its settings
 void Window::run(MenuActions actions, int, const std::function<bool(Field &)> &, const std::function<bool()> &stop, const std::function<void(const Shown &)> &,
-                 const std::function<Overlay()> &overlay, const RaceLine *) {
+                 const std::function<Overlay()> &overlay, const StickLine *) {
   g_menu = std::move(actions);
   const auto t0 = std::chrono::steady_clock::now();
   while (!stop() && !g_look(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), overlay()))

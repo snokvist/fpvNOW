@@ -16,9 +16,9 @@ namespace fpv {
 
 namespace {
 
-const char *kTabs[] = {"Channel", "View", "Picture", "Signal", "ELRS"}; // (ELRS: with an adapter for it)
-const char *kSimTabs[] = {"Sim", "View"};
-const char *kDigitalTabs[] = {"Channel", "View", "Signal", "Camera settings", "ELRS"};
+const char *kTabs[] = {"Channel", "View", "Picture", "Signal", "ELRS", "Stick line"}; // (those two: with an adapter for it)
+const char *kSimTabs[] = {"Sim", "View", "Stick line"};
+const char *kDigitalTabs[] = {"Channel", "View", "Signal", "Camera settings", "ELRS", "Stick line"};
 
 // fpvDROID's sizes (dp; MenuView.kt and Widgets.kt)
 constexpr float kRailDp = 204, kTabDp = 42, kTabGapDp = 2, kCardGapDp = 12, kRadiusDp = 22, kPagePadDp = 20;
@@ -334,7 +334,7 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
       p.text(x0 + dp(66), dp(17), std::to_string(st.stick_wait), sp(12.5f), skin::kOrange);
   }
   _s.elrs_page = false; // (page_elrs)
-  _tabs = elrs_tab() + (st.elrs_tab && !_s.simulator ? 1 : 0);
+  _tabs = _s.simulator ? 3 : st.elrs_tab ? 6 : 4;
   _tab = std::min(_tab, _tabs - 1);
   if (const int tab = _tab + 10 * _s.mode(); tab != _drawn_tab) {
     if (_focus >= _page) // (its page is another's now)
@@ -388,6 +388,8 @@ Rect Menu::draw(Painter &p, int w, int h, const MenuState &st, double now) {
   }
   if (_tab == elrs_tab())
     page_elrs(p, c, st);
+  else if (_tab == line_tab())
+    page_line(p, c, st);
   else switch (_tab) {
   case 0: _s.simulator ? page_sim(p, c, st) : _s.digital ? page_camera_channel(p, c, shown) : page_channel(p, c, shown); break;
   case 1: page_view(p, c, st); break;
@@ -1082,22 +1084,6 @@ void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
   if (_s.hud) {
     y += switch_row(p, c, y, "HUD moves", "Its panels lean with your sticks. Needs an ELRS link", _s.hud_moves, [this](bool on) { _s.hud_moves = on, _s.save(); });
     divider(p, c, y);
-    if (_s.simulator) { // (a real quad's camera and rates are not known here)
-      y += switch_row(p, c, y, "Race line", _s.race_line ? "The way your sticks turn you. Camera and rates: as in the game" : "The way your sticks turn you, longer with throttle", _s.race_line, [this](bool on) { _s.race_line = on, _s.save(); });
-      if (_s.race_line) { // (beside each other: its camera's angle, and its rates in one)
-        const float w = (c.w - dp(16)) / 2;
-        slider(p, {c.x, c.y, w, c.h}, y, "Camera " + std::to_string(_s.race_tilt) + "\xc2\xb0", static_cast<float>(_s.race_tilt) / 60, 1 / 60.f, [this](float t) {
-          if (const int n = static_cast<int>(std::lround(t * 60)); n != _s.race_tilt)
-            _s.race_tilt = n, _s.save();
-        });
-        y += slider(p, {c.x + w + dp(16), c.y, w, c.h}, y, "Rates " + std::to_string(_s.race_rate), static_cast<float>(_s.race_rate - 200) / 1000, 1 / 100.f,
-                    [this](float t) {
-                      if (const int n = 200 + 10 * static_cast<int>(std::lround(t * 100)); n != _s.race_rate)
-                        _s.race_rate = n, _s.save();
-                    });
-      }
-      divider(p, c, y);
-    }
   }
   if (!_s.simulator) { // (a game's is not there yet)
     y += switch_row(p, c, y, "Sound", !st.sound ? "No sound coming in" : _s.digital ? "From the camera's microphone" : "From the video transmitter", _s.sound, [this](bool on) { _s.sound = on, _s.save(), _a.sound(); });
@@ -1282,6 +1268,27 @@ float Menu::stick_rows(Painter &p, Rect c, float y, const MenuState &st) {
   if (_s.stick_link >= 0 && !(_s.simulator && !_s.uart && st.elrs.size() > 1)) // (several links in Sim: the room is theirs, to click one)
     y += stick_help(p, c, y, st.stick_hold);
   return y;
+}
+
+void Menu::page_line(Painter &p, Rect c, const MenuState &st) {
+  float y = c.y;
+  y += switch_row(p, c, y, "Stick line", _s.line && !st.line_note.empty() ? st.line_note : "The way your sticks turn you, longer with throttle", _s.line, [this](bool on) { _s.line = on, _s.save(); });
+  divider(p, c, y);
+  if (!_s.line)
+    return;
+  const auto set = [&](const std::string &words, int &what, int from, int to, int step) {
+    y += slider(p, c, y, words, static_cast<float>(what - from) / static_cast<float>(to - from), static_cast<float>(step) / static_cast<float>(to - from), [this, &what, from, to, step](float t) {
+      if (const int n = from + step * static_cast<int>(std::lround(t * static_cast<float>(to - from) / static_cast<float>(step))); n != what)
+        what = n, _s.save();
+    });
+  };
+  set("Camera " + std::to_string(_s.line_tilt) + "\xc2\xb0", _s.line_tilt, 0, 60, 1);
+  set("Rates " + std::to_string(_s.line_rate), _s.line_rate, 200, 1200, 10);
+  set("Hover " + std::to_string(_s.line_hover) + "%", _s.line_hover, 10, 70, 1);
+  y += dp(14);
+  for (const std::string &l : p.wrap(_s.simulator ? "As in the game: its camera's angle and its rates, degrees a second with a full stick. Its quad hovers at 30% throttle."
+                                                  : "Your quad's: how far its camera looks up, how fast a full stick rolls it (degrees a second), and the throttle it hovers at.", sp(12.5f), c.w))
+    p.text(c.x, y, l, sp(12.5f), skin::kText2), y += dp(17);
 }
 
 // Its game, and the radio as in the ELRS tab

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The race line (src/race_line.h): none at zero throttle, longer with more; to the side of the stick, all of it, and as far to the left as to the right;
+// The stick line (src/stick_line.h): none at zero throttle, longer with more; to the side of the stick, all of it, and as far to the left as to the right;
 // stronger when it is steered, gone in flips and when nobody flies; the same however often it is asked for. Then drawn on grey: as strong as it says, black
 // around the orange, and nothing beside the picture. With a folder as argument: pictures there (PPM).
 #include <cmath>
@@ -7,11 +7,11 @@
 #include <string>
 #include <vector>
 
-#include "../src/race_line_painter.h"
+#include "../src/stick_line_painter.h"
 #include "../tools/headless_gl.h"
 
 using namespace fpv;
-using Heads = std::vector<RaceLine::Head>;
+using Heads = std::vector<StickLine::Head>;
 
 static int failed = 0;
 #define CHECK(x) ((x) ? void() : void((failed++, std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #x))))
@@ -28,8 +28,8 @@ static RcChannels radio(float roll, float pitch, float throttle, float yaw, bool
 static float tip(const Heads &h, size_t i) { return h[h.size() - 1 - i].at[1][0]; } // (the i-th from the quad: to the right)
 
 int main(int argc, char **argv) {
-  const RaceLine::Quad quad;
-  const auto at = [&](float roll, float pitch, float throttle, float yaw, float power = 0.5f) { return RaceLine::heads({roll, pitch, throttle, yaw}, power, quad); };
+  const StickLine::Quad quad;
+  const auto at = [&](float roll, float pitch, float throttle, float yaw, float power = 0.5f) { return StickLine::heads({roll, pitch, throttle, yaw}, power, quad); };
   CHECK(at(0, 0, -1, 0).empty() && at(0, 0, -0.92f, 0).empty());
   for (size_t n = 0, k = 0; k <= 20; k++) { // ever longer, to eight
     const size_t now = at(0, 0, -1 + static_cast<float>(k) / 10, 0).size();
@@ -59,8 +59,8 @@ int main(int argc, char **argv) {
   CHECK(at(0, 0, 0.6f, 0, 0.8f).front().at[1][1] > at(0, 0, 0.6f, 0, 0.3f).front().at[1][1] + 0.2f); // (faster: higher in the picture)
   CHECK(at(0.4f, 0, 0, 0).back().seen > rest.back().seen + 0.15f && rest.back().seen > 0.4f && at(0.4f, 0, 0, 0).back().seen < 0.86f);
   CHECK(at(1, 0, 0, 0).empty());
-  CHECK(RaceLine::heads({0.3f, 0, 0, 0}, 0.5f, {25, 1000}).front().at[1][0] > RaceLine::heads({0.3f, 0, 0, 0}, 0.5f, {25, 400}).front().at[1][0] + 0.05f); // (its rates)
-  CHECK(RaceLine::heads({0, 0, 0, 0}, 0.5f, {45, 670}).front().at[1][1] < rest.front().at[1][1] - 0.1f);                                                    // (a camera that looks up more)
+  CHECK(StickLine::heads({0.3f, 0, 0, 0}, 0.5f, {25, 1000}).front().at[1][0] > StickLine::heads({0.3f, 0, 0, 0}, 0.5f, {25, 400}).front().at[1][0] + 0.05f); // (its rates)
+  CHECK(StickLine::heads({0, 0, 0, 0}, 0.5f, {45, 670}).front().at[1][1] < rest.front().at[1][1] - 0.1f);                                                    // (a camera that looks up more)
   for (int a = -20; a <= 20; a++) // nothing jumps as a stick goes across
     for (int r = -20; r < 20; r++) {
       const Heads one = at(static_cast<float>(r) / 20, static_cast<float>(a) / 20, 0.6f, 0), two = at(static_cast<float>(r) / 20 + 0.002f, static_cast<float>(a) / 20, 0.6f, 0);
@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
         CHECK(std::hypot(one.back().at[1][0] - two.back().at[1][0], one.back().at[1][1] - two.back().at[1][1]) < 0.02f);
     }
   { // the radio's packets, 250 a second: the same however often the window asks
-    RaceLine l[3];
+    StickLine l[3];
     Heads h[3];
     for (int k = 0; k < 2500; k++) { // (the first 8 s: for its slow throttle to settle)
       const double t = 92 + k * 0.004;
@@ -94,7 +94,7 @@ int main(int argc, char **argv) {
     l[2].put(RcChannels{}, 102), CHECK(l[2].heads(102.8, quad).empty());                  // (not heard: as UartSticks says it)
   }
   { // disarmed with the throttle up, which then goes down: nothing when it is armed again
-    RaceLine l;
+    StickLine l;
     double t = 10;
     const auto fly = [&](float throttle, bool arm, double s) {
       bool any = false;
@@ -106,7 +106,7 @@ int main(int argc, char **argv) {
     CHECK(!fly(-1, true, 1) && fly(0.6f, true, 1));
   }
   { // silence: it fades, and comes back so
-    RaceLine l;
+    StickLine l;
     for (int k = 0; k < 1000; k++)
       l.put(radio(0, 0, 0.6f, 0), 10 + k * 0.004);
     float was = l.heads(14.45, quad).back().seen;
@@ -119,7 +119,7 @@ int main(int argc, char **argv) {
     l.put(radio(0, 0, 0.6f, 0), 15.5), CHECK(l.heads(15.5, quad).empty() && !l.heads(15.6, quad).empty());
   }
   { // a short push is no leap, and one held is a way down soon
-    RaceLine l;
+    StickLine l;
     float most = 0, was = 0;
     for (int k = 0; k < 2000; k++) {
       const double t = 10 + k * 0.004;
@@ -138,14 +138,23 @@ int main(int argc, char **argv) {
   }
   for (const float tilt : {0.f, 25.f, 35.f, 45.f, 60.f}) // the sticks at rest: in the picture, a 16:9 one too, whatever its camera
     for (const float power : {0.33f, 0.5f, 0.8f})
-      for (const RaceLine::Head &h : RaceLine::heads({0, 0, 2 * power - 1, 0}, power, {tilt, 670}))
+      for (const StickLine::Head &h : StickLine::heads({0, 0, 2 * power - 1, 0}, power, {tilt, 670}))
         CHECK(std::abs(h.at[1][1]) < 0.55f);
-  CHECK(RaceLine::heads({1, 0, 0, 0}, 0.5f, {25, 300}).empty() && RaceLine::heads({0, 1, 0, 0}, 0.5f, {25, 300}).empty()); // (a flip with low rates)
+  for (const float hover : {0.15f, 0.3f, 0.5f, 0.7f}) { // another quad's throttle: at its hover as the simulator's at its own; ever longer, none at zero, all at full
+    const StickLine::Quad other{25, 670, hover};
+    const Heads is = StickLine::heads({0.2f, 0, 2 * hover - 1, 0}, hover, other), sim = StickLine::heads({0.2f, 0, -0.4f, 0}, 0.3f, quad);
+    CHECK(is.size() == sim.size() && is.size() >= 4 && std::abs(is.back().at[1][1] - sim.back().at[1][1]) < 1e-3f && std::abs(is.front().at[1][0] - sim.front().at[1][0]) < 1e-3f);
+    CHECK(StickLine::heads({0, 0, -1, 0}, 0, other).empty() && StickLine::heads({0, 0, 1, 0}, 1, other).size() == 8);
+    size_t n = 0;
+    for (float t = -1; t <= 1; t += 0.05f)
+      CHECK(StickLine::heads({0, 0, t, 0}, 0.5f, other).size() >= n), n = StickLine::heads({0, 0, t, 0}, 0.5f, other).size();
+  }
+  CHECK(StickLine::heads({1, 0, 0, 0}, 0.5f, {25, 300}).empty() && StickLine::heads({0, 1, 0, 0}, 0.5f, {25, 300}).empty()); // (a flip with low rates)
   if (!headless_gl()) {
     std::printf("%s (not drawn: no graphics without a window here)\n", failed ? "FAILED" : "ok");
     return failed ? 1 : 0;
   }
-  RaceLinePainter painter;
+  StickLinePainter painter;
   constexpr int W = 1280, H = 720;
   GLuint fbo = 0, tex = 0;
   glGenTextures(1, &tex), glBindTexture(GL_TEXTURE_2D, tex), glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, W, H);
@@ -157,7 +166,7 @@ int main(int argc, char **argv) {
     glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
   };
   const auto pixel = [&](int x, int y) { return &px[static_cast<size_t>((H - 1 - y) * W + x) * 4]; }; // (from the top)
-  const RaceLine::Head one{{{{-0.5f, 0}, {0, 0}, {0.5f, 0}}}, 9, 0.67f};
+  const StickLine::Head one{{{{-0.5f, 0}, {0, 0}, {0.5f, 0}}}, 9, 0.67f};
   draw({one}, 160, 960); // (4:3 in the middle: 12 pixels wide, its outline 1.9)
   const uint8_t *mid = pixel(640, 360), *black = pixel(640, 353), *out = pixel(640, 349);
   CHECK(std::abs(mid[0] - std::lround(255 * (0.67f + 0.33f * 0.5f))) < 4 && std::abs(mid[1] - std::lround(255 * (0.67f * 0.541f + 0.33f * 0.5f))) < 4 && mid[3] > 200);
@@ -171,7 +180,7 @@ int main(int argc, char **argv) {
   CHECK(beside == 0 && in > 0);
   for (const Heads &h : {at(0, 0, 0.6f, 0), at(0.4f, -0.2f, 1, 0.3f), at(-0.5f, 0, -0.3f, 0)}) { // the rows it says are all it is in
     draw(h, 0, W);
-    const auto [from, to] = RaceLinePainter::rows(h, 0, W, H);
+    const auto [from, to] = StickLinePainter::rows(h, 0, W, H);
     int first = H, last = -1;
     for (int y = 0; y < H; y++)
       for (int x = 0; x < W; x++)
