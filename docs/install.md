@@ -124,4 +124,4 @@ The log is `fpvnow.log` in fpvNOW's folder. **Settings** are in `~/.config/fpvno
 ## What has not been tried
 
 Range, above all with the built-in card as the transmitter. Three adapters at once. SteamOS versions other than 3.9, and other systems for the Deck.
-The RTL8812AU, 8812EU and MT7612U.
+The RTL8812AU and MT7612U; an RTL8812EU on a PC (it runs on a Radxa Zero 3W); ExpressLRS by an MT7921AU.
