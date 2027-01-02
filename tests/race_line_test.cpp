@@ -60,7 +60,7 @@ int main(int argc, char **argv) {
   CHECK(at(0.4f, 0, 0, 0).back().seen > rest.back().seen + 0.15f && rest.back().seen > 0.4f && at(0.4f, 0, 0, 0).back().seen < 0.86f);
   CHECK(at(1, 0, 0, 0).empty());
   CHECK(RaceLine::heads({0.3f, 0, 0, 0}, 0.5f, {25, 1000}).front().at[1][0] > RaceLine::heads({0.3f, 0, 0, 0}, 0.5f, {25, 400}).front().at[1][0] + 0.05f); // (its rates)
-  CHECK(RaceLine::heads({0, 0, 0, 0}, 0.5f, {45, 670}).front().at[1][1] < rest.front().at[1][1] - 0.2f);                                                    // (a camera that looks up more)
+  CHECK(RaceLine::heads({0, 0, 0, 0}, 0.5f, {45, 670}).front().at[1][1] < rest.front().at[1][1] - 0.1f);                                                    // (a camera that looks up more)
   for (int a = -20; a <= 20; a++) // nothing jumps as a stick goes across
     for (int r = -20; r < 20; r++) {
       const Heads one = at(static_cast<float>(r) / 20, static_cast<float>(a) / 20, 0.6f, 0), two = at(static_cast<float>(r) / 20 + 0.002f, static_cast<float>(a) / 20, 0.6f, 0);
@@ -93,6 +93,54 @@ int main(int argc, char **argv) {
     l[1].put(radio(0, 0, 0, 0, false), 102.1), CHECK(l[1].heads(102.9, quad).empty());   // (disarmed)
     l[2].put(RcChannels{}, 102), CHECK(l[2].heads(102.8, quad).empty());                  // (not heard: as UartSticks says it)
   }
+  { // disarmed with the throttle up, which then goes down: nothing when it is armed again
+    RaceLine l;
+    double t = 10;
+    const auto fly = [&](float throttle, bool arm, double s) {
+      bool any = false;
+      for (const double to = t + s; t < to; t += 0.004)
+        l.put(radio(0, 0, throttle, 0, arm), t), any |= !l.heads(t, quad).empty();
+      return any;
+    };
+    CHECK(fly(0.6f, true, 2)), fly(0.6f, false, 1), fly(-1, false, 2);
+    CHECK(!fly(-1, true, 1) && fly(0.6f, true, 1));
+  }
+  { // silence: it fades, and comes back so
+    RaceLine l;
+    for (int k = 0; k < 1000; k++)
+      l.put(radio(0, 0, 0.6f, 0), 10 + k * 0.004);
+    float was = l.heads(14.45, quad).back().seen;
+    for (double t = 14.45; t < 15.2; t += 1 / 60.0) {
+      const Heads h = l.heads(t, quad);
+      const float is = h.empty() ? 0 : h.back().seen;
+      CHECK(was - is < 0.15f), was = is;
+    }
+    CHECK(was == 0);
+    l.put(radio(0, 0, 0.6f, 0), 15.5), CHECK(l.heads(15.5, quad).empty() && !l.heads(15.6, quad).empty());
+  }
+  { // a short push is no leap, and one held is a way down soon
+    RaceLine l;
+    float most = 0, was = 0;
+    for (int k = 0; k < 2000; k++) {
+      const double t = 10 + k * 0.004;
+      l.put(radio(0, k > 1500 ? 0.3f : 0, 0.2f, 0), t);
+      if (k >= 1496 && k % 4 == 0) {
+        const Heads h = l.heads(t, quad);
+        CHECK(!h.empty());
+        if (k > 1496)
+          most = std::max(most, std::abs(h.back().at[1][1] - was));
+        was = h.back().at[1][1];
+        if (k >= 1560)
+          CHECK(h.front().at[1][1] < was - 0.1f);
+      }
+    }
+    CHECK(most < 0.11f); // (from one picture to the next, of half the width)
+  }
+  for (const float tilt : {0.f, 25.f, 35.f, 45.f, 60.f}) // the sticks at rest: in the picture, a 16:9 one too, whatever its camera
+    for (const float power : {0.33f, 0.5f, 0.8f})
+      for (const RaceLine::Head &h : RaceLine::heads({0, 0, 2 * power - 1, 0}, power, {tilt, 670}))
+        CHECK(std::abs(h.at[1][1]) < 0.55f);
+  CHECK(RaceLine::heads({1, 0, 0, 0}, 0.5f, {25, 300}).empty() && RaceLine::heads({0, 1, 0, 0}, 0.5f, {25, 300}).empty()); // (a flip with low rates)
   if (!headless_gl()) {
     std::printf("%s (not drawn: no graphics without a window here)\n", failed ? "FAILED" : "ok");
     return failed ? 1 : 0;

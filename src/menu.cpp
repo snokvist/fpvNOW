@@ -1083,7 +1083,7 @@ void Menu::page_view(Painter &p, Rect c, const MenuState &st) {
     y += switch_row(p, c, y, "HUD moves", "Its panels lean with your sticks. Needs an ELRS link", _s.hud_moves, [this](bool on) { _s.hud_moves = on, _s.save(); });
     divider(p, c, y);
     if (_s.simulator) { // (a real quad's camera and rates are not known here)
-      y += switch_row(p, c, y, "Race line", "Arrowheads where your sticks take you, longer with throttle", _s.race_line, [this](bool on) { _s.race_line = on, _s.save(); });
+      y += switch_row(p, c, y, "Race line", _s.race_line ? "The way your sticks turn you. Camera and rates: as in the game" : "The way your sticks turn you, longer with throttle", _s.race_line, [this](bool on) { _s.race_line = on, _s.save(); });
       if (_s.race_line) { // (beside each other: its camera's angle, and its rates in one)
         const float w = (c.w - dp(16)) / 2;
         slider(p, {c.x, c.y, w, c.h}, y, "Camera " + std::to_string(_s.race_tilt) + "\xc2\xb0", static_cast<float>(_s.race_tilt) / 60, 1 / 60.f, [this](float t) {

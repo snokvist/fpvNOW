@@ -351,6 +351,16 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
   std::vector<RaceLine::Head> heads;
   uint64_t line_of = 0;
   const auto lined = [&] { return line && p.s->race_line && p.s->hud && !p.menu->open; };
+  const auto follow = [&](double at) { // (true: it is another now)
+    const bool had = !heads.empty();
+    if (!lined() || !have_field || card || at - last_field > kFrozenS)
+      return heads.clear(), had;
+    const uint64_t of = f.field ? f.field : f.seq;
+    if (of == line_of)
+      return false;
+    heads = line->heads(at, {static_cast<float>(p.s->race_tilt), static_cast<float>(p.s->race_rate)}), line_of = of;
+    return had || !heads.empty();
+  };
 
   // One frame: the picture (the field, or the card) and the figures; with the field's record for shown()
   const auto draw = [&](bool field) {
@@ -389,10 +399,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
     int bands = 1;
     bool whole = true;
     const auto line_was = RaceLinePainter::rows(heads, py, pw, ph);
-    if (!lined() || !have_field || card || at - last_field > kFrozenS)
-      heads.clear();
-    else if (const uint64_t of = f.field ? f.field : f.seq; of != line_of)
-      heads = line->heads(at, {static_cast<float>(p.s->race_tilt), static_cast<float>(p.s->race_rate)}), line_of = of;
+    const bool line_new = follow(at);
     {
       using Rows = Window::Impl::Rows;
       const bool hud = p.s->hud && p.hud && !p.menu->open;
@@ -406,7 +413,7 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         const int near = ph / f.height + 3;
         p.changed[0].picture = {std::max(0, py + fresh.from * ph / f.height - near), std::min(p.h, py + (fresh.to * ph + f.height - 1) / f.height + near)};
         p.changed[0].hud = leans ? Rows{p.h - p.hud->rows(p.w, p.h), p.h} : Rows{0, 0};
-        if (const auto is = RaceLinePainter::rows(heads, py, pw, ph); is.second > 0 || line_was.second > 0) // (where it was, and where it is)
+        if (const auto is = RaceLinePainter::rows(heads, py, pw, ph); line_new) // (where it was, and where it is)
           p.changed[0].line = is.second == 0 ? Rows{line_was.first, line_was.second} : line_was.second == 0 ? Rows{is.first, is.second} : Rows{std::min(is.first, line_was.first), std::max(is.second, line_was.second)};
       }
       fresh = {1 << 30, 0};
@@ -635,7 +642,8 @@ void Window::run(MenuActions actions, int field_fd, const std::function<bool(Fie
         if (!p.under)
           p.under = dirty = true;
         have_field = true, card = false, full_upload = true, last_field = now;
-        if (dirty || lined() || !heads.empty() || p.menu->moving() || (p.s->hud && !p.menu->open && p.hud && p.hud->moving()))
+        const bool line_new = follow(now);
+        if (dirty || line_new || p.menu->moving() || (p.s->hud && !p.menu->open && p.hud && p.hud->moving()))
           draw(false);
         continue;
       }

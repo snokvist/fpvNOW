@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include "elrs_links.h" // RcChannels
@@ -29,8 +30,9 @@ public:
   // window asks. Two gentle filters in a row: calmer than one as slow
   void put(const RcChannels &c, double t) {
     const std::lock_guard l(_m);
-    go(_now, t);
-    if (_now.on = c.heard && (c.ch[4] > 300 || c.ch[13] > 992); !_now.on) // (armed: as the game has it, sim/link.cpp)
+    hush(_now, t), go(_now, t);
+    _now.on = c.heard && (c.ch[4] > 300 || c.ch[13] > 992); // (armed: as the game has it, sim/link.cpp)
+    if (!c.heard) // (disarmed they count: else the throttle of then was there for a moment when it is armed again)
       return;
     for (size_t i = 0; i < 4; i++) { // (the middle one of three: one read wrong moves nothing)
       auto &o = _last[i];
@@ -45,29 +47,27 @@ public:
       const std::lock_guard l(_m);
       s = _now;
     }
-    if (t - s.t > kSilent)
-      s.on = false;
-    go(s, t);
-    return heads(s.k, s.power, q, s.seen);
+    hush(s, t), go(s, t);
+    return heads(s.k, s.power, q, s.seen, s.rise);
   }
-  // k: roll, pitch, throttle, yaw, -1..1; power: the throttle of the last second or so, 0..1
-  static std::vector<Head> heads(const std::array<float, 4> &k, float power, const Quad &quad, float seen = 1) {
+  // k: roll, pitch, throttle, yaw, -1..1; power: the throttle of the last second or so, 0..1; rise: the pitch its near end goes by, a little behind
+  static std::vector<Head> heads(const std::array<float, 4> &k, float power, const Quad &quad, float seen = 1, std::optional<float> rise = {}) {
     std::vector<Head> out;
     const float throttle = std::clamp(((k[2] + 1) / 2 - kFrom) / (kFull - kFrom), 0.f, 1.f);
     const float most = quad.most * kDeg, tilt = quad.tilt * kDeg;
     const V body{-rate(k[1], most), -rate(k[3], 0.746f * most), -rate(k[0], most)}; // (x right, y up, z back)
     const float fast = std::sqrt(body[0] * body[0] + body[1] * body[1] + body[2] * body[2]);
-    seen *= kStrength * soft(throttle / 0.06f) * (1 - soft((fast / kDeg - 350) / 250));
+    seen *= kStrength * soft(throttle / 0.06f) * (1 - soft((fast / (kDeg * std::min(1.f, quad.most / 670)) - 350) / 250)); // (a flip's: less where a full stick turns less)
     if (!(seen > 0.01f))
       return out;
     const float moved = soft(std::max({std::abs(k[0]), std::abs(k[1]), std::abs(k[3])}) / 0.3f);
-    // The sticks are thought to go back to the middle by and by, a hard turn sooner: it does not go round and round
     // Down, there is no room under a line that begins at the picture's foot: its far end lay on the near one, or out of the picture. So as the stick goes
-    // ahead the near end comes up to the middle, and it is a way down from there
-    const float dives = soft(k[1] / 0.25f), under = kUnder - 2.3f * dives, lift = 4 * kDeg * dives, most_turn = kTurn - 48 * kDeg * dives;
+    // ahead the near end comes up to the middle, and it is a way down from there. That end a little later than the rest: a short push is no leap
+    const float risen = soft(rise.value_or(k[1]) / 0.25f), under = kUnder - 2.3f * risen, lift = 4 * kDeg * risen, most_turn = kTurn - 48 * kDeg * soft(k[1] / 0.25f);
+    // The sticks are thought to go back to the middle by and by, a hard turn sooner: it does not go round and round
     const float ease = fast > 1e-3f ? most_turn * (1 - std::exp(-fast * kHeld / most_turn)) / fast : kHeld;
     const V down = camera({0, -1, 0}, tilt), w = camera(body, tilt);
-    const float flat = leans(power) - tilt, up = flat - std::min(flat, 0.f) * dives; // (slow, or with a camera that looks up more, it begins lower yet)
+    const float flat = std::max(leans(power) - tilt, kLowest), up = flat - std::min(flat, 0.f) * risen; // (slow, or with a camera that looks up more, it begins lower yet)
     const V ahead{0, std::sin(up), -std::cos(up)};
     std::array<V, 3> turn{V{1, 0, 0}, V{0, 1, 0}, V{0, 0, 1}}; // (its columns: where its right, up and back are then)
     V p{};
@@ -124,7 +124,7 @@ private:
   using V = std::array<float, 3>;
   struct State {
     std::array<float, 4> to{0, 0, -1, 0}, half{0, 0, -1, 0}, k{0, 0, -1, 0}; // the sticks, and after one filter and two
-    float power = 0, seen = 0;
+    float rise = 0, power = 0, seen = 0;
     bool on = false; // heard and armed
     double t = -1e9;
   };
@@ -135,6 +135,8 @@ private:
   static constexpr float kHeld = 1, kTurn = 95 * kDeg; // s, and how far it turns at most
   static constexpr float kFrom = 0.05f, kFull = 0.8f;  // throttle
   static constexpr float kStrength = 0.67f;
+  static constexpr float kRise = 0.1f; // s
+  static constexpr float kLowest = -11 * kDeg; // its way in the picture: a camera that looks up steeply sees nothing of the real one
   static constexpr double kSilent = 0.5; // s
   static constexpr std::array<float, 8> kHeads{0.28f, 0.36f, 0.47f, 0.62f, 0.84f, 1.18f, 1.7f, 2.4f}; // s ahead: about evenly apart in the picture
 
@@ -165,9 +167,17 @@ private:
     const float r = std::tan(angle * kStraight) / std::tan(kStraight * kEdge) / std::max(off, 1e-6f);
     return at = {q[0] * r, q[1] * r}, true;
   }
+  static void hush(State &s, double t) { // (no packet for long: it fades from then on)
+    if (s.on && t - s.t > kSilent)
+      go(s, s.t + kSilent), s.on = false;
+  }
   static void go(State &s, double t) { // on to t, the sticks as they were put last
     const auto dt = static_cast<float>(std::clamp(t - s.t, 0.0, 5.0));
     s.t = std::max(s.t, t);
+    { // (the pitch after a third one, kRise: exact for any dt, from k and half as they were)
+      const float r = 1 / 0.03f, q = 1 / kRise, a = s.half[1] - s.to[1], b = s.k[1] - s.to[1], n = q * a * r / (q - r), m = (q * b - n) / (q - r);
+      s.rise = s.to[1] + (s.rise - s.to[1] - m) * std::exp(-dt * q) + (m + n * dt) * std::exp(-dt * r);
+    }
     for (size_t i = 0; i < 4; i++) { // (exact for any dt)
       const float e = std::exp(-dt / (i == 2 ? 0.1f : 0.03f)), x = dt / (i == 2 ? 0.1f : 0.03f), a = s.half[i] - s.to[i], b = s.k[i] - s.to[i];
       s.half[i] = s.to[i] + a * e, s.k[i] = s.to[i] + (b + a * x) * e;

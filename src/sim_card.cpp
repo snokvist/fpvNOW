@@ -181,7 +181,7 @@ bool SimCard::take(Field &into) {
     return false;
   into.gpu = std::move(_newest), into.layered = false;
   into.width = into.gpu->width, into.height = into.gpu->height, into.y0 = 0, into.y1 = into.height;
-  into.t_first = into.t_last = into.t_decoded = _newest_t, into.seq = ++_plain_seq;
+  into.t_first = into.t_last = into.t_decoded = _newest_t, into.seq = ++_plain_seq, into.field = 0;
   return true;
 }
 

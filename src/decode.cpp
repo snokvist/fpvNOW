@@ -258,7 +258,7 @@ bool Picture::take(Field &into) {
     return false;
   if (_newest.layered) {
     into.width = _newest.width, into.height = _newest.height, into.y0 = 0, into.y1 = _newest.y1, into.q = _newest.q, into.layered = true;
-    into.t_first = _newest.t_first, into.t_last = _newest.t_last, into.t_decoded = _newest.t_decoded, into.seq = _newest.seq;
+    into.t_first = _newest.t_first, into.t_last = _newest.t_last, into.t_decoded = _newest.t_decoded, into.seq = _newest.seq, into.field = 0;
     return _new = false, true;
   }
   into.layered = false;
