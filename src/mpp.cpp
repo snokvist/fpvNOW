@@ -284,6 +284,8 @@ bool MppEncoder::encode(void *buffer, std::vector<uint8_t> &out, std::string &wh
   const auto *data = static_cast<const uint8_t *>(lib().mpp_packet_get_pos(p));
   out.assign(data, data + lib().mpp_packet_get_length(p));
   lib().mpp_packet_deinit(&p);
+  if (out.empty()) // (what MPP hands out, with no error, for a picture that it or the kernel failed at)
+    return why = "the board's encoder failed", false;
   return true;
 }
 

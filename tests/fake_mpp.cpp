@@ -2,7 +2,8 @@
 // A stand-in for Rockchip's MPP (src/mpp_api.h), as strict as that is where it matters: no picture before the buffers are given to it and not
 // before one is free, each in order, and its buffers outlive the decoder while one is held. A "frame" is made by mpp_test.cpp: its last three
 // bytes are the width and the height, each / 16, and 'x' where nothing is to come of it.
-// Its encoder gives a black picture of 64 x 64 for each, whatever is in it, and notes what it was given; a first byte of 0xee it fails at.
+// Its encoder gives a black picture of 64 x 64 for each, whatever is in it, and notes what it was given; a first byte of 0xee it fails at,
+// and of 0xef as MPP does where the chip fails: no error, and a packet with nothing in it.
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -99,7 +100,7 @@ int coded(mpp::Ctx c, mpp::Packet *out) {
   auto *d = static_cast<Dec *>(c);
   if (d->coded == 0)
     return -8;
-  return d->coded--, *out = new Pkt{nullptr, 0, -1, black()}, 0;
+  return d->coded--, *out = new Pkt{nullptr, 0, -1, had.first == 0xef ? std::vector<uint8_t>{} : black()}, 0;
 }
 
 void free_unused(Grp *g) {

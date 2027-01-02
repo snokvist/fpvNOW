@@ -307,7 +307,7 @@ void SimCard::run() {
     for (int k = 0; k < 16 && client.there() && poll(&p, 1, k ? 0 : ms) > 0; k++) {
       sim::Shape b{};
       const ssize_t n = p.revents & (POLLHUP | POLLERR) ? 0 : hear(client, b);
-      if (const sim::Sound &h = client.sound; h.kind && std::abs(h.t_utc - now_s()) < 1)
+      if (const sim::Sound &h = client.sound; n > 0 && h.kind && std::abs(h.t_utc - now_s()) < 1)
         game_sound(h.s, h.n, static_cast<int>(h.rate), h.t_utc);
       if (b.kind == sim::Shape::kKind)
         _wide = b.wide;

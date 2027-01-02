@@ -223,6 +223,8 @@ int main(int argc, char **argv) {
       give(0xee, 0);
       check(wait_for([&] { return !rec.on(); }) && wait_for([&] { return rec.state().said.starts_with("Recording stopped"); }), "an encoder that fails ends it");
       check(recorded() == 10, "its file has what there was");
+      rec.toggle(false), give(1, 0), wait_for([&] { return had(First) == 1; }), give(0xef, 0);
+      check(wait_for([&] { return !rec.on(); }) && wait_for([&] { return rec.state().said.starts_with("Recording stopped"); }) && recorded() == 1, "... also one that says nothing of it, and gives nothing");
       rec.toggle(false), give(1, 0, 1);
       check(wait_for([&] { return !rec.on(); }) && wait_for([&] { return rec.state().said.starts_with("Recording stopped"); }), "a picture not row by row: it does not begin");
       check(recorded() == -1, "... and leaves no file");
