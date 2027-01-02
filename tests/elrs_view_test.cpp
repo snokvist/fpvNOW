@@ -195,10 +195,10 @@ int main() {
     CHECK(look(true, true, true).menu.elrs_note.find("cannot read") != std::string::npos);
   }
   { // the stick line: the picked link's sticks while it is armed; not one's that nobody picked, and not while the quad says that it levels itself
-    for (const char *m : {"", "ACRO", "AIR", "ACRO*", "AIR*"})
-      CHECK(!fpv::ElrsView::levels(m));
-    for (const char *m : {"STAB", "ANGL", "HOR", "HOR*", "RTH", "!FS!"})
-      CHECK(fpv::ElrsView::levels(m));
+    for (const char *m : {"", "ACRO", "AIR", "ACRO*", "AIR*", "AIR!", "MANU", "OK", "WAIT", "WAIT*", "!ERR", "!ERR*"})
+      CHECK(fpv::ElrsView::not_acro(m).empty());
+    for (const char *m : {"STAB", "ANGL", "HOR", "HOR*", "RTH", "!FS!", "STAB!"})
+      CHECK(!fpv::ElrsView::not_acro(m).empty());
     const auto run = [&](int link, const char *mode, bool on = true, bool armed = true, bool sim = false) {
       fpv::Air air;
       fpv::ElrsView v(uart, air);
@@ -228,6 +228,7 @@ int main() {
     CHECK(run(kSeed, "ACRO") == std::pair(true, std::string()) && run(kSeed, "AIR").first);
     CHECK(!run(kSeed, "HOR").first && run(kSeed, "HOR").second.find("HOR,") != std::string::npos && !run(kSeed, "STAB").first && !run(kSeed, "ANGL").first);
     CHECK(run(kSeed, "").first && run(kSeed, "").second.find("acro only") != std::string::npos);
+    CHECK(run(kSeed, "WAIT*").first && run(kSeed, "WAIT*").second.find("acro only") != std::string::npos); // (the last it said, before it was armed: no mode)
     CHECK(!run(-1, "ACRO").first && run(-1, "ACRO").second.find("your own link") != std::string::npos);
     CHECK(!run(kSeed, "ACRO", false).first && !run(kSeed, "ACRO", true, false).first && !run(kSeed, "ACRO", true, true, true).first);
   }

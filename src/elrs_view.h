@@ -34,8 +34,8 @@ class ElrsView {
 public:
   ElrsView(UartSticks &uart, Air &air) : _air(air), _uart(uart) {}
   ElrsLinks links; // (an Adapter's listen_elrs() feeds it)
-  StickLine line;  // the picked link's sticks (a real quad's; the simulator has its own). None while its flight controller says that it levels itself
-  static bool levels(const std::string &mode); // (ElrsLink::mode: anything but acro)
+  StickLine line;  // the picked link's sticks (a real quad's; the simulator has its own). None while its flight controller says another mode than acro
+  static std::string not_acro(std::string mode); // ElrsLink::mode's word where it is another flight mode than acro, else ""
   // Each overlay. listens: which adapter does, in the tab's words (rx2(), card()); "": none
   static std::string deaf(const Settings &s); // the one on ELRS does not listen; "Off": none is
   void show(Overlay &o, Settings &s, const std::string &listens);
