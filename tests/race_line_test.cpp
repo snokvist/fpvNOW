@@ -47,6 +47,14 @@ int main(int argc, char **argv) {
   }
   const Heads rest = at(0, 0, 0, 0), up = at(0, -0.3f, 0, 0), ahead = at(0, 0.3f, 0, 0);
   CHECK(std::abs(tip(rest, 3)) < 1e-4f && up.front().at[1][1] > rest.front().at[1][1] + 0.1f && ahead.front().at[1][1] < rest.front().at[1][1] - 0.1f); // (the stick back: up)
+  for (const float power : {0.3f, 0.5f, 0.8f}) // the stick ahead: a way down, all of it in the picture, its heads apart from each other
+    for (const float push : {0.25f, 0.4f, 0.6f, 0.8f}) {
+      const Heads h = at(0, push, 0.6f, 0, power);
+      CHECK(push == 0.8f || h.size() >= 7); // (then it fades: a flip)
+      for (size_t i = 0; i < h.size(); i++)
+        CHECK(h[i].at[1][1] > -0.75f && (i == 0 || h[i].at[1][1] > h[i - 1].at[1][1] + 0.008f));
+      CHECK(h.empty() || h.back().at[1][1] - h.front().at[1][1] > (push < 0.7f ? 0.3f : 0.2f));
+    }
   CHECK(rest.back().at[0][1] > -0.79f); // (over the sticks' own display)
   CHECK(at(0, 0, 0.6f, 0, 0.8f).front().at[1][1] > at(0, 0, 0.6f, 0, 0.3f).front().at[1][1] + 0.2f); // (faster: higher in the picture)
   CHECK(at(0.4f, 0, 0, 0).back().seen > rest.back().seen + 0.15f && rest.back().seen > 0.4f && at(0.4f, 0, 0, 0).back().seen < 0.86f);
@@ -125,7 +133,7 @@ int main(int argc, char **argv) {
   }
   if (argc > 1) {
     int n = 0;
-    for (const Heads &h : {at(0, 0, -0.3f, 0, 0.35f), at(0, 0, 0.2f, 0, 0.6f), at(0, 0, 1, 0, 0.9f), at(0.3f, -0.2f, 0.2f, 0.2f, 0.6f), at(-0.6f, -0.3f, 0.6f, -0.3f, 0.8f), at(0.1f, 0, -0.3f, 0.1f, 0.35f)}) {
+    for (const Heads &h : {at(0, 0, -0.3f, 0, 0.35f), at(0, 0, 0.2f, 0, 0.6f), at(0, 0, 1, 0, 0.9f), at(0.3f, -0.2f, 0.2f, 0.2f, 0.6f), at(-0.6f, -0.3f, 0.6f, -0.3f, 0.8f), at(0.1f, 0, -0.3f, 0.1f, 0.35f), at(0, 0.1f, 0, 0), at(0, 0.15f, 0, 0), at(0, 0.3f, 0, 0), at(0, 0.6f, 0, 0), at(0.25f, 0.25f, 0, 0), at(0, -0.3f, 0, 0)}) {
       draw(h, 160, 960);
       if (FILE *f = std::fopen((std::string(argv[1]) + "/line-" + std::to_string(n++) + ".ppm").c_str(), "wb")) {
         std::fprintf(f, "P6 %d %d 255\n", W, H);

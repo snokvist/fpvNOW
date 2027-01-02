@@ -62,14 +62,18 @@ public:
       return out;
     const float moved = soft(std::max({std::abs(k[0]), std::abs(k[1]), std::abs(k[3])}) / 0.3f);
     // The sticks are thought to go back to the middle by and by, a hard turn sooner: it does not go round and round
-    const float ease = fast > 1e-3f ? kTurn * (1 - std::exp(-fast * kHeld / kTurn)) / fast : kHeld;
+    // Down, there is no room under a line that begins at the picture's foot: its far end lay on the near one, or out of the picture. So as the stick goes
+    // ahead the near end comes up to the middle, and it is a way down from there
+    const float dives = soft(k[1] / 0.25f), under = kUnder - 2.3f * dives, lift = 4 * kDeg * dives, most_turn = kTurn - 48 * kDeg * dives;
+    const float ease = fast > 1e-3f ? most_turn * (1 - std::exp(-fast * kHeld / most_turn)) / fast : kHeld;
     const V down = camera({0, -1, 0}, tilt), w = camera(body, tilt);
-    const float up = leans(power) - tilt;
+    const float flat = leans(power) - tilt, up = flat - std::min(flat, 0.f) * dives; // (slow, or with a camera that looks up more, it begins lower yet)
     const V ahead{0, std::sin(up), -std::cos(up)};
     std::array<V, 3> turn{V{1, 0, 0}, V{0, 1, 0}, V{0, 0, 1}}; // (its columns: where its right, up and back are then)
     V p{};
     const float n = static_cast<float>(kHeads.size()) * std::pow(throttle, 0.6f);
     float at = 0;
+    std::array<float, 2> before{9, 9};
     for (size_t i = 0; i < kHeads.size(); i++) {
       for (; at < kHeads[i] - 1e-4f;) {
         const float h = std::min(0.02f, kHeads[i] - at), f = std::exp(-(at + h / 2) / ease);
@@ -102,10 +106,15 @@ public:
         const float r = g * (static_cast<float>(c) - 1), a = c == 1 ? 0.8f * g : -1.15f * g;
         V q{};
         for (size_t k2 = 0; k2 < 3; k2++)
-          q[k2] = p[k2] + down[k2] * kUnder + right[k2] * r + way[k2] * a;
+          q[k2] = p[k2] + down[k2] * under + right[k2] * r + way[k2] * a;
+        q = {q[0], q[1] * std::cos(lift) - q[2] * std::sin(lift), q[1] * std::sin(lift) + q[2] * std::cos(lift)};
         in &= lens(q, hd.at[c]);
       }
-      if (in)
+      if (!in)
+        continue;
+      // (between up and down it is seen from its edge: one that lies on the one before it is left out, so that is one arrowhead and no heap)
+      hd.seen *= std::clamp((std::hypot(hd.at[1][0] - before[0], hd.at[1][1] - before[1]) - 0.004f) / 0.011f, 0.f, 1.f), before = hd.at[1];
+      if (hd.seen > 0.01f)
         out.insert(out.begin(), hd);
     }
     return out;
