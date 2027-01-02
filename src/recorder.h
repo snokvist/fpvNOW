@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "../external/waybeam-now/include/now/h265_depay.h"
+#include "sound_pace.h"
 
 typedef struct _GstElement GstElement;
 
@@ -59,6 +60,7 @@ private:
     bool damaged = false;
     int width = 0, height = 0, rate = 0; // (rate: samples a second, of sound that is not encoded yet)
     std::shared_ptr<GpuFrame> gpu = {}; // in place of data
+    bool game = false; // sound by a clock of its own, the sound card's
   };
   void add(Item i);
   void run();
@@ -71,6 +73,7 @@ private:
   bool look_for_room(double t);
   void silence(double until);
   void push_sound(std::vector<uint8_t> piece, double later = 0);
+  void push_game(const Item &i, double at);
   bool stopping() const;
 
   mutable std::mutex _m; // what follows
@@ -102,6 +105,7 @@ private:
   double _piece = 0;                   // ... how long one is (s)
   int _rate_in = 0;                    // ... its samples a second, not encoded yet
   double _marked = 0, _sound_next = 0; // the last frame marked as one to start from; where its sound is (from _t0)
+  SoundPace _pace;                     // a game's sound made to keep to its times
   std::atomic<uint64_t> _mark{0};      // ... that frame's time stamp
   std::thread _thread;
 };

@@ -281,6 +281,25 @@ int main(int argc, char **argv) {
     for (const int fd : fds)
       close(fd);
   }
+  for (const double off : {-0.006, 0.006}) { // its sound card's clock is off by 0.6 %: no hole for that, and the sound stays with the pictures (30 s, as fast as they are taken)
+    fpv::Recorder rec;
+    size_t heard = 0;
+    const double rate = 44100 * (1 + off), t0 = 1e9;
+    std::vector<int16_t> s(441);
+    const auto sound_until = [&](double t) {
+      for (; static_cast<double>(heard + s.size()) / rate <= t; rec.samples(s.data(), s.size(), t0 + static_cast<double>(heard) / rate, 44100))
+        for (int16_t &x : s)
+          x = static_cast<int16_t>(16384 * std::sin(2 * M_PI * 400 * static_cast<double>(heard++) / rate));
+    };
+    sound_until(0.02), rec.toggle(false);
+    for (int k = 1; k <= 1500; k++)
+      sound_until(0.02 * k), rec.picture(std::vector<uint8_t>(64 * 64 * 4), 64, 64, t0 + 0.02 * k);
+    rec.end();
+    check(wait_for([&] { return rec.state().said.starts_with("Saved"); }), "a sound card off by " + std::to_string(100 * off) + " %: " + rec.state().said);
+    const auto [hz, loud, gap] = tone();
+    check(std::abs(hz - 400) < 0.3 && gap < 0.01 && loud < 0.55, "... " + std::to_string(hz) + " Hz, the longest silence " + std::to_string(1e3 * gap) + " ms");
+    check(recorded() == 1500, "... with its pictures");
+  }
   check(ask("fake_live", 0) == 0 && ask("fake_live", 1) == 0 && ask("fake_live", 2) == 0 && ask("fake_live", 3) == 0, "nothing of the library's is left");
   fs::remove_all(g_dir);
   return g_fail > 0;

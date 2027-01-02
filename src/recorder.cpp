@@ -33,6 +33,9 @@ constexpr double kJitterS = 0.06;   // sound this far from its place: a gap (or 
 // A camera's clock for its sound can be off by 1 % (MEASURED with one: 0.75 %): digital sound's times follow when it comes, so gently that how unevenly
 // it comes is not heard: each packet by this part of what it is off, and by at most 2 % of its length
 constexpr double kFollow = 0.01, kFollowMost = 0.0004;
+// A game's is the sound card's clock: off by 0.01 % or so, with no sound device by 0.6 % (MEASURED). Each block made longer or shorter by this part of what it
+// is off, at most by this much of itself
+constexpr double kPace = 0.01, kPaceMost = 0.01;
 constexpr double kBehindS = 0.2;    // no sound for this long: silence, as the file's writer waits for both (analog's pictures
                                     // meanwhile: 17 MB, well under what write() waits at)
 constexpr double kOldS = 0.08;       // Sim's own picture, this old: the game soon draws into it again (it has eight: 117 ms with NTSC)
@@ -158,7 +161,7 @@ void Recorder::sound(const uint8_t *opus, size_t n, double t) {
 
 void Recorder::samples(const int16_t *s, size_t n, double t, int rate) {
   const auto *p = reinterpret_cast<const uint8_t *>(s);
-  add({.kind = Item::Kind::Sound, .data = {p, p + 2 * n}, .t = t, .format = {}, .rate = rate ? rate : FmSound::kRate});
+  add({.kind = Item::Kind::Sound, .data = {p, p + 2 * n}, .t = t, .format = {}, .rate = rate ? rate : FmSound::kRate, .game = rate != 0});
 }
 
 void Recorder::picture(std::vector<uint8_t> rgbx, int width, int height, double t) {
@@ -257,6 +260,8 @@ void Recorder::write(Item &i) {
       return;
     if (at > _sound_next + kJitterS)
       silence(at);
+    if (i.game)
+      return push_game(i, at);
     push_sound(std::move(i.data), _piece == kPacketS ? std::clamp(kFollow * (at - _sound_next), -kFollowMost, kFollowMost) : 0);
     return;
   }
@@ -315,10 +320,17 @@ void Recorder::silence(double until) {
     push_sound(_silence);
 }
 
+void Recorder::push_game(const Item &i, double at) {
+  const size_t n = i.data.size() / 2;
+  const std::vector<int16_t> s = _pace.longer(reinterpret_cast<const int16_t *>(i.data.data()), n, std::clamp(kPace * (at - _sound_next) / _piece, -kPaceMost, kPaceMost));
+  const auto *p = reinterpret_cast<const uint8_t *>(s.data());
+  push_sound({p, p + 2 * s.size()}, (static_cast<double>(s.size()) - static_cast<double>(n)) / i.rate);
+}
+
 // The pieces one after another, however unevenly they came (later: the next one, by so much)
 void Recorder::push_sound(std::vector<uint8_t> piece, double later) {
   GstBuffer *b = buffer(std::move(piece), _sound_next);
-  GST_BUFFER_DURATION(b) = static_cast<GstClockTime>(_piece * GST_SECOND);
+  GST_BUFFER_DURATION(b) = static_cast<GstClockTime>((_piece + (_rate_in ? later : 0)) * GST_SECOND);
   gst_app_src_push_buffer(GST_APP_SRC(_sound), b);
   _sound_next += _piece + later;
 }
@@ -413,7 +425,7 @@ bool Recorder::open(const Item &first, std::string &why) {
   _most = _given ? _given : statfs(_path.c_str(), &disk) == 0 && disk.f_type == MSDOS_SUPER_MAGIC ? kFatMost : 0;
   _piece = raw && sound ? static_cast<double>(block / 2) / rate : kPacketS, _rate_in = raw ? rate : 0;
   _silence = raw ? std::vector<uint8_t>(block) : std::vector<uint8_t>{0xf8, 0xff, 0xfe}; // (Opus: 20 ms of nothing)
-  _format = first.format, _t0 = first.t, _last = 0, _some = false, _marked = 0, _sound_next = 0;
+  _format = first.format, _t0 = first.t, _last = 0, _some = false, _marked = 0, _sound_next = 0, _pace = {};
   std::lock_guard l(_m);
   _began = first.t;
   return true;
