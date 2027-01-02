@@ -100,14 +100,17 @@ struct Layer : fpv::PictureLayer { // (as the display's: one buffer here, lent w
   uint8_t *px = ftruncate(fd, kSize) == 0 ? static_cast<uint8_t *>(mmap(nullptr, kSize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)) : nullptr;
   int shown = 0;
   bool room = true; // to lend it
+  std::vector<std::weak_ptr<fpv::GpuFrame>> lent;
   ~Layer() override { munmap(px, kSize), close(fd); }
   uint8_t *back(int, int) override { return std::memset(px, 0, kSize), px; }
   void done(uint64_t, double, double, double) override { shown++; }
   std::shared_ptr<fpv::GpuFrame> lend() override {
-    if (!room)
+    std::erase_if(lent, [](const auto &x) { return x.expired(); });
+    if (!room || lent.size() >= 4)
       return nullptr;
     auto f = std::make_shared<fpv::GpuFrame>();
     f->fd = fd, f->width = 720, f->height = 576, f->stride = 720 * 4, f->format = fpv::kXbgr, f->square = false;
+    lent.push_back(f);
     return f;
   }
 };
@@ -172,6 +175,16 @@ int main(int argc, char **argv) {
         layer.room = k != 45, field(k);
       rec.end();
       check(wait_for([&] { return rec.state().said.ends_with("keep up"); }) && layer.shown == 41 && recorded() == 9, "one that is not lent: " + rec.state().said);
+      // an encoder that takes a while to start: the file begins when it is there, and has no hole
+      ask("fake_slow", 200);
+      rec.toggle(true);
+      for (int k = 0; k < 40; k++)
+        field(100 + k), std::this_thread::sleep_for(std::chrono::milliseconds(15));
+      rec.end();
+      ask("fake_slow", 0);
+      check(wait_for([&] { return rec.state().said.starts_with("Saved"); }) && rec.state().said.ends_with(".mkv"), "a slow start: no hole");
+      const int later = recorded();
+      check(later > 15 && later < 32, "... " + std::to_string(later) + " of 40 pictures, 0.2 s after the key");
       // with no layer (Fine lines): copied, in strips
       pic.set_layer(nullptr);
       rec.toggle(true);

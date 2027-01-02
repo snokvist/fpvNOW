@@ -192,7 +192,11 @@ int fake_had(int what) {
   const int all[] = {had.pictures, had.first, had.stride, had.format, had.width, had.height, had.fps};
   return all[what];
 }
+int slow_ms = 0; // an encoder's start
+int fake_slow(int ms) { return slow_ms = ms; }
 int mpp_init(mpp::Ctx c, int type, int coding) {
+  if (type == mpp::kEncoder)
+    usleep(static_cast<unsigned>(slow_ms) * 1000);
   static_cast<Dec *>(c)->encoder = type == mpp::kEncoder;
   return (type != mpp::kDecoder && type != mpp::kEncoder) || coding != mpp::kHevc ? -1 : (static_cast<Dec *>(c)->init = true, 0);
 }

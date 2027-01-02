@@ -35,7 +35,8 @@ constexpr double kJitterS = 0.06;   // sound this far from its place: a gap (or 
 constexpr double kFollow = 0.01, kFollowMost = 0.0004;
 constexpr double kBehindS = 0.2;    // no sound for this long: silence, as the file's writer waits for both (analog's pictures
                                     // meanwhile: 17 MB, well under what write() waits at)
-constexpr double kOldS = 0.1;        // Sim's own picture, this old: the game soon draws into it again (it has eight)
+constexpr double kOldS = 0.08;       // Sim's own picture, this old: the game soon draws into it again (it has eight: 117 ms with NTSC)
+constexpr double kStartS = 0.05;     // ... and a little board's encoder that took less to start: nothing is missing yet
 constexpr double kPacketS = 0.02;    // digital sound: a packet
 constexpr double kMarkS = 2;        // the places to start from (seeking) marked here: this far apart (h265parse marks a stream's own)
 
@@ -223,8 +224,21 @@ void Recorder::write(Item &i) {
       close();
     if (!_pipe && (i.format.empty() || i.damaged)) // (digital: it begins at the stream's parameters, a few times a second)
       return;
-    if (!_pipe && !open(i, why))
-      return give_up(why);
+    if (!_pipe) {
+      if (!open(i, why))
+        return give_up(why);
+      _ready = now_s();
+    }
+    // In a buffer, those from before the encoder was there are few, with a hole after them: the file begins with the first one after that
+    if (i.gpu && !_some) {
+      if (i.t < _ready - kStartS) {
+        _last = i.t;
+        return;
+      }
+      _t0 = i.t;
+      std::lock_guard l(_m);
+      _gaps = false, _began = i.t;
+    }
   }
   if (!_pipe)
     return;
@@ -239,7 +253,7 @@ void Recorder::write(Item &i) {
   if (i.kind == Item::Kind::Sound) {
     if (_sound && i.rate != _rate_in) // (the game's, on another loudspeaker: the next picture begins another file)
       return close();
-    if (!_sound || jumped(i.t) || at < _sound_next - kJitterS) // (jumped: the next picture begins another file)
+    if (!_sound || (_encoder && !_some) || jumped(i.t) || at < _sound_next - kJitterS) // (jumped: the next picture begins another file)
       return;
     if (at > _sound_next + kJitterS)
       silence(at);
@@ -253,11 +267,8 @@ void Recorder::write(Item &i) {
     silence(at - kBehindS);
 #ifdef FPVNOW_MPP
   if (_encoder) {
-    if (i.gpu && i.gpu->reused && now_s() - i.t > kOldS) { // (before the first there is no gap: the encoder takes a moment to start)
-      if (_some)
-        picture(nullptr, 0);
-      return;
-    }
+    if (i.gpu && i.gpu->reused && now_s() - i.t > kOldS)
+      return picture(nullptr, 0);
     std::vector<uint8_t> coded;
     if (!(i.gpu ? _encoder->encode(*i.gpu, coded, why) : _encoder->encode(i.data.data(), coded, why)))
       return give_up(why);

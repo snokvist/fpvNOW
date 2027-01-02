@@ -95,6 +95,7 @@ private:
   uint64_t _most = 0;                  // this file's (0: no limit)
   double _looked = 0, _rate = 0;       // for room, last (a picture's time); bytes a second, once there is enough to tell
   bool _some = false;                  // a picture was encoded for this file
+  double _ready = 0;                   // a small board: when its encoder was (system clock)
   double _t0 = 0, _last = 0;           // its first picture, its last
   bool _had_sound = false;             // this recording's file before had sound: so has the next, which can begin before the sound is back
   std::vector<uint8_t> _silence;       // a piece of its sound without any
